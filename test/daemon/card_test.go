@@ -65,10 +65,10 @@ func TestCard(t *testing.T) {
 	coloured := func(m daemon.Machine, owner, recording string, w int) []string {
 		s := []string{"\x1b[1mOpen Machine\x1b[0m", "\x1b[1;32m" + m.Name + "\x1b[0m", grey(owner), grey("Permission"), grey("Commands"), recording}
 		if w == 0 {
-			return append(s, "\x1b[0m     "+m.Links.Machine+"\r\n", "\x1b[0m        "+m.Links.Logs+"\r\n")
+			return append(s, grey("Machine")+"     "+m.Links.Machine+"\r\n", grey("Logs")+"        "+m.Links.Logs+"\r\n")
 		}
 		return append(s, grey("╭─"), grey(strings.Repeat("─", w-15)+"╮"), grey("│"), grey("╰"+strings.Repeat("─", w)+"╯"),
-			"\x1b[0m  "+m.Links.Machine+"\r\n", "\x1b[0m     "+m.Links.Logs+"\r\n")
+			"  "+grey("Machine")+"  "+m.Links.Machine+"\r\n", "  "+grey("Logs")+"     "+m.Links.Logs+"\r\n")
 	}
 	for _, c := range []struct {
 		name         string
