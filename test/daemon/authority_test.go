@@ -310,7 +310,7 @@ func TestLease(t *testing.T) {
 			{"", nil},
 			{`null`, nil},
 			{`"mac"`, nil},
-			{`{"name":1}`, nil},
+			{`{"name":"mac","team":1}`, nil},
 			{`{"name":"\u001b\u202e","team":"Team"}`, nil},
 		} {
 			revision := fmt.Sprintf("r%d", i+1)

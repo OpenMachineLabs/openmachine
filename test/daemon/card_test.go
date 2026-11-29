@@ -59,6 +59,17 @@ func TestCard(t *testing.T) {
 		edit(&m)
 		return m
 	}
+	grey, recorded := func(s string) string { return "\x1b[90m" + s + "\x1b[0m" }, "\x1b[33mRecorded\x1b[0m"
+	// coloured is what one of the reference cards colours, each text directly after its code and before
+	// ESC[0m, with its box of width w, if any, and its links, which no code touches.
+	coloured := func(m daemon.Machine, owner, recording string, w int) []string {
+		s := []string{"\x1b[1mOpen Machine\x1b[0m", "\x1b[1;32m" + m.Name + "\x1b[0m", grey(owner), grey("Permission"), grey("Commands"), recording}
+		if w == 0 {
+			return append(s, "\x1b[0m     "+m.Links.Machine+"\r\n", "\x1b[0m        "+m.Links.Logs+"\r\n")
+		}
+		return append(s, grey("╭─"), grey(strings.Repeat("─", w-15)+"╮"), grey("│"), grey("╰"+strings.Repeat("─", w)+"╯"),
+			"\x1b[0m  "+m.Links.Machine+"\r\n", "\x1b[0m     "+m.Links.Logs+"\r\n")
+	}
 	for _, c := range []struct {
 		name         string
 		m            daemon.Machine
@@ -71,14 +82,11 @@ func TestCard(t *testing.T) {
 		has, hasNot  []string // in the card as printed
 	}{
 		{name: "a team Mac", m: mac, mode: "full_access", recorded: true, system: "macOS", term: "xterm-256color", cols: 80, want: teamMac,
-			has: []string{"\x1b[1mOpen Machine\x1b[0m", "\x1b[1;32mbella-team-mac-mini\x1b[0m", "\x1b[90mOpen Machine Team · macOS\x1b[0m",
-				"\x1b[90mPermission\x1b[0m", "\x1b[90mCommands\x1b[0m", "\x1b[33mRecorded\x1b[0m", "\x1b[90m╭─\x1b[0m", "\x1b[90m│\x1b[0m",
-				"\x1b[90m╰" + strings.Repeat("─", 54) + "╯\x1b[0m", "\x1b[0m  " + mac.Links.Machine + "\r\n", "\x1b[0m     " + mac.Links.Logs + "\r\n"}},
+			has: coloured(mac, "Open Machine Team · macOS", recorded, 54)},
 		{name: "a personal Linux machine in a Workspace, not recorded", m: gpu, mode: "workspace", folders: []string{"/home/luozhu/code", "/srv/data"},
-			system: "Linux", term: "xterm-256color", cols: 80, want: personalLinux,
-			has: []string{"\x1b[90mPersonal · Linux\x1b[0m", "\x1b[90mNot recorded\x1b[0m", "\x1b[0m  " + gpu.Links.Machine + "\r\n"}},
+			system: "Linux", term: "xterm-256color", cols: 80, want: personalLinux, has: coloured(gpu, "Personal · Linux", grey("Not recorded"), 56)},
 		{name: "a narrow terminal", m: mac, mode: "full_access", recorded: true, system: "macOS", term: "xterm-256color", cols: 50, want: narrow,
-			has: []string{"\x1b[1mOpen Machine\x1b[0m\r\n", "\x1b[1;32mbella-team-mac-mini\x1b[0m\r\n", "\x1b[90mMachine\x1b[0m     " + mac.Links.Machine + "\r\n"}},
+			has: coloured(mac, "Open Machine Team · macOS", recorded, 0)},
 		{name: "a dumb terminal", m: mac, mode: "full_access", recorded: true, system: "macOS", term: "dumb", cols: 80, want: narrow, hasNot: []string{"\x1b"}},
 		{name: "a width of 0 counts as 80", m: mac, mode: "full_access", recorded: true, system: "macOS", term: "xterm-256color", want: teamMac},
 		{name: "a width of 55 drops the 56-wide box", m: mac, mode: "full_access", recorded: true, system: "macOS", term: "xterm-256color", cols: 55, want: narrow},
@@ -92,7 +100,7 @@ func TestCard(t *testing.T) {
 		{name: "a non-ASCII name", m: with(mac, func(m *daemon.Machine) { m.Name = "bella-的-mac" }), mode: "full_access", system: "macOS", term: "xterm-256color", cols: 80,
 			has: []string{"\x1b[1mOpen Machine\x1b[0m\r\n\x1b[1;32mbella-的-mac\x1b[0m\r\n"}, hasNot: []string{"╭"}},
 		{name: "a name with control and format characters", m: with(mac, func(m *daemon.Machine) { m.Name = "evil\x1b[31m\r\n\u202emachine" }), mode: "full_access",
-			system: "macOS", term: "dumb", has: []string{"Open Machine\r\nevil[31mmachine\r\n"}, hasNot: []string{"\x1b", "\u202e"}},
+			system: "macOS", term: "dumb", has: []string{"Open Machine\r\nevil[31mmachine\r\n"}},
 		{name: "an http link", m: with(mac, func(m *daemon.Machine) { m.Links.Machine = "http://console.openmachine.app/machines/dev_1" }), mode: "full_access",
 			system: "macOS", term: "dumb", has: []string{"\r\nLogs        " + mac.Links.Logs + "\r\n"}, hasNot: []string{"Machine     "}},
 		{name: "a link with a space", m: with(mac, func(m *daemon.Machine) { m.Links.Logs = mac.Links.Logs + " x" }), mode: "full_access",

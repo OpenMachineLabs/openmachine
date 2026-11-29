@@ -55,7 +55,8 @@ func Card(m *Machine, mode string, folders []string, recorded bool, system, term
 	if cols == 0 {
 		cols = 80
 	}
-	boxed := term != "dumb" && w+2 <= cols && strings.IndexFunc(name+owner+folder, func(r rune) bool { return r < ' ' || r > '~' }) < 0
+	// The names are cleaned, so any rune of theirs that is not printable ASCII is above '~'.
+	boxed := term != "dumb" && w+2 <= cols && strings.IndexFunc(name+owner+folder, func(r rune) bool { return r > '~' }) < 0
 
 	var b strings.Builder
 	line := func(row ...string) {
