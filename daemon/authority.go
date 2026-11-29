@@ -41,6 +41,18 @@ type Lease struct {
 	Target   *Target  `json:"target"`   // nil: the device has no Code authority, and all its Code connections close
 	Sources  []Source `json:"sources"`  // the devices that may connect to this one
 	Hosts    []Host   `json:"hosts"`    // the devices this one may connect to
+	Machine  *Machine `json:"machine"`  // display data outside Revision; nil from a Cloud without it, or one om cannot read
+}
+
+// Machine is what the lease says about this machine for people who open a
+// terminal on it: display data, which admits and closes nothing.
+type Machine struct {
+	Name  string  `json:"name"`
+	Team  *string `json:"team"` // of a team's machine; nil for a personal one
+	Links struct {
+		Machine string `json:"machine"` // its Console page
+		Logs    string `json:"logs"`    // its Activity
+	} `json:"links"`
 }
 
 // Target is this device's own authority. Code connections admitted under
@@ -470,6 +482,7 @@ type message struct {
 	Target     json.RawMessage   `json:"target"`
 	Sources    []json.RawMessage `json:"sources"`
 	Hosts      []json.RawMessage `json:"hosts"`
+	Machine    json.RawMessage   `json:"machine"`
 	Account    json.RawMessage   `json:"account"`
 	Devices    []ViewDevice      `json:"devices"`
 	Approval   *Approval         `json:"approval"`
@@ -514,9 +527,13 @@ func (p *Approval) of(alias string) string {
 // dropped, and a target with an unknown field, or rules it cannot read, is one
 // whose policy Cloud could not read, which admits nothing new and closes
 // nothing, as is one whose record it cannot read. Unknown names in a source's
-// allow stay unused.
+// allow stay unused. The machine is display data: one it cannot read, or whose
+// name is empty once cleaned, is none, and any field it does not know is ignored.
 func (m message) lease() (Lease, error) {
 	l := Lease{Epoch: m.Epoch, Revision: m.Revision}
+	if json.Unmarshal(m.Machine, &l.Machine) != nil || l.Machine != nil && clean(l.Machine.Name) == "" {
+		l.Machine = nil
+	}
 	if len(m.Target) > 0 {
 		unreadable := strict(m.Target, &l.Target) != nil
 		if l.Target != nil && !unreadable {

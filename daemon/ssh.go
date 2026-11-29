@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/OpenMachineLabs/openmachine/connector"
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -745,7 +747,9 @@ func (s *session) hold() ([]byte, error) {
 // launch starts the session's command through Core and records it: a
 // refusal, a block, or its start, on disk before Core runs it, and then its
 // end if it did not start. Where the account records
-// commands, the session is told so first, and the records hold its text.
+// commands, the session is told so first, and the records hold its text. A
+// terminal's shell is told with the card of the lease's machine, where it has
+// one, recorded or not.
 func (s *session) launch(kind, command string) (err error) {
 	d, v := s.c.d, s.c.visit
 	adm, err := s.c.admitChannel()
@@ -754,7 +758,22 @@ func (s *session) launch(kind, command string) (err error) {
 		return err
 	}
 	notice, _ := adm.lease.Target.notice()
-	io.WriteString(s.ch.Stderr(), v.Notice(kind, notice))
+	line := v.Notice(kind, notice) // also when the card replaces it, so that a later exec prints none
+	if kind == "shell" && s.master != nil && adm.lease.Machine != nil && adm.source.Limit != "models" {
+		cols := 0
+		control(s.master, func(fd uintptr) error {
+			size, err := unix.IoctlGetWinsize(int(fd), unix.TIOCGWINSZ)
+			if err == nil {
+				cols = int(size.Col)
+			}
+			return err
+		})
+		system := map[string]string{"darwin": "macOS", "linux": "Linux"}[runtime.GOOS]
+		if card := Card(adm.lease.Machine, adm.policy.Mode, adm.policy.Folders, notice != "", system, s.term, cols); card != "" {
+			line = card
+		}
+	}
+	io.WriteString(s.ch.Stderr(), line)
 	script, err := s.check(adm, kind, command)
 	r := Record{Type: "start", Session: s.id, Kind: kind}
 	if notice != "" {

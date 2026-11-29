@@ -295,6 +295,41 @@ func TestLease(t *testing.T) {
 		}
 	})
 
+	t.Run("a lease's machine is display data: one om cannot read is none, and changes nothing else", func(t *testing.T) {
+		c, e, _ := start(t)
+		p := c.presence()
+		team := "Team"
+		read := daemon.Machine{Name: "mac", Team: &team}
+		read.Links.Machine, read.Links.Logs = "https://console/machines/dev_1", "https://console/logs?machine=dev_1"
+		for i, c := range []struct {
+			machine string // "" for none
+			want    *daemon.Machine
+		}{
+			{`{"name":"mac","team":"Team","links":{"machine":"https://console/machines/dev_1","logs":"https://console/logs?machine=dev_1"}}`, &read},
+			{`{"name":"mac","team":"Team","links":{"machine":"https://console/machines/dev_1","logs":"https://console/logs?machine=dev_1","later":1},"later":1}`, &read},
+			{"", nil},
+			{`null`, nil},
+			{`"mac"`, nil},
+			{`{"name":1}`, nil},
+			{`{"name":"\u001b\u202e","team":"Team"}`, nil},
+		} {
+			revision := fmt.Sprintf("r%d", i+1)
+			m := frame(p.renewal(), revision, 60000, granted("s"))
+			if delete(m, "machine"); c.machine != "" {
+				m["machine"] = json.RawMessage(c.machine)
+			}
+			p.write(m)
+			e.want(t, "apply "+revision)
+			p.applied(t, revision)
+			want := granted("s")
+			want.Epoch, want.Revision, want.Machine = 1, revision, c.want
+			if got := e.applied.Load(); !reflect.DeepEqual(*got, want) {
+				t.Fatalf("machine %s: lease applied %+v, target %+v, machine %+v; want %+v", c.machine, *got, got.Target, got.Machine, want)
+			}
+			p.changed()
+		}
+	})
+
 	for name, bad := range map[string]func(seq int64) map[string]any{
 		"a renewal confirmed before any lease": func(seq int64) map[string]any {
 			return map[string]any{"type": "renewed", "seq": seq, "ttl_ms": 60000}

@@ -139,11 +139,14 @@ before Core runs the command, and sends the queue to Cloud. It keeps a record
 until Cloud confirms it, and sends it again otherwise; past 64 MiB on disk it
 deletes the queue's oldest file, and Cloud records the gap as lost records.
 
-- The lease's `target.record` is `null`, or the notice `om` prints, where the
-  account records commands on that machine. Only then does a record hold the
-  command, or the script sent to a shell, with the secrets `om` recognizes
-  removed on the machine. Output, what is typed in a terminal and the files a
-  session reads or writes are never recorded.
+- The lease's `target.record` is `null`, or the notice `om` prints for a
+  command, and for a terminal whose lease has no `machine`, where the account
+  records commands on that machine. Only then does a record hold the command,
+  or the script sent to a shell, with the secrets `om` recognizes removed on
+  the machine. Output, what is typed in a terminal and the files a session
+  reads or writes are never recorded. A terminal whose lease has `machine` gets
+  a card instead, with that machine, the session's permission and whether
+  commands are recorded.
 - [`test/vectors/logs.json`](../test/vectors/logs.json) is the record format
   both sides test against. `node scripts/verify-logs.mjs <export>` checks the
   chain and signatures of an account's log export on your own computer.
