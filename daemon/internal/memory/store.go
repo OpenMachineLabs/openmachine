@@ -1,0 +1,220 @@
+package memory
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// A store is what one command read of the folder: <domain>/records, knowledge and events.
+type store struct {
+	root    string
+	domains []string
+	docs    []*doc
+	byID    map[string]*doc
+	skipped map[string]bool // the names, less .md, of files this om could not read
+	unread  bool            // a folder could not be listed, so a file not read may still exist
+	later   int             // how many files a later om wrote
+}
+
+// load reads the store under root once: each document's front matter, and all of a file
+// whose name whole, when given, chooses. A file it cannot read is skipped with one line on warn, so
+// one damaged file does not hide the rest.
+func load(root string, whole func(name string) bool, warn io.Writer) *store {
+	s := &store{root: root, byID: map[string]*doc{}, skipped: map[string]bool{}}
+	// A file's name is whatever was put in the folder: it is printed on one line, its control characters escaped.
+	skip := func(path string, err error) {
+		path = printable(strings.NewReplacer("\n", `\n`, "\t", `\t`).Replace(path))
+		fmt.Fprintf(warn, "om: skipped %s: %s\n", path, reason(err))
+	}
+	domains, err := os.ReadDir(root)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		s.unread = true
+		skip(root, err)
+	}
+	for _, domain := range domains {
+		if !domainName.MatchString(domain.Name()) {
+			continue
+		} else if info, err := os.Stat(filepath.Join(root, domain.Name())); err != nil || !info.IsDir() {
+			continue
+		}
+		s.domains = append(s.domains, domain.Name())
+		for _, folder := range []string{"records", "knowledge", "events"} {
+			dir := filepath.Join(root, domain.Name(), folder)
+			files, err := os.ReadDir(dir)
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				s.unread = true
+				skip(dir, err)
+			}
+			for _, file := range files {
+				name, ok := strings.CutSuffix(file.Name(), ".md")
+				if !ok || strings.HasPrefix(name, ".") {
+					continue
+				}
+				path := filepath.Join(dir, file.Name())
+				d, err := read(path, whole != nil && whole(name))
+				if err == nil {
+					d.domain, d.folder = domain.Name(), folder
+					err = s.admit(d, name)
+				}
+				if err != nil {
+					s.skipped[name] = true
+					skip(path, err)
+				}
+			}
+		}
+	}
+	s.judge()
+	return s
+}
+
+// read returns the document in the file at path: its front matter, and the rest too when whole.
+func read(path string, whole bool) (*doc, error) {
+	if info, err := os.Stat(path); err != nil {
+		return nil, err
+	} else if !info.Mode().IsRegular() || info.Size() > maxDoc {
+		return nil, errors.New("it is not a file of at most 1 MiB")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var text strings.Builder
+	if lines := bufio.NewReader(io.LimitReader(f, maxDoc)); whole {
+		_, err = io.Copy(&text, lines)
+	} else {
+		for n, line := 0, ""; err == nil && (n < 2 || line != "---\n"); n++ {
+			line, err = lines.ReadString('\n')
+			text.WriteString(line)
+		}
+	}
+	if err != nil && err != io.EOF {
+		return nil, err
+	}
+	d, err := parse(text.String())
+	if err == nil && whole {
+		d.text = text.String()
+	}
+	return d, err
+}
+
+// admit takes d, read from the file name.md, into the store, or says why this om cannot read it.
+func (s *store) admit(d *doc, name string) error {
+	form := idForm.FindStringSubmatch(name)
+	switch known := s.byID[name]; {
+	case form == nil || d.str("id") != name:
+		return errors.New("its name is not <id>.md for the id inside it")
+	case folders[form[1]] != "" && folders[form[1]] != d.folder:
+		return fmt.Errorf("a file of prefix %s belongs in %s", form[1], folders[form[1]])
+	case known != nil:
+		return fmt.Errorf("its id is also in %s", known.domain)
+	}
+	d.id = name
+	if d.bare {
+		for key, value := range d.val {
+			if _, text := value.(string); key != "om_format" && !(text && oneOf("id|target|replaces|supersedes", key)) {
+				delete(d.val, key)
+				delete(d.raw, key)
+			}
+		}
+	} else if key := d.controlled(); key != "" {
+		return fmt.Errorf("%s holds a control character", key)
+	}
+	// needs: it holds the keys its folder is read by. known: none of them says what this om does not know.
+	needs, known := true, true
+	switch kind := d.str("kind"); d.folder {
+	case "records":
+		needs = kind != "" && (kind != "experiment" || d.str("status") != "")
+		known = !needs || kind == "note" || kind == "experiment" && oneOf(statuses, d.str("status"))
+	case "knowledge":
+		needs = d.str("topic") != "" && d.str("basis") != ""
+		known = !needs || oneOf(bases, d.str("basis"))
+	case "events":
+		needs = d.str("type") != "" && d.str("target") != "" && (d.str("type") != "supersede" || d.str("by") != "")
+		known = d.str("type") == "" || oneOf(types, d.str("type"))
+	}
+	if d.later = d.bare || folders[form[1]] == "" || !known; d.later {
+		s.later++
+	} else if !needs {
+		return errors.New("it lacks a key its folder needs")
+	}
+	s.docs, s.byID[name] = append(s.docs, d), d
+	return nil
+}
+
+// exists reports whether id names a file: one read, one skipped, or one that a later om
+// may have written or a folder this om could not list may hold, which it never calls missing.
+func (s *store) exists(id string) bool {
+	form := idForm.FindStringSubmatch(id)
+	return s.byID[id] != nil || s.skipped[id] || form != nil && (folders[form[1]] == "" || s.unread)
+}
+
+// write creates one file of the store under a new ID of prefix, whole or not at all, and
+// never replaces one. front is its front matter after id and created, which write sets.
+// It returns the document as a reader finds it.
+func (s *store) write(domain, prefix, front, body string) (*doc, error) {
+	for {
+		id, created := newID(prefix)
+		if d, err := s.put(domain, id, created, front, body); !errors.Is(err, fs.ErrExist) {
+			return d, err
+		}
+	}
+}
+
+// put is write under an ID its caller made, and fails when a file has that ID already.
+func (s *store) put(domain, id, created, front, body string) (*doc, error) {
+	folder := folders[idForm.FindStringSubmatch(id)[1]]
+	dir := filepath.Join(s.root, domain, folder)
+	text := "---\nid: " + quote(id) + "\ncreated: " + quote(created) + "\n" + front + "---\n" + body
+	if len(text) > maxDoc {
+		return nil, errors.New("the input is not a document: it is over 1 MiB")
+	} else if err := create(dir, id, text); err != nil {
+		return nil, fmt.Errorf("cannot write %s: %w. If you run in a sandbox, ask the person to allow writes to ~/.openmachine", filepath.Join(dir, id+".md"), cause(err))
+	}
+	d, _ := parse(text)
+	d.id, d.domain, d.folder = id, domain, folder
+	s.docs, s.byID[id] = append(s.docs, d), d
+	s.judge()
+	return d, nil
+}
+
+// create writes text to a temporary name in dir and links it to <id>.md, so the file
+// appears whole or not at all, and an existing one stays as it was.
+func create(dir, id, text string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return errors.New(reason(err)) // not a name that is taken, even when a link to nothing has the folder's
+	}
+	temporary := filepath.Join(dir, "."+id+".tmp")
+	f, err := os.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temporary)
+	_, err = f.WriteString(text)
+	if err == nil {
+		err = f.Sync()
+	}
+	if closed := f.Close(); err == nil {
+		err = closed
+	}
+	if err != nil {
+		return err
+	}
+	return os.Link(temporary, filepath.Join(dir, id+".md"))
+}
+
+// cause is the error under err, whose text is the system's own words without the path.
+func cause(err error) error {
+	for inner := errors.Unwrap(err); inner != nil; inner = errors.Unwrap(err) {
+		err = inner
+	}
+	return err
+}
+
+func reason(err error) string { return cause(err).Error() }

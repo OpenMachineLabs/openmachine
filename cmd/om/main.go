@@ -1,12 +1,14 @@
 // Command om is the program every Open Machine computer runs: a daemon
 // that serves OM SSH on the private network and dials it for local SSH clients,
 // the ProxyCommand those clients run, and, inside an SSH session, the Git
-// credential helper and fixed GitHub operations of its broker.
+// credential helper and fixed GitHub operations of its broker. It also keeps what an
+// agent tried and learned on this computer, in files of the person's own.
 //
 //	om daemon -core-python PATH [-core-state DIR] [-core-config FILE]
 //	om proxy [-state DIR] HOST
 //	om git-credential get|store|erase
 //	om github pr create|view|list ... | ci [REF]
+//	om memory record|query|get|propose|mark|brief|guide ...
 //
 // The daemon takes its state and the Connector's identity from HOME. On
 // Linux every other command is the headless product's.
@@ -19,8 +21,10 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/OpenMachineLabs/openmachine/daemon"
@@ -35,7 +39,7 @@ func main() {
 		daemon.HardwareID = func(string) (string, error) { return hardwareID, nil }
 	}
 	home, _ := os.UserHomeDir()
-	if runtime.GOOS == "linux" && (len(os.Args) < 2 || !slices.Contains([]string{"daemon", "proxy", "git-credential", "github"}, os.Args[1])) {
+	if runtime.GOOS == "linux" && (len(os.Args) < 2 || !slices.Contains([]string{"daemon", "proxy", "git-credential", "github", "memory"}, os.Args[1])) {
 		os.Exit(linux.Main(os.Args[1:], os.Stdout, os.Stderr))
 	}
 	if len(os.Args) < 2 {
@@ -78,6 +82,19 @@ func main() {
 		os.Exit(daemon.GitCredential(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	case "github":
 		os.Exit(daemon.GitHub(os.Args[2:], os.Stdout, os.Stderr))
+	case "memory":
+		// The commands om memory prints start with the name om was started by, so an agent
+		// that copies one runs this om, whatever PATH holds.
+		self := os.Args[0]
+		if abs, err := filepath.Abs(self); err == nil && strings.Contains(self, "/") {
+			self = abs
+		}
+		account, err := daemon.AccountHome()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "om: %v\n", err)
+			os.Exit(1)
+		}
+		os.Exit(daemon.Memory(self, account, os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	default:
 		usage()
 	}
@@ -85,6 +102,7 @@ func main() {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: om daemon -core-python PATH [-core-state DIR] [-core-config FILE]\n       om proxy [-state DIR] HOST\n"+
-		"       om git-credential get|store|erase\n       om github pr create|view|list ... | ci [REF]")
+		"       om git-credential get|store|erase\n       om github pr create|view|list ... | ci [REF]\n"+
+		"       om memory record|query|get|propose|mark|brief|guide ...")
 	os.Exit(2)
 }
