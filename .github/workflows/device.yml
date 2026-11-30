@@ -18,7 +18,7 @@ permissions:
 
 concurrency:
   group: device-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
@@ -120,8 +120,9 @@ jobs:
           test -z "$(gofmt -l cmd daemon linux test)"
           go vet ./...
           go build ./cmd/om
+      # The parallel tests mostly wait, so more of them run at once than the runner's 3 or 4 CPUs.
       - name: Test
-        run: go test -count=1 ./...
+        run: go test -count=1 -parallel 8 ./...
 
   python:
     name: python (${{ matrix.os }})
@@ -176,7 +177,7 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-          cache-dependency-path: go.sum
+          cache: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.12"

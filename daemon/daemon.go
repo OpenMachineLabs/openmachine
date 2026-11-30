@@ -192,7 +192,7 @@ func run(ctx context.Context, core Core, id *Identity, st *state) error {
 		return err
 	}
 	defer sock.Close()
-	go d.serveProxy(sock)
+	go d.serveProxy(sock, SocketDeadline)
 	port := "11400"
 	if p := os.Getenv("OM_LOCAL_PORT"); p != "" { // set only by tests
 		port = p
@@ -223,7 +223,7 @@ func run(ctx context.Context, core Core, id *Identity, st *state) error {
 			return err
 		}
 		failed("joining the private network", err)
-		sleep(ctx, retry)
+		sleep(ctx, JoinRetry)
 	}
 	defer node.Close()
 	d.node.Store(node)
@@ -454,6 +454,9 @@ func (d *daemon) Move(secret string) bool {
 
 // JoinTimeout bounds each start of the network node; tests shorten it.
 var JoinTimeout = time.Minute
+
+// JoinRetry is the wait before a failed join is tried again; tests shorten it.
+var JoinRetry = retry
 
 // errUnreachable is a node that did not reach the private network's control in time.
 var errUnreachable = errors.New("native: the private network's control cannot be reached")
@@ -695,13 +698,17 @@ func (d *daemon) listenProxy() (*net.UnixListener, error) {
 	return ln, err
 }
 
+// SocketDeadline bounds a request on the daemon's socket until its answer, or
+// its folder check, starts; tests shorten it before a daemon starts.
+var SocketDeadline = 30 * time.Second
+
 // serveProxy answers "dial HOST" with "ok" and the SSH stream, or "error
 // REASON", "status" with one JSON line, "folders" followed by a JSON object up
 // to EOF with Core's folder check, "watch" with the account view as one
 // JSON line now and one after every change, until the client closes, and
 // "github" with Cloud's answer to the person's decision, for processes of this
 // user only.
-func (d *daemon) serveProxy(ln *net.UnixListener) {
+func (d *daemon) serveProxy(ln *net.UnixListener, deadline time.Duration) {
 	for {
 		uc, err := ln.AcceptUnix()
 		if errors.Is(err, net.ErrClosed) {
@@ -715,7 +722,7 @@ func (d *daemon) serveProxy(ln *net.UnixListener) {
 			if uid, err := peerUID(uc); err != nil || uid != uint32(os.Getuid()) {
 				return
 			}
-			uc.SetDeadline(time.Now().Add(30 * time.Second))
+			uc.SetDeadline(time.Now().Add(deadline))
 			r := bufio.NewReaderSize(uc, 512)
 			b, err := r.ReadSlice('\n') // at most 512 bytes
 			line := strings.TrimSuffix(string(b), "\n")

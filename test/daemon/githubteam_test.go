@@ -678,6 +678,7 @@ func pace(t *testing.T, every, grace, requests time.Duration) {
 // TestHolds: a dial to a team's machine opens the person's session alongside it and keeps it while a dial
 // lasts; commands in a row share it; held: false posts nothing until a change; a failure waits its turn.
 func TestHolds(t *testing.T) {
+	t.Parallel()
 	pace(t, 1500*time.Millisecond, time.Second, daemon.RequestsEvery)
 	posts := make(chan string, 32)
 	var refuse, fail atomic.Bool

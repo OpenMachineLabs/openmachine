@@ -144,6 +144,7 @@ func serve(t *testing.T, answer func(net.Conn)) (port int, conns *atomic.Int32) 
 }
 
 func TestProbe(t *testing.T) {
+	t.Parallel()
 	page := func(title string) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Host != "" { // HTTP/1.0 needs none, and Redis closes on one
@@ -289,6 +290,7 @@ func TestProbe(t *testing.T) {
 }
 
 func TestProbeFollowsRedirectsOnlyToThisPort(t *testing.T) {
+	t.Parallel()
 	var location atomic.Value
 	port, requests := serve(t, func(c net.Conn) {
 		line, _ := bufio.NewReader(c).ReadString('\n')
@@ -391,6 +393,7 @@ func TestDiscoveryProbesEachPortAndProcessOnce(t *testing.T) {
 // server that builds its first page; the last probe stands. Its models are asked for every pass until an answer
 // says whether it is a model server, as Ollama listens before it serves.
 func TestDiscoveryProbesALateAnswerAgain(t *testing.T) {
+	t.Parallel()
 	hold := func(c net.Conn) { io.Copy(io.Discard, c) } // no answer until the probe gives up
 	var up, serving atomic.Bool
 	starting, startingConns := serve(t, func(c net.Conn) {
@@ -493,6 +496,7 @@ func newModelServer(t *testing.T, pid int, name string, routes map[string]string
 }
 
 func TestDiscoveryReadsEachServersModels(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("é", 128)
 	for _, c := range []struct {
 		name, process string
@@ -603,6 +607,7 @@ func TestDiscoveryReadsAModelServersListEveryPass(t *testing.T) {
 
 // A list whose body is late is asked for again, as a late answer is.
 func TestDiscoveryAsksAgainForALateList(t *testing.T) {
+	t.Parallel()
 	const list = `{"object":"list","data":[{"id":"a"}]}`
 	server, l := newModelServer(t, 7, "python3", map[string]string{"GET /v1/models": "200 slow " + list})
 	var d daemon.Discovery
@@ -619,6 +624,7 @@ func TestDiscoveryAsksAgainForALateList(t *testing.T) {
 // while it loads a model, an older one also at /, and a port Docker publishes closes each connection until the
 // server in the container listens.
 func TestDiscoveryAsksUntilAModelServerIsReady(t *testing.T) {
+	t.Parallel()
 	const list = `{"object":"list","data":[{"id":"qwen3.gguf"}]}`
 	loading := `503 {"error":{"message":"Loading model","type":"unavailable_error","code":503}}`
 	want := []daemon.Model{{ID: "qwen3.gguf", Chat: true}}
