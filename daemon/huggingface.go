@@ -186,7 +186,7 @@ func NewHuggingFace(origin, deviceID string, key ed25519.PrivateKey, client *htt
 		TLSConfig:    &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12},
 		TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){}} // HTTP/1.1 only
 	go h.srv.ServeTLS(ln, "", "")
-	go h.retry()
+	go h.retry(time.NewTicker(EndEvery))
 	return h, nil
 }
 
@@ -377,9 +377,8 @@ func (h *HuggingFace) ending(e *passEntry, pass string) {
 	h.save()
 }
 
-// retry sends every dropped lifetime's end again each hour until Close.
-func (h *HuggingFace) retry() {
-	t := time.NewTicker(EndEvery)
+// retry sends every dropped lifetime's end again at each tick of t, each hour, until Close.
+func (h *HuggingFace) retry(t *time.Ticker) {
 	defer t.Stop()
 	for {
 		select {
