@@ -24,9 +24,9 @@ which names this protocol in `X-OM-Protocol: 4`; Cloud refuses another with
   machine may connect to.
 - A source carries its grant revision, `allow` (`github` only for a device of
   the machine's own personal account; `huggingface` for one whose person
-  connected Hugging Face, on a team's machine only a person's device; `models`),
-  `limit` (`read_only` holds its
-  sessions to Read only; `models` lets it reach the models and nothing else)
+  connected Hugging Face, on a team's machine only a person's device while
+  their Hugging Face Team machines is on; `models`), `limit` (`read_only` holds
+  its sessions to Read only; `models` lets it reach the models and nothing else)
   and `home`, an opaque key for that person on this machine. Entries are
   decoded strictly: an unknown field or `limit` drops the source or host, and
   an unknown field of the target admits nothing new and closes nothing, so an
@@ -197,45 +197,40 @@ the machine, and `gh` is not used.
 
 ## Hugging Face
 
-Tools in sessions reach Hugging Face through the person's Hugging Face
-connection. No token is on the machine.
+Tools in sessions use the person's Hugging Face connection through a loopback
+broker. No token is on the machine.
 
-- From a Core that lists `huggingface` as `include`, while the source's `allow`
-  has `huggingface`, each shell or exec session gets `HF_ENDPOINT`, the
-  machine's loopback broker, and `SSL_CERT_FILE`, `huggingface-routing/ca.pem`
-  in `om`'s state: the system certificates, then the broker's. Full access gets
-  `HF_TOKEN_PATH`, a file in `huggingface-proofs` that restricted work cannot
-  read; Read only and Workspace get `HF_TOKEN`. On macOS `HF_HUB_DISABLE_XET` is
-  `1`: Xet there trusts only the Keychain. Restricted work reads the bundle and
-  writes nothing there.
-- Either token is a capability of the session's lifetime, so jobs that outlive
-  the session keep it. Behind it is the lifetime's Cloud pass, which `om` checks
-  again after it starts, after each change from Cloud and once the pass's end
-  date passes, a session waiting at most 5 seconds. The broker keeps its port,
-  key and passes across restarts; when its port is taken it starts on another
-  and ends every pass.
-- The broker forwards only a fixed list of Hugging Face API, file and Git LFS
-  requests, each under a 15-minute Cloud ticket; only Cloud adds the token.
-  Two, `/api/complete_multipart` and `/api/agent-harnesses`, go straight to
-  Hugging Face with no credential.
-  Read only and Workspace only read. A refusal says why in `X-Error-Message`,
-  in `X-HF-Warning`, which every `huggingface_hub` client prints, and in the
-  body; one that needs the person's approval names the number to choose.
-- On a Mac with a system HTTP proxy, `huggingface_hub` sends even the broker's
-  requests to it, ignoring its exceptions: in your shell profile, export
-  `HTTP_PROXY` and `HTTPS_PROXY` with that proxy and
-  `NO_PROXY=127.0.0.1,localhost`.
-- To use your own login instead, run the command with
-  `env -u HF_ENDPOINT -u HF_TOKEN_PATH -u SSL_CERT_FILE` (`-u HF_TOKEN` in a
-  restricted session).
+From a Core that lists `huggingface` as `include`, while the source's `allow`
+has `huggingface`, each shell or exec session gets:
+
+| Variable | Value |
+| --- | --- |
+| `HF_ENDPOINT` | the broker, `https://127.0.0.1:<port>` |
+| `SSL_CERT_FILE` | `huggingface-routing/ca.pem` in `om`'s state: the system certificates, then the broker's; restricted work reads it |
+| `HF_TOKEN_PATH` (Full access) | the session's capability, in a file in `huggingface-proofs` that restricted work cannot read |
+| `HF_TOKEN` (Read only, Workspace) | the session's capability |
+| `HF_HUB_DISABLE_XET=1` (macOS) | Xet there trusts only the Keychain, so uploads use LFS |
+
+- The capability lasts as long as the session's lifetime, so detached jobs
+  keep it; the Cloud pass behind it can end sooner. If the broker's port is
+  taken at a start, every pass ends.
+- The broker forwards only a fixed list of Hub, file and LFS requests; Cloud
+  adds the token. Read only and Workspace only read. A refusal, and an
+  approval's number, show in what `huggingface_hub` clients print.
+- To use your own login, run the command with
+  `env -u HF_ENDPOINT -u HF_TOKEN_PATH -u SSL_CERT_FILE` (`-u HF_TOKEN` in Read
+  only or Workspace).
+- On a Mac with a system HTTP proxy, export `HTTP_PROXY`, `HTTPS_PROXY` and
+  `NO_PROXY=127.0.0.1,localhost` in your shell profile, or the broker's
+  requests go to the proxy.
 
 ## Approvals
 
-- A person's computer holds their session on a machine the view lists while a
-  socket `dial` to it lasts: it posts when the dial starts, every 2 minutes,
-  and ends the session a minute after the last dial ends. A dial to a team's
-  machine waits up to 5 seconds for its post. After Cloud declines, it posts
-  again only after the next change.
+- A person's computer keeps their session on a machine the view lists open
+  while a socket `dial` to it lasts: it posts when the dial starts, every 2
+  minutes, and ends the session a minute after the last dial ends. A dial to a
+  team's machine waits up to 5 seconds for its post. After Cloud declines, it
+  posts again only after the next change.
 - While a `watch` client is connected to a person's computer, the view's
   `requests` holds their waiting requests of every plugin, each with
   `expires_at` on this computer's clock, and new notices, read at most every
