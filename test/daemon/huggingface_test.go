@@ -38,7 +38,7 @@ const (
 	hfReadOnly      = "Open Machine can only read Hugging Face here." + hfOwnRestricted
 	hfForeign       = "Remove HF_TOKEN (check your shell profile) or token= from the code: Open Machine adds your Hugging Face login here." + hfOwnFull
 	hfNoAccess      = "This session has no Hugging Face access through Open Machine." + hfOwnFull
-	hfEnded         = "Hugging Face access on this machine ended; connect to this machine again to start it."
+	hfEnded         = "Hugging Face on this machine ended. Connect to this machine again to start it."
 )
 
 // hfCloud is Cloud's Hugging Face routes as a test scripts them. Each call goes to calls: a pass or
@@ -384,7 +384,7 @@ func TestHuggingFaceBrokerKeepsItsPortKeyAndPassesAcrossARestart(t *testing.T) {
 	}
 	c.next(t, `pass {"end":"port","pass":"pass-1","v":1}`)
 	status, header, body := hfDo(t, m.client(t), "GET", h.URL+"/api/models/a/b", capability, nil)
-	refused(t, "GET", status, header, body, 403, "Hugging Face access on this machine ended because Open Machine restarted on another port; connect to this machine again to start it.", true)
+	refused(t, "GET", status, header, body, 403, "Hugging Face on this machine ended: Open Machine restarted there. Connect to this machine again to start it.", true)
 	if next := h.Environment("lt1", true); capabilityOf(t, next) == capability {
 		t.Fatal("a session got an ended entry")
 	}
@@ -616,7 +616,7 @@ func TestHuggingFaceRefusesBeforeCloud(t *testing.T) {
 		conn.Close()
 	})
 	status, header, out = hfDo(t, client, "GET", h.URL+"/api/models/a/b", own, nil)
-	refused(t, "GET", status, header, out, 502, "Open Machine could not reach Cloud, so nothing reached Hugging Face; try again.", true)
+	refused(t, "GET", status, header, out, 502, "Open Machine could not reach Cloud, so nothing reached Hugging Face. Try again.", true)
 	c.next(t, "hub GET /api/models/a/b Bearer ticket-1")
 	select { // Go's client sends a GET once more when a connection it reused closes
 	case got := <-c.calls:
@@ -626,19 +626,19 @@ func TestHuggingFaceRefusesBeforeCloud(t *testing.T) {
 	case <-time.After(300 * time.Millisecond):
 	}
 	status, header, out = hfDo(t, client, "POST", h.URL+"/api/models/a/b/commit/main", own, []byte(`{"key":"header"}`))
-	refused(t, "POST", status, header, out, 502, "Open Machine lost Cloud's answer, so Hugging Face may have saved it; check the repository before running again.", false)
+	refused(t, "POST", status, header, out, 502, "Hugging Face may have saved this. Check the repository before running it again.", false)
 	c.next(t, `ticket {"action":"write","pass":"pass-1","v":1}`)
 	c.next(t, "hub POST /api/models/a/b/commit/main Bearer ticket-2")
 
 	// A pass Cloud says ended ends the entry: its later requests reach no Cloud.
 	c.script(nil, func(w http.ResponseWriter, r *http.Request) {
-		refuse(w, 403, map[string]any{"error": "huggingface_pass_ended", "message": "Hugging Face access on this machine ended because you stopped it.", "ended": "stopped"})
+		refuse(w, 403, map[string]any{"error": "huggingface_pass_ended", "message": "Hugging Face on this machine ended: you stopped it. Connect to this machine again to start it.", "ended": "stopped"})
 	})
 	status, header, out = hfDo(t, client, "GET", h.URL+"/api/models/a/b", own, nil)
-	refused(t, "GET", status, header, out, 403, "Hugging Face access on this machine ended because you stopped it.", true)
+	refused(t, "GET", status, header, out, 403, "Hugging Face on this machine ended: you stopped it. Connect to this machine again to start it.", true)
 	c.next(t, "hub GET /api/models/a/b Bearer ticket-1")
 	status, header, out = hfDo(t, client, "GET", h.URL+"/api/models/a/b", own, nil)
-	refused(t, "GET", status, header, out, 403, "Hugging Face access on this machine ended because you stopped it; connect to this machine again to start it.", true)
+	refused(t, "GET", status, header, out, 403, "Hugging Face on this machine ended: you stopped it. Connect to this machine again to start it.", true)
 	c.quiet(t, 300*time.Millisecond)
 }
 
@@ -846,7 +846,7 @@ func TestHuggingFaceDroppedLifetimeEndsItsPass(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	m.drop("lt2")
 	status, header, out = hfDo(t, client, "GET", h.URL+"/api/models/a/b", restricted, nil)
-	refused(t, "GET", status, header, out, 403, "Hugging Face access on this machine ended because this session's access changed; connect to this machine again to start it.", true)
+	refused(t, "GET", status, header, out, 403, "Hugging Face on this machine ended: your access there changed. Connect to this machine again to start it.", true)
 	c.next(t, `pass {"end":"lifetime","pass":"pass-2","v":1}`)
 }
 

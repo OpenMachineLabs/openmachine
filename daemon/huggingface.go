@@ -56,17 +56,17 @@ const (
 	// unset, and an HF_TOKEN of the person's own stays.
 	hfForeign       = "Remove HF_TOKEN (check your shell profile) or token= from the code: Open Machine adds your Hugging Face login here." + ownLoginFull
 	hfNoAccess      = "This session has no Hugging Face access through Open Machine." + ownLoginFull
-	hfUnreachable   = "Open Machine could not reach Cloud, so nothing reached Hugging Face; try again."
-	hfEffectUnknown = "Open Machine lost Cloud's answer, so Hugging Face may have saved it; check the repository before running again."
+	hfUnreachable   = "Open Machine could not reach Cloud, so nothing reached Hugging Face. Try again."
+	hfEffectUnknown = "Hugging Face may have saved this. Check the repository before running it again."
 )
 
-// hfEnded is the text of an entry whose pass ended, with why where om knows it.
+// hfEnded is Cloud's text of an entry whose pass ended, with why where om knows it.
 func hfEnded(reason string) string {
-	why := map[string]string{"stopped": " because you stopped it", "expired": " 7 days after your last connection to it",
-		"disconnected": " because Hugging Face was disconnected", "lifetime": " because this session's access changed",
-		"access": " because your access to it changed", "replaced": " because a newer pass replaced it",
-		"port": " because Open Machine restarted on another port"}[reason]
-	return "Hugging Face access on this machine ended" + why + "; connect to this machine again to start it."
+	why := map[string]string{"expired": ": 7 days after your last connection", "stopped": ": you stopped it",
+		"off": ": you turned off team machines", "disconnected": ": you disconnected Hugging Face",
+		"replaced": ": a newer session replaced it", "lifetime": ": your access there changed",
+		"access": ": your access there changed", "port": ": Open Machine restarted there"}[reason]
+	return "Hugging Face on this machine ended" + why + ". Connect to this machine again to start it."
 }
 
 // PassBinding is what Cloud binds a pass to: a lifetime's binding without its limit.
