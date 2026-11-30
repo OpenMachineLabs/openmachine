@@ -31,8 +31,8 @@ import (
 )
 
 // StateDir is the daemon's private state under home. Core denies it, and the
-// Connector's state beside it, to restricted sessions, but for GitHubRouting,
-// which they read.
+// Connector's state beside it, to restricted sessions, but for GitHubRouting
+// and huggingface-routing, which they read.
 func StateDir(home string) string { return filepath.Join(home, ".local/state/openmachine-om") }
 
 // GitHubRouting is the folder of sessions' Git routing in the state.
@@ -66,10 +66,11 @@ type daemon struct {
 	coreRead  chan struct{} // closed once Core's capabilities were first asked
 	githubMu  sync.Mutex
 	github    *githubRouting // the broker, or nil until Core answers and without its support
+	hf        *HuggingFace   // the Hugging Face broker, or nil until Core answers and without its support
 	foldersMu sync.Mutex     // folder checks run one at a time
 	keyMu     sync.Mutex     // open_key is made once
-	holds     *Holds         // the person's GitHub sessions on the team's machines dialed
-	requests  githubRequests
+	holds     *Holds         // the person's holds on the machines dialed
+	requests  approvals
 
 	mu        sync.Mutex
 	applied   *Lease
@@ -177,7 +178,7 @@ func run(ctx context.Context, core Core, id *Identity, st *state) error {
 		var r struct {
 			Held bool `json:"held"`
 		}
-		err := d.post(context.Background(), "code/github/session", map[string]any{"v": 1, "target": target, "open": open}, &r)
+		err := d.post(context.Background(), "code/session", map[string]any{"v": 1, "target": target, "open": open}, &r)
 		return r.Held, err
 	})
 	go d.holds.Run(ctx)
@@ -294,10 +295,19 @@ func (d *daemon) readCore(ctx context.Context) {
 }
 
 // route starts the GitHub broker once, for a Core that takes Git routing, and
-// then follows the om Core names for restricted sessions.
+// then follows the om Core names for restricted sessions. It starts the
+// Hugging Face broker once, for a Core that takes its environment.
 func (d *daemon) route(caps coreCapabilities) {
 	d.githubMu.Lock()
 	defer d.githubMu.Unlock()
+	if caps.HuggingFace == "include" && d.hf == nil {
+		hf, err := NewHuggingFace(d.id.Origin, d.id.DeviceID, d.id.Key, CloudClient, d.device.Dir, d.state.path("huggingface-routing"),
+			d.state.path("huggingface-proofs"), d.passBinding)
+		if err != nil {
+			log.Printf("native: Hugging Face broker: %v", err)
+		}
+		d.hf = hf
+	}
 	if gh := d.github; gh != nil {
 		d.github = &githubRouting{gh.broker, gh.client, caps.Client}
 		return
@@ -328,6 +338,16 @@ func (d *daemon) githubRouting() *githubRouting {
 	d.githubMu.Lock()
 	defer d.githubMu.Unlock()
 	return d.github
+}
+
+// huggingFace returns the Hugging Face broker once Core said it takes its environment; nil while
+// Core gives no answer or has no such support. A session started while Core is first asked waits for
+// its answer.
+func (d *daemon) huggingFace() *HuggingFace {
+	<-d.coreRead
+	d.githubMu.Lock()
+	defer d.githubMu.Unlock()
+	return d.hf
 }
 
 // Admission reports whether this computer is online.
@@ -706,7 +726,7 @@ var SocketDeadline = 30 * time.Second
 // REASON", "status" with one JSON line, "folders" followed by a JSON object up
 // to EOF with Core's folder check, "watch" with the account view as one
 // JSON line now and one after every change, until the client closes, and
-// "github" with Cloud's answer to the person's decision, for processes of this
+// "decide" with Cloud's answer to the person's decision, for processes of this
 // user only.
 func (d *daemon) serveProxy(ln *net.UnixListener, deadline time.Duration) {
 	for {
@@ -738,7 +758,7 @@ func (d *daemon) serveProxy(ln *net.UnixListener, deadline time.Duration) {
 				json.NewEncoder(uc).Encode(reply)
 				return
 			}
-			if decision, ok := strings.CutPrefix(line, "github "); err == nil && ok {
+			if decision, ok := strings.CutPrefix(line, "decide "); err == nil && ok {
 				uc.Write(d.decide(uc, decision))
 				return
 			}
@@ -793,7 +813,7 @@ func (d *daemon) serveProxy(ln *net.UnixListener, deadline time.Duration) {
 				fmt.Fprintf(uc, "error %s\n", disconnected("this computer"))
 				return
 			}
-			select { // its GitHub session's post, briefly
+			select { // its hold's post, briefly
 			case <-held:
 			case <-time.After(HoldWait):
 			}
@@ -931,7 +951,7 @@ func (d *daemon) dial(host string, target Host) (*connector.Conn, error) {
 }
 
 // cloudError is a request Cloud refused; one that waits for its person's approval names the
-// request, the number to choose and the seconds left.
+// request, the number to choose and the seconds left, and an ended pass why it ended.
 type cloudError struct {
 	Status    int    `json:"-"`
 	Code      string `json:"error"`
@@ -940,6 +960,7 @@ type cloudError struct {
 	Number    string `json:"number,omitempty"`
 	ExpiresIn int64  `json:"expires_in,omitempty"`
 	Again     bool   `json:"again,omitempty"` // the broker refused the same request before, which still waits
+	Ended     string `json:"ended,omitempty"`
 }
 
 func (e *cloudError) Error() string {

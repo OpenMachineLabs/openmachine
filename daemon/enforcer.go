@@ -113,14 +113,14 @@ func (d *daemon) Apply(l Lease) {
 			delete(d.conns, c)
 		}
 	}
-	dropped := false
-	for b := range d.lifetimes {
+	var dropped []string
+	for b, lt := range d.lifetimes {
 		if !permits(&l, b) {
 			delete(d.lifetimes, b)
-			dropped = true
+			dropped = append(dropped, lt.ID)
 		}
 	}
-	if dropped {
+	if dropped != nil {
 		d.saveLifetimes()
 	}
 	d.mu.Unlock()
@@ -128,10 +128,13 @@ func (d *daemon) Apply(l Lease) {
 		c.ssh.Close()
 	}
 	d.githubMu.Lock()
-	gh := d.github
+	gh, hf := d.github, d.hf
 	d.githubMu.Unlock()
 	if gh != nil {
 		gh.broker.Reroute()
+	}
+	if hf != nil && dropped != nil {
+		hf.Drop(dropped...)
 	}
 	if node := d.node.Load(); node != nil {
 		go node.Revalidate()
@@ -171,11 +174,37 @@ func newID() string {
 // retire drops a lifetime Core refused, so later work uses a new one.
 func (d *daemon) retire(lt *lifetime) {
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.lifetimes[lt.Binding] == lt {
+	mine := d.lifetimes[lt.Binding] == lt
+	if mine {
 		delete(d.lifetimes, lt.Binding)
 		d.saveLifetimes()
 	}
+	d.mu.Unlock()
+	d.githubMu.Lock()
+	hf := d.hf
+	d.githubMu.Unlock()
+	if hf != nil && mine {
+		hf.Drop(lt.ID)
+	}
+}
+
+// passBinding returns the binding of the lifetime id while it exists and, under the lease applied
+// last, its source's allow has huggingface; before a lease is applied, Cloud alone decides.
+func (d *daemon) passBinding(id string) (PassBinding, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for b, lt := range d.lifetimes {
+		if lt.ID != id {
+			continue
+		}
+		allowed := d.applied == nil
+		if !allowed {
+			i := slices.IndexFunc(d.applied.Sources, func(s Source) bool { return s.DeviceID == b.Source })
+			allowed = i >= 0 && slices.Contains(d.applied.Sources[i].Allow, "huggingface")
+		}
+		return PassBinding{b.Source, b.SourceGrantRevision, b.TargetGrant, b.TargetGrantRevision, b.PolicyRevision}, allowed
+	}
+	return PassBinding{}, false
 }
 
 // admissible requires d.mu: new work on c needs c still registered (going

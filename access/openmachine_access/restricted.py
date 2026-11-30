@@ -124,6 +124,11 @@ def _scope(request: sessions.SessionRequest, state: Path) -> "rules.Scope | None
     return rules.Scope(tuple(rules.folders(request.folders, control, admission=True)), control)
 
 
+def routes(request: sessions.SessionRequest) -> set[str]:
+    """The routing folders (rules.ROUTES) a request's session reads; an instance is reused only with them all."""
+    return {name for name in rules.ROUTES if getattr(request, name) is not None}
+
+
 def _record(lifetime: sessions.Lifetime, request: sessions.SessionRequest) -> dict:
     """The lifetime's record, read under its lock: new, or one of the request's policy, folders and home."""
     grant = digest(json.dumps({"policy": request.policy, "folders": request.folders, "home": request.home},

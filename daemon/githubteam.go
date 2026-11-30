@@ -10,18 +10,18 @@ import (
 	"time"
 )
 
-// The pace of a person's GitHub on team machines; tests shorten them.
+// The pace of a person's holds and requests; tests shorten them.
 var (
 	HoldEvery     = 2 * time.Minute  // a held session is posted again
 	HoldGrace     = time.Minute      // a session outlasts its last dial
-	HoldWait      = 5 * time.Second  // a connected dial waits for its session's post
+	HoldWait      = 5 * time.Second  // a connected dial to a team's machine waits for its session's post
 	RequestsEvery = 10 * time.Second // the person's requests are read at most
 )
 
-// Holds keeps the person's GitHub session open on each team's machine this
-// computer dials, through post: an opening post alongside the first dial, again
-// every HoldEvery while a dial lasts, and a closing one once none has for
-// HoldGrace. After held: false it posts nothing for that machine until Changed.
+// Holds keeps the person's session open on each machine this computer dials,
+// through post: an opening post alongside the first dial, again every HoldEvery
+// while a dial lasts, and a closing one once none has for HoldGrace. After
+// held: false it posts nothing for that machine until Changed.
 type Holds struct {
 	post    func(target string, open bool) (held bool, err error)
 	mu      sync.Mutex
@@ -47,7 +47,7 @@ func NewHolds(post func(target string, open bool) (bool, error)) *Holds {
 	return &Holds{post: post, targets: map[string]*hold{}}
 }
 
-// Dial counts a dial to the team's machine target until end. The channel
+// Dial counts a dial to the machine target until end. The channel
 // closes when its session's post in flight, if any, has ended.
 func (h *Holds) Dial(target string) (<-chan struct{}, func()) {
 	h.mu.Lock()
@@ -158,25 +158,36 @@ func (h *Holds) send(target string, t *hold, open bool) {
 	}()
 }
 
-// hold counts a socket dial to device until end: for a team's machine the view
-// lists, in d.holds. The channel closes when the dial may answer ok.
+// hold counts a socket dial to device until end: for a machine the view lists,
+// in d.holds. The channel closes when the dial may answer ok: for a team's
+// machine once its post ended, for the account's own at once.
 func (d *daemon) hold(device string) (<-chan struct{}, func()) {
 	for _, v := range d.authority.Devices() {
-		if v.DeviceID == device && v.Team != nil {
-			return d.holds.Dial(device)
+		if v.DeviceID == device {
+			held, end := d.holds.Dial(device)
+			if v.Team == nil {
+				held = posted
+			}
+			return held, end
 		}
 	}
 	return posted, func() {}
 }
 
-// Changed holds sessions anew and reads the person's GitHub requests.
+// Changed holds sessions anew, reads the person's requests and puts the Hugging Face passes in doubt.
 func (d *daemon) Changed() {
 	d.holds.Changed()
 	d.readRequests(false)
+	d.githubMu.Lock()
+	hf := d.hf
+	d.githubMu.Unlock()
+	if hf != nil {
+		hf.Changed()
+	}
 }
 
-// githubRequests is the reading of the person's GitHub requests for Desktop.
-type githubRequests struct {
+// approvals is the reading of the person's plugins' requests for Desktop.
+type approvals struct {
 	reading  sync.Mutex // reads run one at a time
 	mu       sync.Mutex
 	watchers int         // watch clients connected
@@ -240,8 +251,8 @@ func (d *daemon) readRequestsNow() {
 		Requests []map[string]any  `json:"requests"`
 		Notices  []json.RawMessage `json:"notices"`
 	}
-	if err := d.post(context.Background(), "github/requests", map[string]any{"v": 1, "after": after}, &r); err != nil {
-		log.Printf("native: reading the person's GitHub requests: %v", err)
+	if err := d.post(context.Background(), "requests", map[string]any{"v": 1, "after": after}, &r); err != nil {
+		log.Printf("native: reading the person's requests: %v", err)
 		return
 	}
 	now := time.Now().Unix()
@@ -260,10 +271,10 @@ func (d *daemon) readRequestsNow() {
 	g.mu.Lock()
 	g.after = r.Now
 	g.mu.Unlock()
-	d.authority.GitHub(view)
+	d.authority.Requests(view)
 }
 
-// decide answers the socket line github {"request","decision","choice"} with
+// decide answers the socket line decide {"request","decision","choice"} with
 // Cloud's {result} or {error: {code, message}}, within 35 seconds, then reads
 // the requests at once.
 func (d *daemon) decide(uc *net.UnixConn, line string) []byte {
@@ -283,7 +294,7 @@ func (d *daemon) decide(uc *net.UnixConn, line string) []byte {
 	if c.Choice != "" {
 		body["choice"] = c.Choice
 	}
-	err := d.post(context.Background(), "github/decide", body, &reply)
+	err := d.post(context.Background(), "decide", body, &reply)
 	d.readRequests(true)
 	var out any = reply
 	var ce *cloudError

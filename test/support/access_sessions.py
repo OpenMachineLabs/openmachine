@@ -238,6 +238,13 @@ class SessionFixture(object):
         return path.stat().st_mtime_ns != before
 
 
+def huggingface(full, bundles, proofs):
+    """A session's Hugging Face block, as om sends it on this platform."""
+    environment = {"HF_ENDPOINT": "https://127.0.0.1:41235", "SSL_CERT_FILE": str(bundles / "ca.pem")}
+    environment |= {"HF_TOKEN_PATH": str(proofs / ("b" * 32))} if full else {"HF_TOKEN": "c" * 43}
+    return {"environment": environment | ({"HF_HUB_DISABLE_XET": "1"} if sys.platform == "darwin" else {})}
+
+
 def members(marker):
     """PIDs of every process in the lifetime instance with this marker."""
     listed = subprocess.run(["/bin/ps", "-A", "-o", "pid="], capture_output=True, text=True, check=True).stdout

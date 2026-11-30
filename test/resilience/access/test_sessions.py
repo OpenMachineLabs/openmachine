@@ -17,7 +17,7 @@ import unittest
 from openmachine_access import rules, sessions
 from openmachine_access.linux import sandbox
 from openmachine_access.macos import seatbelt as macos
-from test.support.access_sessions import CLIENT_NAME, CONNECTION, HOME, HOMES, USER, SessionFixture, members
+from test.support.access_sessions import CLIENT_NAME, CONNECTION, HOME, HOMES, USER, SessionFixture, huggingface, members
 
 DENIED = "not permitted"
 IDENTITY = ("GIT_AUTHOR_NAME=Fixture GIT_AUTHOR_EMAIL=fixture@example.invalid GIT_COMMITTER_NAME=Fixture "
@@ -42,9 +42,13 @@ def detached(name):
 class RestrictedSessionTests(SessionFixture, unittest.TestCase):
     def setUp(self):
         super().setUp()
-        self.routes = self.state / "github-routing"  # The host's routing folder, here inside a control path.
-        self.routes.mkdir()
-        self.prelude = f"from openmachine_access import rules as _r; _r.GITHUB_ROUTING = _r.Path({str(self.routes)!r}); "
+        # The host's routing folders and Hugging Face proofs, here inside a control path.
+        self.routes, self.bundles, self.proofs = (self.state / name for name in ("github-routing", "huggingface-routing", "huggingface-proofs"))
+        for path in (self.routes, self.bundles, self.proofs):
+            path.mkdir(mode=0o700)
+        self.prelude = (f"from openmachine_access import rules as _r; _r.GITHUB_ROUTING = _r.Path({str(self.routes)!r}); "
+                        f"_r.HUGGINGFACE_ROUTING = _r.Path({str(self.bundles)!r}); _r.HUGGINGFACE_PROOFS = _r.Path({str(self.proofs)!r}); "
+                        "_r.ROUTES = {'github': _r.GITHUB_ROUTING, 'huggingface': _r.HUGGINGFACE_ROUTING}; ")
 
     def test_commands_are_confined_and_report_their_exit(self):
         outside = self.root / "outside"
@@ -176,6 +180,44 @@ class RestrictedSessionTests(SessionFixture, unittest.TestCase):
         self.assertEqual(out.splitlines(), [f"!'{client}' git-credential", path.name, "status"], err)
         self.assertEqual(err.count(DENIED), 5, err)
         self.assertEqual((path.read_text(), os.listdir(self.routes)), (text, [path.name]))
+
+    def test_restricted_work_reads_the_huggingface_bundle_but_no_proof_and_changes_nothing(self):
+        self.bundles.chmod(0o755)
+        bundle, proof = self.bundles / "ca.pem", self.proofs / ("b" * 32)
+        bundle.write_text("certificates\n")
+        bundle.chmod(0o644)
+        proof.write_text("c" * 43)
+        proof.chmod(0o400)
+        (self.root / "work").mkdir()
+        command = (f"env | grep -E '^(HF_|SSL_CERT_FILE)' | LC_ALL=C sort; cat $SSL_CERT_FILE; cat {proof}; ls {self.proofs}; "
+                   f"echo x >> {bundle}; echo x > {self.bundles}/new; rm -f {bundle}")
+        for policy, extra in (("read_only", {}), ("workspace", {"folders": [str(self.root / "work")]})):
+            with self.subTest(policy=policy):
+                process, reply = self.start(self.request(self.lifetime(), policy, "exec", command, **extra,
+                                                         huggingface=huggingface(False, self.bundles, self.proofs)))
+                out, err = process.communicate(timeout=60)
+                self.assertEqual(reply["status"], "admitted", reply)
+                self.assertEqual(out.decode().splitlines(), ["HF_ENDPOINT=https://127.0.0.1:41235", "HF_HUB_DISABLE_XET=1",
+                                                             "HF_TOKEN=" + "c" * 43, f"SSL_CERT_FILE={bundle}", "certificates"], err)
+                self.assertEqual(err.decode().count(DENIED), 5, err)
+                self.assertEqual((bundle.read_text(), os.listdir(self.bundles)), ("certificates\n", ["ca.pem"]))
+
+    def test_an_instance_is_reused_only_with_every_routing_folder_a_session_reads(self):
+        lifetime = self.lifetime()
+        self.admitted(lifetime, "true", "")
+        record = self.state / "code" / lifetime / "record.json"
+        routes = lambda: [item["routes"] for item in json.loads(record.read_text())["instances"]]
+        self.assertEqual(routes(), [["github", "huggingface"]])
+        # An instance that started before Hugging Face routing serves an unrouted session, but not a routed one.
+        value = json.loads(record.read_text())
+        value["instances"][-1]["routes"] = ["github"]
+        record.write_text(json.dumps(value))
+        self.admitted(lifetime, "true", "")
+        self.assertEqual(routes(), [["github"]])
+        process, reply = self.start(self.request(lifetime, "read_only", "exec", "echo routed",
+                                                 huggingface=huggingface(False, self.bundles, self.proofs)))
+        self.assertEqual((reply["status"], process.communicate(timeout=60)[0]), ("admitted", b"routed\n"), reply)
+        self.assertEqual(routes(), [["github"], ["github", "huggingface"]])
 
     def test_a_client_removed_before_core_copies_it_has_no_effect(self):
         """As when an update removes an old client: it passed its check, then vanished before the copy."""
@@ -591,6 +633,16 @@ class RestrictedSessionTests(SessionFixture, unittest.TestCase):
 
 
 class FullAccessSessionTests(SessionFixture, unittest.TestCase):
+    def test_a_full_session_reads_its_huggingface_proof(self):
+        bundles, proofs = rules.HUGGINGFACE_ROUTING, self.root / "proofs"
+        proofs.mkdir(mode=0o700)
+        prelude = f"from openmachine_access import rules as _r; _r.HUGGINGFACE_PROOFS = _r.Path({str(proofs)!r}); "
+        (proofs / ("b" * 32)).write_text("c" * 43)
+        process, reply = self.start(self.request(self.lifetime(), "full_access", "exec", "cat $HF_TOKEN_PATH; echo; echo $HF_ENDPOINT",
+                                                 huggingface=huggingface(True, bundles, proofs)), prelude)
+        out, err = process.communicate(timeout=60)
+        self.assertEqual((reply["status"], out.decode()), ("admitted", "c" * 43 + "\nhttps://127.0.0.1:41235\n"), err)
+
     def test_github_routing_reaches_a_full_session(self):
         client = self.root / "bin/om"
         client.parent.mkdir(mode=0o755)

@@ -70,9 +70,13 @@ class Scope:
         return found
 
 
-# The host's folder of Git routing files, one per routed session: restricted work reads it, inside the denied
-# control paths, and writes nothing there.
+# The host's routing folders, by the request block that needs each: Git routing files, one per routed session,
+# and the Hugging Face broker's certificate bundle. Restricted work reads them, inside the denied control paths,
+# and writes nothing there; it never reads the Hugging Face proofs of Full Access sessions.
 GITHUB_ROUTING = DEFAULT_STATE.parent / "openmachine-om" / "github-routing"
+HUGGINGFACE_ROUTING = DEFAULT_STATE.parent / "openmachine-om" / "huggingface-routing"
+HUGGINGFACE_PROOFS = DEFAULT_STATE.parent / "openmachine-om" / "huggingface-proofs"
+ROUTES = {"github": GITHUB_ROUTING, "huggingface": HUGGINGFACE_ROUTING}
 
 
 def control_paths(state: Path) -> tuple[Path, ...]:

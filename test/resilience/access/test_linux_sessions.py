@@ -16,7 +16,7 @@ import unittest
 
 from openmachine_access.linux import sandbox
 from openmachine_access import restricted, sessions
-from test.support.access_sessions import CLIENT_NAME, SessionFixture
+from test.support.access_sessions import CLIENT_NAME, SessionFixture, huggingface
 
 READ_ONLY = "Read-only file system"
 MISSING = "No such file or directory"
@@ -67,9 +67,12 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
         self.account = self.root / "account"
         self.account.mkdir()
         self.home = sandbox.home(self.account) / "home"
-        self.routes = self.state / "github-routing"  # The host's routing folder, here inside a control path.
+        # The host's routing folders and Hugging Face proofs, here inside a control path.
+        self.routes, self.bundles, self.proofs = (self.state / name for name in ("github-routing", "huggingface-routing", "huggingface-proofs"))
         self.prelude = ("from pathlib import Path as _P\nfrom openmachine_access import rules as _r\n"
-                        f"_r.account_home = lambda: _P({str(self.account)!r})\n_r.GITHUB_ROUTING = _P({str(self.routes)!r})\n")
+                        f"_r.account_home = lambda: _P({str(self.account)!r})\n_r.GITHUB_ROUTING = _P({str(self.routes)!r})\n"
+                        f"_r.HUGGINGFACE_ROUTING = _P({str(self.bundles)!r})\n_r.HUGGINGFACE_PROOFS = _P({str(self.proofs)!r})\n"
+                        "_r.ROUTES = {'github': _r.GITHUB_ROUTING, 'huggingface': _r.HUGGINGFACE_ROUTING}\n")
 
     def instances(self, lifetime):
         return json.loads((self.state / "code" / lifetime / "record.json").read_text())["instances"]
@@ -301,7 +304,32 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
         self.assertEqual((err.count(READ_ONLY), err.count(MISSING)), (3, 1), err)
         self.assertEqual((path.read_text(), os.listdir(self.routes)), (text, [path.name]))
         # A routed session started an instance that mounts the folder; the earlier one has none.
-        self.assertEqual([item.get("routing") for item in self.instances(lifetime)], [False, True])
+        self.assertEqual([item["routes"] for item in self.instances(lifetime)], [[], ["github"]])
+
+    def test_restricted_work_reads_the_huggingface_bundle_mounted_from_its_instances_start_but_no_proof(self):
+        lifetime, work = self.lifetime(), self.root / "work"
+        work.mkdir()
+        self.assertEqual(self.session(lifetime)[0]["status"], "admitted")  # An instance from before the folders existed
+        bundle, proof = self.bundles / "ca.pem", self.proofs / ("b" * 32)
+        self.bundles.mkdir(mode=0o755)
+        self.proofs.mkdir(mode=0o700)
+        bundle.write_text("certificates\n")
+        proof.write_text("c" * 43)
+        proof.chmod(0o400)
+        command = (f"env | grep -E '^(HF_|SSL_CERT_FILE)' | LC_ALL=C sort; cat $SSL_CERT_FILE; cat {proof}; ls {self.proofs}; "
+                   f"echo x >> {bundle}; echo x > {self.bundles}/new; rm -f {bundle}")
+        for policy, target, extra in (("read_only", lifetime, {}), ("workspace", self.lifetime(), {"folders": [str(work)]})):
+            with self.subTest(policy=policy):
+                reply, code, out, err = self.session(target, policy, command, huggingface=huggingface(False, self.bundles, self.proofs),
+                                                     **extra)
+                self.assertEqual(reply["status"], "admitted", reply)
+                self.assertEqual(out.splitlines(), ["HF_ENDPOINT=https://127.0.0.1:41235", "HF_TOKEN=" + "c" * 43,
+                                                    f"SSL_CERT_FILE={bundle}", "certificates"], err)
+                self.assertEqual((err.count(READ_ONLY), err.count(MISSING)), (3, 2), err)
+                self.assertEqual((bundle.read_text(), os.listdir(self.bundles)), ("certificates\n", ["ca.pem"]))
+        # The routed session started an instance that mounts the folder; an unrouted one reuses it.
+        self.assertEqual(self.session(lifetime)[0]["status"], "admitted")
+        self.assertEqual([item["routes"] for item in self.instances(lifetime)], [[], ["huggingface"]])
 
     def instance_directory(self, lifetime):
         return sandbox.runtime(self.account) / restricted.digest(lifetime)[:12]
