@@ -192,8 +192,9 @@ func (c *command) get(id string) error {
 		}
 	}
 	slices.Sort(events) // an event's ID starts with its instant
+	// A later om's file is kept as written, so what it names may hold anything.
 	for _, line := range append(links, events...) {
-		fmt.Fprintln(c.stdout, line)
+		fmt.Fprintln(c.stdout, printable(line))
 	}
 	c.updates()
 	return nil

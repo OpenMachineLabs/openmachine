@@ -52,8 +52,8 @@ AFTER EVERY MEASUREMENT
 - Record the reference run first, with "status": "baseline". Name it as the
   baseline of what you compare with it, or name an adopted run of the same task
   and workload. om works out the change.
-- Copy metric, metric_definition, direction and input from the baseline,
-  letter for letter.
+- Copy metric, metric_definition, direction, input and measured from the
+  baseline, letter for letter.
   If the way a metric is measured changes, record the reference run again.
 - A run on other GPUs than its baseline is "status": "diagnostic". A change is
   adopted or rejected only against the same GPUs.
@@ -118,6 +118,7 @@ A link to more (a pull request, an issue, a run's page) goes in the body.
   ---
   kind: "experiment"
   author: "codex"
+  project: "asr-pipeline"
   task: "asr-pipeline"
   workload: "batch_inference"
   machines: ["gpu-a"]
@@ -141,9 +142,10 @@ A link to more (a pull request, an issue, a run's page) goes in the body.
   status: baseline | adopted | rejected | failed | not_run | diagnostic | invalid
   correctness: pass | fail | not_run
   with no GPU: gpu: "none" and gpu_count: 0
-  optional keys: project (the name brief prints), runs, replaces, and any of
-  your own (commit, seed, memory_gb, ...);
-  they are kept, and query filters on them
+  project: the name brief prints. brief lists a record only in the project it
+  names, so leave it out only for work that belongs to no project
+  optional keys: runs, replaces, and any of your own (commit, seed,
+  memory_gb, ...); they are kept, and query filters on them
 
   ---
   kind: "note"

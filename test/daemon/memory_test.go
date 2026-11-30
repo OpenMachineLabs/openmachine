@@ -254,6 +254,12 @@ func TestMemoryRecord(t *testing.T) {
 	if got := m.ok("", "get", shown); !strings.HasSuffix(got, "---\n\\x1b]0;title\\a\\x1b[31mred\\r\\u0085\\u2028\tend\n") {
 		t.Errorf("get printed %q", got)
 	}
+	// So is what a later om's file names: its values are kept as written, and may hold anything.
+	apart, named := memHome(t), "EV-99990101T000000.000000Z-00000031"
+	memPut(t, apart.store, "coding", "events", named, "om_format: 2\ntarget: \"\\u001b]0;title\\u0007\"\n")
+	if _, got, _ := apart.run("", "get", named); !strings.HasSuffix(got, "---\nmissing: \\x1b]0;title\\a\n") {
+		t.Errorf("get of a later om's file printed %q", got)
+	}
 
 	// A note is written with no question.
 	note := m.ok(memDoc(memNote), "record", "--domain", "coding")
