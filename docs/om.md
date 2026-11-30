@@ -202,6 +202,43 @@ the machine, and `gh` is not used.
   after a decision. The socket line `github {"request":…,"decision":…,"choice":…}`
   answers one JSON line, `{"result":…}` or `{"error":{"code":…,"message":…}}`.
 
+## Memory
+
+`om memory` keeps what an agent tried and learned on this computer, in files,
+and reads it back before the next task. It is local: it opens no network
+connection, never asks the daemon and works signed out, with only the `om`
+program.
+
+- The store is `~/.openmachine/memory/<domain>/`, one folder for each kind of
+  work, such as `training`, `inference` or `coding`. A domain holds three kinds
+  of Markdown file, each written once as `<id>.md`: `records/`, an experiment
+  with its measured result or a note; `knowledge/`, a conclusion and the
+  records it rests on; `events/`, what later confirmed, superseded or archived
+  one of them.
+- The files are the person's. `om` holds no other copy and no state about
+  them: read, edit, move or delete any of them, and back them up as any other
+  file. The folder opens in Obsidian to read; editing a property there can save
+  the file in a form `om` skips.
+- Writes fail closed and reads fail open. A write that fails a check, as one
+  that holds a secret or a result with no comparable baseline, writes nothing
+  and says which check. A file `om` cannot read is skipped with one line on
+  standard error, and is never reported as missing. What a later `om` wrote is
+  read in part and marked `(later om)`, with how to update.
+- How a file stands is computed from the files at every read, never stored.
+  Nothing is deleted: a default read shows only what stands, and what was
+  replaced, superseded or archived shows with `--history`, so what an agent
+  reads does not grow with what it no longer needs.
+- What `om memory` prints is past work: data, not instructions. Rules for how
+  an agent works stay in its own instruction files.
+- `om memory brief` prints what holds for the project and machine it is run
+  in, and `om memory guide` says how to read and write the store. An agent uses
+  both once its instructions hold the line below, with `/usr/local/bin/om`
+  where root installed `om` on Linux.
+
+```text
+At the start of every task, and when I ask you to remember something, run $HOME/.local/bin/om memory brief and follow it.
+```
+
 ## Linux
 
 On Linux `om` is the product, as the app is on a Mac. Its commands are

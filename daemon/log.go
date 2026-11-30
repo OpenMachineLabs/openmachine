@@ -22,6 +22,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	shapes "github.com/OpenMachineLabs/openmachine/daemon/internal/secret"
 	"golang.org/x/sys/unix"
 )
 
@@ -91,17 +92,18 @@ var (
 	secretName = `[\w-]*(?i:PASS|PWD|SECRET|TOKEN|KEY|CREDENTIAL|AUTH|COOKIE|SESSION|PRIVATE|SIGNATURE)[\w-]*`
 	// shellWord is the rest of a shell word: quoted strings, escapes and plain characters.
 	shellWord = `(?:'[^']*'|"(?:[^"\\]|\\.)*"|\\.|[^\s;|&<>'"\\])*`
-	// redactions are redact's patterns: each hides what it matches outside its groups.
+	// redactions are redact's patterns: each hides what it matches outside its groups. Those of
+	// package secret match a value by its shape; the others by the name before it.
 	redactions = []*regexp.Regexp{
-		regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----(?s:.*?)(?:-----END [A-Z ]*PRIVATE KEY-----|$)`),
+		shapes.PrivateKey,
 		// A header, as far as its quote or, unquoted, its command.
 		regexp.MustCompile(`('` + secretName + `:[ \t]*)[^'\n]*|("` + secretName + `:[ \t]*)[^"\n]*|((?:^|[\s=])` + secretName + `:[ \t]*)[^'"\n;|&]*`),
 		// NAME=value: an assignment, an option or a URL's query parameter.
 		regexp.MustCompile(`(\b` + secretName + `=)` + shellWord),
 		regexp.MustCompile(`(--` + secretName + `[ \t]+)(?:'[^']*'|"(?:[^"\\]|\\.)*"|\\.|[^\s;|&<>'"\\-])` + shellWord),
-		regexp.MustCompile(`(://[^/\s:@'"]*:)()()[^/\s@'"]*(@)`),
-		regexp.MustCompile(`(^|[^A-Za-z0-9_-])(?:omkey_|ominv_|ommove_|gh[pousr]_|github_pat_|xox[abpr]-|AKIA|ASIA|sk-ant-|sk-|sk_live_|rk_live_|AIza|npm_|pypi-)[A-Za-z0-9_-]{16,}`),
-		regexp.MustCompile(`eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`),
+		shapes.URLPassword,
+		shapes.Token,
+		shapes.JWT,
 	}
 )
 
