@@ -52,12 +52,6 @@ app never runs it.
 - Once registered, the agent starts at every login and launchd keeps it
   running, whether your connection is on or off; while it is off, `om` stays
   offline.
-- The app keeps `~/.local/bin/om` a link to the `om` that `agent.json` names,
-  so a terminal or an agent can run [`om memory`](om.md#memory). It checks the
-  link every 5 seconds while it runs: another program's link there is replaced,
-  a regular file is renamed `om.before-openmachine`, with `.2`, `.3` and so on
-  when that name is taken, and a directory is left. It never edits `PATH` or a
-  shell file, and never removes the link.
 - The app itself opens at login while **Launch OpenMachine at login** in
   Settings › General is on, a login item macOS keeps. Turning the connection on
   turns it on too, unless you turned it off there.

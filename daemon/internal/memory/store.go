@@ -116,7 +116,7 @@ func (s *store) admit(d *doc, name string) error {
 	d.id = name
 	if d.bare {
 		for key, value := range d.val {
-			if _, text := value.(string); key != "om_format" && !(text && (key == "id" || key == "target" || key == "replaces")) {
+			if _, text := value.(string); key != "om_format" && !(text && oneOf("id|target|replaces|supersedes", key)) {
 				delete(d.val, key)
 				delete(d.raw, key)
 			}

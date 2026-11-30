@@ -6,18 +6,22 @@ import "slices"
 // The order of events does not matter, and nothing of it is stored.
 //
 // A record is archived if an archive names it, else replaced if another record names it
-// in replaces, else standing. A conclusion is archived; else superseded, by a supersede
-// whose replacement still exists; else pending, while it is inferred and no confirm names
-// it; else live: disputed if another live one has its topic and scope, else current.
-// Either is unknown once a later om's event names it, and so is a later om's conclusion:
-// this om cannot tell, and tries no rule.
+// in replaces, else standing. A conclusion is archived; else superseded, by a conclusion
+// that names it in supersedes or a supersede event whose replacement still exists; else
+// pending, while it is inferred and no confirm names it; else live: disputed if another live
+// one has its topic and scope, else current. Either is unknown once a later om's event or
+// conclusion names it, and so is a later om's conclusion: this om cannot tell, and tries no rule.
 func (s *store) judge() {
+	// What names each file to change how it stands: events, and conclusions that supersede it.
 	events, replaced := map[string][]*doc{}, map[string]*doc{}
 	for _, d := range s.docs {
 		id := d.str("replaces")
-		if d.folder == "events" {
+		switch {
+		case d.folder == "events":
 			events[d.str("target")] = append(events[d.str("target")], d)
-		} else if d.folder == "records" && id != "" && (replaced[id] == nil || d.stamp() > replaced[id].stamp()) {
+		case d.folder == "knowledge" && d.str("supersedes") != "":
+			events[d.str("supersedes")] = append(events[d.str("supersedes")], d)
+		case d.folder == "records" && id != "" && (replaced[id] == nil || d.stamp() > replaced[id].stamp()):
 			replaced[id] = d
 		}
 	}
@@ -25,7 +29,13 @@ func (s *store) judge() {
 	for _, d := range s.docs {
 		named := func(kind string) bool {
 			return slices.ContainsFunc(events[d.id], func(e *doc) bool {
-				return e.later && kind == "" || !e.later && e.str("type") == kind && (kind != "supersede" || s.exists(e.str("by")))
+				switch {
+				case e.later:
+					return kind == ""
+				case e.folder == "knowledge":
+					return kind == "supersede"
+				}
+				return e.str("type") == kind && (kind != "supersede" || s.exists(e.str("by")))
 			})
 		}
 		d.by, d.mark = "", ""

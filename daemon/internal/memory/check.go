@@ -247,8 +247,22 @@ func (c *command) measured(d *doc, domain string) (string, error) {
 		return "", err
 	}
 	base, measured := b.num("value")
-	if b.folder != "records" || b.str("kind") != "experiment" || b.domain != domain || !measured {
+	switch {
+	case b.folder != "records" || b.str("kind") != "experiment" || b.domain != domain || !measured:
 		return "", fmt.Errorf("baseline %s is not a measured experiment in %s", b.id, domain)
+	case b.standing == "replaced":
+		return "", fmt.Errorf("baseline %s is replaced by %s: name that one, or another that stands", b.id, b.by)
+	case b.standing != "standing":
+		return "", fmt.Errorf("baseline %s is %s: name a baseline that stands", b.id, b.standing)
+	case !oneOf("baseline|adopted", b.str("status")):
+		// What the job runs is a reference run or an adopted change; a rejected or diagnostic run
+		// is not, and a failed, invalid or unrun one measured nothing to trust.
+		return "", fmt.Errorf("baseline %s is %q: a baseline is a run of status \"baseline\" or \"adopted\"", b.id, b.str("status"))
+	}
+	for _, key := range []string{"task", "workload"} {
+		if b.str(key) != d.str(key) {
+			return "", fmt.Errorf("baseline %s is of other work: its %s is %s, this one's is %s. Name a baseline of the same task and workload", b.id, key, b.str(key), d.str(key))
+		}
 	}
 	for _, key := range []string{"metric", "metric_definition", "direction", "input", "measured"} {
 		if b.str(key) != d.str(key) {
@@ -275,10 +289,10 @@ func (c *command) measured(d *doc, domain string) (string, error) {
 	return computed, nil
 }
 
-// propose is om memory propose: one conclusion, checked and written, and the event that
-// retires the conclusion it replaces.
+// propose is om memory propose: one conclusion, checked and written, which names the
+// conclusion it supersedes, if any.
 func (c *command) propose(domain, supersede, why string, dispute bool) error {
-	d, err := c.input("software")
+	d, err := c.input("software", "supersedes", "reason")
 	if err == nil {
 		err = d.check("claim", conclusion)
 	}
@@ -314,6 +328,8 @@ func (c *command) propose(domain, supersede, why string, dispute bool) error {
 			return err
 		} else if !live(old) {
 			return fmt.Errorf("%s is %s; only a standing conclusion can be superseded", old.id, old.standing)
+		} else if err := sameScope(old, d, "this one"); err != nil {
+			return err
 		}
 	}
 	for _, k := range c.docs {
@@ -325,15 +341,12 @@ func (c *command) propose(domain, supersede, why string, dispute bool) error {
 	if newest != nil && newest.raw["software"] != "" {
 		front += "software: " + newest.raw["software"] + "\n"
 	}
-	// The event comes first: until the conclusion it names exists it retires nothing, so
-	// a write that fails between the two leaves the old conclusion as it stood.
-	id, created := newID("K")
+	// The conclusion names what it supersedes, so that one file, written whole or not at
+	// all, retires the old one.
 	if old != nil {
-		if _, err := c.write(old.domain, "EV", event("supersede", old.id, id, why, d.str("author")), ""); err != nil {
-			return err
-		}
+		front += "supersedes: " + quote(old.id) + "\nreason: " + quote(why) + "\n"
 	}
-	written, err := c.put(domain, id, created, front, d.body)
+	written, err := c.write(domain, "K", front, d.body)
 	if err != nil {
 		return err
 	}
@@ -370,6 +383,8 @@ func (c *command) mark(kind, id, by, author, why string) error {
 			return err
 		} else if !live(other) {
 			return fmt.Errorf("%s is %s; only a standing conclusion can supersede another", by, other.standing)
+		} else if err := sameScope(target, other, by); err != nil {
+			return err
 		}
 	}
 	written, err := c.write(target.domain, "EV", event(kind, id, by, why, author), "")
@@ -378,6 +393,15 @@ func (c *command) mark(kind, id, by, author, why string) error {
 	}
 	fmt.Fprintf(c.stdout, "%s\t%s\n", written.id, target.standing)
 	return nil
+}
+
+// sameScope refuses a conclusion, named, that would supersede old with another topic or scope:
+// a narrower scope stands beside old, and what no longer holds anywhere is archived.
+func sameScope(old, by *doc, named string) error {
+	if old.scope() == by.scope() {
+		return nil
+	}
+	return fmt.Errorf("%s is not of the topic and scope of %s, so it cannot supersede it. A conclusion of a narrower scope stands beside it; archive one that no longer holds", named, old.id)
 }
 
 // event is the front matter of an event, which has no body.

@@ -1,8 +1,9 @@
 // Package memory is om memory: what an agent tried and learned on this computer, kept as
 // Markdown files the person owns under ~/.openmachine/memory. A record says what happened, a
-// conclusion what was learned, and an event changes how one of them stands. om creates
-// files and never changes or deletes one: whether a file still stands is worked out, at
-// each read, from the files that name it. Nothing here opens a connection or asks the daemon.
+// conclusion what was learned, and an event, or a conclusion that supersedes another, changes
+// how one of them stands. om creates files and never changes or deletes one: whether a file
+// still stands is worked out, at each read, from the files that name it. Nothing here opens a
+// connection or asks the daemon.
 package memory
 
 import (
@@ -25,13 +26,13 @@ var (
 	keyName    = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 	domainName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 	topicName  = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
-	idForm     = regexp.MustCompile(`^([A-Z]+)-(\d{8}T\d{6}Z-[0-9a-f]{8})$`)
+	idForm     = regexp.MustCompile(`^([A-Z]+)-(\d{8}T\d{6}\.\d{6}Z-[0-9a-f]{8})$`)
 	// folders names the folder that holds the IDs of each prefix this om knows.
 	folders = map[string]string{"EXP": "records", "NOTE": "records", "K": "knowledge", "EV": "events"}
 	// scopeKeys say where a conclusion holds; one it leaves out means anywhere.
 	scopeKeys = []string{"gpu", "machine", "workload", "task", "project"}
 	// naming are the keys whose values are the IDs of other files.
-	naming = []string{"baseline", "evidence", "replaces", "target", "by"}
+	naming = []string{"baseline", "evidence", "replaces", "supersedes", "target", "by"}
 )
 
 // A doc is one file of the store: front matter of one "key: JSON" a line between two
@@ -70,6 +71,8 @@ func parse(text string) (*doc, error) {
 		switch _, twice := d.raw[key]; {
 		case !more:
 			return nil, errors.New("no line --- ends the front matter")
+		case line == "":
+			return nil, fmt.Errorf("line %d is blank: front matter is one \"key: JSON\" a line, with no blank line; remove it", n)
 		case !keyName.MatchString(key) || raw != strings.TrimSpace(raw) || strings.ContainsAny(raw, "\t\r") || !utf8.ValidString(raw) || json.Unmarshal([]byte(raw), &v) != nil:
 			return nil, fmt.Errorf(`line %d is not "key: JSON"`, n)
 		case twice:
@@ -130,7 +133,8 @@ func (d *doc) names(key string) []string {
 	return d.list(key)
 }
 
-// stamp is the instant and the random part of d's ID: a later document's is greater.
+// stamp is the instant and the random part of d's ID: a later document's is greater, unless
+// two were written in one microsecond.
 func (d *doc) stamp() string { return idForm.FindStringSubmatch(d.id)[2] }
 
 // scope is a conclusion's topic and where it holds. Two conclusions with one scope say
@@ -170,9 +174,9 @@ func quote(s string) string {
 	return strings.TrimSuffix(b.String(), "\n")
 }
 
-// newID returns a new ID of prefix, and the instant in it as created holds it.
+// newID returns a new ID of prefix, and the instant in it, to the microsecond, as created holds it.
 func newID(prefix string) (id, created string) {
 	now, random := time.Now().UTC(), make([]byte, 4)
 	rand.Read(random)
-	return prefix + "-" + now.Format("20060102T150405Z") + "-" + hex.EncodeToString(random), now.Format("2006-01-02T15:04:05Z")
+	return prefix + "-" + now.Format("20060102T150405.000000Z") + "-" + hex.EncodeToString(random), now.Format("2006-01-02T15:04:05.000000Z")
 }

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -133,8 +134,9 @@ func (c *command) print(found []*doc, limit int, more string) {
 	}
 }
 
-// get is om memory get: one file as stored, then the files that name it, the IDs it
-// names that have no file and, for a conclusion, how it stands; then its events.
+// get is om memory get: one file as stored, its control characters escaped, then the files
+// that name it, the IDs it names that have no file and, for a conclusion, how it stands; then
+// its events.
 func (c *command) get(id string) error {
 	c.load(func(name string) bool { return name == id }, c.stderr)
 	d := c.byID[id]
@@ -143,7 +145,7 @@ func (c *command) get(id string) error {
 	} else if d == nil {
 		return fmt.Errorf("%s does not exist", id)
 	}
-	fmt.Fprint(c.stdout, d.text)
+	fmt.Fprint(c.stdout, printable(d.text))
 	if !strings.HasSuffix(d.text, "\n") {
 		fmt.Fprintln(c.stdout)
 	}
@@ -195,22 +197,24 @@ func (c *command) get(id string) error {
 func (c *command) brief() error {
 	c.load(nil, c.stderr)
 	name, host := project(), hostname()
-	label, arg, records := "no project", "", []filter(nil)
-	holds := []filter{{"machine", []string{host}}}
+	label, arg := "no project", ""
 	if name != "" {
 		label, arg = "project "+name, " project="+word(name)
-		records = []filter{{"project", []string{name}}}
-		holds = append(holds, records...)
+	}
+	// What holds here: a conclusion of this machine, or of none, and of this project, or of
+	// none; a record of this project. Outside a repository, the project is none.
+	holds := func(d *doc) bool {
+		return d.matches([]filter{{"machine", []string{host}}}) && (d.str("project") == "" || d.str("project") == name)
 	}
 	var knowledge, runs []*doc
 	dropped, waiting := 0, 0
 	for _, d := range c.docs {
 		switch {
-		case d.folder == "knowledge" && d.standing == "pending" && d.matches(holds):
+		case d.folder == "knowledge" && d.standing == "pending" && holds(d):
 			waiting++
-		case d.folder == "knowledge" && shown(d) && d.matches(holds):
+		case d.folder == "knowledge" && shown(d) && holds(d):
 			knowledge = append(knowledge, d)
-		case d.folder == "records" && shown(d) && d.matches(records):
+		case d.folder == "records" && shown(d) && d.str("project") == name:
 			runs = append(runs, d)
 			if d.str("kind") == "experiment" && oneOf("rejected|failed", d.str("status")) {
 				dropped++
@@ -286,7 +290,21 @@ func hostname() string {
 	return name
 }
 
-var plainWord = regexp.MustCompile(`^[\w.-]+$`)
+// printable is s with each control character but a newline and a tab written as Go escapes
+// it, so that a file's text cannot drive the terminal it is printed on.
+func printable(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r != '\n' && r != '\t' && control(string(r)) {
+			b.WriteString(strings.Trim(strconv.QuoteRune(r), "'"))
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+var plainWord = regexp.MustCompile(`^[\w./-]+$`)
 
 // word writes s as one word of a shell command.
 func word(s string) string {

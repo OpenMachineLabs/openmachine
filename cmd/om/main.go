@@ -89,7 +89,12 @@ func main() {
 		if abs, err := filepath.Abs(self); err == nil && strings.Contains(self, "/") {
 			self = abs
 		}
-		os.Exit(daemon.Memory(self, os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+		account, err := daemon.AccountHome()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "om: %v\n", err)
+			os.Exit(1)
+		}
+		os.Exit(daemon.Memory(self, account, os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	default:
 		usage()
 	}

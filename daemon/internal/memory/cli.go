@@ -5,7 +5,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -26,31 +25,28 @@ var errUsage = errors.New("usage")
 // A command is one run of om memory: it reads the store once, decides with no further
 // file access, and writes only through the store's write.
 type command struct {
-	self, root     string // how om was started, and the store's folder
+	self, root     string // how om was started, as one shell word, and the store's folder
 	stdin          io.Reader
 	stdout, stderr io.Writer
 	*store
 }
 
-// Main runs om memory with args and returns its exit status: 0; 1 with one line on
-// stderr and nothing written; 2 with the usage for a command line it does not have. self
-// is the name om was started by, which the commands it prints start with.
-func Main(self string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	home, err := os.UserHomeDir()
-	if err == nil {
-		// The store's folder is chosen here and nowhere else.
-		c := &command{self: self, root: filepath.Join(home, ".openmachine", "memory"), stdin: stdin, stdout: stdout, stderr: stderr}
-		err = c.run(args)
-	}
-	switch {
+// Main runs om memory on the store in home, and returns its exit status: 0; 1 with one line
+// on stderr and nothing written; 2 with the usage for a command line it does not have. self
+// is the name om was started by, which the commands it prints start with, as one shell word.
+func Main(self, home string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	// The store's folder is chosen here and nowhere else.
+	c := &command{self: word(self), root: filepath.Join(home, ".openmachine", "memory"), stdin: stdin, stdout: stdout, stderr: stderr}
+	switch err := c.run(args); {
 	case err == nil:
 		return 0
 	case err == errUsage:
 		fmt.Fprintln(stderr, usage)
 		return 2
+	default:
+		fmt.Fprintf(stderr, "om: %v\n", err)
+		return 1
 	}
-	fmt.Fprintf(stderr, "om: %v\n", err)
-	return 1
 }
 
 func (c *command) run(args []string) error {

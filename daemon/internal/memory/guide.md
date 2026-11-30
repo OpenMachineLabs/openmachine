@@ -31,8 +31,9 @@ BEFORE YOU START
 AFTER EVERY MEASUREMENT
   om memory record --domain DOMAIN < record.md
 - Record every run: kept, dropped, crashed, and planned but not run.
-- If om says it cannot write, you run in a sandbox: ask the person to allow
-  writes to ~/.openmachine. Reads still work.
+- If om says it cannot write, you run in a sandbox, such as an Open Machine
+  Read only or Workspace session. Reads still work. Ask the person to allow
+  writes to ~/.openmachine, or to keep the work from a Full access session.
 - Take every number from a tool's output. Never estimate one.
 - Take software from the job's own environment, as tools print it: the driver
   (nvidia-smi --query-gpu=driver_version --format=csv,noheader), CUDA and each
@@ -44,7 +45,8 @@ AFTER EVERY MEASUREMENT
 - An earlier record that no longer applies and will not run again (a bug since
   fixed) is archived: om memory mark archive ID --author NAME --reason TEXT
 - Record the reference run first, with "status": "baseline". Name it as the
-  baseline of what you compare with it. om works out the change.
+  baseline of what you compare with it, or name an adopted run of the same task
+  and workload. om works out the change.
 - Copy metric, metric_definition, direction and input from the baseline,
   letter for letter.
   If the way a metric is measured changes, record the reference run again.
@@ -115,7 +117,7 @@ A link to more (a pull request, an issue, a run's page) goes in the body.
   metric_definition: "audio hours done per second of wall time, input read to verified output"
   direction: "higher"
   value: 0.191
-  baseline: "EXP-20260901T100000Z-1a2b3c4d"
+  baseline: "EXP-20260901T100000.482913Z-1a2b3c4d"
   correctness: "pass"
   correctness_method: "check.py against the reference output exits 0"
   status: "adopted"
@@ -141,11 +143,12 @@ A link to more (a pull request, an issue, a run's page) goes in the body.
   topic: "asr-batch-size"
   claim: "Batch 24 is the largest that fits; 32 runs out of memory."
   basis: "experiment"
-  evidence: ["EXP-20260905T220243Z-3f9a1c2b"]
+  evidence: ["EXP-20260905T220243.107366Z-3f9a1c2b"]
   author: "codex"
   gpu: "RTX 5090"
   workload: "batch_inference"
   ---
   The conclusion, the evidence at the time, and where it stops holding. Keep it short.
   basis: experiment | user_stated | inferred    scope keys, each optional: gpu, machine, workload, task, project
-  om adds software, from the newest experiment in evidence.
+  om adds software, from the newest experiment in evidence, and with --supersede,
+  supersedes and reason.
