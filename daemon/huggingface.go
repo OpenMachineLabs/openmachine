@@ -95,7 +95,7 @@ type HuggingFace struct {
 	client           *http.Client // never follows a redirect
 	device, routing  string       // where its files are, and the bundle's folder
 	proofs           string
-	lifetime         func(id string) (PassBinding, bool) // a lifetime's binding while it exists and its source's allow has huggingface
+	lifetime         func(id string) (PassBinding, bool) // a lifetime's binding while it exists, and whether its source's allow has huggingface
 	srv              *http.Server
 	done             chan struct{}
 
@@ -186,7 +186,7 @@ func NewHuggingFace(origin, deviceID string, key ed25519.PrivateKey, client *htt
 		TLSConfig:    &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12},
 		TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){}} // HTTP/1.1 only
 	go h.srv.ServeTLS(ln, "", "")
-	go h.retry()
+	go h.retry(time.NewTicker(EndEvery))
 	return h, nil
 }
 
@@ -377,9 +377,8 @@ func (h *HuggingFace) ending(e *passEntry, pass string) {
 	h.save()
 }
 
-// retry sends every dropped lifetime's end again each hour until Close.
-func (h *HuggingFace) retry() {
-	t := time.NewTicker(EndEvery)
+// retry sends every dropped lifetime's end again at each tick of t, each hour, until Close.
+func (h *HuggingFace) retry(t *time.Ticker) {
 	defer t.Stop()
 	for {
 		select {
@@ -746,9 +745,13 @@ func (h *HuggingFace) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusForbidden, "read_only", hfReadOnly)
 		return
 	}
-	if _, ok := h.lifetime(e.Lifetime); !ok {
+	if binding, ok := h.lifetime(e.Lifetime); !ok {
+		why := "lifetime"
+		if binding != (PassBinding{}) { // its source lost huggingface, as at a Disconnect: Cloud knows why
+			why = h.why(r.Context(), e)
+		}
 		h.Drop(e.Lifetime)
-		refuse(http.StatusForbidden, "pass_ended", hfEnded("lifetime"))
+		refuse(http.StatusForbidden, "pass_ended", hfEnded(why))
 		return
 	}
 	select { // at most passInFlight requests of a pass at once
@@ -813,6 +816,24 @@ func (h *HuggingFace) ready(ctx context.Context, e *passEntry) error {
 		return e.last
 	}
 	return errors.New("native: no pass yet")
+}
+
+// why is why Cloud ended e's pass, whose source's allow lost huggingface: Cloud answers a ticket for a pass
+// it ended, as at a Disconnect or Turn off, with why. Else it is e's lifetime. A ticket Cloud mints is not used.
+func (h *HuggingFace) why(ctx context.Context, e *passEntry) string {
+	h.mu.Lock()
+	pass := e.Pass
+	h.mu.Unlock()
+	if pass == nil {
+		return "lifetime"
+	}
+	var ce *cloudError
+	err := signedPost(ctx, h.client, h.origin, h.deviceID, h.key, "code/huggingface/ticket",
+		map[string]any{"v": 1, "pass": *pass, "action": "account"}, &json.RawMessage{})
+	if !errors.As(err, &ce) || ce.Code != "huggingface_pass_ended" || ce.Ended == "" {
+		return "lifetime"
+	}
+	return ce.Ended
 }
 
 // ticketScope is the scope of a ticket for row: its action, and on a team's machine the repository of a read or write.
