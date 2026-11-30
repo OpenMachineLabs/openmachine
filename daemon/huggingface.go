@@ -445,7 +445,7 @@ func (h *HuggingFace) Environment(lifetime string, full bool) map[string]string 
 		}
 	}
 	defer h.mu.Unlock()
-	if e.dropped { // during the wait
+	if e.dropped || !slices.Contains(h.entries, e) { // dropped during the wait
 		return nil
 	}
 	env := map[string]string{"HF_ENDPOINT": h.URL, "SSL_CERT_FILE": filepath.Join(h.routing, "ca.pem")}
