@@ -869,7 +869,7 @@ func (h *HuggingFace) refuseCloud(w http.ResponseWriter, r *http.Request, e *pas
 		}
 		return
 	}
-	if ce.Code == "huggingface_pass_ended" {
+	if ce.Code == "huggingface_pass_ended" && ce.Ended != "" { // a HEAD's refusal has no body to say why: a later request asks
 		h.mu.Lock()
 		h.end(e, ce.Ended)
 		h.mu.Unlock()

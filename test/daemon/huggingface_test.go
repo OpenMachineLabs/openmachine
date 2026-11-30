@@ -630,10 +630,14 @@ func TestHuggingFaceRefusesBeforeCloud(t *testing.T) {
 	c.next(t, `ticket {"action":"write","pass":"pass-1","v":1}`)
 	c.next(t, "hub POST /api/models/a/b/commit/main Bearer ticket-2")
 
-	// A pass Cloud says ended ends the entry: its later requests reach no Cloud.
+	// A pass Cloud says ended ends the entry: its later requests reach no Cloud. A HEAD's refusal, which
+	// has no body to say why, ends nothing.
 	c.script(nil, func(w http.ResponseWriter, r *http.Request) {
 		refuse(w, 403, map[string]any{"error": "huggingface_pass_ended", "message": "Hugging Face on this machine ended: you stopped it. Connect to this machine again to start it.", "ended": "stopped"})
 	})
+	status, header, out = hfDo(t, client, "HEAD", h.URL+"/a/b/resolve/main/config.json", own, nil)
+	refused(t, "HEAD", status, header, out, 403, "Hugging Face on this machine ended: you stopped it. Connect to this machine again to start it.", true)
+	c.next(t, "hub HEAD /a/b/resolve/main/config.json Bearer ticket-1")
 	status, header, out = hfDo(t, client, "GET", h.URL+"/api/models/a/b", own, nil)
 	refused(t, "GET", status, header, out, 403, "Hugging Face on this machine ended: you stopped it. Connect to this machine again to start it.", true)
 	c.next(t, "hub GET /api/models/a/b Bearer ticket-1")
