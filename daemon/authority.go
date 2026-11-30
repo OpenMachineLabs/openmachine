@@ -90,7 +90,7 @@ type Source struct {
 	DeviceID      string   `json:"device_id"`
 	NodeKey       string   `json:"node_key"`
 	GrantRevision int64    `json:"grant_revision"`
-	Allow         []string `json:"allow"`           // what it gets besides its sessions: github, their GitHub routing; models, this machine's AI models
+	Allow         []string `json:"allow"`           // what it gets besides its sessions: github, their GitHub routing; huggingface, their Hugging Face broker; models, this machine's AI models
 	Limit         string   `json:"limit,omitempty"` // read_only: its sessions run Read only, whatever the target's policy; models: it gets the AI models only
 	Home          string   `json:"home,omitempty"`  // the key of its owner's sandbox home here, for Core; "" for the machine's own
 }
@@ -216,7 +216,7 @@ type Authority struct {
 	policy   json.RawMessage // the last lease's target policy
 	devices  []ViewDevice    // the last lease's devices, with presence frames applied
 	approval *Approval       // the last lease's, display data only
-	github   json.RawMessage // the person's GitHub requests and notices, as last read; nil before
+	requests json.RawMessage // the person's plugins' requests and notices, as last read; nil before
 	viewed   chan struct{}   // closed when the view may have changed
 }
 
@@ -405,15 +405,15 @@ func (a *Authority) View() ([]byte, <-chan struct{}) {
 		}
 	}
 	b, _ := json.Marshal(map[string]any{"live": a.leased, "device_id": a.deviceID, "account": a.account, "policy": a.policy, "devices": devices,
-		"github": a.github})
+		"requests": a.requests})
 	return append(b, '\n'), a.viewed
 }
 
-// GitHub sets the view's github: the person's waiting GitHub requests and new notices.
-func (a *Authority) GitHub(view json.RawMessage) {
+// Requests sets the view's requests: the person's plugins' waiting requests and new notices.
+func (a *Authority) Requests(view json.RawMessage) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.github = view
+	a.requests = view
 	a.touch()
 }
 

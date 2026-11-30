@@ -74,6 +74,30 @@ class GitHub(BaseModel):
         return self
 
 
+class HuggingFace(BaseModel):
+    """The host's Hugging Face broker for one session; SessionRequest checks its variables against the policy."""
+    model_config = ConfigDict(extra="forbid", strict=True)
+    environment: dict[str, Annotated[str, Field(pattern=r"^[\x20-\x7e]{1,1024}$")]]
+
+
+def _huggingface(environment: dict, full: bool) -> None:
+    """Exactly the broker's variables: a loopback broker, the host's bundle, and the capability, in a proof file
+    for Full Access and in the environment otherwise; Xet off on macOS."""
+    names = {"HF_ENDPOINT", "SSL_CERT_FILE", "HF_TOKEN_PATH" if full else "HF_TOKEN"}
+    if sys.platform == "darwin":
+        names.add("HF_HUB_DISABLE_XET")
+    if set(environment) != names:
+        raise ValueError("huggingface carries exactly its own variables")
+    endpoint, proof = environment["HF_ENDPOINT"], environment.get("HF_TOKEN_PATH", "")
+    if (not re.fullmatch(BROKER, endpoint) or int(endpoint.rsplit(":", 1)[1]) > 65535
+            or environment["SSL_CERT_FILE"] != str(rules.HUGGINGFACE_ROUTING / "ca.pem")
+            or environment.get("HF_HUB_DISABLE_XET", "1") != "1"
+            or full and (proof != os.path.join(rules.HUGGINGFACE_PROOFS, os.path.basename(proof))
+                         or not re.fullmatch(r"[0-9a-f]{32}", os.path.basename(proof)))
+            or not full and not re.fullmatch(r"[A-Za-z0-9_-]{43}", environment["HF_TOKEN"])):
+        raise ValueError("huggingface needs a loopback broker, the host's bundle and a capability")
+
+
 class SessionRequest(BaseModel):
     """One SSH channel after Go verified Cloud authority; Core verifies paths and applies confinement."""
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -93,11 +117,14 @@ class SessionRequest(BaseModel):
                                 Annotated[str, Field(pattern=r"^[A-Za-z0-9._@-]{0,128}$")]],
                            Field(max_length=32)] = {}
     github: GitHub | None = None
+    huggingface: HuggingFace | None = None
 
     @model_validator(mode="after")
     def _consistent(self):
         if (self.policy == "workspace") != (self.folders is not None):
             raise ValueError("workspace requires exactly its folders")
+        if self.huggingface is not None:
+            _huggingface(self.huggingface.environment, self.policy == "full_access")
         if (self.kind == "exec") != (self.command is not None) or "\0" in (self.command or ""):
             raise ValueError("exec requires exactly one command")
         parts = self.connection.split(" ")
@@ -257,7 +284,8 @@ def default_signals() -> None:
 def _admit_full(request: SessionRequest, account, state: Path) -> tuple:
     """Make this process a session leader; the caller execs the command in place."""
     program, argv = _argv(request, account)
-    environment = _environment(request, account, _client(request)) | (request.github.environment if request.github else {})
+    environment = _environment(request, account, _client(request)) | (request.github.environment if request.github else {}) | (
+        request.huggingface.environment if request.huggingface else {})
     lifetime = Lifetime(state, request.lifetime)
     with lifetime.lock():
         record = lifetime.read()

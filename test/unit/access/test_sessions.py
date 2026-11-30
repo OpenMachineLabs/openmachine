@@ -22,6 +22,8 @@ FILE = str(rules.GITHUB_ROUTING / ("0123456789abcdef" * 2))
 ROUTING = {"OM_BROKER": BROKER, "OM_BROKER_CAPABILITY": "c" * 43, "GIT_CONFIG_COUNT": "1",
            "GIT_CONFIG_KEY_0": "include.path", "GIT_CONFIG_VALUE_0": FILE}
 GITHUB = {"environment": ROUTING, "client": "/opt/om/om"}
+BUNDLE = str(rules.HUGGINGFACE_ROUTING / "ca.pem")
+PROOF = str(rules.HUGGINGFACE_PROOFS / ("0123456789abcdef" * 2))
 
 
 class RequestTests(unittest.TestCase):
@@ -84,6 +86,47 @@ class RequestTests(unittest.TestCase):
                        GITHUB | {"extra": 1}):
             with self.subTest(github=github), self.assertRaises(Fault):
                 self.parse(VALID | {"github": github})
+
+    def test_huggingface_carries_exactly_the_variables_of_its_policy_and_platform(self):
+        for platform in ("darwin", "linux"):
+            xet = {"HF_HUB_DISABLE_XET": "1"} if platform == "darwin" else {}
+            full = {"HF_ENDPOINT": BROKER, "SSL_CERT_FILE": BUNDLE, "HF_TOKEN_PATH": PROOF} | xet
+            restricted = {"HF_ENDPOINT": BROKER, "SSL_CERT_FILE": BUNDLE, "HF_TOKEN": "c" * 43} | xet
+            valid = [(VALID | {"policy": "full_access"}, full), (VALID, restricted),
+                     (VALID | {"policy": "workspace", "folders": FOLDERS}, restricted)]
+            with patch.object(sys, "platform", platform):
+                for request, environment in valid:
+                    with self.subTest(platform=platform, policy=request["policy"]):
+                        self.assertEqual(self.parse(request | {"huggingface": {"environment": environment}}).huggingface.environment,
+                                         environment)
+                full_access, read_only = VALID | {"policy": "full_access"}, VALID
+                folder = str(rules.HUGGINGFACE_PROOFS)
+                for request, environment, change in [
+                    *((full_access, full, change) for change in (
+                        {"HF_TOKEN": "c" * 43}, {"PATH": "/tmp"}, {"HF_HOME": "/tmp"}, {"HF_HUB_DISABLE_XET": "0"},
+                        {"HF_ENDPOINT": "https://localhost:41234"}, {"HF_ENDPOINT": "http://127.0.0.1:41234"},
+                        {"HF_ENDPOINT": "https://127.0.0.1:65536"}, {"HF_ENDPOINT": "https://127.0.0.1:0"},
+                        {"HF_ENDPOINT": "https://huggingface.co"}, {"SSL_CERT_FILE": "/etc/ssl/cert.pem"},
+                        {"SSL_CERT_FILE": str(rules.GITHUB_ROUTING / "ca.pem")},
+                        *({"HF_TOKEN_PATH": value} for value in (
+                            FILE, f"{folder}/../{'a' * 32}", f"{folder}/x/{'a' * 32}", f"{folder}/{'a' * 31}",
+                            f"{folder}/{'A' * 32}", f"/tmp/{'a' * 32}", f"{folder}/{'a' * 32}/", f"{folder}x/{'a' * 32}")))),
+                    *((read_only, restricted, change) for change in (
+                        {"HF_TOKEN_PATH": PROOF}, {"HF_TOKEN": "c" * 42}, {"HF_TOKEN": "c" * 42 + "="},
+                        {"HF_TOKEN": "c" * 42 + "!"}, {"HF_TOKEN": "c" * 44}))]:
+                    with self.subTest(platform=platform, policy=request["policy"], change=change), self.assertRaises(Fault) as caught:
+                        self.parse(request | {"huggingface": {"environment": environment | change}})
+                    self.assertEqual((caught.exception.code, caught.exception.effect), ("request_invalid", "known_no_effect"))
+                missing = dict(full)
+                del missing["SSL_CERT_FILE"]
+                for value in ({"environment": missing}, {"environment": full, "extra": 1}, {"environment": full | {"HF_ENDPOINT": 1}},
+                              {"environment": full | {"HF_ENDPOINT": BROKER + "\n"}}):
+                    with self.subTest(platform=platform, value=value), self.assertRaises(Fault):
+                        self.parse(full_access | {"huggingface": value})
+            other = "linux" if platform == "darwin" else "darwin"  # the other platform's Xet setting
+            with patch.object(sys, "platform", other), self.assertRaises(Fault):
+                self.parse(VALID | {"huggingface": {"environment": restricted}})
+        self.assertEqual(capabilities()["huggingface"], "include")
 
     def test_capabilities_report_the_core_version_om_records(self):
         version = capabilities()["version"]

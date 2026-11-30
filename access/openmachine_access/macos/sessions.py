@@ -46,7 +46,7 @@ def _restricted_profile(scope: "rules.Scope | None", state: Path, runtime: Path,
     control = list(dict.fromkeys([*rules.control_paths(state), state]))
     return seatbelt.profile(home=home, others=others, folders=[] if scope is None else scope.grants(), private=runtime,
                             control=control, denied=denied, exceptions=exceptions, executable=restricted._stable_client(),
-                            routing=Path(os.path.realpath(rules.GITHUB_ROUTING)))
+                            routing=[Path(os.path.realpath(path)) for path in rules.ROUTES.values()])
 
 
 def _admit_restricted(request: sessions.SessionRequest, account, state: Path) -> tuple:
@@ -63,11 +63,11 @@ def _admit_restricted(request: sessions.SessionRequest, account, state: Path) ->
         record = restricted._record(lifetime, request)
         home, others = persistent_home(request.home)  # Made only for a request its lifetime takes.
         # Every instance binds the lifetime's one spawner socket, so only the newest is reachable. Each
-        # instance may run Core's copy of om and read the routing folder, except instances started before:
-        # a routed session starts a new instance once there, which cannot see the earlier one's jobs.
+        # instance may run Core's copy of om and read the routing folders it records, except instances started
+        # before: a routed session starts a new instance once there, which cannot see the earlier one's jobs.
         newest = record["instances"][-1] if record["instances"] else None
         usable = newest and restricted._spawner_alive(newest) and (
-            stable is None or newest.get("client") == str(stable) and newest.get("routing"))
+            stable is None or newest.get("client") == str(stable)) and restricted.routes(request) <= set(newest.get("routes", []))
         instance = newest if usable else None
         if instance is None:
             # Folders and worktrees are fixed when an instance starts; later sessions reuse them.
@@ -75,7 +75,7 @@ def _admit_restricted(request: sessions.SessionRequest, account, state: Path) ->
             # Publish the marker before anything starts, so a failed save, a lost launcher or a stalled
             # spawner never leaves a running instance that no record names.
             instance = {"marker": uuid.uuid4().hex, "pid": None, "start": None, "client": str(restricted._stable_client()),
-                        "routing": True}
+                        "routes": sorted(rules.ROUTES)}
             record["instances"].append(instance)
             lifetime.save(record)
             instance.update(_start_spawner(lifetime, text, runtime, instance["marker"]))
@@ -83,7 +83,8 @@ def _admit_restricted(request: sessions.SessionRequest, account, state: Path) ->
         session_tmp = runtime / "tmp" / uuid.uuid4().hex[:8]
         session_tmp.mkdir(mode=0o700)
         environment = restricted.environment(sessions._environment(request, account, stable, first=True), home) | request.environment | (
-            request.github.environment if request.github else {}) | {
+            request.github.environment if request.github else {}) | (
+            request.huggingface.environment if request.huggingface else {}) | {
             # zsh writes here-documents under TMPPREFIX (default /tmp/zsh), not TMPDIR.
             "TMPDIR": str(session_tmp) + "/", "TMPPREFIX": str(session_tmp / "zsh"), "TMUX_TMPDIR": str(runtime / "tmux"),
             "xcrun_db": str(home / "cache/xcrun_db")}

@@ -779,14 +779,16 @@ func TestHolds(t *testing.T) {
 	next("f false", 2500*time.Millisecond)
 }
 
-// githubCloud is codeCloud with a person's GitHub routes, recording each body by its action.
+// githubCloud is codeCloud with a person's hold, requests and decide routes, recording each body by its
+// action. A hold of dev_gpu is not held.
 func githubCloud(t *testing.T, decide func(w http.ResponseWriter)) (*cloud, string, chan string) {
 	c, srv := codeCloud(t)
 	bodies := make(chan string, 64)
 	var now atomic.Int64
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
-		if r.Method != "POST" || !strings.HasSuffix(path, "/challenge") && !strings.Contains(path, "/github/") {
+		action := path[strings.LastIndex(path, "/dev_watch/")+len("/dev_watch/"):]
+		if r.Method != "POST" || !strings.HasSuffix(path, "/challenge") && !slices.Contains([]string{"requests", "decide", "code/session"}, action) {
 			srv.Config.Handler.ServeHTTP(w, r)
 			return
 		}
@@ -795,25 +797,25 @@ func githubCloud(t *testing.T, decide func(w http.ResponseWriter)) (*cloud, stri
 		case strings.HasSuffix(path, "/challenge"):
 			w.Write([]byte(`{"challenge_id":"id","challenge":"c"}`))
 			return
-		case strings.HasSuffix(path, "/github/requests"):
+		case action == "requests":
 			at := now.Add(100)
 			fmt.Fprintf(w, `{"now":%d,"requests":[{"id":"r1","machine":"GPU 01","repository":"owner/app","action":{"kind":"read"},`+
 				`"choices":["12","42","77"],"expires_in":300}],"notices":[{"id":"n%d","machine":"GPU 01","repository":"owner/app",`+
 				`"kind":"pushed","detail":"main","at":%d}]}`, at, at, at)
-		case strings.HasSuffix(path, "/github/decide"):
+		case action == "decide":
 			decide(w)
-		case strings.HasSuffix(path, "/code/github/session"):
-			io.WriteString(w, `{"held":true}`)
+		case action == "code/session":
+			fmt.Fprintf(w, `{"held":%t}`, !strings.Contains(string(body), `"dev_gpu"`))
 		}
-		bodies <- path[strings.LastIndex(path, "/dev_watch/")+len("/dev_watch/"):] + " " + string(body)
+		bodies <- action + " " + string(body)
 	}))
 	t.Cleanup(api.Close)
 	return c, api.URL, bodies
 }
 
 // TestDesktopRequests: while a watch client is connected to a person's computer, the daemon reads the
-// person's GitHub requests: when the view's account arrives, on changes (one read for those within
-// RequestsEvery) and at once after a decision, which the socket's github line makes.
+// person's requests: when the view's account arrives, on changes (one read for those within
+// RequestsEvery) and at once after a decision, which the socket's decide line makes.
 func TestDesktopRequests(t *testing.T) {
 	pace(t, daemon.HoldEvery, daemon.HoldGrace, 2*time.Second)
 	const result = `{"result":"approved"}`
@@ -865,8 +867,8 @@ func TestDesktopRequests(t *testing.T) {
 		case <-time.After(d):
 		}
 	}
-	if v := view(); string(v["github"]) != "null" {
-		t.Fatalf("before any read, github %s", v["github"])
+	if v := view(); string(v["requests"]) != "null" {
+		t.Fatalf("before any read, requests %s", v["requests"])
 	}
 	none(500 * time.Millisecond) // no account yet, so no person
 	p := c.presence()
@@ -874,13 +876,13 @@ func TestDesktopRequests(t *testing.T) {
 	lease["account"] = json.RawMessage(`{"login":"alice","principal_id":"acct_one","provider":"github"}`)
 	p.write(lease)
 	p.applied(t, "r1")
-	first := next(`github/requests {"after":0,"v":1}`, 5*time.Second)
+	first := next(`requests {"after":0,"v":1}`, 5*time.Second)
 	var github struct {
 		Requests []map[string]any
 		Notices  []any
 	}
 	for github.Requests == nil {
-		json.Unmarshal(view()["github"], &github)
+		json.Unmarshal(view()["requests"], &github)
 	}
 	at, _ := github.Requests[0]["expires_at"].(float64)
 	if _, left := github.Requests[0]["expires_in"]; left || len(github.Notices) != 0 || github.Requests[0]["id"] != "r1" ||
@@ -890,7 +892,7 @@ func TestDesktopRequests(t *testing.T) {
 	// Changes within RequestsEvery of the last read make one read RequestsEvery after it, from Cloud's last now.
 	p.changed()
 	p.changed()
-	read := next(`github/requests {"after":100,"v":1}`, 5*time.Second)
+	read := next(`requests {"after":100,"v":1}`, 5*time.Second)
 	if read.Sub(first) < 1900*time.Millisecond {
 		t.Fatalf("a change read %v after the last read", read.Sub(first))
 	}
@@ -902,7 +904,7 @@ func TestDesktopRequests(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer c.Close()
-		io.WriteString(c, "github "+line+"\n")
+		io.WriteString(c, "decide "+line+"\n")
 		c.SetReadDeadline(time.Now().Add(10 * time.Second))
 		answer, _ := bufio.NewReader(c).ReadString('\n')
 		return answer
@@ -910,8 +912,8 @@ func TestDesktopRequests(t *testing.T) {
 	if answer := decide(`{"request":"r1","decision":"choose","choice":"42"}`); answer != result+"\n" {
 		t.Fatalf("decision = %q", answer)
 	}
-	next(`github/decide {"choice":"42","decision":"choose","request":"r1","v":1}`, time.Second)
-	if after := next(`github/requests {"after":200,"v":1}`, time.Second); after.Sub(read) >= 1900*time.Millisecond {
+	next(`decide {"choice":"42","decision":"choose","request":"r1","v":1}`, time.Second)
+	if after := next(`requests {"after":200,"v":1}`, time.Second); after.Sub(read) >= 1900*time.Millisecond {
 		t.Fatalf("the read after a decision waited %v", after.Sub(read))
 	}
 	wrong.Store(true)
@@ -921,16 +923,16 @@ func TestDesktopRequests(t *testing.T) {
 	if answer := decide(`{"request":`); answer != `{"error":{"code":"invalid_fields","message":"send the request, the decision and the choice"}}`+"\n" {
 		t.Fatalf("a malformed line = %q", answer)
 	}
-	next(`github/decide {"decision":"deny","request":"r1","v":1}`, time.Second)
-	next(`github/requests {"after":300,"v":1}`, time.Second)
+	next(`decide {"decision":"deny","request":"r1","v":1}`, time.Second)
+	next(`requests {"after":300,"v":1}`, time.Second)
 	none(2500 * time.Millisecond)
 	// Later reads pass the notices on.
 	for len(github.Notices) == 0 {
-		json.Unmarshal(view()["github"], &github)
+		json.Unmarshal(view()["requests"], &github)
 	}
 	// With no watch client, nothing is read, not even a read scheduled while one was connected.
 	p.changed()
-	next(`github/requests {"after":400,"v":1}`, time.Second)
+	next(`requests {"after":400,"v":1}`, time.Second)
 	p.changed()
 	time.Sleep(200 * time.Millisecond)
 	conn.Close()
@@ -939,8 +941,9 @@ func TestDesktopRequests(t *testing.T) {
 	none(2500 * time.Millisecond)
 }
 
-// TestDialHoldsATeamSession: a socket dial to a team's machine the view lists posts the person's session
-// alongside it, whether or not the dial connects, and closes it after the grace; another machine posts nothing.
+// TestDialHoldsATeamSession: a socket dial to a machine the view lists posts the person's session alongside
+// it, whether or not the dial connects, and closes it after the grace; one not held posts nothing more until
+// a change, and a machine the view does not list posts nothing.
 func TestDialHoldsATeamSession(t *testing.T) {
 	pace(t, time.Minute, time.Second, daemon.RequestsEvery)
 	c, origin, bodies := githubCloud(t, nil)
@@ -948,10 +951,12 @@ func TestDialHoldsATeamSession(t *testing.T) {
 	p := c.presence()
 	lease := granted()
 	lease.Hosts = []daemon.Host{{DeviceID: "dev_gpu", NodeKey: "nodekey:gpu", Key: "ssh-ed25519 AAAA", User: "root", Aliases: []string{"gpu-01"}},
-		{DeviceID: "dev_team", NodeKey: "nodekey:team", Key: "ssh-ed25519 AAAA", User: "root", Aliases: []string{"gpu-01.acme"}}}
+		{DeviceID: "dev_team", NodeKey: "nodekey:team", Key: "ssh-ed25519 AAAA", User: "root", Aliases: []string{"gpu-01.acme"}},
+		{DeviceID: "dev_other", NodeKey: "nodekey:other", Key: "ssh-ed25519 AAAA", User: "root", Aliases: []string{"other"}}}
 	f := frame(p.renewal(), "r1", 60000, lease)
 	f["devices"] = json.RawMessage(`[{"device_id":"dev_team","name":"GPU 01","mode":"read_only","alias":"gpu-01.acme","state":"online",` +
-		`"last_seen_at":null,"core_version":null,"team":{"slug":"acme","name":"Acme"}}]`)
+		`"last_seen_at":null,"core_version":null,"team":{"slug":"acme","name":"Acme"}},{"device_id":"dev_gpu","name":"GPU","mode":"full_access",` +
+		`"alias":"gpu-01","state":"online","last_seen_at":null,"core_version":null}]`)
 	p.write(f)
 	p.applied(t, "r1")
 	dial := func(host string) string {
@@ -966,18 +971,8 @@ func TestDialHoldsATeamSession(t *testing.T) {
 		return line
 	}
 	const joining = "error the Code service is still joining the private network\n"
-	if got := dial("gpu-01.om"); got != joining {
-		t.Fatalf("dial = %q", got)
-	}
-	select {
-	case got := <-bodies:
-		t.Fatalf("a machine of the account posted %q", got)
-	case <-time.After(500 * time.Millisecond):
-	}
-	if got := dial("gpu-01.acme.om"); got != joining {
-		t.Fatalf("dial = %q", got)
-	}
-	for _, want := range []string{`code/github/session {"open":true,"target":"dev_team","v":1}`, `code/github/session {"open":false,"target":"dev_team","v":1}`} {
+	next := func(want string) {
+		t.Helper()
 		select {
 		case got := <-bodies:
 			if got != want {
@@ -987,6 +982,34 @@ func TestDialHoldsATeamSession(t *testing.T) {
 			t.Fatalf("Cloud got no %q", want)
 		}
 	}
+	none := func() {
+		t.Helper()
+		select {
+		case got := <-bodies:
+			t.Fatalf("Cloud got %q", got)
+		case <-time.After(1500 * time.Millisecond):
+		}
+	}
+	// The account's own machine is posted, and Cloud does not hold it: a second dial posts nothing.
+	for i, host := range []string{"gpu-01.om", "other.om", "gpu-01.om"} {
+		if got := dial(host); got != joining {
+			t.Fatalf("dial = %q", got)
+		}
+		if i == 0 {
+			next(`code/session {"open":true,"target":"dev_gpu","v":1}`)
+		}
+	}
+	none()
+	p.changed()
+	if got := dial("gpu-01.om"); got != joining {
+		t.Fatalf("dial = %q", got)
+	}
+	next(`code/session {"open":true,"target":"dev_gpu","v":1}`)
+	if got := dial("gpu-01.acme.om"); got != joining {
+		t.Fatalf("dial = %q", got)
+	}
+	next(`code/session {"open":true,"target":"dev_team","v":1}`)
+	next(`code/session {"open":false,"target":"dev_team","v":1}`)
 }
 
 // TestPersonAccount: only a person's account, not a team's, has GitHub requests to read.

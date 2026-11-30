@@ -38,6 +38,12 @@ type coreRequest struct {
 	Terminal    *coreTerminal     `json:"terminal,omitempty"`
 	Environment map[string]string `json:"environment"`
 	GitHub      *coreGitHub       `json:"github,omitempty"` // only to a launcher that lists github
+	HuggingFace *coreHuggingFace  `json:"huggingface,omitempty"`
+}
+
+// coreHuggingFace is a session's Hugging Face environment, which points its tools at the broker.
+type coreHuggingFace struct {
+	Environment map[string]string `json:"environment"`
 }
 
 // coreGitHub is a session's Git routing: the broker's environment, and
@@ -75,11 +81,12 @@ func (c Core) command(ctx context.Context, args ...string) *exec.Cmd {
 
 // coreCapabilities is what Core's access launcher says it supports.
 type coreCapabilities struct {
-	Protocol int               `json:"protocol"`
-	GitHub   string            `json:"github"`        // include: it takes a session's Git routing to a TLS broker as a file in GitHubRouting
-	Client   string            `json:"github_client"` // its own copy of om, which restricted sessions run
-	Version  string            `json:"version"`       // Core's version
-	Policies map[string]string `json:"policies"`      // each mode: available, or why Core cannot enforce it
+	Protocol    int               `json:"protocol"`
+	GitHub      string            `json:"github"`        // include: it takes a session's Git routing to a TLS broker as a file in GitHubRouting
+	Client      string            `json:"github_client"` // its own copy of om, which restricted sessions run
+	HuggingFace string            `json:"huggingface"`   // include: it takes a session's Hugging Face environment
+	Version     string            `json:"version"`       // Core's version
+	Policies    map[string]string `json:"policies"`      // each mode: available, or why Core cannot enforce it
 }
 
 // errCoreProtocol is a Core that answered in another access protocol.
