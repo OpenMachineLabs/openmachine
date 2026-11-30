@@ -101,6 +101,8 @@ type HuggingFace struct {
 
 	mu      sync.Mutex
 	entries []*passEntry
+	closed  bool           // Close began: no Cloud call starts
+	calls   sync.WaitGroup // its Cloud calls in flight, which Close waits for
 }
 
 // passEntry is one lifetime's capability and pass, as huggingface-passes.json keeps them.
@@ -253,7 +255,7 @@ func (h *HuggingFace) start(entries []*passEntry, fresh bool, roots []byte) erro
 			gone = append(gone, e.Lifetime)
 		} else if fresh && e.Pass != nil && e.Ended == nil {
 			h.end(e, "port")
-			go h.post("code/huggingface/pass", map[string]any{"v": 1, "pass": *e.Pass, "end": "port"}, nil)
+			h.spawn(func() { h.post("code/huggingface/pass", map[string]any{"v": 1, "pass": *e.Pass, "end": "port"}, nil) })
 		}
 	}
 	h.drop(gone)
@@ -307,10 +309,22 @@ func (h *HuggingFace) proof(e *passEntry) error {
 	return replace(h.proofs, name, []byte(e.Capability), 0o400)
 }
 
-// Close stops the broker.
+// Close stops the broker and waits for its Cloud calls in flight.
 func (h *HuggingFace) Close() error {
 	close(h.done)
-	return h.srv.Close()
+	err := h.srv.Close()
+	h.mu.Lock()
+	h.closed = true
+	h.mu.Unlock()
+	h.calls.Wait()
+	return err
+}
+
+// spawn runs f, a Cloud call, unless Close began; it needs h.mu.
+func (h *HuggingFace) spawn(f func()) {
+	if !h.closed {
+		h.calls.Go(f)
+	}
 }
 
 // Changed puts every entry in doubt, allowing one more check each.
@@ -341,19 +355,20 @@ func (h *HuggingFace) drop(lifetimes []string) {
 		}
 		if !e.dropped {
 			e.dropped = true
-			if e.call == nil {
-				go h.ending(e)
-			} // else its call's answer ends the pass it gives
+			if e.call == nil { // else its call's answer ends the pass it gives
+				pass := *e.Pass
+				h.spawn(func() { h.ending(e, pass) })
+			}
 		}
 		return false
 	})
 	h.save()
 }
 
-// ending sends e's end, and deletes e once Cloud answered it or refused it for good.
-func (h *HuggingFace) ending(e *passEntry) {
+// ending sends the end of e's pass, and deletes e once Cloud answered it or refused it for good.
+func (h *HuggingFace) ending(e *passEntry, pass string) {
 	var ce *cloudError
-	if err := h.post("code/huggingface/pass", map[string]any{"v": 1, "pass": *e.Pass, "end": "lifetime"}, nil); err != nil && !(errors.As(err, &ce) && final(ce)) {
+	if err := h.post("code/huggingface/pass", map[string]any{"v": 1, "pass": pass, "end": "lifetime"}, nil); err != nil && !(errors.As(err, &ce) && final(ce)) {
 		return // sent again within EndEvery
 	}
 	h.mu.Lock()
@@ -374,8 +389,8 @@ func (h *HuggingFace) retry() {
 		}
 		h.mu.Lock()
 		for _, e := range h.entries {
-			if e.dropped {
-				go h.ending(e)
+			if pass := e.Pass; e.dropped && e.call == nil && pass != nil {
+				h.spawn(func() { h.ending(e, *pass) })
 			}
 		}
 		h.mu.Unlock()
@@ -403,10 +418,11 @@ func (h *HuggingFace) live(lifetime string) *passEntry {
 // entry, made when it has none, whose pass is asked for in the background. An entry in doubt is checked
 // first, for at most 5 seconds.
 func (h *HuggingFace) Environment(lifetime string, full bool) map[string]string {
+	h.mu.Lock()
 	if _, ok := h.lifetime(lifetime); !ok {
+		h.mu.Unlock()
 		return nil // dropped since the session's lifetime was found
 	}
-	h.mu.Lock()
 	e := h.live(lifetime)
 	if e == nil {
 		e = &passEntry{Lifetime: lifetime, Capability: secret(), Full: full}
@@ -429,6 +445,9 @@ func (h *HuggingFace) Environment(lifetime string, full bool) map[string]string 
 		}
 	}
 	defer h.mu.Unlock()
+	if e.dropped { // during the wait
+		return nil
+	}
 	env := map[string]string{"HF_ENDPOINT": h.URL, "SSL_CERT_FILE": filepath.Join(h.routing, "ca.pem")}
 	if runtime.GOOS == "darwin" {
 		env["HF_HUB_DISABLE_XET"] = "1" // hf_xet trusts only the Keychain there, not SSL_CERT_FILE
@@ -450,7 +469,7 @@ func (h *HuggingFace) check(e *passEntry) *passCall {
 	if e.call != nil {
 		return e.call
 	}
-	if e.Ended != nil || e.dropped || time.Since(e.checked) < PassEvery && !e.again {
+	if h.closed || e.Ended != nil || e.dropped || time.Since(e.checked) < PassEvery && !e.again {
 		return nil
 	}
 	binding, ok := h.lifetime(e.Lifetime)
@@ -463,7 +482,7 @@ func (h *HuggingFace) check(e *passEntry) *passCall {
 	if e.Pass != nil {
 		body["pass"] = *e.Pass
 	}
-	go func() {
+	h.calls.Go(func() {
 		var r struct {
 			Pass      string `json:"pass"`
 			ExpiresAt int64  `json:"expires_at"`
@@ -484,8 +503,8 @@ func (h *HuggingFace) check(e *passEntry) *passCall {
 			if err == nil {
 				e.Pass = &r.Pass
 			}
-			if e.Pass != nil && e.Ended == nil && !refused {
-				go h.ending(e)
+			if pass := e.Pass; pass != nil && e.Ended == nil && !refused {
+				h.spawn(func() { h.ending(e, *pass) })
 			} else {
 				h.entries = slices.DeleteFunc(h.entries, func(o *passEntry) bool { return o == e })
 				h.save()
@@ -511,7 +530,7 @@ func (h *HuggingFace) check(e *passEntry) *passCall {
 			h.add(next)
 			h.save()
 		}
-	}()
+	})
 	return c
 }
 
@@ -699,8 +718,11 @@ func (h *HuggingFace) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength != 0 && row.limit <= 1<<20 {
 		var err error
 		if held, err = io.ReadAll(io.LimitReader(r.Body, row.limit+1)); err != nil {
-			if r.Context().Err() == nil {
-				refuse(http.StatusBadRequest, "not_routed", hfNotRouted)
+			if own := ownLoginRestricted; r.Context().Err() == nil {
+				if e.Full {
+					own = ownLoginFull
+				}
+				refuse(http.StatusBadRequest, "not_routed", hfNotRouted+own)
 			}
 			return
 		}

@@ -851,6 +851,8 @@ func TestHuggingFaceDroppedLifetimeEndsItsPass(t *testing.T) {
 }
 
 func TestHuggingFaceDroppedDuringItsFirstCallEndsThePassCloudGives(t *testing.T) {
+	defer func(every time.Duration) { daemon.EndEvery = every }(daemon.EndEvery)
+	daemon.EndEvery = 100 * time.Millisecond // the hourly end runs while the call is in flight
 	c, origin := newHFCloud(t)
 	m := newHFMachine(t, origin)
 	h, _ := m.start(t)
@@ -868,6 +870,7 @@ func TestHuggingFaceDroppedDuringItsFirstCallEndsThePassCloudGives(t *testing.T)
 	if h.Environment("lt1", true) != nil {
 		t.Fatal("a dropped lifetime got an environment")
 	}
+	time.Sleep(300 * time.Millisecond)
 	close(release)
 	c.next(t, `pass {"end":"lifetime","pass":"pass-1","v":1}`)
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
