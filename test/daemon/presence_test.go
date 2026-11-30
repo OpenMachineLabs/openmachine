@@ -143,8 +143,8 @@ func TestPresence(t *testing.T) {
 		}
 		// The reason goes once Cloud takes a connection again.
 		c.newer.Store(false)
-		c.presence()
 		waitFor(t, 15*time.Second, "the next session", func() bool { return a.Status() == "no_authority" })
+		c.presence()
 	})
 }
 
