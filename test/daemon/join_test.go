@@ -75,6 +75,9 @@ func logged(t *testing.T) *syncBuffer {
 // the detail, instead of reporting joining for ever. Each failure is a step
 // a VPN, a proxy or a Cloud without a network can fail.
 func TestJoinStatus(t *testing.T) {
+	saved := daemon.JoinRetry
+	daemon.JoinRetry = 100 * time.Millisecond
+	t.Cleanup(func() { daemon.JoinRetry = saved })
 	refuse := func(status int, code string) func(w http.ResponseWriter) {
 		return func(w http.ResponseWriter) {
 			w.WriteHeader(status)

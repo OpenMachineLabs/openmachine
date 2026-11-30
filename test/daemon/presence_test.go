@@ -271,6 +271,9 @@ func TestCoreFolders(t *testing.T) {
 // after recording it in $HOME/requests. Its Cloud refuses everything: the
 // check needs neither a lease nor a connection.
 func TestFolderSocket(t *testing.T) {
+	saved := daemon.SocketDeadline
+	daemon.SocketDeadline = time.Second
+	t.Cleanup(func() { daemon.SocketDeadline = saved })
 	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "down", http.StatusServiceUnavailable) }))
 	defer cloud.Close()
 	home := runDaemon(t, cloud.URL, "dev_folders", `case "$*" in *" folders") ;; *) exit 1 ;; esac
@@ -346,19 +349,16 @@ printf '%s' "$body"
 		}
 	})
 
-	t.Run("a check, and one that waited for it, outlive the 30-second deadline of dial and status", func(t *testing.T) {
-		if testing.Short() {
-			t.Skip("NOT RUN: takes 32 s")
-		}
+	t.Run("a check, and one that waited for it, outlive the deadline of dial and status", func(t *testing.T) {
 		os.WriteFile(filepath.Join(home, "hold"), nil, 0o600)
 		before := requests()
 		slow := check("folders\n" + `{"n":3}`)
 		waitFor(t, 10*time.Second, "the slow check to reach Core", func() bool { return requests() == before+1 })
 		waiting := check("folders\n" + `{"n":4}`)
-		time.Sleep(32 * time.Second)
+		time.Sleep(daemon.SocketDeadline + 2*time.Second)
 		os.Remove(filepath.Join(home, "hold"))
 		if a, b := <-slow, <-waiting; a != `{"n":3}`+"\n" || b != `{"n":4}`+"\n" {
-			t.Fatalf("answers after 32 s = %q, %q", a, b)
+			t.Fatalf("answers after the deadline = %q, %q", a, b)
 		}
 	})
 }
