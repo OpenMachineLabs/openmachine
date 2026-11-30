@@ -636,7 +636,8 @@ func TestBrokerWaitsOnceAtATime(t *testing.T) {
 	}
 }
 
-// TestBrokerWaitsAfterAFailure: a call after a failed one starts 20 seconds after the failed one began.
+// TestBrokerWaitsAfterAFailure: a call after a failed one starts 20 seconds after the failed one began,
+// as the daemon's clock measures both: Cloud may see less, when the failed call took longer to reach it.
 func TestBrokerWaitsAfterAFailure(t *testing.T) {
 	t.Parallel()
 	cloud := &teamCloud{scriptedCloud: &scriptedCloud{account: strings.Repeat("a", 32), ttl: 15 * time.Minute}, expiry: 300}
@@ -655,6 +656,7 @@ func TestBrokerWaitsAfterAFailure(t *testing.T) {
 	}
 	body, _ := json.Marshal(map[string]any{"path": "github.com/owner/app"})
 	v1(t, b, capability, "/v1/credential", body)
+	asked := time.Now() // the failed call begins after this, so the next one reaches Cloud 20 seconds after it at the earliest
 	if status, _ := v1(t, b, capability, "/v1/wait", wait); status != 502 {
 		t.Fatalf("a failed call = %d", status)
 	}
@@ -663,8 +665,11 @@ func TestBrokerWaitsAfterAFailure(t *testing.T) {
 	}
 	cloud.mu.Lock()
 	defer cloud.mu.Unlock()
-	if gap := cloud.began[1].Sub(cloud.began[0]); gap < 20*time.Second {
-		t.Fatalf("the next call began %v after the failed one", gap)
+	if len(cloud.began) != 2 {
+		t.Fatalf("%d wait calls", len(cloud.began))
+	}
+	if gap := cloud.began[1].Sub(asked); gap < 20*time.Second {
+		t.Fatalf("the next call reached Cloud %v after the failed one was asked for", gap)
 	}
 }
 
