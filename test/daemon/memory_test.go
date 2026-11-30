@@ -234,7 +234,7 @@ func TestMemoryRecord(t *testing.T) {
 	memRefused(t, `an adopted change must beat its baseline: audio_hours_per_wall_sec is better when lower, and 0.20 is not better than 0.15. Record it as "rejected"`,
 		memDoc(memExperiment, `direction: "lower"`, `value: 0.20`, `status: "adopted"`, `baseline: "`+lower+`"`), "record", "--domain", "inference")
 	record("inference", `direction: "lower"`, `value: 0.20`, `status: "rejected"`, `baseline: "`+lower+`"`)
-	memRefused(t, `baseline `+base+` is not comparable: its direction is "higher", this one's is "lower". Copy it if the measurement is the same; if it changed, record the reference run again`,
+	memRefused(t, `baseline `+base+` is not comparable: its direction is higher, this one's is lower. Copy it if the measurement is the same; if it changed, record the reference run again`,
 		memDoc(memExperiment, `direction: "lower"`, `value: 0.1`, `status: "adopted"`, `baseline: "`+base+`"`), "record", "--domain", "inference")
 
 	// Every run records its software, but one that was planned and not run.
@@ -284,6 +284,7 @@ func TestMemoryRefusals(t *testing.T) {
 		{`the input is not a document: line 2 is not "key: JSON"`, "---\nkind: note\n---\n", nil},
 		{`the input is not a document: line 2 is not "key: JSON"`, "---\nKind: \"note\"\n---\n", nil},
 		{`the input is not a document: line 2 is not "key: JSON"`, "---\nkind:  \"note\"\n---\n", nil},
+		{`the input is not a document: line 3 is not "key: JSON"`, "---\nkind: \"note\"\ntags: [\"a\",\r\"b\"]\n---\n", nil},
 		{"the input is not a document: line 3 holds kind a second time", "---\nkind: \"note\"\nkind: \"note\"\n---\n", nil},
 		{"the input is not a document: line 3: gpu is not a string, a number, true, false or a list of strings", "---\nkind: \"note\"\ngpu: {\"model\": \"H100\"}\n---\n", nil},
 		{"the input is not a document: line 2: kind is not a string, a number, true, false or a list of strings", "---\nkind: null\n---\n", nil},
@@ -341,10 +342,10 @@ func TestMemoryRefusals(t *testing.T) {
 		{"baseline " + note + " is not a measured experiment in inference", adopted(`baseline: "` + note + `"`), nil},
 		{"baseline " + unmeasured + " is not a measured experiment in inference", adopted(`baseline: "` + unmeasured + `"`), nil},
 		{"baseline " + current + " is not a measured experiment in inference", adopted(`baseline: "` + current + `"`), nil},
-		{"baseline " + base + ` is not comparable: its metric is "audio_hours_per_wall_sec", this one's is "wall_seconds". Copy it if the measurement is the same; if it changed, record the reference run again`, adopted(`metric: "wall_seconds"`), nil},
-		{"baseline " + base + ` is not comparable: its metric_definition is "audio hours done per second of wall time", this one's is "the later timing rule". Copy it if the measurement is the same; if it changed, record the reference run again`, adopted(`metric_definition: "the later timing rule"`), nil},
-		{"baseline " + base + ` is not comparable: its input is "bench-200-files", this one's is "bench-500-files". Copy it if the measurement is the same; if it changed, record the reference run again`, adopted(`input: "bench-500-files"`, `status: "diagnostic"`), nil},
-		{"baseline " + base + ` is not comparable: its measured is "e2e", this one's is "component". Copy it if the measurement is the same; if it changed, record the reference run again`, adopted(`measured: "component"`, `status: "rejected"`), nil},
+		{"baseline " + base + ` is not comparable: its metric is audio_hours_per_wall_sec, this one's is wall_seconds. Copy it if the measurement is the same; if it changed, record the reference run again`, adopted(`metric: "wall_seconds"`), nil},
+		{"baseline " + base + ` is not comparable: its metric_definition is audio hours done per second of wall time, this one's is the later timing rule. Copy it if the measurement is the same; if it changed, record the reference run again`, adopted(`metric_definition: "the later timing rule"`), nil},
+		{"baseline " + base + ` is not comparable: its input is bench-200-files, this one's is bench-500-files. Copy it if the measurement is the same; if it changed, record the reference run again`, adopted(`input: "bench-500-files"`, `status: "diagnostic"`), nil},
+		{"baseline " + base + ` is not comparable: its measured is e2e, this one's is component. Copy it if the measurement is the same; if it changed, record the reference run again`, adopted(`measured: "component"`, `status: "rejected"`), nil},
 		{"baseline " + base + ` ran on 2 RTX 5090, this one on 8 H100: a comparison across hardware is "diagnostic", not "rejected"`, adopted(`gpu: "H100"`, `gpu_count: 8`, `status: "rejected"`), nil},
 		{"baseline " + base + ` ran on 2 RTX 5090, this one on 1 RTX 5090: a comparison across hardware is "diagnostic", not "adopted"`, adopted(`gpu_count: 1`), nil},
 		// What a write names.
@@ -385,6 +386,8 @@ func TestMemoryRefusals(t *testing.T) {
 		{"the text holds what looks like a password in a URL. Remove it and run again", memDoc(memNote, `title: "Use https://ana:hunter2@registry.example/v2"`), nil},
 		{"the text holds what looks like a password in a URL. Remove it and run again", memDoc(memNote, `title: "postgres://user:@localhost/db"`), nil},
 		{"the text holds what looks like an access token. Remove it and run again", memDoc(memNote, `title: "Set `+token+`"`), nil},
+		{"the text holds what looks like a password in a URL. Remove it and run again", memDoc(memNote, `title: "Use https:\/\/ana:hunter2@registry.example\/v2"`), nil},
+		{"the text holds what looks like an access token. Remove it and run again", memDoc(memNote, `tags: ["Set gh\u0070_`+token[4:]+`"]`), nil},
 		{"the text holds what looks like an access token. Remove it and run again", memDoc(memNote) + "npm_config_registry_url\n", nil},
 		{"the text holds what looks like an access token. Remove it and run again", memDoc(memNote) + "ASIAN_LANGUAGES_BENCHMARK_SUBSET\n", nil},
 		{"the text holds what looks like an access token. Remove it and run again", memDoc(memNote) + "sk-learn-classifier-benchmark\n", nil},
@@ -395,6 +398,7 @@ func TestMemoryRefusals(t *testing.T) {
 		{"the text holds what looks like an access token. Remove it and run again", memDoc(memConclusion), []string{"propose", "--domain", "inference", "--supersede", current, "--reason", token}},
 		// A domain.
 		{"a domain is 1 to 32 of a-z, 0-9 and -, not starting with -", experiment(), []string{"record", "--domain", "-x"}},
+		{"a domain is 1 to 32 of a-z, 0-9 and -, not starting with -", experiment(), []string{"record", "--domain", ""}},
 		{"a domain is 1 to 32 of a-z, 0-9 and -, not starting with -", experiment(), []string{"record", "--domain", "Inference"}},
 		{"a domain is 1 to 32 of a-z, 0-9 and -, not starting with -", experiment(), []string{"record", "--domain", "_team"}},
 		{"a domain is 1 to 32 of a-z, 0-9 and -, not starting with -", memDoc(memConclusion), []string{"propose", "--domain", strings.Repeat("a", 33)}},
@@ -411,15 +415,36 @@ func TestMemoryRefusals(t *testing.T) {
 	memNew(t, ordinary, "record", "--domain", "inference")
 
 	// The system's refusal says what to ask the person for.
+	sandbox := ". If you run in a sandbox, ask the person to allow writes to ~/.openmachine\n"
 	if os.Geteuid() != 0 {
 		dir := filepath.Join(store, "inference", "records")
 		os.Chmod(dir, 0o500)
-		defer os.Chmod(dir, 0o700)
 		code, out, errs := memRun(memDoc(memNote), "record", "--domain", "inference")
-		if want := "permission denied. If you run in a sandbox, ask the person to allow writes to ~/.openmachine\n"; code != 1 || out != "" ||
-			!strings.HasPrefix(errs, "om: cannot write "+dir+"/NOTE-") || !strings.HasSuffix(errs, ".md: "+want) {
+		os.Chmod(dir, 0o700)
+		if code != 1 || out != "" || !strings.HasPrefix(errs, "om: cannot write "+dir+"/NOTE-") || !strings.HasSuffix(errs, ".md: permission denied"+sandbox) {
 			t.Errorf("a read-only folder: exit %d, %q, %q", code, out, errs)
 		}
+		// A replacement whose event cannot be written retires nothing, and can be proposed again.
+		dir = filepath.Join(store, "inference", "events")
+		os.Chmod(dir, 0o500)
+		before := memFiles()
+		code, out, errs = memRun(memDoc(memConclusion, `claim: "Batch 16."`), "propose", "--domain", "inference", "--supersede", current, "--reason", "r")
+		os.Chmod(dir, 0o700)
+		if code != 1 || out != "" || !strings.HasPrefix(errs, "om: cannot write "+dir+"/EV-") || !slices.Equal(before, memFiles()) {
+			t.Errorf("an event that cannot be written: exit %d, %q, %q", code, out, errs)
+		}
+		if out := memOK(t, memDoc(memConclusion, `claim: "Batch 16."`), "propose", "--domain", "inference", "--supersede", current, "--reason", "r"); !strings.HasSuffix(out, "\tcurrent\n") {
+			t.Errorf("the replacement, proposed again, printed %q", out)
+		}
+	}
+	// A link to nothing where the store should be is the system's refusal too, not a name to try again.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.Symlink(filepath.Join(home, "unplugged"), filepath.Join(home, ".openmachine")); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errs := memRun(memDoc(memNote), "record", "--domain", "inference"); code != 1 || out != "" || !strings.HasSuffix(errs, ".md: file exists"+sandbox) {
+		t.Errorf("a link to nothing: exit %d, %q, %q", code, out, errs)
 	}
 }
 
@@ -519,6 +544,11 @@ func TestMemoryStanding(t *testing.T) {
 	if got := memLines(memOK(t, "", "query", "knowledge", "gpu=RTX 5090", "machine=none")); len(got) != 1 || got[0][0] != fourth || got[0][1] != "current" || got[0][2] != "training" {
 		t.Errorf("across domains: %v", got)
 	}
+	// A record that holds an event's keys is no event.
+	note := memNew(t, memDoc(memNote, `type: "archive"`, `target: "`+fourth+`"`), "record", "--domain", "training")
+	if got := memOK(t, "", "get", fourth); !strings.HasSuffix(got, "\nstanding: current\n") || !strings.Contains(got, "---\nThe body.\n"+note+" target\n") {
+		t.Errorf("get beside a record that names it as target printed %q", got)
+	}
 }
 
 func TestMemoryRetestAndEvidence(t *testing.T) {
@@ -588,6 +618,18 @@ func TestMemoryRetestAndEvidence(t *testing.T) {
 	memOK(t, "", "mark", "archive", newer, "--author", "codex", "--reason", "a bug since fixed")
 	if got := mark(archived); !strings.HasSuffix(got, " (evidence archived)") {
 		t.Errorf("archived evidence printed %q", got)
+	}
+	if records := filepath.Join(store, "inference", "records"); os.Geteuid() != 0 {
+		os.Chmod(records, 0)
+		_, out, errs := memRun("", "query", "knowledge", "topic=b")
+		code, _, refusal := memRun("", "get", last)
+		os.Chmod(records, 0o700)
+		if strings.Contains(out, "evidence") || errs != "om: skipped "+records+": permission denied\n" {
+			t.Errorf("evidence in a folder that cannot be listed: %q, %q", out, errs)
+		}
+		if code != 1 || !strings.HasSuffix(refusal, "om: "+last+" cannot be read by this om: its file is damaged, or a later om wrote it\n") {
+			t.Errorf("get of a file in a folder that cannot be listed: exit %d, %q", code, refusal)
+		}
 	}
 	os.Remove(filepath.Join(store, "inference", "records", last+".md"))
 	if got := mark(kept); !strings.HasSuffix(got, " (evidence missing)") {
@@ -906,15 +948,15 @@ func TestMemoryDamagedAndLater(t *testing.T) {
 	}
 
 	// A later om's files are read in part, and marked.
-	plan, prefix, paused := "NOTE-20270101T000000Z-00000011", "PLAN-20270101T000000Z-00000012", "EXP-20270101T000000Z-00000013"
-	derived, retract, flag := "K-20270101T000000Z-00000014", "EV-20270101T000000Z-00000015", "EV-20270101T000000Z-00000016"
+	plan, prefix, paused := "NOTE-99990101T000000Z-00000011", "PLAN-99990101T000000Z-00000012", "EXP-99990101T000000Z-00000013"
+	derived, retract, flag := "K-99990101T000000Z-00000014", "EV-99990101T000000Z-00000015", "EV-99990101T000000Z-00000016"
 	memPut(t, store, "coding", "records", plan, "kind: \"plan\"\ntitle: \"Three steps\"\nsteps: 3\n")
 	memPut(t, store, "coding", "records", prefix, "title: \"A new kind of file\"\n")
 	memPut(t, store, "coding", "records", paused, "kind: \"experiment\"\nstatus: \"paused\"\nchange: \"Batch 48\"\n")
 	memPut(t, store, "coding", "knowledge", derived, "topic: \"derived-topic\"\nclaim: \"Derived.\"\nbasis: \"derived\"\n")
 	memPut(t, store, "coding", "events", retract, "type: \"retract\"\ntarget: \""+current+"\"\nauthor: \"later\"\nreason: \"taken back\"\n")
 	memPut(t, store, "coding", "events", flag, "type: \"flag\"\ntarget: \""+judged+"\"\n")
-	memPut(t, store, "coding", "events", "EV-20270101T000000Z-00000017", "type: \"retract\"\ntarget: \""+archived+"\"\n")
+	memPut(t, store, "coding", "events", "EV-99990101T000000Z-00000017", "type: \"retract\"\ntarget: \""+archived+"\"\n")
 	update := func(n int) string {
 		return fmt.Sprintf("om: a later om wrote %d files here; this om reads them in part. To read them in full, update Open Machine: %s\n", n, memHow())
 	}
@@ -990,10 +1032,10 @@ func TestMemoryDamagedAndLater(t *testing.T) {
 	}
 
 	// A later format shows only its ID and domain, and still says what it replaces and targets.
-	format := "NOTE-20270101T000000Z-00000021"
+	format := "NOTE-99990101T000000Z-00000021"
 	memPut(t, store, "coding", "records", format, "om_format: 2\nkind: \"note\"\ntitle: {\"text\": \"an object\"}\nreplaces: \""+old+"\"\n")
-	memPut(t, store, "coding", "events", "EV-20270101T000000Z-00000022", "om_format: 2\ntype: \"archive\"\ntarget: \""+cites+"\"\n")
-	memPut(t, store, "coding", "knowledge", "K-20270101T000000Z-00000023", "om_format: 2\ntopic: \"cited\"\nbasis: \"user_stated\"\n")
+	memPut(t, store, "coding", "events", "EV-99990101T000000Z-00000022", "om_format: 2\ntype: \"archive\"\ntarget: \""+cites+"\"\n")
+	memPut(t, store, "coding", "knowledge", "K-99990101T000000Z-00000023", "om_format: 2\ntopic: \"cited\"\nbasis: \"user_stated\"\n")
 	_, out, errs := memRun("", "query", "records", "--history")
 	lines = memLines(out)
 	if errs != update(10) || len(lines) != 7 || !slices.Equal(lines[0], []string{format, "coding (later om)"}) ||
@@ -1008,7 +1050,7 @@ func TestMemoryDamagedAndLater(t *testing.T) {
 		t.Errorf("beside a later format: %v", got)
 	}
 	_, out, _ = memRun("", "get", cites)
-	if !strings.HasSuffix(out, "standing: unknown\nEV-20270101T000000Z-00000022 (later om)\n") {
+	if !strings.HasSuffix(out, "standing: unknown\nEV-99990101T000000Z-00000022 (later om)\n") {
 		t.Errorf("get of what a later format's event names printed %q", out)
 	}
 	memRefused(t, refusal(format), "", "mark", "archive", format, "--author", "a", "--reason", "r")

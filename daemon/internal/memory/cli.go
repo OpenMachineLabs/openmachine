@@ -76,9 +76,10 @@ func (c *command) run(args []string) error {
 	// has reports whether the command line holds n words and only this command's flags, each of them unless optional.
 	has := func(n int, needed []string, optional ...string) bool {
 		ok := len(words) == n || n < 0 && len(words) >= -n
+		given := map[string]bool{}
+		flags.Visit(func(f *flag.Flag) { given[f.Name] = true })
 		flags.VisitAll(func(f *flag.Flag) {
-			set := f.Value.String() != f.DefValue
-			ok = ok && (set && slices.Contains(optional, f.Name) || set == slices.Contains(needed, f.Name))
+			ok = ok && (given[f.Name] && slices.Contains(optional, f.Name) || given[f.Name] == slices.Contains(needed, f.Name))
 		})
 		return ok
 	}
@@ -90,7 +91,8 @@ func (c *command) run(args []string) error {
 			return c.record(*domain)
 		}
 		return c.propose(*domain, *supersede, *why, *dispute)
-	case command == "mark" && len(words) > 0 && (words[0] == "supersede" && has(2, []string{"by", "author", "reason"}) || oneOf("confirm|archive", words[0]) && has(2, []string{"author", "reason"})):
+	case command == "mark" && len(words) > 0 && *author != "" && *why != "" &&
+		(words[0] == "supersede" && *by != "" && has(2, []string{"by", "author", "reason"}) || oneOf("confirm|archive", words[0]) && has(2, []string{"author", "reason"})):
 		return c.mark(words[0], words[1], *by, *author, *why)
 	case command == "query" && has(-1, nil, "text", "history") && oneOf("records|knowledge", words[0]):
 		var filters []filter

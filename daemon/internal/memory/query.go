@@ -151,7 +151,7 @@ func (c *command) get(id string) error {
 	for _, key := range naming {
 		for _, other := range c.docs {
 			if !slices.Contains(other.names(key), id) {
-			} else if key != "target" {
+			} else if key != "target" || other.folder != "events" {
 				links = append(links, other.id+" "+key)
 			} else if other.bare {
 				events = append(events, other.id+" (later om)")

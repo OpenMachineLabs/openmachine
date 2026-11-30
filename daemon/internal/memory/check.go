@@ -139,7 +139,8 @@ func (d *doc) check(headline string, fields []field) error {
 	} else if err := verify(d, fields); err != nil {
 		return err
 	}
-	return unsecret(d.text)
+	// A secret is one as written and as read: JSON can spell a character another way.
+	return unsecret(d.text + "\n" + strings.Join(d.texts(), "\n"))
 }
 
 // ref returns the file a write names, which this om must have read in full.
@@ -251,7 +252,7 @@ func (c *command) measured(d *doc, domain string) (string, error) {
 	}
 	for _, key := range []string{"metric", "metric_definition", "direction", "input", "measured"} {
 		if b.str(key) != d.str(key) {
-			return "", fmt.Errorf("baseline %s is not comparable: its %s is %q, this one's is %q. Copy it if the measurement is the same; if it changed, record the reference run again", b.id, key, b.str(key), d.str(key))
+			return "", fmt.Errorf("baseline %s is not comparable: its %s is %s, this one's is %s. Copy it if the measurement is the same; if it changed, record the reference run again", b.id, key, b.str(key), d.str(key))
 		}
 	}
 	theirs, _ := b.num("gpu_count")
@@ -324,10 +325,15 @@ func (c *command) propose(domain, supersede, why string, dispute bool) error {
 	if newest != nil && newest.raw["software"] != "" {
 		front += "software: " + newest.raw["software"] + "\n"
 	}
-	written, err := c.write(domain, "K", front, d.body)
-	if err == nil && old != nil {
-		_, err = c.write(old.domain, "EV", event("supersede", old.id, written.id, why, d.str("author")), "")
+	// The event comes first: until the conclusion it names exists it retires nothing, so
+	// a write that fails between the two leaves the old conclusion as it stood.
+	id, created := newID("K")
+	if old != nil {
+		if _, err := c.write(old.domain, "EV", event("supersede", old.id, id, why, d.str("author")), ""); err != nil {
+			return err
+		}
 	}
+	written, err := c.put(domain, id, created, front, d.body)
 	if err != nil {
 		return err
 	}

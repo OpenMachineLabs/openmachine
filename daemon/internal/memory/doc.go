@@ -70,7 +70,7 @@ func parse(text string) (*doc, error) {
 		switch _, twice := d.raw[key]; {
 		case !more:
 			return nil, errors.New("no line --- ends the front matter")
-		case !keyName.MatchString(key) || raw != strings.TrimSpace(raw) || !utf8.ValidString(raw) || json.Unmarshal([]byte(raw), &v) != nil:
+		case !keyName.MatchString(key) || raw != strings.TrimSpace(raw) || strings.ContainsAny(raw, "\t\r") || !utf8.ValidString(raw) || json.Unmarshal([]byte(raw), &v) != nil:
 			return nil, fmt.Errorf(`line %d is not "key: JSON"`, n)
 		case twice:
 			return nil, fmt.Errorf("line %d holds %s a second time", n, key)
@@ -111,6 +111,15 @@ func (d *doc) list(key string) []string {
 func (d *doc) num(key string) (float64, bool) {
 	n, ok := d.val[key].(float64)
 	return n, ok
+}
+
+// texts are the strings d's values hold, as a reader decodes them.
+func (d *doc) texts() []string {
+	var texts []string
+	for _, key := range d.keys {
+		texts = append(append(texts, d.str(key)), d.list(key)...)
+	}
+	return texts
 }
 
 // names returns the IDs d holds under key, one of naming.

@@ -18,6 +18,7 @@ type store struct {
 	docs    []*doc
 	byID    map[string]*doc
 	skipped map[string]bool // the names, less .md, of files this om could not read
+	unread  bool            // a folder could not be listed, so a file not read may still exist
 	later   int             // how many files a later om wrote
 }
 
@@ -31,6 +32,7 @@ func load(root string, whole func(name string) bool, warn io.Writer) *store {
 	}
 	domains, err := os.ReadDir(root)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		s.unread = true
 		skip(root, err)
 	}
 	for _, domain := range domains {
@@ -44,6 +46,7 @@ func load(root string, whole func(name string) bool, warn io.Writer) *store {
 			dir := filepath.Join(root, domain.Name(), folder)
 			files, err := os.ReadDir(dir)
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				s.unread = true
 				skip(dir, err)
 			}
 			for _, file := range files {
@@ -143,43 +146,47 @@ func (s *store) admit(d *doc, name string) error {
 	return nil
 }
 
-// exists reports whether id names a file: one read, one skipped, or one a later om may
-// have written, which this om never calls missing.
+// exists reports whether id names a file: one read, one skipped, or one that a later om
+// may have written or a folder this om could not list may hold, which it never calls missing.
 func (s *store) exists(id string) bool {
 	form := idForm.FindStringSubmatch(id)
-	return s.byID[id] != nil || s.skipped[id] || form != nil && folders[form[1]] == ""
+	return s.byID[id] != nil || s.skipped[id] || form != nil && (folders[form[1]] == "" || s.unread)
 }
 
-// write creates one file of the store, whole or not at all, and never replaces one. front
-// is its front matter after id and created, which write sets. It returns the document as
-// a reader finds it.
+// write creates one file of the store under a new ID of prefix, whole or not at all, and
+// never replaces one. front is its front matter after id and created, which write sets.
+// It returns the document as a reader finds it.
 func (s *store) write(domain, prefix, front, body string) (*doc, error) {
-	dir := filepath.Join(s.root, domain, folders[prefix])
 	for {
 		id, created := newID(prefix)
-		text := "---\nid: " + quote(id) + "\ncreated: " + quote(created) + "\n" + front + "---\n" + body
-		if len(text) > maxDoc {
-			return nil, errors.New("the input is not a document: it is over 1 MiB")
+		if d, err := s.put(domain, id, created, front, body); !errors.Is(err, fs.ErrExist) {
+			return d, err
 		}
-		err := create(dir, id, text)
-		if errors.Is(err, fs.ErrExist) {
-			continue
-		} else if err != nil {
-			return nil, fmt.Errorf("cannot write %s: %s. If you run in a sandbox, ask the person to allow writes to ~/.openmachine", filepath.Join(dir, id+".md"), reason(err))
-		}
-		d, _ := parse(text)
-		d.id, d.domain, d.folder = id, domain, folders[prefix]
-		s.docs, s.byID[id] = append(s.docs, d), d
-		s.judge()
-		return d, nil
 	}
+}
+
+// put is write under an ID its caller made, and fails when a file has that ID already.
+func (s *store) put(domain, id, created, front, body string) (*doc, error) {
+	folder := folders[idForm.FindStringSubmatch(id)[1]]
+	dir := filepath.Join(s.root, domain, folder)
+	text := "---\nid: " + quote(id) + "\ncreated: " + quote(created) + "\n" + front + "---\n" + body
+	if len(text) > maxDoc {
+		return nil, errors.New("the input is not a document: it is over 1 MiB")
+	} else if err := create(dir, id, text); err != nil {
+		return nil, fmt.Errorf("cannot write %s: %w. If you run in a sandbox, ask the person to allow writes to ~/.openmachine", filepath.Join(dir, id+".md"), cause(err))
+	}
+	d, _ := parse(text)
+	d.id, d.domain, d.folder = id, domain, folder
+	s.docs, s.byID[id] = append(s.docs, d), d
+	s.judge()
+	return d, nil
 }
 
 // create writes text to a temporary name in dir and links it to <id>.md, so the file
 // appears whole or not at all, and an existing one stays as it was.
 func create(dir, id, text string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
+		return errors.New(reason(err)) // not a name that is taken, even when a link to nothing has the folder's
 	}
 	temporary := filepath.Join(dir, "."+id+".tmp")
 	f, err := os.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
@@ -200,10 +207,12 @@ func create(dir, id, text string) error {
 	return os.Link(temporary, filepath.Join(dir, id+".md"))
 }
 
-// reason is the system's own words for err, without the path.
-func reason(err error) string {
+// cause is the error under err, whose text is the system's own words without the path.
+func cause(err error) error {
 	for inner := errors.Unwrap(err); inner != nil; inner = errors.Unwrap(err) {
 		err = inner
 	}
-	return err.Error()
+	return err
 }
+
+func reason(err error) string { return cause(err).Error() }
