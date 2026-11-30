@@ -174,7 +174,7 @@ type hfMachine struct {
 	key           ed25519.PrivateKey
 	device, state string
 	mu            sync.Mutex
-	lifetimes     map[string]bool
+	lifetimes     map[string]bool // a lifetime's source has huggingface
 }
 
 func newHFMachine(t *testing.T, origin string) *hfMachine {
@@ -193,12 +193,23 @@ func (m *hfMachine) proofs() string  { return filepath.Join(m.state, "huggingfac
 func (m *hfMachine) lifetime(id string) (daemon.PassBinding, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return daemon.PassBinding{Source: "dev_source", SourceGrantRevision: 1, TargetGrant: "grant", TargetGrantRevision: 1, PolicyRevision: 2}, m.lifetimes[id]
+	allowed, there := m.lifetimes[id]
+	if !there {
+		return daemon.PassBinding{}, false
+	}
+	return daemon.PassBinding{Source: "dev_source", SourceGrantRevision: 1, TargetGrant: "grant", TargetGrantRevision: 1, PolicyRevision: 2}, allowed
 }
 
 func (m *hfMachine) drop(id string) {
 	m.mu.Lock()
 	delete(m.lifetimes, id)
+	m.mu.Unlock()
+}
+
+// lose takes huggingface from the source of the lifetime id, as a lease after a Disconnect does.
+func (m *hfMachine) lose(id string) {
+	m.mu.Lock()
+	m.lifetimes[id] = false
 	m.mu.Unlock()
 }
 
@@ -856,7 +867,6 @@ func TestHuggingFaceDroppedLifetimeEndsItsPass(t *testing.T) {
 	m.drop("lt2")
 	status, header, out = hfDo(t, client, "GET", h.URL+"/api/models/a/b", restricted, nil)
 	refused(t, "GET", status, header, out, 403, "Hugging Face on this machine ended: your access there changed. Connect to this machine again to start it.", true)
-	c.next(t, `ticket {"action":"account","pass":"pass-2","v":1}`)
 	c.next(t, `pass {"end":"lifetime","pass":"pass-2","v":1}`)
 }
 
@@ -868,21 +878,25 @@ func TestHuggingFaceLostAtARequestSaysWhyCloudEndedIt(t *testing.T) {
 	client := m.client(t)
 	capability := capabilityOf(t, h.Environment("lt1", true))
 	c.next(t, `pass {"v":1}`)
-	time.Sleep(100 * time.Millisecond)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if b, _ := os.ReadFile(filepath.Join(m.device, "huggingface-passes.json")); strings.Contains(string(b), `"pass":"pass-1"`) {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatalf("passes %s", b)
+		}
+	}
 	const disconnected = "Hugging Face on this machine ended: you disconnected Hugging Face. Connect to this machine again to start it."
 	c.mu.Lock()
 	c.ticket = func(map[string]any) (int, any) {
 		return 403, map[string]any{"error": "huggingface_pass_ended", "message": disconnected, "ended": "disconnected"}
 	}
 	c.mu.Unlock()
-	m.drop("lt1")
+	m.lose("lt1")
 	status, header, out := hfDo(t, client, "GET", h.URL+"/api/models/a/b", capability, nil)
 	refused(t, "GET", status, header, out, 403, disconnected, true)
 	c.next(t, `ticket {"action":"account","pass":"pass-1","v":1}`)
-	if b, _ := os.ReadFile(filepath.Join(m.device, "huggingface-passes.json")); string(b) != `{"format":1,"passes":[]}` {
-		t.Fatalf("passes %s", b)
-	}
-	c.quiet(t, 300*time.Millisecond) // Cloud ended it: no end is sent
+	c.next(t, `pass {"end":"lifetime","pass":"pass-1","v":1}`)
+	c.quiet(t, 300*time.Millisecond)
 }
 
 func TestHuggingFaceDroppedDuringItsFirstCallEndsThePassCloudGives(t *testing.T) {

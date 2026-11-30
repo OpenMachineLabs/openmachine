@@ -95,7 +95,7 @@ type HuggingFace struct {
 	client           *http.Client // never follows a redirect
 	device, routing  string       // where its files are, and the bundle's folder
 	proofs           string
-	lifetime         func(id string) (PassBinding, bool) // a lifetime's binding while it exists and its source's allow has huggingface
+	lifetime         func(id string) (PassBinding, bool) // a lifetime's binding while it exists, and whether its source's allow has huggingface
 	srv              *http.Server
 	done             chan struct{}
 
@@ -746,8 +746,11 @@ func (h *HuggingFace) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusForbidden, "read_only", hfReadOnly)
 		return
 	}
-	if _, ok := h.lifetime(e.Lifetime); !ok {
-		why := h.why(r.Context(), e)
+	if binding, ok := h.lifetime(e.Lifetime); !ok {
+		why := "lifetime"
+		if binding != (PassBinding{}) { // its source lost huggingface, as at a Disconnect: Cloud knows why
+			why = h.why(r.Context(), e)
+		}
 		h.Drop(e.Lifetime)
 		refuse(http.StatusForbidden, "pass_ended", hfEnded(why))
 		return
@@ -816,9 +819,8 @@ func (h *HuggingFace) ready(ctx context.Context, e *passEntry) error {
 	return errors.New("native: no pass yet")
 }
 
-// why is why e's pass ended, now that its lifetime is gone or its source's allow lost huggingface: Cloud
-// answers a ticket for a pass it ended, as at a Disconnect or Turn off, with why. Else it is e's lifetime.
-// A ticket Cloud mints is not used.
+// why is why Cloud ended e's pass, whose source's allow lost huggingface: Cloud answers a ticket for a pass
+// it ended, as at a Disconnect or Turn off, with why. Else it is e's lifetime. A ticket Cloud mints is not used.
 func (h *HuggingFace) why(ctx context.Context, e *passEntry) string {
 	h.mu.Lock()
 	pass := e.Pass
@@ -832,9 +834,6 @@ func (h *HuggingFace) why(ctx context.Context, e *passEntry) string {
 	if !errors.As(err, &ce) || ce.Code != "huggingface_pass_ended" || ce.Ended == "" {
 		return "lifetime"
 	}
-	h.mu.Lock()
-	h.end(e, ce.Ended) // Cloud ended it: the drop sends no end
-	h.mu.Unlock()
 	return ce.Ended
 }
 
