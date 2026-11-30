@@ -7,6 +7,7 @@ import io
 import os
 from pathlib import Path
 import shutil
+import socketserver
 import subprocess
 import tarfile
 import tempfile
@@ -42,7 +43,8 @@ class InstallScript(unittest.TestCase):
         self.publish(self.released)
         handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(self.root / "storage"))
         handler.log_message = lambda *args: None
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        # Not http.server's own server, which looks its address up in DNS: a macOS runner waits about 35 s for that.
+        server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.shutdown)
         self.downloads = f"http://127.0.0.1:{server.server_address[1]}/linux"
