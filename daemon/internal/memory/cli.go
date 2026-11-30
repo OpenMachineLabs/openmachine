@@ -18,14 +18,18 @@ const usage = `usage: om memory record --domain DOMAIN                          
        om memory mark supersede ID --by ID --author NAME --reason TEXT
        om memory mark confirm|archive ID --author NAME --reason TEXT
        om memory brief
-       om memory guide`
+       om memory guide
+       om memory setup [--remove | --status]`
 
-var errUsage = errors.New("usage")
+// errUsage is a command line om memory does not have; errSaid, a failure it already printed.
+var errUsage, errSaid = errors.New("usage"), errors.New("said")
 
 // A command is one run of om memory: it reads the store once, decides with no further
-// file access, and writes only through the store's write.
+// file access, and writes only through the store's write. setup alone leaves the store
+// unread, and writes the agents' files.
 type command struct {
 	self, root     string // how om was started, as one shell word, and the store's folder
+	started, home  string // how om was started, as it was given, and the home, for setup
 	stdin          io.Reader
 	stdout, stderr io.Writer
 	*store
@@ -34,12 +38,16 @@ type command struct {
 // Main runs om memory on the store in home, and returns its exit status: 0; 1 with one line
 // on stderr and nothing written; 2 with the usage for a command line it does not have. self
 // is the name om was started by, which the commands it prints start with, as one shell word.
+// setup alone writes outside the store, in the agents' folders in home, and exits 1 after
+// one line for each file it could not write.
 func Main(self, home string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	// The store's folder is chosen here and nowhere else.
-	c := &command{self: word(self), root: filepath.Join(home, ".openmachine", "memory"), stdin: stdin, stdout: stdout, stderr: stderr}
+	c := &command{self: word(self), root: filepath.Join(home, ".openmachine", "memory"), started: self, home: home, stdin: stdin, stdout: stdout, stderr: stderr}
 	switch err := c.run(args); {
 	case err == nil:
 		return 0
+	case err == errSaid:
+		return 1
 	case err == errUsage:
 		fmt.Fprintln(stderr, usage)
 		return 2
@@ -58,6 +66,7 @@ func (c *command) run(args []string) error {
 	domain, supersede, why := flags.String("domain", "", ""), flags.String("supersede", "", ""), flags.String("reason", "", "")
 	by, author, text := flags.String("by", "", ""), flags.String("author", "", ""), flags.String("text", "", "")
 	dispute, history := flags.Bool("dispute", false, ""), flags.Bool("history", false, "")
+	remove, status := flags.Bool("remove", false, ""), flags.Bool("status", false, "")
 	// Flags and words may come in any order.
 	var words []string
 	for rest := args[1:]; ; {
@@ -106,6 +115,8 @@ func (c *command) run(args []string) error {
 		return c.brief()
 	case command == "guide" && has(0, nil):
 		return c.guide()
+	case command == "setup" && has(0, nil, "remove", "status") && !(*remove && *status):
+		return c.setup(*remove, *status)
 	}
 	return errUsage
 }

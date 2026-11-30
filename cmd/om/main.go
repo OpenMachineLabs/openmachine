@@ -8,7 +8,7 @@
 //	om proxy [-state DIR] HOST
 //	om git-credential get|store|erase
 //	om github pr create|view|list ... | ci [REF]
-//	om memory record|query|get|propose|mark|brief|guide ...
+//	om memory record|query|get|propose|mark|brief|guide|setup ...
 //
 // The daemon takes its state and the Connector's identity from HOME. On
 // Linux every other command is the headless product's.
@@ -103,6 +103,6 @@ func main() {
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: om daemon -core-python PATH [-core-state DIR] [-core-config FILE]\n       om proxy [-state DIR] HOST\n"+
 		"       om git-credential get|store|erase\n       om github pr create|view|list ... | ci [REF]\n"+
-		"       om memory record|query|get|propose|mark|brief|guide ...")
+		"       om memory record|query|get|propose|mark|brief|guide|setup ...")
 	os.Exit(2)
 }
