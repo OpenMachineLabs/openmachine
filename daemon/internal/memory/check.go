@@ -101,14 +101,14 @@ func unsecret(text string) error {
 	return nil
 }
 
-// input reads the one document a write takes on standard input, and refuses the keys
+// input reads the one document a write takes, from the file it names or on standard input, and refuses the keys
 // that only om sets: software too, in a conclusion.
 func (c *command) input(set ...string) (*doc, error) {
 	b, err := io.ReadAll(io.LimitReader(c.stdin, maxDoc+1))
 	var d *doc
 	switch {
 	case err != nil:
-		err = fmt.Errorf("standard input: %v", err)
+		err = fmt.Errorf("it cannot be read: %s", reason(err))
 	case len(b) > maxDoc:
 		err = errors.New("it is over 1 MiB")
 	case !utf8.Valid(b):

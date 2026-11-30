@@ -31,7 +31,10 @@ BEFORE YOU START
   below when it fits.
 
 AFTER EVERY MEASUREMENT
-  om memory record --domain DOMAIN < record.md
+  om memory record --domain DOMAIN --file record.md
+- Write the document to a file and name it with --file. A command that holds
+  < or a here-document is asked about, or kept from writing, where the plain
+  one is not.
 - Record every run: kept, dropped, crashed, and planned but not run.
 - If om says it cannot write, you run in a sandbox, such as an Open Machine
   Read only or Workspace session. Reads still work. Ask the person to allow
@@ -92,7 +95,7 @@ WORK WITH NO NUMBER (a fix, a limit, a decision, research)
   never ask again; the person can ask what waits.
 
 CONCLUSIONS
-  om memory propose --domain DOMAIN < conclusion.md
+  om memory propose --domain DOMAIN --file conclusion.md
 - Propose only what will be used again. Query first, and reuse a topic's exact
   name: a topic is one name in every domain, so the same topic and scope in
   another domain is the same conclusion.

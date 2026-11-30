@@ -276,15 +276,70 @@ program.
 - `om memory brief` prints what holds for the project it is run in, on
   whatever machine, each line with its machine; outside a repository, what
   names no project. `om memory guide` says how to read and write the store.
-  An agent uses both once its instructions hold the line below. An Open
-  Machine session finds `om` on `PATH`; elsewhere, write `om`'s full path in
-  the line, not one through `$HOME`: on Linux `~/.local/bin/om` spelled out
-  from `/`, or `/usr/local/bin/om` where root installed it; on a Mac, the app's
+  An agent uses both once its instructions hold the line below, which
+  `om memory setup` writes. For an agent `setup` does not know, add it by
+  hand. An Open Machine session finds `om` on `PATH`; elsewhere, write `om`'s
+  full path in the line, not one through `$HOME`: on Linux `~/.local/bin/om`
+  spelled out from `/`, or `/usr/local/bin/om` where root installed it; on a
+  Mac, the app's
   `/Applications/OpenMachine.app/Contents/Resources/runtime/connector.app/Contents/Resources/bundle/om`.
 
 ```text
 At the start of every task, and when I ask you to remember something, run om memory brief and follow it.
 ```
+
+`om memory setup` turns memory on for each agent below whose folder is on the
+computer, `om memory setup --remove` turns it off and keeps the store, and
+`om memory setup --status` only reports. Each prints one line per agent, its
+fields separated by a tab: the agent, `on`, `off` or `not found`, and the file
+its line is in. An agent is `on` when its line and its entries are all there.
+
+| Agent | Folder | The line goes in | Runs `om memory` without asking |
+| --- | --- | --- | --- |
+| Claude Code | `$CLAUDE_CONFIG_DIR`, else `~/.claude` | `CLAUDE.md` | `settings.json` gains `Bash(<om> memory *)` in `permissions.allow` and `~/.openmachine` in `sandbox.filesystem.allowWrite` |
+| Codex | `$CODEX_HOME`, else `~/.codex` | `AGENTS.override.md` while it holds text, else `AGENTS.md` | `om`'s own `rules/om-memory.rules` |
+| Gemini CLI | `$GEMINI_CLI_HOME/.gemini`, else `~/.gemini` | `GEMINI.md` | `om`'s own `policies/om-memory.toml` |
+| GitHub Copilot | `$COPILOT_HOME`, else `~/.copilot` | `copilot-instructions.md` | |
+| OpenCode | `~/.config/opencode` | `AGENTS.md`; while it has none and `~/.claude/CLAUDE.md` exists, that file, which OpenCode then reads | |
+| Qwen Code | `$QWEN_HOME`, else `~/.qwen` | `QWEN.md` | |
+| Goose | `~/.config/goose` | `.goosehints` | |
+| Factory Droid | `~/.factory` | `AGENTS.md` | |
+| Amp | `~/.config/amp` | `AGENTS.md` | |
+| Crush | `~/.config/crush` | `CRUSH.md` | |
+| Zed | `~/.config/zed` | `AGENTS.md` | |
+| Kiro | `~/.kiro` | `om`'s own `steering/om-memory.md` | |
+| Auggie | `~/.augment` | `om`'s own `rules/om-memory.md` | |
+
+- The line names `om` by the full path it was started by, or the one `PATH`
+  gives a bare name, as one shell word. `setup` refuses a name it cannot make
+  a full path of.
+- `setup` writes only what is missing. In a person's file the line is added
+  at the end, after an empty line, and every other byte stays; a line that
+  names another `om` is replaced where it is. A missing file is made.
+  `--remove` takes out each such line with the empty line before it, and
+  leaves a line the person reworded.
+- A file of `om`'s own holds only `om`'s text, and `--remove` deletes it.
+- In Claude Code's `settings.json` every other key keeps its value and its
+  order, and the file is written with two-space indentation. `--remove` takes
+  out the two values and leaves the lists.
+- Each file is written whole or not at all, through a symbolic link to the
+  file it names, and keeps its mode. A file `setup` cannot write, as one that
+  is read-only or a `settings.json` that is not a JSON object, is left as it
+  is and named on standard error as `om: cannot write <path>: <reason>`;
+  `setup` then goes on with the others and exits 1.
+- What lets `om memory` run without asking matches a command of plain words.
+  `record` and `propose` so take their document from `--file FILE`, as the
+  guide prints them; one that reads it through `<` or a here-document is asked
+  about, and Codex keeps it in its sandbox.
+- Codex runs a command it allows outside its sandbox. Gemini CLI's own
+  sandbox, off unless a person turns it on, still refuses a write to the
+  store.
+- For Claude Code, `setup` makes the folder `~/.openmachine`, empty: its
+  sandbox on Linux lets a command write only a folder that is there when the
+  session starts. `--remove` leaves the folder. `setup` never reads or writes
+  the store in it.
+- An agent too old to read the file named here prints `on` all the same;
+  Crush and Zed read theirs only in recent versions.
 
 ## Linux
 

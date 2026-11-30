@@ -1238,15 +1238,50 @@ func TestMemoryUsage(t *testing.T) {
 		{"mark", "archive", "K-1", "--author", "a", "--reason", "r", "--by", "K-2"}, {"mark", "supersede", "K-1", "--author", "a", "--reason", "r"},
 		{"mark", "confirm", "K-1", "K-2", "--author", "a", "--reason", "r"},
 		{"query"}, {"query", "events"}, {"query", "records", "status"}, {"query", "records", "Status=x"}, {"query", "records", "--domain", "a"},
-		{"get"}, {"get", "K-1", "K-2"}, {"get", "K-1", "--history"}, {"brief", "now"}, {"guide", "--text", "x"}, {"guide", "--unknown"}, {"setup"},
+		{"get"}, {"get", "K-1", "K-2"}, {"get", "K-1", "--history"}, {"brief", "now"}, {"guide", "--text", "x"}, {"guide", "--unknown"}, {"guide", "--status"}, {"brief", "--remove"},
+		{"record", "--domain", "a", "--file"}, {"get", "K-1", "--file", "x"}, {"mark", "archive", "K-1", "--author", "a", "--reason", "r", "--file", "x"},
+		{"setup", "now"}, {"setup", "--remove", "--status"}, {"setup", "--history"}, {"setup", "--domain", "a"}, {"setup", "--all"},
 	} {
-		if code, out, errs := m.run(memDoc(memNote), args...); code != 2 || out != "" || !strings.HasPrefix(errs, "usage: om memory record --domain DOMAIN") || strings.Count(errs, "\n") != 8 {
+		if code, out, errs := m.run(memDoc(memNote), args...); code != 2 || out != "" || !strings.HasPrefix(errs, "usage: om memory record --domain DOMAIN") || !strings.HasSuffix(errs, "\n       om memory setup [--remove | --status]\n") || strings.Count(errs, "\n") != 9 {
 			t.Errorf("om memory %q: exit %d, %q, %q", args, code, out, errs)
 		}
 	}
 	if _, err := os.Stat(filepath.Dir(store)); err == nil {
 		t.Errorf("a command line om does not have made the store")
 	}
+	if names, _ := os.ReadDir(m.home); len(names) != 0 {
+		t.Errorf("a command line om does not have wrote %v", names)
+	}
+}
+
+// A write takes its document from the file --file names, so its command is plain words,
+// and from standard input otherwise.
+func TestMemoryFile(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	file := func(name, text string) string {
+		path := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	note := file("record.md", memDoc(memNote))
+	id := m.new("", "record", "--domain", "coding", "--file", note)
+	if got := m.ok("", "get", id); !strings.Contains(got, "Training would not start") {
+		t.Errorf("the record from a file holds %q", got)
+	}
+	// The file is the document also when standard input holds another.
+	if id := m.new("not a document", "propose", "--file", file("conclusion.md", memDoc(memConclusion)), "--domain", "inference"); !strings.HasPrefix(id, "K-") {
+		t.Errorf("propose --file printed %q", id)
+	}
+	// What cannot be read, or is no document, is refused as on standard input, and named on one line.
+	missing := filepath.Join(t.TempDir(), "no\tfile.md")
+	m.refused("cannot read "+strings.Replace(missing, "\t", `\t`, 1)+": no such file or directory", memDoc(memNote), "record", "--domain", "coding", "--file", missing)
+	m.refused("cannot read : no such file or directory", memDoc(memNote), "record", "--domain", "coding", "--file", "")
+	m.refused("the input is not a document: it cannot be read: is a directory", memDoc(memNote), "record", "--domain", "coding", "--file", t.TempDir())
+	m.refused("the input is not a document: line 1 is not ---", memDoc(memNote), "propose", "--domain", "coding", "--file", file("x.md", "x\n"))
+	m.refused("the input is not a document: it is over 1 MiB", "", "record", "--domain", "coding", "--file", file("big.md", memDoc(memNote)+strings.Repeat("x", 1<<20)))
 }
 
 // The store is in the home the user database names, whatever $HOME says, as in a Read only or
