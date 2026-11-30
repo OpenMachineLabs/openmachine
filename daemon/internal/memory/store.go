@@ -27,7 +27,9 @@ type store struct {
 // one damaged file does not hide the rest.
 func load(root string, whole func(name string) bool, warn io.Writer) *store {
 	s := &store{root: root, byID: map[string]*doc{}, skipped: map[string]bool{}}
+	// A file's name is whatever was put in the folder: it is printed on one line, its control characters escaped.
 	skip := func(path string, err error) {
+		path = printable(strings.NewReplacer("\n", `\n`, "\t", `\t`).Replace(path))
 		fmt.Fprintf(warn, "om: skipped %s: %s\n", path, reason(err))
 	}
 	domains, err := os.ReadDir(root)

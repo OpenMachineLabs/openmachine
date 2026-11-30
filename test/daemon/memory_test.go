@@ -1010,6 +1010,12 @@ func TestMemoryDamagedAndLater(t *testing.T) {
 		os.Remove(dir + name + ".md")
 	}
 	m.refused("RUN-20260101T000000.000000Z-00000001 cannot be read by this om: its file is damaged, or a later om wrote it", "", "get", "RUN-20260101T000000.000000Z-00000001")
+	// A file's name is whatever was put in the folder: the line that skips it is one line, with no control character.
+	loud := memHome(t)
+	memPut(t, loud.store, "coding", "records", "\x1b]0;title\a\nom:\tits own line", "kind: \"note\"\n")
+	if _, _, errs := loud.run("", "brief"); errs != "om: skipped "+filepath.Join(loud.store, "coding", "records")+`/\x1b]0;title\a\nom:\tits own line.md: line 2 is not "key: JSON"`+"\n" {
+		t.Errorf("a file whose name holds control characters was skipped with %q", errs)
+	}
 	if got := m.ok("", "query", "knowledge", "topic=cited"); got != cited+"\tcurrent\tcoding\tcited\tCited. (evidence missing)\n" {
 		t.Errorf("evidence whose file was deleted printed %q", got)
 	}
