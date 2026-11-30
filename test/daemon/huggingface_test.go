@@ -51,6 +51,7 @@ type hfCloud struct {
 	team    bool // what pass answers
 	binding json.RawMessage
 	pass    func(body map[string]any) (int, any)
+	ticket  func(body map[string]any) (int, any) // nil mints one
 	hub     func(w http.ResponseWriter, r *http.Request)
 }
 
@@ -102,7 +103,11 @@ func (c *hfCloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "ticket":
 		c.tickets++
 		status, reply = 200, map[string]any{"ticket": fmt.Sprint("ticket-", c.tickets), "ttl_ms": 15 * 60 * 1000}
+		ticket := c.ticket
 		c.mu.Unlock()
+		if ticket != nil {
+			status, reply = ticket(body)
+		}
 	default:
 		c.mu.Unlock()
 		status, reply = 404, map[string]string{"error": "not_found", "message": "Not found."}
@@ -851,7 +856,33 @@ func TestHuggingFaceDroppedLifetimeEndsItsPass(t *testing.T) {
 	m.drop("lt2")
 	status, header, out = hfDo(t, client, "GET", h.URL+"/api/models/a/b", restricted, nil)
 	refused(t, "GET", status, header, out, 403, "Hugging Face on this machine ended: your access there changed. Connect to this machine again to start it.", true)
+	c.next(t, `ticket {"action":"account","pass":"pass-2","v":1}`)
 	c.next(t, `pass {"end":"lifetime","pass":"pass-2","v":1}`)
+}
+
+// A source that lost huggingface, as at a Disconnect, ends with why Cloud ended its pass.
+func TestHuggingFaceLostAtARequestSaysWhyCloudEndedIt(t *testing.T) {
+	c, origin := newHFCloud(t)
+	m := newHFMachine(t, origin)
+	h, _ := m.start(t)
+	client := m.client(t)
+	capability := capabilityOf(t, h.Environment("lt1", true))
+	c.next(t, `pass {"v":1}`)
+	time.Sleep(100 * time.Millisecond)
+	const disconnected = "Hugging Face on this machine ended: you disconnected Hugging Face. Connect to this machine again to start it."
+	c.mu.Lock()
+	c.ticket = func(map[string]any) (int, any) {
+		return 403, map[string]any{"error": "huggingface_pass_ended", "message": disconnected, "ended": "disconnected"}
+	}
+	c.mu.Unlock()
+	m.drop("lt1")
+	status, header, out := hfDo(t, client, "GET", h.URL+"/api/models/a/b", capability, nil)
+	refused(t, "GET", status, header, out, 403, disconnected, true)
+	c.next(t, `ticket {"action":"account","pass":"pass-1","v":1}`)
+	if b, _ := os.ReadFile(filepath.Join(m.device, "huggingface-passes.json")); string(b) != `{"format":1,"passes":[]}` {
+		t.Fatalf("passes %s", b)
+	}
+	c.quiet(t, 300*time.Millisecond) // Cloud ended it: no end is sent
 }
 
 func TestHuggingFaceDroppedDuringItsFirstCallEndsThePassCloudGives(t *testing.T) {
