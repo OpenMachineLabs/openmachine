@@ -16,6 +16,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -27,7 +28,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
+
 	"time"
 )
 
@@ -294,22 +295,16 @@ func proofName(capability string) string {
 	return hex.EncodeToString(sum[:16])
 }
 
-// proof writes e's proof when e is a live Full Access entry and it is missing.
+// proof writes e's proof, by rename, when e is a live Full Access entry and it is missing or not whole.
 func (h *HuggingFace) proof(e *passEntry) error {
 	if !e.Full || e.Ended != nil || e.dropped {
 		return nil
 	}
-	f, err := os.OpenFile(filepath.Join(h.proofs, proofName(e.Capability)), os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o400)
-	if errors.Is(err, os.ErrExist) {
+	name := proofName(e.Capability)
+	if fi, err := os.Lstat(filepath.Join(h.proofs, name)); err == nil && fi.Mode().IsRegular() && fi.Size() == int64(len(e.Capability)) {
 		return nil
-	} else if err != nil {
-		return err
 	}
-	_, err = f.WriteString(e.Capability)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	return err
+	return replace(h.proofs, name, []byte(e.Capability), 0o400)
 }
 
 // Close stops the broker.
@@ -341,12 +336,14 @@ func (h *HuggingFace) drop(lifetimes []string) {
 			return false
 		}
 		os.Remove(filepath.Join(h.proofs, proofName(e.Capability)))
-		if e.Pass == nil || e.Ended != nil {
+		if e.call == nil && (e.Pass == nil || e.Ended != nil) {
 			return true
 		}
 		if !e.dropped {
 			e.dropped = true
-			go h.ending(e)
+			if e.call == nil {
+				go h.ending(e)
+			} // else its call's answer ends the pass it gives
 		}
 		return false
 	})
@@ -406,6 +403,9 @@ func (h *HuggingFace) live(lifetime string) *passEntry {
 // entry, made when it has none, whose pass is asked for in the background. An entry in doubt is checked
 // first, for at most 5 seconds.
 func (h *HuggingFace) Environment(lifetime string, full bool) map[string]string {
+	if _, ok := h.lifetime(lifetime); !ok {
+		return nil // dropped since the session's lifetime was found
+	}
 	h.mu.Lock()
 	e := h.live(lifetime)
 	if e == nil {
@@ -480,6 +480,16 @@ func (h *HuggingFace) check(e *passEntry) *passCall {
 		e.call = nil
 		close(c.done)
 		switch {
+		case e.dropped: // its lifetime was dropped while the call was in flight: end the pass Cloud gave, if any
+			if err == nil {
+				e.Pass = &r.Pass
+			}
+			if e.Pass != nil && e.Ended == nil && !refused {
+				go h.ending(e)
+			} else {
+				h.entries = slices.DeleteFunc(h.entries, func(o *passEntry) bool { return o == e })
+				h.save()
+			}
 		case err == nil && (e.Pass == nil || *e.Pass == r.Pass):
 			e.Pass, e.known, e.expires, e.team, e.last = &r.Pass, true, time.Unix(r.ExpiresAt, 0), r.Team, nil
 			e.doubt = e.again
@@ -492,7 +502,7 @@ func (h *HuggingFace) check(e *passEntry) *passCall {
 			e.last = err
 		default: // its pass is not live: the lifetime's sessions get a new entry, with Cloud's new pass if any
 			h.end(e, "")
-			next := &passEntry{Lifetime: e.Lifetime, Capability: secret(), Full: e.Full, checked: e.checked}
+			next := &passEntry{Lifetime: e.Lifetime, Capability: secret(), Full: e.Full, checked: e.checked, doubt: e.again, again: e.again}
 			if err == nil {
 				next.Pass, next.known, next.expires, next.team = &r.Pass, true, time.Unix(r.ExpiresAt, 0), r.Team
 			} else {
@@ -689,6 +699,9 @@ func (h *HuggingFace) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength != 0 && row.limit <= 1<<20 {
 		var err error
 		if held, err = io.ReadAll(io.LimitReader(r.Body, row.limit+1)); err != nil {
+			if r.Context().Err() == nil {
+				refuse(http.StatusBadRequest, "not_routed", hfNotRouted)
+			}
 			return
 		}
 		if int64(len(held)) <= row.limit {
@@ -817,6 +830,7 @@ func (h *HuggingFace) ticket(ctx context.Context, e *passEntry, row hubRow) (str
 	}
 	h.mu.Lock()
 	if e.Ended == nil {
+		maps.DeleteFunc(e.tickets, func(_ string, t hubTicket) bool { return minted.After(t.until) })
 		e.tickets[key] = hubTicket{r.Ticket, minted.Add(time.Duration(r.TTL) * time.Millisecond)}
 	}
 	h.mu.Unlock()

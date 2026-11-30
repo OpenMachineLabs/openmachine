@@ -216,6 +216,8 @@ connection. No token is on the machine.
   and ends every pass.
 - The broker forwards only a fixed list of Hugging Face API, file and Git LFS
   requests, each under a 15-minute Cloud ticket; only Cloud adds the token.
+  Two, `/api/complete_multipart` and `/api/agent-harnesses`, go straight to
+  Hugging Face with no credential.
   Read only and Workspace only read. A refusal says why in `X-Error-Message`,
   in `X-HF-Warning`, which every `huggingface_hub` client prints, and in the
   body; one that needs the person's approval names the number to choose.
@@ -232,8 +234,8 @@ connection. No token is on the machine.
 - A person's computer holds their session on a machine the view lists while a
   socket `dial` to it lasts: it posts when the dial starts, every 2 minutes,
   and ends the session a minute after the last dial ends. A dial to a team's
-  machine waits for the first post. After Cloud declines, it posts again only
-  after the next change.
+  machine waits up to 5 seconds for its post. After Cloud declines, it posts
+  again only after the next change.
 - While a `watch` client is connected to a person's computer, the view's
   `requests` holds their waiting requests of every plugin, each with
   `expires_at` on this computer's clock, and new notices, read at most every

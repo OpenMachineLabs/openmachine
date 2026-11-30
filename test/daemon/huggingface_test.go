@@ -850,6 +850,54 @@ func TestHuggingFaceDroppedLifetimeEndsItsPass(t *testing.T) {
 	c.next(t, `pass {"end":"lifetime","pass":"pass-2","v":1}`)
 }
 
+func TestHuggingFaceDroppedDuringItsFirstCallEndsThePassCloudGives(t *testing.T) {
+	c, origin := newHFCloud(t)
+	m := newHFMachine(t, origin)
+	h, _ := m.start(t)
+	release := make(chan struct{})
+	c.script(func(body map[string]any) (int, any) {
+		if body["end"] == nil {
+			<-release
+		}
+		return c.answer(body)
+	}, nil)
+	env := h.Environment("lt1", true)
+	c.next(t, `pass {"v":1}`)
+	m.drop("lt1")
+	h.Drop("lt1")
+	if h.Environment("lt1", true) != nil {
+		t.Fatal("a dropped lifetime got an environment")
+	}
+	close(release)
+	c.next(t, `pass {"end":"lifetime","pass":"pass-1","v":1}`)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if b, _ := os.ReadFile(filepath.Join(m.device, "huggingface-passes.json")); string(b) == `{"format":1,"passes":[]}` {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatalf("passes %s", b)
+		}
+	}
+	if _, err := os.Stat(env["HF_TOKEN_PATH"]); !os.IsNotExist(err) {
+		t.Fatal("a dropped lifetime's proof was kept")
+	}
+	c.quiet(t, 300*time.Millisecond)
+
+	// A proof left empty is written again whole.
+	env = h.Environment("lt2", true)
+	c.next(t, `pass {"v":1}`)
+	path := env["HF_TOKEN_PATH"]
+	want, _ := os.ReadFile(path)
+	os.Remove(path)
+	if err := os.WriteFile(path, nil, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	h.Environment("lt2", true)
+	if got, _ := os.ReadFile(path); len(want) == 0 || string(got) != string(want) {
+		t.Fatalf("proof %q, want %q", got, want)
+	}
+	mode(t, path, 0o400)
+}
+
 func TestHuggingFaceForwardsAtMost64RequestsOfAPass(t *testing.T) {
 	c, origin := newHFCloud(t)
 	m := newHFMachine(t, origin)

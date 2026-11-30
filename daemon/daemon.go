@@ -31,8 +31,8 @@ import (
 )
 
 // StateDir is the daemon's private state under home. Core denies it, and the
-// Connector's state beside it, to restricted sessions, but for GitHubRouting,
-// which they read.
+// Connector's state beside it, to restricted sessions, but for GitHubRouting
+// and huggingface-routing, which they read.
 func StateDir(home string) string { return filepath.Join(home, ".local/state/openmachine-om") }
 
 // GitHubRouting is the folder of sessions' Git routing in the state.

@@ -858,7 +858,9 @@ func (s *session) launch(kind, command string) (err error) {
 		req.GitHub = &coreGitHub{Environment: gh.broker.Environment(capability), Client: gh.client}
 	}
 	if hf := d.huggingFace(); hf != nil && kind != "sftp" && slices.Contains(adm.source.Allow, "huggingface") {
-		req.HuggingFace = &coreHuggingFace{hf.Environment(lt.ID, adm.policy.Mode == "full_access")}
+		if env := hf.Environment(lt.ID, adm.policy.Mode == "full_access"); env != nil {
+			req.HuggingFace = &coreHuggingFace{env}
+		}
 	}
 	var stdio [3]*os.File
 	if s.master != nil {
