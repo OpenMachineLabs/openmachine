@@ -334,6 +334,10 @@ func (c *command) propose(domain, supersede, why string, dispute bool) error {
 	}
 	for _, k := range c.docs {
 		if k.folder == "knowledge" && k != old && live(k) && k.scope() == d.scope() && d.str("basis") != "inferred" && !dispute {
+			// Two already in dispute: superseding either names the other, so say how to settle them.
+			if old != nil {
+				return fmt.Errorf("%s also stands for this topic and scope, in dispute with %s. Settle them first with mark supersede LOSER --by WINNER --author NAME --reason TEXT, then supersede the one that is left", k.id, old.id)
+			}
 			return fmt.Errorf("%s already stands for this topic and scope. Run again with --supersede %s --reason TEXT to replace it, or --dispute to keep both", k.id, k.id)
 		}
 	}

@@ -41,9 +41,10 @@ AFTER EVERY MEASUREMENT
   (nvidia-smi --query-gpu=driver_version --format=csv,noheader), CUDA and each
   framework the job imports, such as "torch 2.6.0".
 - Name a machine the same way every time, in machines and in a conclusion's
-  machine: one you reach through Open Machine by its name there (gpu-a for
-  ssh gpu-a.om), another by what the hostname command prints on it, and this
-  computer as brief's first line names it.
+  machine: one you reach through Open Machine by the first name in its address
+  (gpu-a for ssh gpu-a.om, and for ssh gpu-a.team.om), another by what the
+  hostname command prints on it, and this computer as brief's first line
+  names it.
 - A run that tries again what an earlier record did names it, with
   "replaces": "ID". The earlier one then leaves default reads.
 - An earlier record that no longer applies and will not run again (a bug since
@@ -70,6 +71,10 @@ AFTER EVERY MEASUREMENT
   window, in the body.
 - Make the body as long as the work needs: purpose, change, how it was measured,
   result, correctness, readings, analysis, what it does not show, next step.
+- When the measuring ends, what you tell the person (what to keep, what the
+  limit is) is a conclusion: propose it, below, with the runs as evidence. A
+  later task reads conclusions first, and one that names no project is read
+  in every project.
 
 WORK WITH NO NUMBER (a fix, a limit, a decision, research)
 - A rule for how you work ("run the tests before a commit") is not kept here:
@@ -88,7 +93,12 @@ WORK WITH NO NUMBER (a fix, a limit, a decision, research)
 
 CONCLUSIONS
   om memory propose --domain DOMAIN < conclusion.md
-- Propose only what will be used again. Query first, and reuse a topic's exact name.
+- Propose only what will be used again. Query first, and reuse a topic's exact
+  name: a topic is one name in every domain, so the same topic and scope in
+  another domain is the same conclusion.
+- Give it the scope it was measured in, and no wider: the gpu it ran on, or
+  the machine when there is no GPU or the result is that machine's own; the
+  task or project when it holds only there.
 - When several records show the same kind of failure or rejection, propose one
   conclusion with them as evidence: a query prints only the newest 50 records.
 - If om says one already stands: --supersede ID --reason TEXT when your evidence
@@ -130,6 +140,7 @@ A link to more (a pull request, an issue, a run's page) goes in the body.
 
   status: baseline | adopted | rejected | failed | not_run | diagnostic | invalid
   correctness: pass | fail | not_run
+  with no GPU: gpu: "none" and gpu_count: 0
   optional keys: project (the name brief prints), runs, replaces, and any of
   your own (commit, seed, memory_gb, ...);
   they are kept, and query filters on them

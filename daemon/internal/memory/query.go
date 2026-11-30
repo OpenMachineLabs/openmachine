@@ -123,7 +123,7 @@ func (c *command) query(folder string, filters []filter, text string, history bo
 		if folder == "records" {
 			return cmp.Compare(b.stamp(), a.stamp()) // newest first
 		}
-		// By domain, topic, then age; a topic's scopes apart, so that two in dispute are on adjacent lines.
+		// By domain, topic, then age; a topic's scopes apart, so that two in dispute in one domain are on adjacent lines.
 		return cmp.Or(cmp.Compare(a.domain, b.domain), cmp.Compare(a.scope(), b.scope()), cmp.Compare(a.stamp(), b.stamp()))
 	})
 	c.print(found, 50, "; add a filter")

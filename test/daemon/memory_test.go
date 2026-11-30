@@ -561,8 +561,9 @@ func TestMemoryStanding(t *testing.T) {
 	if got := m.ok("", "get", third); !strings.HasSuffix(got, "standing: disputed\ndisputed with: "+second+"\n") {
 		t.Errorf("get of a disputed one printed %q", got)
 	}
-	// Superseding one of them while a third has the new one's topic and scope is refused, naming the third.
-	m.refused(third+" already stands for this topic and scope. Run again with --supersede "+third+" --reason TEXT to replace it, or --dispute to keep both",
+	// Superseding one of them while a third has the new one's topic and scope is refused, naming the
+	// third and how to settle the two, since superseding the third would name this one back.
+	m.refused(third+" also stands for this topic and scope, in dispute with "+second+". Settle them first with mark supersede LOSER --by WINNER --author NAME --reason TEXT, then supersede the one that is left",
 		memDoc(memConclusion, `claim: "Batch 18."`), "propose", "--domain", "inference", "--supersede", second, "--reason", "r")
 	if out := m.ok("", "mark", "supersede", second, "--by", third, "--author", "codex", "--reason", "the longer run decides"); !strings.HasSuffix(out, "\tsuperseded\n") {
 		t.Errorf("mark supersede printed %q", out)

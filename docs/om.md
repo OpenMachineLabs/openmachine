@@ -235,7 +235,8 @@ program.
   reads the person's store and cannot write it.
 - An agent keeps its work on the computer it runs on, also when the work ran
   on machines it reaches from there: a record and a conclusion name their
-  machines, one reached through Open Machine by its name there.
+  machines, one reached through Open Machine by the first name in its `.om`
+  address.
 - `om memory brief` prints what holds for the project it is run in, on
   whatever machine, each line with its machine; outside a repository, what
   names no project. `om memory guide` says how to read and write the store.
