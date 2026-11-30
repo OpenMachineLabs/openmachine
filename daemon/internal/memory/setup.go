@@ -16,7 +16,10 @@ import (
 // The line that has an agent use the store is these two around om's name, as one shell word.
 const lineStart, lineEnd = "At the start of every task, and when I ask you to remember something, run ", " memory brief and follow it."
 
-// What lets om memory run unasked, and write the store from a sandbox, in Codex and in Gemini CLI.
+// What lets om memory run unasked in Codex and in Gemini CLI. Each matches a command of
+// plain words only, which is why a write names its document with --file. Codex then runs it
+// outside its sandbox; Gemini CLI's sandbox, when a person turned it on, still keeps the
+// store from being written, and no setting of the person's opens it in every sandbox.
 const (
 	codexRule    = `prefix_rule(pattern = ["<om>", "memory"], decision = "allow", justification = "Open Machine memory: reads and writes only ~/.openmachine/memory")` + "\n"
 	geminiPolicy = `[[rule]]
@@ -24,7 +27,6 @@ toolName = "run_shell_command"
 commandPrefix = "<om> memory"
 decision = "allow"
 priority = 100
-allowRedirection = true
 `
 )
 
@@ -73,7 +75,8 @@ const (
 )
 
 // setup is om memory setup: it turns memory on, or off, for each agent found in the home, or
-// only says how each stands. It prints one line per agent, and never reads or writes the store.
+// only says how each stands. It prints one line per agent, and never reads or writes the
+// store: it only makes the folder ~/.openmachine, for Claude Code.
 func (c *command) setup(remove, status bool) error {
 	om, err := fullPath(c.started)
 	if err != nil {
@@ -108,6 +111,14 @@ func (c *command) setup(remove, status bool) error {
 			files = append(files, kept{path: filepath.Join(dir, a.allow), kind: ours, text: texts.Replace(a.text)})
 		} else if a.allow != "" {
 			files = append(files, kept{path: filepath.Join(dir, a.allow), kind: settings, text: "Bash(" + self + " memory *)"})
+		}
+		// Claude Code's sandbox on Linux lets a command write only a folder that is there
+		// when the session starts, so the store's is made now, empty. It is never removed.
+		if store := filepath.Join(c.home, ".openmachine"); a.allow != "" && a.text == "" && !status && !remove {
+			if err := os.MkdirAll(store, 0o700); err != nil {
+				fmt.Fprintf(c.stderr, "om: cannot write %s: %s\n", oneLine(store), reason(err))
+				failed = true
+			}
 		}
 		state := "on"
 		for _, f := range files {

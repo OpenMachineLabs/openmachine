@@ -327,7 +327,19 @@ its line is in. An agent is `on` when its line and its entries are all there.
   is read-only or a `settings.json` that is not a JSON object, is left as it
   is and named on standard error as `om: cannot write <path>: <reason>`;
   `setup` then goes on with the others and exits 1.
-- `setup` never reads or writes the store.
+- What lets `om memory` run without asking matches a command of plain words.
+  `record` and `propose` so take their document from `--file FILE`, as the
+  guide prints them; one that reads it through `<` or a here-document is asked
+  about, and Codex keeps it in its sandbox.
+- Codex runs a command it allows outside its sandbox. Gemini CLI's own
+  sandbox, off unless a person turns it on, still refuses a write to the
+  store.
+- For Claude Code, `setup` makes the folder `~/.openmachine`, empty: its
+  sandbox on Linux lets a command write only a folder that is there when the
+  session starts. `--remove` leaves the folder. `setup` never reads or writes
+  the store in it.
+- An agent too old to read the file named here prints `on` all the same;
+  Crush and Zed read theirs only in recent versions.
 
 ## Linux
 

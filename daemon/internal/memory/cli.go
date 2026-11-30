@@ -5,16 +5,17 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 )
 
-const usage = `usage: om memory record --domain DOMAIN                                          one record on standard input
+const usage = `usage: om memory record --domain DOMAIN [--file FILE]                            one record, in FILE or on standard input
        om memory query records|knowledge [KEY=VALUE]... [--text TEXT] [--history]
        om memory get ID
-       om memory propose --domain DOMAIN [--supersede ID --reason TEXT | --dispute]   one conclusion on standard input
+       om memory propose --domain DOMAIN [--file FILE] [--supersede ID --reason TEXT | --dispute]   one conclusion, the same
        om memory mark supersede ID --by ID --author NAME --reason TEXT
        om memory mark confirm|archive ID --author NAME --reason TEXT
        om memory brief
@@ -64,7 +65,7 @@ func (c *command) run(args []string) error {
 	flags := flag.NewFlagSet("", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	domain, supersede, why := flags.String("domain", "", ""), flags.String("supersede", "", ""), flags.String("reason", "", "")
-	by, author, text := flags.String("by", "", ""), flags.String("author", "", ""), flags.String("text", "", "")
+	by, author, text, file := flags.String("by", "", ""), flags.String("author", "", ""), flags.String("text", "", ""), flags.String("file", "", "")
 	dispute, history := flags.Bool("dispute", false, ""), flags.Bool("history", false, "")
 	remove, status := flags.Bool("remove", false, ""), flags.Bool("status", false, "")
 	// Flags and words may come in any order.
@@ -89,10 +90,23 @@ func (c *command) run(args []string) error {
 		return ok
 	}
 	switch command := args[0]; {
-	case command == "record" && has(0, []string{"domain"}), command == "propose" && has(0, []string{"domain"}, "supersede", "reason", "dispute") && (*supersede == "") == (*why == "") && !(*dispute && *supersede != ""):
+	case command == "record" && has(0, []string{"domain"}, "file"), command == "propose" && has(0, []string{"domain"}, "file", "supersede", "reason", "dispute") && (*supersede == "") == (*why == "") && !(*dispute && *supersede != ""):
 		if !domainName.MatchString(*domain) {
 			return errors.New("a domain is 1 to 32 of a-z, 0-9 and -, not starting with -")
-		} else if command == "record" {
+		}
+		// The document is the file --file names, so the command is plain words: one with
+		// < is asked about, or kept in the sandbox, by an agent that allows om memory.
+		named := false
+		flags.Visit(func(f *flag.Flag) { named = named || f.Name == "file" })
+		if named {
+			from, err := os.Open(*file)
+			if err != nil {
+				return fmt.Errorf("cannot read %s: %s", oneLine(*file), reason(err))
+			}
+			defer from.Close()
+			c.stdin = from
+		}
+		if command == "record" {
 			return c.record(*domain)
 		}
 		return c.propose(*domain, *supersede, *why, *dispute)
