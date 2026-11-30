@@ -43,6 +43,7 @@ func TestSignMatchesSharedVector(t *testing.T) {
 }
 
 func TestLease(t *testing.T) {
+	t.Parallel()
 	granted := func(sources ...string) daemon.Lease {
 		l := daemon.Lease{Target: &daemon.Target{GrantID: "g", GrantRevision: 1, Policy: json.RawMessage(`{"mode":"full_access"}`)}}
 		for _, s := range sources {
@@ -52,6 +53,7 @@ func TestLease(t *testing.T) {
 	}
 
 	t.Run("a late reply never extends its lease, and a lease running out closes nothing", func(t *testing.T) {
+		t.Parallel()
 		c, e, a := start(t)
 		p := c.presence()
 		seq := p.renewal()
@@ -103,6 +105,7 @@ func TestLease(t *testing.T) {
 	})
 
 	t.Run("losing Cloud admits nothing new and closes nothing; recovery applies changes before admitting", func(t *testing.T) {
+		t.Parallel()
 		c, e, a := start(t)
 		p := c.presence()
 		p.lease(p.renewal(), "r1", 60000, granted("s", "t"))
@@ -131,6 +134,7 @@ func TestLease(t *testing.T) {
 	})
 
 	t.Run("a renewal left unanswered stops admission on time, whatever renewals follow it", func(t *testing.T) {
+		t.Parallel()
 		c, e, a := start(t)
 		p := c.presence()
 		p.lease(p.renewal(), "r1", 60000, granted("s"))

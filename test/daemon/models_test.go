@@ -291,6 +291,7 @@ func TestModelsListFollowsNoRedirect(t *testing.T) {
 
 // A machine that gives no answer holds up only the requests that need a new list, and those together.
 func TestModelsListWaitsForNoOtherRequest(t *testing.T) {
+	t.Parallel()
 	m := newModels(t)
 	m.do("GET", address, "/v1/models", "")
 	m.studio.mu.Lock()

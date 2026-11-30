@@ -147,6 +147,7 @@ func TestLogVectors(t *testing.T) {
 }
 
 func TestLogQueue(t *testing.T) {
+	t.Parallel()
 	source, s := lease(1)
 	files := func(dir string) (names []string) {
 		entries, _ := os.ReadDir(dir)
@@ -344,6 +345,7 @@ func TestLogQueue(t *testing.T) {
 }
 
 func TestLogVisits(t *testing.T) {
+	t.Parallel()
 	source, s := lease(1)
 	t.Run("transports of one source and app share a connection, which its first admitted one connects", func(t *testing.T) {
 		l, _ := openLog(t)
@@ -525,6 +527,7 @@ func TestLogVisits(t *testing.T) {
 }
 
 func TestLogSending(t *testing.T) {
+	t.Parallel()
 	c, e, _ := start(t)
 	p := c.presence()
 	l := daemon.Lease{Target: &daemon.Target{GrantID: "g", GrantRevision: 1, Policy: json.RawMessage(`{"revision":1,"mode":"full_access","folders":[]}`), Record: json.RawMessage("null")}}

@@ -46,6 +46,7 @@ func (p *presence) presenceRenewal() (int64, bool, any) {
 }
 
 func TestPresence(t *testing.T) {
+	t.Parallel()
 	t.Run("renewals report whether this computer serves Code, Core's version and the modes it enforces, at once when one changes", func(t *testing.T) {
 		c, e, a := start(t)
 		p := c.presence()
