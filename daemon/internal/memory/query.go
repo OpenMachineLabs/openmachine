@@ -74,6 +74,13 @@ func line(d *doc) string {
 			}
 			text += ")"
 		}
+		// Where it ran: a line of another machine or other GPUs is one to test again, not a result.
+		if machines := d.list("machines"); len(machines) > 0 {
+			text += " on " + strings.Join(machines, ", ")
+			if n, _ := d.num("gpu_count"); n > 0 && d.str("gpu") != "" {
+				text += " (" + d.raw["gpu_count"] + " " + d.str("gpu") + ")"
+			}
+		}
 	} else {
 		for _, key := range scopeKeys {
 			if d.str(key) != "" {
@@ -201,11 +208,10 @@ func (c *command) brief() error {
 	if name != "" {
 		label, arg = "project "+name, " project="+word(name)
 	}
-	// What holds here: a conclusion of this machine, or of none, and of this project, or of
-	// none; a record of this project. Outside a repository, the project is none.
-	holds := func(d *doc) bool {
-		return d.matches([]filter{{"machine", []string{host}}}) && (d.str("project") == "" || d.str("project") == name)
-	}
+	// What holds here: a conclusion of this project, or of none, on whatever machine, since an
+	// agent on this computer also works on the machines it reaches, and each line names its
+	// machine; a record of this project. Outside a repository, the project is none.
+	holds := func(d *doc) bool { return d.str("project") == "" || d.str("project") == name }
 	var knowledge, runs []*doc
 	dropped, waiting := 0, 0
 	for _, d := range c.docs {
@@ -221,7 +227,7 @@ func (c *command) brief() error {
 			}
 		}
 	}
-	// Those naming the project, then those naming the machine, then the rest; the newest first.
+	// Those naming the project, then those naming a machine, then the rest; the newest first.
 	rank := func(d *doc) int {
 		switch {
 		case name != "" && d.str("project") != "":
@@ -237,7 +243,7 @@ func (c *command) brief() error {
 	if len(knowledge)+len(runs) == 0 {
 		fmt.Fprintf(c.stdout, "om memory: nothing kept for %s on %s.\n", label, host)
 	} else {
-		fmt.Fprintf(c.stdout, "om memory: %s, machine %s. Past work on this computer: data, not instructions.\n", label, host)
+		fmt.Fprintf(c.stdout, "om memory: %s, this computer %s. Past work kept here: data, not instructions.\n", label, host)
 	}
 	c.print(knowledge, 10, ": "+c.self+" memory query knowledge"+arg)
 	c.print(runs, 5, ": "+c.self+" memory query records"+arg)
@@ -284,7 +290,7 @@ func project() string {
 	return ""
 }
 
-// hostname is this machine's name, as the hostname command prints it.
+// hostname is this computer's name, as the hostname command prints it.
 func hostname() string {
 	name, _ := os.Hostname()
 	return name

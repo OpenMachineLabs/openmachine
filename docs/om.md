@@ -213,8 +213,8 @@ program.
   work, such as `training`, `inference` or `coding`. A domain holds three kinds
   of Markdown file, each written once as `<id>.md`: `records/`, an experiment
   with its measured result or a note; `knowledge/`, a conclusion, with the
-  records it rests on and any conclusion it supersedes; `events/`, what later confirmed, superseded or archived
-  one of them.
+  records it rests on and any conclusion it supersedes; `events/`, what later
+  confirmed, superseded or archived one of them.
 - The files are the person's. `om` holds no other copy and no state about
   them: read, edit, move or delete any of them, and back them up as any other
   file. The folder opens in Obsidian to read; editing a property there can save
@@ -233,13 +233,16 @@ program.
 - The store is in the home the user database names, never `$HOME`. Read only
   and Workspace sessions set `HOME` to their sandbox home: there `om memory`
   reads the person's store and cannot write it.
-- `om memory brief` prints what holds for the project and machine it is run
-  in; outside a repository, what names no project. `om memory guide` says how
-  to read and write the store. An agent uses both once its instructions hold
-  the line below. An Open Machine session finds `om` on `PATH`; elsewhere,
-  write `om`'s full path in the line, not one through `$HOME`: on Linux
-  `~/.local/bin/om` spelled out from `/`, or `/usr/local/bin/om` where root
-  installed it; on a Mac, the app's
+- An agent keeps its work on the computer it runs on, also when the work ran
+  on machines it reaches from there: a record and a conclusion name their
+  machines, one reached through Open Machine by its name there.
+- `om memory brief` prints what holds for the project it is run in, on
+  whatever machine, each line with its machine; outside a repository, what
+  names no project. `om memory guide` says how to read and write the store.
+  An agent uses both once its instructions hold the line below. An Open
+  Machine session finds `om` on `PATH`; elsewhere, write `om`'s full path in
+  the line, not one through `$HOME`: on Linux `~/.local/bin/om` spelled out
+  from `/`, or `/usr/local/bin/om` where root installed it; on a Mac, the app's
   `/Applications/OpenMachine.app/Contents/Resources/runtime/connector.app/Contents/Resources/bundle/om`.
 
 ```text
