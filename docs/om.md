@@ -219,8 +219,10 @@ connection. No token is on the machine.
   Read only and Workspace only read. A refusal says why in `X-Error-Message`,
   in `X-HF-Warning`, which every `huggingface_hub` client prints, and in the
   body; one that needs the person's approval names the number to choose.
-- On a Mac whose system proxy has no exception for `127.0.0.1`, Python sends
-  the broker's requests to that proxy; add `127.0.0.1` to its bypass list.
+- On a Mac with a system HTTP proxy, `huggingface_hub` sends even the broker's
+  requests to it, ignoring its exceptions: in your shell profile, export
+  `HTTP_PROXY` and `HTTPS_PROXY` with that proxy and
+  `NO_PROXY=127.0.0.1,localhost`.
 - To use your own login instead, run the command with
   `env -u HF_ENDPOINT -u HF_TOKEN_PATH -u SSL_CERT_FILE` (`-u HF_TOKEN` in a
   restricted session).
