@@ -13,7 +13,7 @@ import (
 )
 
 const usage = `usage: om memory record --domain DOMAIN [--file FILE]                            one record, in FILE or on standard input
-       om memory query records|knowledge [KEY=VALUE]... [--text TEXT] [--history]
+       om memory query records|knowledge [KEY=VALUE]... [--text WORDS] [--history]
        om memory get ID
        om memory view
        om memory propose --domain DOMAIN [--file FILE] [--supersede ID --reason TEXT | --dispute]   one conclusion, the same
