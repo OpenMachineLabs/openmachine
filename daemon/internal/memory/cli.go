@@ -186,12 +186,9 @@ func (c *command) load(whole func(name string) bool, warn io.Writer) {
 }
 
 // write creates one file in folder, as the store's write does, and says in it what wrote it.
-// The first write of a temporary folder makes its own store.
+// The first write of a temporary folder makes its own store, once nothing refuses the file.
 func (c *command) write(folder, prefix, front, body string) (*doc, error) {
-	if err := c.claim(); err != nil {
-		return nil, err
-	}
-	return c.store.write(folder, prefix, c.by+front, body)
+	return c.store.write(folder, prefix, c.by+front, body, c.claim)
 }
 
 // how says how to update Open Machine on this computer.

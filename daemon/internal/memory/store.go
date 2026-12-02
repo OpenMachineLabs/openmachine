@@ -158,17 +158,18 @@ func (s *store) exists(id string) bool {
 // write creates one file of the store under a new ID of prefix, whole or not at all, and
 // never replaces one. front is its front matter after id and created, which write sets.
 // It returns the document as a reader finds it.
-func (s *store) write(domain, prefix, front, body string) (*doc, error) {
+func (s *store) write(domain, prefix, front, body string, ready func() error) (*doc, error) {
 	for {
 		id, created := newID(prefix)
-		if d, err := s.put(domain, id, created, front, body); !errors.Is(err, fs.ErrExist) {
+		if d, err := s.put(domain, id, created, front, body, ready); !errors.Is(err, fs.ErrExist) {
 			return d, err
 		}
 	}
 }
 
-// put is write under an ID its caller made, and fails when a file has that ID already.
-func (s *store) put(domain, id, created, front, body string) (*doc, error) {
+// put is write under an ID its caller made, and fails when a file has that ID already. ready
+// runs once nothing refuses the file, just before it is created.
+func (s *store) put(domain, id, created, front, body string, ready func() error) (*doc, error) {
 	folder := folders[idForm.FindStringSubmatch(id)[1]]
 	dir := filepath.Join(s.root, domain, folder)
 	text := "---\nid: " + quote(id) + "\ncreated: " + quote(created) + "\n" + front + "---\n" + body
@@ -176,6 +177,8 @@ func (s *store) put(domain, id, created, front, body string) (*doc, error) {
 	if len(text) > maxDoc {
 		return nil, errors.New("the input is not a document: it is over 1 MiB")
 	} else if err != nil {
+		return nil, err
+	} else if err := ready(); err != nil {
 		return nil, err
 	} else if err := create(dir, id, text); err != nil {
 		return nil, unwritable(filepath.Join(dir, id+".md"), err)

@@ -403,6 +403,12 @@ func TestMemoryTemporary(t *testing.T) {
 	m.dir = live
 	m.new(memDoc(memNote), "record")
 
+	// A refused write makes no store: here a note that only the lines om adds take over 1 MiB.
+	refused := filepath.Join(tmp, "refused")
+	m.repo(refused, "")
+	m.dir = refused
+	near := memDoc(memNote)
+	m.refused("the input is not a document: it is over 1 MiB", near+strings.Repeat("x", 1<<20-len(near)), "record")
 	// A folder in a temporary root keeps its own store, and reads nothing of the person's.
 	first := filepath.Join(tmp, "case-1")
 	m.repo(first, "")

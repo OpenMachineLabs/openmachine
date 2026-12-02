@@ -212,6 +212,7 @@ func TestMemoryGPUs(t *testing.T) {
 		`"NVIDIA Graphics Device, 12282 MiB"`:            `gpu "NVIDIA Graphics Device, 12282 MiB" is what a driver prints for a GPU it does not know, so it names no GPU. Write the card's name from lspci on that machine, or from the person, with the memory nvidia-smi prints (NAME, 12282 MiB)`,
 		`"NVIDIA GeForce RTX 4060 Ti, 16380 MiB, 165 W"`: `gpu "NVIDIA GeForce RTX 4060 Ti, 16380 MiB, 165 W" is not a line om reads: NAME, MEMORY UNIT as the tool prints them, then ", MIG PROFILE" for a slice, ", N CU" for AMD or ", N-core GPU" for a Mac`,
 		`"NVIDIA GeForce RTX 3060, 512 MiB"`:             `gpu "NVIDIA GeForce RTX 3060, 512 MiB" is not a line om reads: NAME, MEMORY UNIT as the tool prints them, then ", MIG PROFILE" for a slice, ", N CU" for AMD or ", N-core GPU" for a Mac`,
+		`"Intel(R) Graphics [0x56], 8192 MiB"`:           `gpu "Intel(R) Graphics [0x56], 8192 MiB" is not a line om reads: NAME, MEMORY UNIT as the tool prints them, then ", MIG PROFILE" for a slice, ", N CU" for AMD or ", N-core GPU" for a Mac`,
 		`"none"`:                                         `gpu_count 0 goes with gpu "none", and gpu "none" with gpu_count 0`,
 		`"NVIDIA GeForce RTX 3060 [12GB] + 2x NVIDIA GeForce RTX 5090, 32607 MiB"`: `gpu names 3 GPUs (1x NVIDIA GeForce RTX 3060 [12GB] + 2x NVIDIA GeForce RTX 5090 [32GB]) and gpu_count is 2: give one line for each GPU the job used, joined with " + "`,
 	} {

@@ -21,7 +21,7 @@ var (
 	cores    = regexp.MustCompile(`^([0-9]+)(?:-core GPU|-core| cores)$`)
 	counted  = regexp.MustCompile(`^([0-9]+)x (.+)$`)
 	// What a driver prints for a GPU it does not know: a fixed list of fallbacks, not of GPUs.
-	unknownGPU = regexp.MustCompile(`(?i)^(NVIDIA )?Graphics Device$|Device [0-9a-f]{4}$|^Intel\(R\) Graphics \[0x..\]$|^0x[0-9a-f]+$|^gfx[0-9a-f]+$`)
+	unknownGPU = regexp.MustCompile(`(?i)^(NVIDIA )?Graphics Device$|Device [0-9a-f]{4}$|^0x[0-9a-f]+$|^gfx[0-9a-f]+$`)
 	spaces     = regexp.MustCompile(`\s+`)
 	words      = regexp.MustCompile(`[a-z0-9]+`)
 )
