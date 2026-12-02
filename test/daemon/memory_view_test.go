@@ -38,7 +38,7 @@ func TestMemoryView(t *testing.T) {
 	}
 	put("knowledge", conclusion, memDoc(memConclusion, `id: "`+conclusion+`"`, `evidence: ["`+experiment+`", "`+note+`", "EXP-20261201T070000.000000Z-0000000d"]`))
 	put("records", experiment, memDoc(memExperiment, `id: "`+experiment+`"`, `change: "Batch 24"`, `change_pct: -12.5`, `status: "adopted"`, `project: "asr-v2"`))
-	put("records", note, "---\nid: \""+note+"\"\nkind: \"note\"\nauthor: \"claude\"\nproject: \"asr\"\ntitle: \"An old process held the GPU\"\n---\n"+
+	put("records", note, "---\nid: \""+note+"\"\nkind: \"note\"\nauthor: \"claude\"\nproject: \"asr\"\ntitle: \"An old process held the GPU\"\ntags: []\n---\n"+
 		"before \x1b]52;c;aGk=\x07 after \x1b[2J and \u202egnirts\u202c.\n\nneedle 中文 cafe\u0301 か\u3099\n\nSee https://example.com/gpu\n")
 	put("records", "NOTE-20261201T060000.000000Z-0000000e", "not a document")
 
@@ -200,10 +200,13 @@ func TestMemoryView(t *testing.T) {
 	send("\x1b/\"needle k\t")
 	screen(`/ "needle k▏`)
 	// A property, a phrase and a URL, which is a word since no file has a key https.
-	for search, want := range map[string]string{"[basis:user_stated]": "Batch 24 is the largest that fits", `"held the"`: "An old process held the GPU", "https://example.com/gpu": "An old process held the GPU"} {
+	for search, want := range map[string]string{"[basis:user_stated]": "Batch 24 is the largest that fits", `"held the"`: "An old process held the GPU", "https://example.com/gpu": "An old process held the GPU", "[tags]": "An old process held the GPU"} {
 		send("\x1b/" + search + "\r")
 		screen("search “"+search+"” · 1 file", want)
 	}
+	// [key] is any file with the key, also one whose list is empty.
+	send("\x1b/-[tags]\r")
+	screen("search “-[tags]” · 2 files")
 	send("q")
 	select {
 	case code := <-exit:

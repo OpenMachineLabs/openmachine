@@ -297,7 +297,9 @@ func (v *viewer) matches(d *doc, terms []term) bool {
 	for _, t := range terms {
 		in := strings.Contains(v.lower[d], t.value)
 		if t.key != "" {
-			in = slices.ContainsFunc(held(d, t.key), func(val string) bool {
+			// A key alone is any file with it, also one whose list is empty.
+			_, has := d.raw[t.key]
+			in = t.value == "" && !t.exact && has || slices.ContainsFunc(held(d, t.key), func(val string) bool {
 				val = strings.ToLower(val)
 				return val == t.value || !t.exact && strings.Contains(val, t.value)
 			})
