@@ -6,16 +6,18 @@ import subprocess
 import sys
 import unittest
 from unittest.mock import patch
+import uuid
 
 from openmachine_access.config import TEXT
 from openmachine_access.foundation.sanitize import Fault
-from openmachine_access.foundation.state import lease, save_json
+from openmachine_access.foundation.state import lease, private_directory, save_json
 from openmachine_access.service import maintenance, transition
 from openmachine_access.service import state as service_state
-from test.support.service_cases import FIRST, SECOND, ServiceCaseFixture
+from test.support.service_cases import FIRST, SECOND, Handoff, ServiceCaseFixture
 
 ENVELOPE = {"management_contract": 1, "capabilities": ["status", "configure", "configure:verify_existing", "install",
-                                                       "update", "update:selection_consent", "operation", "continue"]}
+                                                       "update", "update:selection_consent", "operation", "continue",
+                                                       "continue:settle"]}
 
 
 class MaintenanceTests(ServiceCaseFixture, unittest.TestCase):
@@ -23,7 +25,7 @@ class MaintenanceTests(ServiceCaseFixture, unittest.TestCase):
         status = self.manage("status")
         self.assertEqual({key: status[key] for key in status if key != "observed_at_ms"}, ENVELOPE | {
             "status": "not_installed", "current": None, "selection_sha256": None, "product_version": None,
-            "product_commit": None, "entry": None})
+            "product_commit": None, "entry": None, "pending_operation_id": None})
         operation = self.install()
         self.assertEqual((operation["phase"], operation["outcome"]), ("completed", {"current": self.digest}))
         self.assertEqual(self.spawned, [(FIRST, sys.executable)])
@@ -33,7 +35,7 @@ class MaintenanceTests(ServiceCaseFixture, unittest.TestCase):
             "status": "installed", "current": self.digest, "product_version": "0.2.8", "product_commit": "a" * 40,
             "entry": {"python": str(payload_python.resolve()), "access_python": str(payload_python),
                       "path": str(self.state / "service/manage.py"), "config": str(self.config), "state": str(self.state),
-                      "identity": self.digest}})
+                      "identity": self.digest}, "pending_operation_id": None})
         self.assertRegex(status["selection_sha256"], r"^[0-9a-f]{64}$")
 
     def test_update_moves_access_python_and_the_pinned_entry_follows_the_selection(self):
@@ -85,22 +87,34 @@ class MaintenanceTests(ServiceCaseFixture, unittest.TestCase):
         accepted = self.manage("install", identity=FIRST, source=self.source, sha256=self.digest)
         replay = self.manage("install", identity=FIRST, source=self.source, sha256="0" * 64)
         self.assertEqual((replay["status"], replay["operation"]), ("continuation_required", accepted["operation"]))
+        self.assertEqual(self.manage("status")["pending_operation_id"], FIRST)
         with lease(self.state / "service/operation.lock"):
             self.assertEqual(self.manage("operation", identity=FIRST)["status"], "busy")
-            self.assertEqual(self.manage("status")["status"], "busy")
+            self.assertEqual({key: self.manage("status")[key] for key in ("status", "pending_operation_id")},
+                             {"status": "busy", "pending_operation_id": FIRST})
             self.assertEqual(self.manage("continue", identity=FIRST)["status"], "busy")
         # Another reader's probe is no owner: concurrent status and readback do not report each other as busy.
         with lease(self.state / "service/operation.lock", shared=True):
             self.assertEqual(self.manage("operation", identity=FIRST)["status"], "continuation_required")
             self.assertEqual(self.manage("status")["status"], "not_installed")
-        self.assertEqual(self.manage("continue", identity=FIRST)["status"], "accepted")
+        continued = self.manage("continue", identity=FIRST)
+        self.assertEqual((continued["status"], continued["operation"]["reason"]), ("accepted", "maintenance_continued"))
         self.assertEqual(self.spawned[-1], (FIRST, sys.executable))
-        self.assertEqual(self.manage("update", identity=SECOND, source=self.source, sha256=self.digest,
-                                     expected_selection_sha256="0" * 64)["status"], "busy")
-        # An effect that may have happened is never replayed.
-        maintenance._save(self.state, self.record(FIRST), "recovery_required", reason="fixture")
-        self.assertEqual(self.manage("operation", identity=FIRST)["status"], "recovery_required")
-        self.assertEqual(self.manage("continue", identity=FIRST)["reason"], "maintenance_not_continuable")
+        # Its process ended without moving it on: a second continue ends it rather than run it again.
+        ended = self.manage("continue", identity=FIRST)
+        self.assertEqual((ended["status"], ended["operation"]["reason"]), ("rejected", "maintenance_interrupted"))
+        self.assertEqual(self.spawned, [(FIRST, sys.executable)] * 2)
+        self.assertEqual(self.manage("status")["pending_operation_id"], None)
+
+    def test_an_id_core_never_admitted_is_not_admitted(self):
+        for action in ("operation", "continue"):
+            with self.subTest(action=action):
+                reply = self.manage(action, identity=SECOND)
+                self.assertEqual({key: reply[key] for key in ("status", "operation_id", "reason")},
+                                 {"status": "not_admitted", "operation_id": SECOND, "reason": ""})
+        self.install()
+        self.assertEqual(self.manage("operation", identity=SECOND)["status"], "not_admitted")
+        self.assertFalse(maintenance._operation_path(self.state, SECOND).exists())
 
     def test_a_retained_operation_continues_in_the_incoming_core(self):
         self.manage("install", identity=FIRST, source=self.source, sha256=self.digest)
@@ -114,7 +128,7 @@ class MaintenanceTests(ServiceCaseFixture, unittest.TestCase):
         self.manage("continue", identity=FIRST)
         self.assertEqual(self.spawned[-1], (FIRST, str(python)))
 
-    def test_failures_are_rejected_before_activation_and_unverified_after_it(self):
+    def test_failures_are_rejected_and_a_failed_activation_is_read_back_from_the_selection(self):
         self.manage("install", identity=FIRST, source=self.source, sha256=self.digest)
         failed = self.complete(FIRST, prepare=Fault("installation_failed", "fixture"))
         self.assertEqual((failed["phase"], failed["reason"]), ("rejected", "installation_failed"))
@@ -122,35 +136,48 @@ class MaintenanceTests(ServiceCaseFixture, unittest.TestCase):
         self.manage("install", identity=SECOND, source=self.source, sha256=self.digest)
         with patch.object(transition, "register", side_effect=OSError("fixture")):
             lost = self.complete(SECOND)
-        self.assertEqual((lost["phase"], lost["reason"]), ("activating", "maintenance_effect_unverified"))
-        self.assertEqual(self.manage("operation", identity=SECOND)["status"], "continuation_required")
-        # An activation is read back by its own process, never ended.
-        self.assertEqual(self.manage("continue", identity=SECOND)["status"], "accepted")
-        self.assertEqual((self.record(SECOND)["phase"], self.spawned[-1][0]), ("activating", SECOND))
+        # Nothing was selected, so the operation ends where it failed; its process never leaves it to a caller.
+        self.assertEqual((lost["phase"], lost["reason"]), ("rejected", "maintenance_effect_unverified"))
+        self.assertEqual(self.manage("status")["status"], "not_installed")
+        self.manage("install", identity="3" * 32, source=self.source, sha256=self.digest)
+        self.assertEqual(self.complete("3" * 32)["phase"], "completed")
 
     def test_continue_settles_an_interrupted_activation_from_the_selection(self):
         self.install()
         second = self.next_payload()
         selection = self.manage("status")["selection_sha256"]
         self.manage("update", identity=SECOND, source=self.source, sha256=second, expected_selection_sha256=selection)
-        # The process died after recording activation, before the selection moved: activation runs once.
+        # The process died after recording activation, before the selection moved: it ends with nothing selected.
         with patch.object(transition, "select", side_effect=SystemExit), self.assertRaises(SystemExit):
             self.complete(SECOND)
         self.assertEqual(self.manage("operation", identity=SECOND)["status"], "continuation_required")
-        with lease(self.state / "service/operation.lock") as lock:
-            maintenance.run_operation(self.state, SECOND, lock.fileno())
-        self.assertEqual((self.record(SECOND)["phase"], self.manage("status")["current"]), ("completed", second))
-        # It died after the selection moved: continuing completes the record and never selects again.
-        record = maintenance._save(self.state, self.record(SECOND), "activating", outcome=None)
-        with patch.object(transition, "select") as select, lease(self.state / "service/operation.lock") as lock:
-            maintenance.run_operation(self.state, SECOND, lock.fileno())
+        with patch.object(transition, "select") as select:
+            ended = self.manage("continue", identity=SECOND)
         select.assert_not_called()
-        self.assertEqual(self.record(SECOND)["phase"], "completed")
-        # Another writer moved the selection elsewhere: the operation is not rebased.
-        maintenance._save(self.state, record, "activating", outcome=None)
-        with patch.object(maintenance, "_activated", return_value=False), lease(self.state / "service/operation.lock") as lock:
-            maintenance.run_operation(self.state, SECOND, lock.fileno())
-        self.assertEqual((self.record(SECOND)["phase"], self.record(SECOND)["reason"]), ("recovery_required", "maintenance_input_changed"))
+        self.assertEqual((ended["status"], ended["operation"]["reason"]), ("rejected", "maintenance_interrupted"))
+        self.assertEqual(self.manage("status")["current"], self.digest)
+        # It died after the selection moved: continuing completes the record and never selects again.
+        third = self.update_to("3" * 32, "third\n")
+        real = transition.select
+        def select_then_die(state, target):
+            real(state, target)
+            raise SystemExit
+        with patch.object(transition, "select", side_effect=select_then_die), self.assertRaises(SystemExit):
+            self.complete("3" * 32)
+        self.assertEqual(self.record("3" * 32)["phase"], "activating")
+        with patch.object(transition, "select") as select:
+            ended = self.manage("continue", identity="3" * 32)
+        select.assert_not_called()
+        self.assertEqual((ended["status"], ended["operation"]["outcome"]), ("completed", {"current": third}))
+        self.assertEqual(self.manage("status")["current"], third)
+
+    def update_to(self, identity, notices):
+        (self.source / "THIRD_PARTY_NOTICES.md").write_text(notices)
+        digest = self.seal()
+        accepted = self.manage("update", identity=identity, source=self.source, sha256=digest,
+                               expected_selection_sha256=self.manage("status")["selection_sha256"])
+        self.assertEqual(accepted["status"], "accepted", accepted)
+        return digest
 
     def test_a_selection_changed_after_admission_is_not_rebased(self):
         self.install()
@@ -304,15 +331,225 @@ class RetentionTests(ServiceCaseFixture, unittest.TestCase):
                     (self.state / "service/versions" / digest).mkdir()  # A partial installation.
                 else:
                     failed = self.complete(identity, prepare=OSError("fixture"))
-                    self.assertEqual((failed["phase"], failed["reason"]), ("preparing", "maintenance_effect_unverified"))
-                with lease(self.state / "service/operation.lock"):
-                    self.assertEqual(self.manage("continue", identity=identity)["status"], "busy")
-                self.assertEqual(self.manage("operation", identity=identity)["status"], "continuation_required")
-                ended = self.manage("continue", identity=identity)
-                self.assertEqual((ended["status"], ended["operation"]["reason"]), ("rejected", "maintenance_interrupted"))
+                    self.assertEqual((failed["phase"], failed["reason"]), ("rejected", "maintenance_effect_unverified"))
+                if interrupt != "I/O failure while preparing":
+                    with lease(self.state / "service/operation.lock"):
+                        self.assertEqual(self.manage("continue", identity=identity)["status"], "busy")
+                    self.assertEqual(self.manage("operation", identity=identity)["status"], "continuation_required")
+                    ended = self.manage("continue", identity=identity)
+                    self.assertEqual((ended["status"], ended["operation"]["reason"]), ("rejected", "maintenance_interrupted"))
                 self.assertEqual((self.kept("versions"), self.kept("payloads")), ({first}, {first}))
                 self.assertEqual(self.manage("status")["current"], first)
         self.assertNotEqual(self.update("9" * 32, "after\n"), first)
+
+
+# Where an operation's processes can stop, in order: (name, patched owner, attribute, which call, after the real call).
+# "_save" points stop at the first save of that phase.
+STOPS = (
+    ("checking its input", maintenance, "_unchanged", 1, False),
+    ("saving retaining", maintenance, "_save", "retaining", False),
+    ("retaining", maintenance.payload, "retain", 1, False),
+    ("saving retained", maintenance, "_save", "retained", False),
+    ("handing off", maintenance.os, "execve", 1, False),
+    ("saving preparing", maintenance, "_save", "preparing", False),
+    ("preparing", maintenance.install, "prepare", 1, False),
+    ("saving prepared", maintenance, "_save", "prepared", False),
+    ("checking its input again", maintenance, "_unchanged", 2, False),
+    ("saving activating", maintenance, "_save", "activating", False),
+    ("activating, before its write", transition, "ACTIVATION", 1, False),
+    ("activating, between its writes", transition, "save_json", 1, False),
+    ("activating, after its write", transition, "ACTIVATION", 1, True),
+    ("saving completed", maintenance, "_save", "completed", False),
+)
+# Killed, which nothing in the process catches, or failed.
+ERRORS = (SystemExit(), Fault("fixture_fault", "fixture"), OSError("fixture"))
+
+
+class SettleTests(ServiceCaseFixture, unittest.TestCase):
+    """Whatever phase an operation stopped in, continue or the next admission ends it from the selection, with no
+    effect replayed, and a new operation is then admitted and completes."""
+
+    def setUp(self):
+        super().setUp()
+        self.first = self.digest
+
+    def fresh(self):
+        self.state = private_directory(self.root / uuid.uuid4().hex)
+        return self.payload("Fixture notices.\n")
+
+    def payload(self, notices):
+        (self.source / "THIRD_PARTY_NOTICES.md").write_text(notices)
+        return self.seal()
+
+    def run_process(self, identity, stop=None):
+        """Run an operation as its processes would: the original Core, then the incoming one after the handoff."""
+        with lease(self.state / "service/operation.lock") as lock, \
+                patch.object(maintenance.os, "execve", side_effect=Handoff), \
+                patch.object(maintenance.install, "prepare", side_effect=self.prepare), stop or patch.object(sys, "flags"):
+            try:
+                maintenance.run_operation(self.state, identity, lock.fileno())
+            except Handoff:
+                maintenance.run_operation(self.state, identity, lock.fileno())
+
+    def stop(self, point, error, action):
+        """Patch one point to raise error once: before its real call, or after it."""
+        _, owner, name, which, after = point
+        name = {"install": "register", "update": "select"}[action] if name == "ACTIVATION" else name
+        real, seen = getattr(owner, name), []
+
+        def effect(*args, **kwargs):
+            if isinstance(which, str) and args[2] != which:
+                return real(*args, **kwargs)
+            seen.append(None)
+            if len(seen) != (1 if isinstance(which, str) else which):
+                return real(*args, **kwargs)
+            if after:
+                real(*args, **kwargs)
+            raise error
+        return patch.object(owner, name, side_effect=effect)
+
+    def begin(self, action, identity):
+        """Admit an install into fresh state, or an update of a fresh installation; return the digests."""
+        first = self.fresh()
+        if action == "update":
+            self.assertEqual(self.manage("install", identity=FIRST, source=self.source, sha256=first)["status"], "accepted")
+            self.run_process(FIRST)
+        target = self.payload("target\n")
+        status = self.manage("status")
+        inputs = {} if action == "install" else {"expected_selection_sha256": status["selection_sha256"]}
+        self.assertEqual(self.manage(action, identity=identity, source=self.source, sha256=target, **inputs)["status"], "accepted")
+        return first, target
+
+    def finish(self, identity):
+        """Continue until the operation ends, running each continuation it starts."""
+        for _ in range(len(maintenance.RUNNABLE) + 1):
+            reply = self.manage("continue", identity=identity)
+            if reply["status"] in maintenance.TERMINAL:
+                return reply["operation"]
+            self.assertEqual(reply["status"], "accepted", reply)
+            self.run_process(identity)
+        self.fail(f"continue did not end {identity}")
+
+    def admit_next(self, identity):
+        """The next operation, as a caller sends it after reading status: an install where none is installed, else an
+        update of the selection status reports. It must be admitted."""
+        status = self.manage("status")
+        inputs = {"identity": identity, "source": self.source, "sha256": self.payload(identity)}
+        if status["status"] == "not_installed":
+            reply = self.manage("install", **inputs)
+        else:
+            reply = self.manage("update", **inputs, expected_selection_sha256=status["selection_sha256"])
+        self.assertEqual(reply["status"], "accepted", reply)
+        return inputs["sha256"]
+
+    def complete_next(self, identity):
+        digest = self.admit_next(identity)
+        self.run_process(identity)
+        self.assertEqual((self.record(identity)["phase"], self.manage("status")["current"]), ("completed", digest))
+
+    def test_every_stopped_phase_ends_and_the_next_operation_is_admitted(self):
+        for ending in ("continue", "admission"):
+            for action in ("install", "update"):
+                for point in STOPS:
+                    for error in ERRORS:
+                        with self.subTest(ending=ending, action=action, stop=point[0], error=type(error).__name__):
+                            self.check(ending, action, point, error)
+
+    def check(self, ending, action, point, error):
+        identity, writes = SECOND, []
+        first, target = self.begin(action, identity)
+        real = transition.save_json
+
+        def counted(path, value):
+            real(path, value)
+            writes.append(path.name)
+        # Every selection write this operation makes, wherever it stops and however it ends.
+        with patch.object(transition, "save_json", side_effect=counted):
+            try:
+                self.run_process(identity, self.stop(point, error, action))
+            except SystemExit:
+                pass
+            phase = self.record(identity)["phase"]
+            if phase not in maintenance.TERMINAL:
+                self.assertEqual(self.manage("status")["pending_operation_id"], identity)
+                self.assertEqual(self.manage("operation", identity=identity)["status"], "continuation_required")
+            if ending == "continue":
+                record = self.finish(identity)
+                self.assertIsNone(self.manage("status")["pending_operation_id"])
+            else:
+                self.admit_next("3" * 32)
+                record = self.record(identity)
+        self.assertIn(record["phase"], maintenance.TERMINAL)
+        selected = self.manage("status")["current"]
+        if record["phase"] == "completed":
+            # The one selection write it made, never repeated.
+            self.assertEqual((record["outcome"], writes.count("service.json"), selected), ({"current": target}, 1, target))
+        else:
+            self.assertEqual(writes.count("service.json"), 0)
+            self.assertRegex(record["reason"], r"^[a-z0-9_]+$")
+            self.assertEqual(selected, None if action == "install" else first)
+            for name in ("versions", "payloads"):
+                self.assertFalse((self.state / "service" / name / target).exists())
+        # A failure the process catches ends the operation there: only a killed process leaves it to a caller.
+        if not isinstance(error, SystemExit):
+            self.assertIn(phase, maintenance.TERMINAL)
+        if ending == "continue":
+            self.complete_next("3" * 32)
+        else:
+            self.run_process("3" * 32)
+            self.assertEqual(self.record("3" * 32)["phase"], "completed")
+        # The settlement left a clean first-run or installed state for every later operation.
+        self.complete_next("4" * 32)
+
+    def test_a_record_a_killed_write_left_half_written_never_blocks_admission(self):
+        self.manage("install", identity=FIRST, source=self.source, sha256=self.digest)
+        (self.state / "service/operations/.record-killed").write_text("{")
+        self.assertEqual(self.manage("status")["pending_operation_id"], FIRST)
+        self.assertEqual(self.manage("install", identity=SECOND, source=self.source, sha256=self.digest)["status"], "accepted")
+        self.assertEqual((self.record(FIRST)["phase"], self.record(FIRST)["reason"]), ("rejected", "maintenance_superseded"))
+        self.assertFalse((self.state / "service/operations/.record-killed").exists())
+
+    def test_continue_ends_what_it_cannot_run(self):
+        self.manage("install", identity=FIRST, source=self.source, sha256=self.digest)
+        with patch.object(maintenance, "_spawn", side_effect=OSError("fixture")):
+            ended = self.manage("continue", identity=FIRST)
+        self.assertEqual((ended["status"], ended["operation"]["reason"]), ("rejected", "maintenance_launch_unavailable"))
+        # A retained payload that no longer verifies is never run.
+        self.manage("install", identity=SECOND, source=self.source, sha256=self.digest)
+        with lease(self.state / "service/operation.lock") as lock, patch.object(maintenance.os, "execve", side_effect=SystemExit), \
+                self.assertRaises(SystemExit):
+            maintenance.run_operation(self.state, SECOND, lock.fileno())
+        retained = self.state / "service/payloads" / self.digest
+        retained.chmod(0o700)
+        (retained / "requirements.lock").chmod(0o600)
+        (retained / "requirements.lock").write_text("changed\n")
+        ended = self.manage("continue", identity=SECOND)
+        self.assertEqual((ended["status"], ended["operation"]["reason"]), ("rejected", "invalid_runtime_payload"))
+        self.assertFalse(retained.exists())
+        # So is an update whose selection moved since its admission.
+        self.manage("install", identity="3" * 32, source=self.source, sha256=self.digest)
+        self.assertEqual(self.complete("3" * 32)["phase"], "completed")
+        self.manage("update", identity="4" * 32, source=self.source, sha256=self.next_payload(),
+                    expected_selection_sha256=self.manage("status")["selection_sha256"])
+        record = service_state._json(self.state / "service/service.json")
+        save_json(self.state / "service/service.json", record | {"management": record["management"] | {"launch_python": "/x"}})
+        ended = self.manage("continue", identity="4" * 32)
+        self.assertEqual((ended["status"], ended["operation"]["reason"]), ("rejected", "maintenance_input_changed"))
+
+    def test_a_settlement_that_could_not_be_saved_is_ended_by_continue(self):
+        self.manage("install", identity=FIRST, source=self.source, sha256=self.digest)
+        real = maintenance._save
+
+        def lose_rejection(state, record, phase, **changes):
+            if phase == "rejected":
+                raise OSError("fixture")
+            return real(state, record, phase, **changes)
+        with patch.object(maintenance, "_save", side_effect=lose_rejection), self.assertRaises(OSError):
+            self.run_process(FIRST, patch.object(maintenance.payload, "retain", side_effect=Fault("fixture_fault", "fixture")))
+        self.assertEqual(self.record(FIRST)["phase"], "retaining")
+        self.assertEqual(self.manage("continue", identity=FIRST)["status"], "rejected")
+        self.manage("install", identity=SECOND, source=self.source, sha256=self.digest)
+        self.assertEqual(self.complete(SECOND)["phase"], "completed")
 
 
 if __name__ == "__main__":

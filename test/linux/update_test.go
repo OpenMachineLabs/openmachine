@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -211,6 +212,32 @@ func TestUpdate(t *testing.T) {
 				t.Fatalf("%s left %v unpacked", c.name, left)
 			}
 		}
+	})
+
+	t.Run("an upgrade the Connector ended without switching is done again", func(t *testing.T) {
+		h := newHost(t, "1000", false)
+		s := newStorage(t, h)
+		h.installed("0.0.16")
+		h.daemon()
+		next := h.release("0.0.17")
+		s.publish(next)
+		edit(h.world, func(w *world) { w.Faults["upgrade"] = "interrupt" })
+		if _, errOut, code := h.om("update"); code != 1 || h.record().Operations["upgrade"].ID == "" {
+			t.Fatalf("interrupted om update = %d, %+v\n%s", code, h.record().Operations, errOut)
+		}
+		edit(h.world, func(w *world) { w.Faults["upgrade continue"] = "reject" })
+		h.calls()
+		if out, errOut, code := h.om("update"); code != 0 || len(h.record().Operations) != 0 {
+			t.Fatalf("the next om update = %d, %+v\n%s%s", code, h.record().Operations, out, errOut)
+		}
+		var w world
+		edit(h.world, func(current *world) { w = *current })
+		phases := []string{}
+		for _, phase := range w.Connector.Upgrades {
+			phases = append(phases, phase)
+		}
+		slices.Sort(phases)
+		want(t, "the upgrades", fmt.Sprint(w.Connector.Bundle == next.connector, phases), "true [rejected verified]")
 	})
 
 	t.Run("interrupted in any phase, the next om update finishes it", func(t *testing.T) {

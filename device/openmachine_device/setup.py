@@ -36,7 +36,10 @@ def status(store: Store, operation_id: str) -> dict:
         return {**result, "status": "verified"}
     installed = service.inspect(store)
     if installed["status"] != "not_installed" and installed["bundle_sha256"] != record["bundle_sha256"]:
-        raise ConnectorError("bundle_changed", "The original setup bundle changed.")
+        # Another bundle is installed, which this setup cannot replace: it ends.
+        record["phase"] = "cancelled"
+        store.write(name, record)
+        return {**result, "status": "cancelled"}
     if installed["status"] == "installed" and store.read("config.json", missing=True) is not None:
         record["phase"] = "verified"
         store.write(name, record)
@@ -60,8 +63,11 @@ async def act(store: Store, action: str, value: dict, bundle: Path) -> dict:
             return status(store, identity)
         current = preview(store, bundle)
         active = store.read("setup-active.json", missing=True)
-        if active and status(store, active["operation_id"])["status"] not in {"verified", "cancelled", "rejected"}:
-            raise ConnectorError("setup_pending", "Read the original setup before starting another.")
+        if active and status(store, active["operation_id"])["can_continue"]:
+            # This setup supersedes one that did not finish, as with another App's bundle; neither has an
+            # effect beyond config.json and its retained bundle.
+            pending = f"setup-{active['operation_id']}.json"
+            store.write(pending, {**store.read(pending), "phase": "cancelled"})
         record = {"phase": "preparing", "bundle_sha256": current["bundle_sha256"]}
         store.write(name, record, create=True)
         store.write("setup-active.json", {"operation_id": identity})

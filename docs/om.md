@@ -348,8 +348,8 @@ daemon's socket; only `om uninstall` deletes their files.
   the daemon's state directory.
 - **No replay.** An operation ID is recorded in `headless.json` before its
   effect is sent. The next command that acts on that owner reads it back by
-  that ID first. A Core operation in `recovery_required` blocks every later
-  one; `om` reports it and says to reinstall.
+  that ID first, and continues it until the owner ends it. Core and device
+  identity end every operation they admit, so none blocks a later one.
 - **Trust.** A release runs only after its pointer and manifest verify against
   the release public key `om` carries (`linux/update.go`) and its archive
   matches the manifest's SHA-256. `scripts/install.sh` carries the hashes of

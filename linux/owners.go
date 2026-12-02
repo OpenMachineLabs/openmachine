@@ -167,10 +167,6 @@ func (m *machine) manage(payload string, args ...string) (map[string]any, error)
 	return reply, nil
 }
 
-// errRecovery is a Core operation that stopped where Core can neither finish
-// nor end it: it blocks every later one.
-var errRecovery = errors.New("recovery_required")
-
 // coreOperation sends a recorded Core install or update, which Core admits
 // once per ID, and follows it to its end.
 func (m *machine) coreOperation(payload string, op operation, resumed bool) error {
@@ -205,9 +201,7 @@ func (m *machine) follow(payload string, op operation, reply map[string]any, res
 				return err
 			}
 			return fail("Core refused this release (%s). Run the command again.", reason)
-		case "recovery_required":
-			return fmt.Errorf("%w: %s", errRecovery, reason)
-		case "continuation_required":
+		case "continuation_required": // Core runs it on or ends it
 			if _, err := m.manage(payload, "continue", "--operation-id", op.ID); err != nil {
 				return err
 			}

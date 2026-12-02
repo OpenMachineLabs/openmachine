@@ -97,9 +97,13 @@ ID. `start` creates the state directory and `config.json` if absent and keeps
 the bundle; it creates no key. `inspect` verifies the kept bundle; `upgrade`
 keeps, verifies and switches to a new bundle under one operation ID, then
 removes every kept bundle but the selected one and the one before it. An
-interrupted copy is removed and redone. `installation.json` holds the bundle's
-identity and phase. `configure --server` selects the Cloud origin before
-setup.
+interrupted copy is removed and redone. `upgrade --continue` always ends an
+upgrade: `verified` once `installation.json` names the new bundle, else
+`rejected` with nothing switched. A later `upgrade`, `install` or `remove` ends
+one that did not end the same way, with reason `superseded`, and a later setup
+`start` cancels a setup that did not finish. `installation.json` holds the
+bundle's identity and phase. `configure --server` selects the Cloud origin
+before setup.
 
 Bundles are kept under
 `~/Library/Application Support/OpenMachine/Connector/versions/` on macOS and

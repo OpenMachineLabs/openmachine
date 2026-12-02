@@ -131,6 +131,32 @@ class PrivateState(unittest.TestCase):
                 self.assertEqual(refused.exception.code, "hardware_unavailable")
             self.assertEqual(stored.read_text(), "not an ID")
 
+    def test_a_created_file_is_published_whole_or_not_at_all(self):
+        store = Store(self.root / "atomic")
+        real = os.fdopen
+
+        class Interrupted:
+            def __init__(self, handle):
+                self.handle = handle
+            def __enter__(self):
+                return self
+            def __exit__(self, *details):
+                self.handle.close()
+            def write(self, value):
+                raise OSError("Synthetic interrupted write")
+        with patch("openmachine_device.store.os.fdopen", side_effect=lambda fd, mode: Interrupted(real(fd, mode))), \
+                self.assertRaises(OSError):
+            store.write("record.json", {"phase": "prepared"}, create=True)
+        # No partial file blocks reading or creating it.
+        self.assertIsNone(store.read("record.json", missing=True))
+        self.assertEqual(os.listdir(store.root), [])
+        store.write("record.json", {"phase": "prepared"}, create=True)
+        self.assertEqual(store.read("record.json"), {"phase": "prepared"})
+        with self.assertRaises(ConnectorError) as exists:
+            store.write("record.json", {"phase": "other"}, create=True)
+        self.assertEqual((exists.exception.code, store.read("record.json")), ("local_state_exists", {"phase": "prepared"}))
+        self.assertEqual(os.listdir(store.root), ["record.json"])
+
     def test_symlink_and_duplicate_owner_fail_closed(self):
         self.store.write("config.json", {"version": 1})
         (self.root / "outside").write_text("{}")
@@ -293,22 +319,83 @@ class RetainedBundle(unittest.TestCase):
         self.assertEqual(self.perform(resume=True)["status"], "verified")
         self.assertEqual(self.store.read("installation.json")["bundle_sha256"], self.next_digest)
 
-    def test_pending_upgrade_refuses_other_mutations(self):
+    def stop_before_switch(self, effect):
+        """Run effect with its switch lost: the upgrade is left prepared, the old bundle selected."""
         original_write = self.store.write
         def drop_installation_write(name, value, **kwargs):
             if name == "installation.json":
                 raise OSError("Synthetic interrupted switch")
             return original_write(name, value, **kwargs)
         with patch.object(self.store, "write", side_effect=drop_installation_write), self.assertRaises(OSError):
-            self.perform()
+            effect()
+
+    def stop_after_switch(self, effect):
+        """Run effect with its reply lost after the switch: the upgrade is left prepared, the new bundle selected."""
+        original_write = self.store.write
+        def drop_after_switch(name, value, **kwargs):
+            original_write(name, value, **kwargs)
+            if name == "installation.json":
+                raise OSError("Synthetic lost reply")
+        with patch.object(self.store, "write", side_effect=drop_after_switch), self.assertRaises(OSError):
+            effect()
+
+    def test_a_later_operation_ends_an_upgrade_that_did_not_end_from_the_selection(self):
+        for stop, ended in ((self.stop_before_switch, "rejected"), (self.stop_after_switch, "verified")):
+            for later in ("upgrade", "install", "remove"):
+                with self.subTest(stop=stop.__name__, later=later):
+                    self.setUp()
+                    stop(self.perform)
+                    self.assertIn(upgrade_status(self.store, self.operation)["status"], {"prepared", "unknown"})
+                    # The later operation as its caller sends it, from the bundle inspect reports as selected.
+                    selected = self.second if ended == "verified" else self.first
+                    if later == "upgrade":
+                        third = write_bundle(self.root / "third", "0.3.0")
+                        result = upgrade(self.store, third, verify_bundle(selected)[1], verify_bundle(third)[1], "b" * 32)
+                    else:
+                        result = install(self.store, selected) if later == "install" else remove(self.store)
+                    self.assertIn(result["status"], {"verified", "installed", "removed"})
+                    status = upgrade_status(self.store, self.operation)
+                    self.assertEqual(status["status"], ended)
+                    if ended == "rejected":
+                        self.assertEqual(status["reason"], "superseded")
+                    # Ended, it is never continued: its switch happens once or not at all.
+                    self.assertEqual(self.perform(resume=True), status)
+
+    def test_continue_always_ends_an_upgrade(self):
+        self.stop_before_switch(self.perform)
         with self.assertRaises(ConnectorError) as observed:
-            upgrade(self.store, self.second, self.old["bundle_sha256"], self.next_digest, "b" * 32)
-        self.assertEqual(observed.exception.code, "upgrade_pending")
-        for effect in (lambda: install(self.store, self.second), lambda: remove(self.store),
-                       lambda: upgrade(self.store, None, "0" * 64, self.next_digest, self.operation, resume=True)):
-            with self.assertRaises(ConnectorError):
-                effect()
-        self.assertEqual(self.perform(resume=True)["status"], "verified")
+            upgrade(self.store, None, "0" * 64, self.next_digest, self.operation, resume=True)
+        self.assertEqual(observed.exception.code, "operation_changed")
+        # Its retained target changed: it can no longer switch, so it ends with the old bundle selected.
+        target = Path(self.store.read("upgrade-active.json")["new"]["bundle"])
+        (target / "entry.py").write_text("changed\n")
+        ended = self.perform(resume=True)
+        self.assertEqual((ended["status"], ended["reason"], ended["installation"]), ("rejected", "bundle_changed", "old"))
+        self.assertEqual(self.store.read("installation.json"), self.old)
+        # Another bundle was selected meanwhile: it ends without switching.
+        self.setUp()
+        self.stop_before_switch(self.perform)
+        third = write_bundle(self.root / "third", "0.3.0")
+        self.store.write("installation.json", {**self.old, "bundle_sha256": verify_bundle(third)[1]})
+        ended = self.perform(resume=True)
+        self.assertEqual((ended["status"], ended["reason"], ended["installation"]), ("rejected", "installation_changed", "unknown"))
+
+    def test_an_upgrade_an_older_app_left_never_blocks_a_newer_ones(self):
+        from openmachine_device.service import maintain_bundle
+        third = write_bundle(self.root / "third", "0.3.0")
+        third_digest = verify_bundle(third)[1]
+        for stop, current, ended in ((self.stop_before_switch, self.old["bundle_sha256"], "rejected"),
+                                     (self.stop_after_switch, self.next_digest, "verified")):
+            with self.subTest(stop=stop.__name__):
+                self.setUp()
+                # The older App's upgrade to the second bundle stopped; the newer App brings the third.
+                stop(lambda: maintain_bundle(self.store, self.second, self.old["bundle_sha256"], self.next_digest))
+                original = self.store.read("upgrade-active.json")["operation_id"]
+                result = maintain_bundle(self.store, third, current, third_digest)
+                self.assertEqual((result["status"], result["bundle_sha256"]), ("verified", third_digest))
+                self.assertNotEqual(result["operation_id"], original)
+                self.assertEqual(upgrade_status(self.store, original)["status"], ended)
+                self.assertEqual(self.store.read("installation.json")["bundle_sha256"], third_digest)
 
     def test_app_maintenance_resumes_original_upgrade(self):
         from openmachine_device.service import maintain_bundle
@@ -316,16 +403,8 @@ class RetainedBundle(unittest.TestCase):
                 self.assertRaises(ConnectorError):
             maintain_bundle(self.store, self.second, self.old["bundle_sha256"], self.next_digest)
         self.assertIsNone(self.store.read("upgrade-active.json", missing=True))
-        original_write = self.store.write
-        def drop_installation_write(name, value, **kwargs):
-            if name == "installation.json":
-                raise OSError("Synthetic interrupted switch")
-            return original_write(name, value, **kwargs)
-        with patch.object(self.store, "write", side_effect=drop_installation_write), self.assertRaises(OSError):
-            maintain_bundle(self.store, self.second, self.old["bundle_sha256"], self.next_digest)
+        self.stop_before_switch(lambda: maintain_bundle(self.store, self.second, self.old["bundle_sha256"], self.next_digest))
         original = self.store.read("upgrade-active.json")["operation_id"]
-        with self.assertRaises(ConnectorError):
-            maintain_bundle(self.store, self.second, self.old["bundle_sha256"], "f" * 64)
         result = maintain_bundle(self.store, self.second, self.old["bundle_sha256"], self.next_digest)
         self.assertEqual((result["status"], result["operation_id"]), ("verified", original))
         self.assertEqual(maintain_bundle(self.store, self.second, self.old["bundle_sha256"], self.next_digest)["status"], "verified")

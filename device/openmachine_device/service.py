@@ -14,6 +14,9 @@ import uuid
 from .errors import ConnectorError
 from .store import Store, private_directory
 
+# An upgrade ends verified, once installation.json names its new bundle, or rejected, with nothing switched.
+ENDED = {"verified", "rejected"}
+
 
 def bundle_source() -> Path:
     candidate = Path(__file__).resolve().parents[2]
@@ -111,9 +114,7 @@ def installation(store: Store) -> dict | None:
 
 def install(store: Store, source: Path) -> dict:
     """Retains and selects a verified bundle; repeating it with the same bundle changes nothing."""
-    active = store.read("upgrade-active.json", missing=True)
-    if active and store.read(f"upgrade-{active['operation_id']}.json")["phase"] != "verified":
-        raise ConnectorError("upgrade_pending", "Recover the original upgrade before installing.")
+    _end_pending(store)
     manifest, digest = verify_bundle(source)
     _platform(manifest)
     current = installation(store)
@@ -152,22 +153,58 @@ def upgrade_status(store: Store, operation_id: str) -> dict:
     if record["phase"] == "verified":
         return record["result"]
     selected = installation(store)
-    return {"status": "prepared" if selected == record["old"] else "unknown", "operation_id": operation_id,
-            "phase": record["phase"],
-            "installation": "old" if selected == record["old"] else "new" if selected == record["new"] else "unknown",
-            "recovery": "explicit_same_operation_only"}
+    where = "old" if selected == record["old"] else "new" if selected == record["new"] else "unknown"
+    if record["phase"] == "rejected":
+        return {"status": "rejected", "operation_id": operation_id, "phase": "rejected", "installation": where,
+                "reason": record["reason"]}
+    return {"status": "prepared" if where == "old" else "unknown", "operation_id": operation_id,
+            "phase": record["phase"], "installation": where}
+
+
+def _pending(store: Store) -> dict | None:
+    """The upgrade that has not ended, if any: the last one admitted."""
+    active = store.read("upgrade-active.json", missing=True)
+    record = active and (store.read(f"upgrade-{active['operation_id']}.json", missing=True) or active)
+    return record if record and record["phase"] not in ENDED else None
+
+
+def _end(store: Store, record: dict, reason: str) -> dict:
+    """End an upgrade that will not switch now, from installation.json, its one switch: verified when that names
+    the new bundle, else rejected with nothing switched. Its switch is never repeated."""
+    if installation(store) == record["new"]:
+        return _verified(store, record)
+    store.write(f"upgrade-{record['operation_id']}.json", {**record, "phase": "rejected", "reason": reason})
+    return upgrade_status(store, record["operation_id"])
+
+
+def _end_pending(store: Store) -> None:
+    """A later install, upgrade or removal supersedes an upgrade that has not ended."""
+    pending = _pending(store)
+    if pending:
+        _end(store, pending, "superseded")
+
+
+def _verified(store: Store, record: dict) -> dict:
+    """Record the switch; then only the selected bundle and the one before it stay."""
+    old, new = record["old"], record["new"]
+    record = {**record, "phase": "verified", "result": {"status": "verified", "operation_id": record["operation_id"],
+                                                         "version": new["version"], "bundle_sha256": new["bundle_sha256"]}}
+    store.write(f"upgrade-{record['operation_id']}.json", record)
+    versions = _versions()
+    for retained in versions.iterdir() if versions.is_dir() else ():
+        if retained.name not in {old["bundle_sha256"], new["bundle_sha256"]} and retained.is_dir() and not retained.is_symlink():
+            shutil.rmtree(retained)
+    return record["result"]
 
 
 def maintain_bundle(store: Store, source: Path, expected_current: str, expected_target: str) -> dict:
-    """Finish the enclosing App's component update through the original owner journal."""
-    active = store.read("upgrade-active.json", missing=True)
-    if active:
-        original = store.read(f"upgrade-{active['operation_id']}.json", missing=True) or active
-        if original.get("phase") != "verified":
-            if (original.get("old", {}).get("bundle_sha256") != expected_current
-                    or original.get("new", {}).get("bundle_sha256") != expected_target):
-                raise ConnectorError("upgrade_pending", "A different component update is still being recovered.")
-            return upgrade(store, source, expected_current, expected_target, original["operation_id"], resume=True)
+    """Finish the enclosing App's component update through the original owner journal. An upgrade to another pair,
+    as an older App leaves, ends first, from installation.json."""
+    pending = _pending(store)
+    if pending:
+        if (pending["old"]["bundle_sha256"], pending["new"]["bundle_sha256"]) == (expected_current, expected_target):
+            return upgrade(store, source, expected_current, expected_target, pending["operation_id"], resume=True)
+        _end(store, pending, "superseded")
     installed = inspect(store)
     if installed.get("status") == "installed" and installed.get("bundle_sha256") == expected_target:
         return {**installed, "status": "verified"}
@@ -176,8 +213,8 @@ def maintain_bundle(store: Store, source: Path, expected_current: str, expected_
 
 def upgrade(store: Store, source: Path | None, expected_current: str, expected_target: str,
             operation_id: str, *, resume: bool = False) -> dict:
-    """Retains, verifies and switches to a new bundle under one original recovery record. Once it is verified,
-    only the selected bundle and the one before it stay."""
+    """Retains, verifies and switches to a new bundle under one original recovery record. Continuing it always ends
+    it: verified once installation.json names the new bundle, else rejected when it can no longer switch."""
     if not all(re.fullmatch(r"[0-9a-f]{64}", value) for value in (expected_current, expected_target)):
         raise ConnectorError("invalid_arguments", "Both exact manifest SHA256 values are required.")
     observed = upgrade_status(store, operation_id)
@@ -192,14 +229,12 @@ def upgrade(store: Store, source: Path | None, expected_current: str, expected_t
     if record:
         if (record["old"]["bundle_sha256"], record["new"]["bundle_sha256"]) != (expected_current, expected_target):
             raise ConnectorError("operation_changed", "The original upgrade selection changed.")
-        if not resume or record["phase"] == "verified":
+        if not resume or record["phase"] in ENDED:
             return observed
     else:
         if resume or source is None:
             raise ConnectorError("missing_original", "Continue only a previously prepared upgrade.")
-        active = store.read("upgrade-active.json", missing=True)
-        if active and store.read(f"upgrade-{active['operation_id']}.json")["phase"] != "verified":
-            raise ConnectorError("upgrade_pending", "Recover the existing upgrade before another.")
+        _end_pending(store)
         old = installation(store)
         if (old is None or old["phase"] != "installed" or old["bundle_sha256"] != expected_current or
                 verify_bundle(Path(old["bundle"]), retiring=True)[1] != expected_current):
@@ -215,29 +250,24 @@ def upgrade(store: Store, source: Path | None, expected_current: str, expected_t
         store.write(name, record, create=True)
 
     old, new = record["old"], record["new"]
-    if (Path(new["bundle"]).parent != Path(old["bundle"]).parent or Path(new["bundle"]).name != expected_target
-            or verify_bundle(Path(new["bundle"]))[1] != expected_target):
-        raise ConnectorError("bundle_changed", "The retained upgrade target changed.")
     selected = installation(store)
-    if selected not in (old, new):
-        raise ConnectorError("installation_changed", "The selected installation changed.")
-    if selected == old:
-        store.write("installation.json", new)
-    record["result"] = {"status": "verified", "operation_id": operation_id, "version": new["version"],
-                        "bundle_sha256": expected_target}
-    record["phase"] = "verified"
-    store.write(name, record)
-    for retained in Path(new["bundle"]).parent.iterdir():
-        if retained.name not in {old["bundle_sha256"], new["bundle_sha256"]} and retained.is_dir() and not retained.is_symlink():
-            shutil.rmtree(retained)
-    return upgrade_status(store, operation_id)
+    if selected == new:
+        return _verified(store, record)
+    if selected != old:
+        return _end(store, record, "installation_changed")
+    try:
+        if (Path(new["bundle"]).parent != Path(old["bundle"]).parent or Path(new["bundle"]).name != expected_target
+                or verify_bundle(Path(new["bundle"]))[1] != expected_target):
+            raise ConnectorError("bundle_changed", "The retained upgrade target changed.")
+    except ConnectorError as error:
+        return _end(store, record, error.code)
+    store.write("installation.json", new)
+    return _verified(store, record)
 
 
 def remove(store: Store) -> dict:
     """Deletes this installation's bundle and the Connector's sign-in; other retained versions stay."""
-    active = store.read("upgrade-active.json", missing=True)
-    if active and store.read(f"upgrade-{active['operation_id']}.json")["phase"] != "verified":
-        raise ConnectorError("upgrade_pending", "Recover the original upgrade before removal.")
+    _end_pending(store)
     selected = installation(store)
     if selected:
         bundle = Path(selected["bundle"])
