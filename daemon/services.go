@@ -9,6 +9,7 @@ import (
 	"errors"
 	"html"
 	"io"
+	"io/fs"
 	"log"
 	"maps"
 	"net"
@@ -26,20 +27,13 @@ import (
 	"unicode/utf8"
 )
 
-// Service is one program listening on this machine, as renewals report it: a
-// model server with its models, which may be none.
+// Service is one program listening on this machine, as renewals report it,
+// with the ids of its models when it is a model server that lists any.
 type Service struct {
-	Port   int            `json:"port"`
-	Name   string         `json:"name"`
-	Web    bool           `json:"web"`
-	Models []Model        `json:"models,omitzero"`
-	Addr   netip.AddrPort `json:"-"` // where it listens: what a request for one of its models dials
-}
-
-// Model is an AI model a model server lists, and whether it can chat.
-type Model struct {
-	ID   string `json:"id"`
-	Chat bool   `json:"chat"`
+	Port   int      `json:"port"`
+	Name   string   `json:"name"`
+	Web    bool     `json:"web"`
+	Models []string `json:"models,omitempty"`
 }
 
 // Listener is a TCP socket the OS lists in LISTEN state, with the process
@@ -98,20 +92,59 @@ func apple(exe string) bool {
 	return false
 }
 
+// Socket is a TCP socket of Linux's /proc/net/tcp or tcp6: its address and
+// the user that owns it.
+type Socket struct {
+	Addr netip.AddrPort
+	UID  uint32
+}
+
 // ProcNet reads the sockets in LISTEN state from Linux's /proc/net/tcp or
 // tcp6, by inode.
-func ProcNet(b []byte) map[string]netip.AddrPort {
-	sockets := map[string]netip.AddrPort{}
+func ProcNet(b []byte) map[string]Socket {
+	sockets := map[string]Socket{}
 	for _, line := range strings.Split(string(b), "\n")[1:] {
 		f := strings.Fields(line)
 		if len(f) < 10 || f[3] != "0A" {
 			continue
 		}
-		if addr, ok := procAddr(f[1]); ok {
-			sockets[f[9]] = addr
+		addr, ok := procAddr(f[1])
+		if uid, err := strconv.ParseUint(f[7], 10, 32); ok && err == nil {
+			sockets[f[9]] = Socket{addr, uint32(uid)}
 		}
 	}
 	return sockets
+}
+
+// Owners names users by their processes in proc, Linux's /proc, which any
+// user reads: a user is named by the name (comm) of every process it is the
+// effective user of (status), when they all have the same one.
+func Owners(proc fs.FS) map[uint32]string {
+	names := map[uint32]string{}
+	pids, _ := fs.ReadDir(proc, ".")
+	for _, p := range pids {
+		if _, err := strconv.Atoi(p.Name()); err != nil {
+			continue
+		}
+		status, _ := fs.ReadFile(proc, p.Name()+"/status")
+		_, ids, _ := strings.Cut(string(status), "\nUid:") // real, effective, saved and file system
+		f := strings.Fields(ids)
+		if len(f) < 2 {
+			continue // gone
+		}
+		uid, err := strconv.ParseUint(f[1], 10, 32)
+		if err != nil {
+			continue
+		}
+		comm, err := fs.ReadFile(proc, p.Name()+"/comm")
+		name := strings.TrimSuffix(string(comm), "\n")
+		if held, ok := names[uint32(uid)]; err != nil || ok && held != name {
+			name = "" // unnamed
+		}
+		names[uint32(uid)] = name
+	}
+	maps.DeleteFunc(names, func(_ uint32, name string) bool { return name == "" })
+	return names
 }
 
 // procAddr reads an address of /proc/net/tcp or tcp6: 32-bit words in the
@@ -170,14 +203,14 @@ type Discovery struct {
 	known map[[2]int]probed
 }
 
-// probed is a probe's service, with every model its server lists, the probes
-// left after it, 0 once settled, whether its models are still to come, and
-// whether each of Ollama's models, by digest, can chat.
+// probed is a probe's service, with every model id its server lists (nil for
+// no model server), its page's title, the probes left after it, 0 once
+// settled, and whether its models are still to come.
 type probed struct {
 	Service
+	title string
 	left  int
 	open  bool // no answer yet says whether it is a model server
-	kinds map[string]bool
 }
 
 // ask reads the models of p at l while it is a model server, keeping its
@@ -186,7 +219,7 @@ func (p *probed) ask(l Listener) {
 	if !p.open && p.Models == nil {
 		return
 	}
-	models, again := readModels(l, p.open, p.kinds)
+	models, again := readModels(l.Addr, p.open)
 	if p.open = p.open && again; models != nil {
 		p.Models, p.open = models, false
 	}
@@ -217,18 +250,14 @@ func (d *Discovery) Pass(ls []Listener) []Service {
 			key := [2]int{int(l.Addr.Port()), l.PID}
 			p, ok := d.known[key]
 			if !ok {
-				p = probed{left: 3, open: true, kinds: map[string]bool{}}
+				p = probed{left: 3, open: true}
 			}
 			web, title, again := Probe(l.Addr)
 			if p.left--; !again {
 				p.left = 0
 			}
-			name := Clean(title)
-			if name == "" {
-				name = Clean(l.Name)
-			}
 			p.ask(l)
-			p.Service = Service{key[0], name, web, p.Models, l.Addr}
+			p.title, p.Service = Clean(title), Service{key[0], "", web, p.Models}
 			mu.Lock()
 			known[key] = p
 			mu.Unlock()
@@ -253,18 +282,23 @@ func (d *Discovery) Pass(ls []Listener) []Service {
 		if !ok {
 			continue
 		}
+		// A page is named by its title; anything else by its process's name as this pass reads it, which for a
+		// process that can't be read is its owner's and changes with them.
 		s := p.Service
-		if s.Models != nil {
-			s.Models = []Model{}
+		if s.Name = p.title; s.Name == "" {
+			s.Name = Clean(l.Name)
 		}
-		for _, m := range p.Models {
-			if full || listed[m.ID] {
+		if s.Models != nil {
+			s.Models = []string{}
+		}
+		for _, id := range p.Models {
+			if full || listed[id] {
 				continue
 			}
-			b, _ := json.Marshal(m)
+			b, _ := json.Marshal(id)
 			if full = len(listed) == maxModels || size+len(b) > maxModelBytes; !full {
-				listed[m.ID], size = true, size+len(b)+1
-				s.Models = append(s.Models, m)
+				listed[id], size = true, size+len(b)+1
+				s.Models = append(s.Models, id)
 			}
 		}
 		list = append(list, s)
@@ -272,65 +306,33 @@ func (d *Discovery) Pass(ls []Listener) []Service {
 	return list
 }
 
-// readModels reads the models of the model server at l: one answers GET
-// /v1/models, or Ollama, by its process's name, GET
-// /api/tags, with 200 and a JSON list whose items each have a string id. It
-// asks without a Host line, and once more with one after a 403, which
-// llama.cpp gives without it once its tools are on. It returns nil for any
-// other answer, and whether that one is still to come: late, a 5xx, or shut. An
-// id is kept without control and format characters, unless it is then empty
-// or longer than 128 code points. A model can chat unless its server says otherwise;
-// Ollama says so for a local model at POST /api/show, asked once per digest
-// and kept in kinds, and not at all once an answer is late.
-func readModels(l Listener, first bool, kinds map[string]bool) (models []Model, again bool) {
-	asking := true
-	to, port := loopbacks(l.Addr), int(l.Addr.Port())
-	ollama := l.Name == "ollama"
-	path := "/v1/models"
-	if ollama {
-		path = "/api/tags"
-	}
-	status, body, _ := get(to, port, path, "", first, true, "")
+// readModels reads the model ids of the model server at addr, which answers
+// GET /v1/models with 200 and {"object":"list","data":[{"id":…},…]}. It asks
+// without a Host line, and once more with one after a 403, which llama.cpp
+// gives without it once its tools are on. It returns nil for any other
+// answer, and whether that one is still to come: late, a 5xx, or shut. An id
+// is kept without control and format characters, unless it is then empty or
+// longer than 128 code points.
+func readModels(addr netip.AddrPort, first bool) (ids []string, again bool) {
+	to, port := loopbacks(addr), int(addr.Port())
+	status, body, _ := get(to, port, "/v1/models", "", first, true)
 	if status == http.StatusForbidden {
-		status, body, _ = get(to, port, path, "localhost:"+strconv.Itoa(port), false, true, "")
+		status, body, _ = get(to, port, "/v1/models", "localhost:"+strconv.Itoa(port), false, true)
 	}
 	if status != http.StatusOK {
 		return nil, status == late || status == shut || status/100 == 5
 	}
-	type item struct {
-		ID, Name     any    // a model's id; Ollama's
-		Digest       string // Ollama's
-		RemoteHost   string `json:"remote_host"` // of an Ollama cloud model
-		Task         any    // Speaches'
-		ModelType    any    `json:"model_type"` // Xinference's
-		Architecture struct {
-			OutputModalities []string `json:"output_modalities"` // llama.cpp's
-		}
-	}
+	// A list without data is empty: older Ollama releases answer "data":null with no model pulled.
 	var list struct {
-		Object       string
-		Data, Models []item
+		Object string
+		Data   []struct{ ID any }
 	}
-	// A field of another type than its server's is no kind: only the id decides.
-	if err := json.Unmarshal(body, &list); err != nil && !errors.As(err, new(*json.UnmarshalTypeError)) {
+	if json.Unmarshal(body, &list) != nil || list.Object != "list" {
 		return nil, false
 	}
-	items := list.Models
-	if !ollama {
-		if items = list.Data; list.Object != "list" {
-			return nil, false
-		}
-	}
-	if items == nil {
-		return nil, false
-	}
-	models = []Model{}
-	for _, m := range items {
-		name := m.ID
-		if ollama {
-			name = m.Name
-		}
-		raw, ok := name.(string)
+	ids = []string{}
+	for _, m := range list.Data {
+		raw, ok := m.ID.(string)
 		if !ok {
 			return nil, false
 		}
@@ -340,28 +342,11 @@ func readModels(l Listener, first bool, kinds map[string]bool) (models []Model, 
 			}
 			return r
 		}, raw)
-		if n := utf8.RuneCountInString(id); n < 1 || n > maxIDRunes {
-			continue
+		if n := utf8.RuneCountInString(id); n >= 1 && n <= maxIDRunes {
+			ids = append(ids, id)
 		}
-		chat := !(m.Task != nil && m.Task != "text-generation" || m.ModelType != nil && m.ModelType != "LLM" ||
-			m.Architecture.OutputModalities != nil && !slices.Contains(m.Architecture.OutputModalities, "text"))
-		if ollama && m.RemoteHost == "" {
-			can, known := kinds[m.Digest]
-			if !known && asking {
-				ask, _ := json.Marshal(map[string]string{"model": raw})
-				status, body, _ := get(to, port, "/api/show", "", false, true, string(ask))
-				var shown struct{ Capabilities []string }
-				if asking = status != late; asking { // an answer that names no capability stands too
-					json.Unmarshal(body, &shown)
-					can = len(shown.Capabilities) == 0 || slices.Contains(shown.Capabilities, "completion")
-					kinds[m.Digest], known = can, true
-				}
-			}
-			chat = !known || can
-		}
-		models = append(models, Model{id, chat})
 	}
-	return models, false
+	return ids, false
 }
 
 var titleTag = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title`)
@@ -380,10 +365,10 @@ var titleTag = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title`)
 func Probe(addr netip.AddrPort) (web bool, title string, again bool) {
 	to, port := loopbacks(addr), int(addr.Port())
 	target, host := &url.URL{Path: "/"}, ""
-	status, page, location := get(to, port, "/", host, true, false, "")
+	status, page, location := get(to, port, "/", host, true, false)
 	if status == http.StatusForbidden {
 		host = "localhost:" + strconv.Itoa(port)
-		status, page, location = get(to, port, "/", host, false, false, "")
+		status, page, location = get(to, port, "/", host, false, false)
 	}
 	switch {
 	case status == late || status/100 == 5:
@@ -397,7 +382,7 @@ func Probe(addr netip.AddrPort) (web bool, title string, again bool) {
 			return true, "", false
 		}
 		target = next
-		status, page, location = get(to, port, target.RequestURI(), host, false, false, "")
+		status, page, location = get(to, port, target.RequestURI(), host, false, false)
 	}
 	if status == late || status/100 == 5 {
 		return true, "", true // a redirect's page still building
@@ -456,9 +441,8 @@ const late, shut = -1, -2
 // shut or 0 for none, the title of an HTML page (nil for another answer; empty
 // without a title) and its Location. The first request of a probe waits for
 // a program that speaks first, which is no page: status 0. With asJSON it asks
-// for JSON, posting post as one unless empty, and returns the body, up to 1
-// MiB, in place of a title.
-func get(to []netip.Addr, port int, path, host string, first, asJSON bool, post string) (status int, page []byte, location string) {
+// for JSON and returns the body, up to 1 MiB, in place of a title.
+func get(to []netip.Addr, port int, path, host string, first, asJSON bool) (status int, page []byte, location string) {
 	conn, err := dial(to, port, time.Second)
 	if err != nil {
 		return 0, nil, ""
@@ -476,14 +460,11 @@ func get(to []netip.Addr, port int, path, host string, first, asJSON bool, post 
 	if host != "" {
 		host = "Host: " + host + "\r\n"
 	}
-	method, accept, limit := "GET", "text/html", int64(64<<10)
+	accept, limit := "text/html", int64(64<<10)
 	if asJSON {
 		accept, limit = "application/json", 1<<20
 	}
-	if post != "" {
-		method, host = "POST", host+"Content-Type: application/json\r\nContent-Length: "+strconv.Itoa(len(post))+"\r\n"
-	}
-	if _, err := io.WriteString(conn, method+" "+path+" HTTP/1.0\r\n"+host+"Accept: "+accept+"\r\nUser-Agent: OpenMachine\r\n\r\n"+post); err != nil {
+	if _, err := io.WriteString(conn, "GET "+path+" HTTP/1.0\r\n"+host+"Accept: "+accept+"\r\nUser-Agent: OpenMachine\r\n\r\n"); err != nil {
 		return 0, nil, ""
 	}
 	r := bufio.NewReader(io.LimitReader(conn, limit))
@@ -534,8 +515,8 @@ func Clean(s string) string {
 	return strings.TrimSpace(string(runes[:min(len(runes), maxNameRunes)]))
 }
 
-// discover reports this machine's services to Cloud, and holds them for its
-// models' requests: a pass at once and then every 10 seconds. A pass whose list the OS does not give is skipped, and
+// discover reports this machine's services to Cloud: a pass at once and then
+// every 10 seconds. A pass whose list the OS does not give is skipped, and
 // logged once until it fails otherwise.
 func (d *daemon) discover(ctx context.Context) {
 	var found Discovery
@@ -545,9 +526,7 @@ func (d *daemon) discover(ctx context.Context) {
 		if err != nil && err.Error() != failed {
 			log.Printf("native: listing listening programs: %v", err)
 		} else if err == nil {
-			list := found.Pass(Listed(ls, first, last))
-			d.services.Store(&list)
-			d.authority.Services(list)
+			d.authority.Services(found.Pass(Listed(ls, first, last)))
 		}
 		if failed = ""; err != nil {
 			failed = err.Error()

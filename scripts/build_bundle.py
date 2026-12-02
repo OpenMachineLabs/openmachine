@@ -78,9 +78,6 @@ def build_om(bundle: Path, target: str) -> None:
         (notices / module).mkdir(parents=True, exist_ok=True)
         for text in texts:
             shutil.copyfile(text, notices / module / text.name)
-    # The Try page's font, embedded in om.
-    (notices / "Inter").mkdir()
-    shutil.copyfile(ROOT / "daemon/inter-OFL.txt", notices / "Inter/OFL.txt")
 
 
 def inventory(bundle: Path, version: str, python_digest: str) -> dict:

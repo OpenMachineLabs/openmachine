@@ -497,8 +497,7 @@ func (l *Log) end(v *Visit, reason string) {
 // Enter records a transport from source s through app, admitted under lease:
 // it joins that source and app's open connection, after ending one admitted
 // under another binding, or opens one. The first admitted transport of a
-// connection is its connect. A source limited to the AI models connects with
-// that access, in no folder, whatever the machine's mode.
+// connection is its connect.
 func (l *Log) Enter(lease *Lease, s Source, app string) *Visit {
 	b, p, err := bindingOf(lease, s)
 	l.mu.Lock()
@@ -514,9 +513,7 @@ func (l *Log) Enter(lease *Lease, s Source, app string) *Visit {
 	if v.open++; v.binding == nil {
 		v.binding = &b
 		access, folder := p.Mode, "~"
-		if s.Limit == "models" {
-			access = "models"
-		} else if len(p.Folders) > 0 {
+		if len(p.Folders) > 0 {
 			folder = p.Folders[0]
 		}
 		v.write(Record{Type: "connect", App: app, Access: access, Folder: folder, Grant: b.TargetGrantRevision,

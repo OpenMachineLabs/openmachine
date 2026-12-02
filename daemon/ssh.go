@@ -3,12 +3,10 @@ package daemon
 import (
 	"bufio"
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -16,7 +14,6 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -36,15 +33,7 @@ const (
 	// A peer that answers no keepalive for three intervals is gone, as after
 	// power or path loss; Cloud plays no part, so an outage never trips it.
 	keepalive = 15 * time.Second
-	// The channel of one request to this machine's model servers.
-	modelsChannel = "models@openmachine.app"
-	maxModelBody  = 32 << 20
-	onlyModels    = "om: only AI models on this machine" // to a source limited to them
 )
-
-// inference is the paths a model server is asked at.
-var inference = []string{"/v1/chat/completions", "/v1/completions", "/v1/responses", "/v1/messages", "/v1/messages/count_tokens",
-	"/v1/embeddings", "/v1/audio/speech"}
 
 var (
 	termName = regexp.MustCompile(`^[A-Za-z0-9._+-]{1,64}$`)
@@ -244,8 +233,6 @@ func (d *daemon) handle(nc *connector.Conn) {
 			go c.session(nch)
 		case "direct-tcpip":
 			go c.forward(nch)
-		case modelsChannel:
-			go c.models(nch)
 		default:
 			c.reject(nch, ssh.UnknownChannelType, errors.New(nch.ChannelType()+" channels are not supported"))
 		}
@@ -368,16 +355,10 @@ func (c *conn) forward(nch ssh.NewChannel) {
 	}
 	defer release()
 	to := Record{Type: "forward", Host: p.Host, Port: int(p.Port)}
-	needs := ""
-	if adm.source.Limit == "models" {
-		needs = onlyModels
-	} else if adm.policy.Mode != "full_access" { // the effective policy: the machine's mode and the source's limit
-		needs = needsFull
-	}
-	if needs != "" {
+	if adm.policy.Mode != "full_access" { // the effective policy: the machine's mode and the source's limit
 		to.Type, to.Kind, to.Rule = "block", "forward", "access"
 		c.visit.Write(to)
-		nch.Reject(ssh.Prohibited, needs)
+		nch.Reject(ssh.Prohibited, needsFull)
 		return
 	}
 	if stop := adm.lease.Target.Rules.Check("direct-tcpip", "", c.d.core.Home); stop != nil {
@@ -408,156 +389,6 @@ func (c *conn) forward(nch ssh.NewChannel) {
 		}
 	}()
 	splice(ch, tcp, 0)
-}
-
-// models is one request to this machine's model servers, admitted as a
-// forward is: a slot, the binding and the machine's lock, and then only for a
-// source Cloud allows them. The channel closes with its answer, so the next
-// request is admitted from the lease current then.
-func (c *conn) models(nch ssh.NewChannel) {
-	adm, release := c.open(nch)
-	if release == nil {
-		return
-	}
-	defer release()
-	if stop := adm.lease.Target.Rules.Check("direct-tcpip", "", c.d.core.Home); stop != nil {
-		c.visit.Refuse("channel", "error", stop.Rule)
-		nch.Reject(ssh.Prohibited, stop.Rule)
-		return
-	}
-	if !slices.Contains(adm.source.Allow, "models") {
-		c.reject(nch, ssh.Prohibited, errors.New("AI models are off for you on this machine"))
-		return
-	}
-	ch, reqs, err := nch.Accept()
-	if err != nil {
-		return
-	}
-	defer ch.Close()
-	go ssh.DiscardRequests(reqs)
-	ServeModels(ch, c.d.Services(), func(port int) { c.visit.Write(Record{Type: "forward", Host: "localhost", Port: port}) })
-}
-
-// ServeModels answers the one HTTP request of a models channel from list, this
-// machine's services: GET /v1/models with their models; an inference POST by
-// passing it to the server of the model its body names, once forwarded is told
-// that server's port, and passing the answer back as it comes. Anything else is {"error":{"message":…}}. Every
-// answer says Connection: close.
-func ServeModels(ch io.ReadWriter, list []Service, forwarded func(port int)) {
-	answer := func(status int, v any) {
-		b, _ := json.Marshal(v)
-		fmt.Fprintf(ch, "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",
-			status, http.StatusText(status), len(b), b)
-	}
-	// The headers have the megabyte net/http gives them.
-	r, err := http.ReadRequest(bufio.NewReader(io.LimitReader(ch, maxModelBody+http.DefaultMaxHeaderBytes)))
-	if err != nil {
-		return
-	}
-	if r.Method == "GET" && r.URL.Path == "/v1/models" {
-		data := []map[string]any{}
-		for _, s := range list {
-			for _, m := range s.Models {
-				data = append(data, map[string]any{"id": m.ID, "object": "model", "owned_by": s.Name, "chat": m.Chat})
-			}
-		}
-		answer(http.StatusOK, map[string]any{"object": "list", "data": data})
-		return
-	}
-	body, model, _, _, status, message := modelRequest(r)
-	var at netip.AddrPort // the model's server, where discovery read its list
-	for _, loose := range []bool{false, true} {
-		for _, s := range list {
-			if !at.IsValid() && slices.ContainsFunc(s.Models, func(m Model) bool { return answers(m.ID, model, loose) }) {
-				at = s.Addr
-			}
-		}
-	}
-	if status == 0 && !at.IsValid() {
-		status, message = http.StatusNotFound, "This machine has no model "+strconv.Quote(model)+"."
-	}
-	port := int(at.Port())
-	var server net.Conn
-	if status == 0 {
-		if server, err = dial(loopbacks(at), port, 10*time.Second); err != nil {
-			status, message = http.StatusBadGateway, "The model’s server can’t be reached."
-		}
-	}
-	if status != 0 {
-		answer(status, modelError(message))
-		return
-	}
-	defer server.Close()
-	forwarded(port)
-	go func() { io.Copy(io.Discard, ch); server.Close() }() // the channel's end, as on revocation, ends the request
-	// The request as a program on this machine would send it; its body is read already, so nothing waits for a 100.
-	r.Host = "localhost:" + strconv.Itoa(port)
-	for _, name := range []string{"Origin", "Referer", "Expect", "Connection"} {
-		r.Header.Del(name)
-	}
-	if r.Header.Get("User-Agent") == "" {
-		r.Header.Set("User-Agent", "") // none is added
-	}
-	r.Body, r.ContentLength, r.TransferEncoding, r.Close = io.NopCloser(bytes.NewReader(body)), int64(len(body)), nil, true
-	if r.Write(server) != nil {
-		return
-	}
-	res, err := http.ReadResponse(bufio.NewReader(server), r)
-	if err != nil {
-		answer(http.StatusBadGateway, modelError("The model’s server gave no answer."))
-		return
-	}
-	res.Close = true
-	res.Header.Del("Connection")
-	res.Write(ch)
-}
-
-// modelRequest reads an inference request's JSON body, at most 32 MiB, and
-// the model it names: the string under the top-level key model, which is
-// there once, at body[start:end]. Otherwise it returns
-// the status and message of the refusal: 404 for another method or path, 413,
-// or 400.
-func modelRequest(r *http.Request) (body []byte, model string, start, end, status int, message string) {
-	if r.Method != "POST" || !slices.Contains(inference, r.URL.Path) {
-		return nil, "", 0, 0, http.StatusNotFound, "Not found."
-	}
-	body, _ = io.ReadAll(io.LimitReader(r.Body, maxModelBody+1))
-	if len(body) > maxModelBody {
-		return nil, "", 0, 0, http.StatusRequestEntityTooLarge, "A request can be at most 32 MiB."
-	}
-	dec, found := json.NewDecoder(bytes.NewReader(body)), 0
-	first, err := dec.Token()
-	for err == nil && first == json.Delim('{') && dec.More() {
-		var key json.Token
-		var value json.RawMessage
-		if key, err = dec.Token(); err == nil {
-			err = dec.Decode(&value)
-		}
-		if err == nil && key == "model" {
-			if found++; value[0] == '"' && json.Unmarshal(value, &model) == nil {
-				end = int(dec.InputOffset())
-				start = end - len(value)
-			}
-		}
-	}
-	if last, lerr := dec.Token(); err == nil && lerr == nil && last == json.Delim('}') && found == 1 && end > 0 {
-		return body, model, start, end, 0, ""
-	}
-	return nil, "", 0, 0, http.StatusBadRequest, "Send a JSON object with one \"model\", a string."
-}
-
-// answers reports whether the model a server lists as id is the one a
-// request names: by that id or, loosely, as Ollama answers to a name, without
-// :latest and in any case. That holds for any server: om cannot always tell
-// which one it is.
-func answers(id, name string, loose bool) bool {
-	bare := func(s string) string { return strings.TrimSuffix(strings.ToLower(s), ":latest") }
-	return id == name || loose && bare(id) == bare(name)
-}
-
-// modelError is the body of one of om's own refusals of a model request.
-func modelError(message string) any {
-	return map[string]any{"error": map[string]string{"message": message}}
 }
 
 // session is one session channel: at most one command, through Core.
@@ -692,14 +523,11 @@ func (s *session) start(r *ssh.Request, kind, command string) {
 	go s.run()
 }
 
-// check returns the script it held of the session's input, and what stops
-// the session: that its source gets only this machine's AI models, or one of
-// the account's rules. A script sent whole is held first and checked as its
-// line; input that does not end is a conversation, which only a lock stops.
+// check returns the script it held of the session's input, and the account's
+// rule that stops the session, if any. A script sent whole is held first and
+// checked as its line; input that does not end is a conversation, which only a
+// lock stops.
 func (s *session) check(adm *admission, kind, line string) (script []byte, err error) {
-	if adm.source.Limit == "models" { // a models-only source reaches the AI models and nothing else
-		return nil, &Stop{Rule: "access", Message: onlyModels + "\r\n"}
-	}
 	d, rules := s.c.d, adm.lease.Target.Rules
 	stop := rules.Check(kind, line, d.core.Home)
 	if stop == nil && s.master != nil { // a terminal is a conversation, which only a lock stops
@@ -759,7 +587,7 @@ func (s *session) launch(kind, command string) (err error) {
 	}
 	notice, _ := adm.lease.Target.notice()
 	line := v.Notice(kind, notice) // also when the card replaces it, so that a later exec prints none
-	if kind == "shell" && s.master != nil && adm.lease.Machine != nil && adm.source.Limit != "models" {
+	if kind == "shell" && s.master != nil && adm.lease.Machine != nil {
 		cols := 0
 		control(s.master, func(fd uintptr) error {
 			size, err := unix.IoctlGetWinsize(int(fd), unix.TIOCGWINSZ)

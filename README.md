@@ -55,9 +55,8 @@ Works with Claude Code, Codex, Cursor, Gemini CLI and anything that speaks SSH.
 - **A record of everything.** Every connection, command and block is recorded
   and signed by the machine that ran it, and you can check a log export on your
   own computer.
-- **Your pages and models.** Open a machine's web page at
-  `localhost:11400/<machine>/<port>` and point any app at the models your
-  machines run, at `http://127.0.0.1:11400/v1`.
+- **Your pages.** Open a machine's web page at
+  `localhost:11400/<machine>/<port>`.
 - **Every machine by name.** `ssh build-mac.om` reaches a machine over the
   private network, with no ports to open.
 

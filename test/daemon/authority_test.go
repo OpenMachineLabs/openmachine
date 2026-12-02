@@ -252,14 +252,13 @@ func TestLease(t *testing.T) {
 			p.applied(t, revision) // the revision as Cloud sent it, whatever was dropped
 			return e.applied.Load()
 		}
-		// A source or host with an unknown field, and a source with an unknown limit, are dropped. An unknown
+		// A source or host with an unknown field, and a source with an unknown limit, such as models, are dropped. An unknown
 		// name in allow is unused, and a source without allow is allowed nothing. The policy is read as before.
 		want := daemon.Lease{Epoch: 1, Revision: "r1",
 			Target: &daemon.Target{GrantID: "g", GrantRevision: 1, Policy: json.RawMessage(policy)},
 			Sources: []daemon.Source{{DeviceID: "own", NodeKey: "nodekey:own", GrantRevision: 1, Allow: []string{"github", "later"}},
 				{DeviceID: "member", NodeKey: "nodekey:member", GrantRevision: 2, Allow: []string{}, Limit: "read_only", Home: home},
-				{DeviceID: "bare", NodeKey: "nodekey:bare", GrantRevision: 1},
-				{DeviceID: "models", NodeKey: "nodekey:models", GrantRevision: 3, Allow: []string{"models"}, Limit: "models"}}, // a source limited to the AI models
+				{DeviceID: "bare", NodeKey: "nodekey:bare", GrantRevision: 1}},
 			Hosts: []daemon.Host{{DeviceID: "host", NodeKey: "nodekey:host", Key: "k", User: "u", Aliases: []string{"dev-host", "gpu-01.acme"}}}}
 		if got := send("r1", `{"grant_id":"g","grant_revision":1,"policy":`+policy+`}`); !reflect.DeepEqual(*got, want) {
 			t.Fatalf("lease applied %+v, target %+v; want %+v", *got, got.Target, want)
@@ -751,15 +750,15 @@ func TestServicesRenewal(t *testing.T) {
 	if m := p.read(); fmt.Sprint(m["services"]) != "[map[name:ComfyUI port:8188 web:true]]" {
 		t.Fatalf("renewal services %v, want the changed list at once", m["services"])
 	}
-	// A model server carries its models, also when it has none, and a change in them renews.
-	models := []daemon.Service{{Port: 11434, Name: "ollama", Models: []daemon.Model{{ID: "qwen3:latest", Chat: true}, {ID: "bge"}}}, {Port: 8000, Name: "python3", Models: []daemon.Model{}}}
+	// A model server carries its models' ids, and no models when it lists none; a change in them renews.
+	models := []daemon.Service{{Port: 11434, Name: "ollama", Models: []string{"qwen3:latest", "bge"}}, {Port: 8000, Name: "python3", Models: []string{}}}
 	a.Services(models)
-	if b, _ := json.Marshal(p.read()["services"]); string(b) != `[{"models":[{"chat":true,"id":"qwen3:latest"},{"chat":false,"id":"bge"}],"name":"ollama","port":11434,"web":false},`+
-		`{"models":[],"name":"python3","port":8000,"web":false}]` {
+	if b, _ := json.Marshal(p.read()["services"]); string(b) != `[{"models":["qwen3:latest","bge"],"name":"ollama","port":11434,"web":false},`+
+		`{"name":"python3","port":8000,"web":false}]` {
 		t.Fatalf("renewal services %s, want each model server's models", b)
 	}
 	a.Services([]daemon.Service{{Port: 11434, Name: "ollama", Models: models[0].Models[:1]}, models[1]})
-	if b, _ := json.Marshal(p.read()["services"]); !strings.Contains(string(b), `"models":[{"chat":true,"id":"qwen3:latest"}],"name":"ollama"`) {
+	if b, _ := json.Marshal(p.read()["services"]); !strings.Contains(string(b), `"models":["qwen3:latest"],"name":"ollama"`) {
 		t.Fatalf("renewal services %s, want the changed models at once", b)
 	}
 }

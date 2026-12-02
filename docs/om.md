@@ -25,9 +25,8 @@ which names this protocol in `X-OM-Protocol: 4`; Cloud refuses another with
 - A source carries its grant revision, `allow` (`github` only for a device of
   the machine's own personal account; `huggingface` for one whose person
   connected Hugging Face, on a team's machine only a person's device while
-  their Hugging Face Team machines is on; `models`), `limit` (`read_only` holds
-  its sessions to Read only; `models` lets it reach the models and nothing else)
-  and `home`, an opaque key for that person on this machine. Entries are
+  their Hugging Face Team machines is on), `limit` (`read_only` holds its
+  sessions to Read only) and `home`, an opaque key for that person on this machine. Entries are
   decoded strictly: an unknown field or `limit` drops the source or host, and
   an unknown field of the target admits nothing new and closes nothing, so an
   older `om` cannot ignore a later restriction.
@@ -45,7 +44,10 @@ which names this protocol in `X-OM-Protocol: 4`; Cloud refuses another with
   authority, which closes all its connections. No change kills a process, but
   closing a connection hangs up its terminal, as a lost SSH connection does.
 - Each renewal reports whether `om` can serve, which Core version it runs,
-  which access levels Core can enforce and the machine's listening programs.
+  which access levels Core can enforce and the machine's listening programs:
+  each one's port, name, whether it is a web page and, for a model server, the
+  ids its `GET /v1/models` lists. On Linux, a program of another OS user is
+  named by that user's processes when they all have the same name.
 - The lease also carries the account view (devices, names, aliases, access
   levels and states), which `om` keeps in memory and streams to this user's
   processes on its socket (`watch`). It is display data: it admits and closes
@@ -95,25 +97,16 @@ supervisor discards standard error, as launchd does, `om` logs to `daemon.log`
 in its state directory; the network node's lines there are rate-limited and
 carry no keys, URL queries or home path.
 
-## Pages and models on localhost
+## Pages on localhost
 
 `om` listens on `127.0.0.1:11400` and `[::1]:11400`, and on Linux serves only
-its own OS user.
-
-- `localhost:11400/<alias>/<port>` opens that port of a host. Each opened port
-  gets a port of its own on `127.0.0.1`, over an OM SSH connection of its own,
-  as `-L` does, once the person has agreed to that page; until then nothing
-  reaches the machine. A page's server gets only the cookies that page set.
-  The browser keeps one set of cookies for `127.0.0.1`, whatever the port, so
-  another opened page's script can read the cookies a page's script can.
-- A machine lists the models of its local model servers and serves them on the
-  channel `models@openmachine.app`, one HTTP request each, to a source whose
-  `allow` has `models`: its list, or an inference `POST` passed to the server
-  of the model its body names; nothing else reaches a server. On the source,
-  `http://127.0.0.1:11400/v1` lists the models of its own servers and its hosts
-  and routes by `model`. It answers no website: only requests with no `Origin`,
-  its own chat page at `http://127.0.0.1:11400/`, or an origin that is not
-  `http(s)`.
+its own OS user. `localhost:11400/<alias>/<port>` opens that port of a host.
+Each opened port gets a port of its own on `127.0.0.1`, over an OM SSH
+connection of its own, as `-L` does, once the person has agreed to that page;
+until then nothing reaches the machine. A page's server gets only the cookies
+that page set. The browser keeps one set of cookies for `127.0.0.1`, whatever
+the port, so another opened page's script can read the cookies a page's script
+can.
 
 ## Rules
 
@@ -124,8 +117,7 @@ rules with their text and the cases every matcher must pass.
 
 - `om` checks a new session after admitting it and before Core runs it: an
   `exec` by its command line, read as a POSIX shell reads it; a terminal, a
-  shell fed line by line, `sftp`, the models and a Full access `-L` stream only
-  by a lock. A line too long or too nested to read is refused. A stopped
+  shell fed line by line, `sftp` and a Full access `-L` stream only by a lock. A line too long or too nested to read is refused. A stopped
   session starts nothing, exits 126 with the rule's text on standard error and
   is recorded as a `block`. Rules `om` cannot read admit nothing new. A change
   closes nothing: the next command is checked under the lease current then.

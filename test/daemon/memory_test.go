@@ -455,7 +455,7 @@ func TestMemoryRefusals(t *testing.T) {
 
 	// Ordinary text is no secret, though a name may begin as a token does or a URL name a user with no password.
 	ordinary := memDoc(memNote, `title: "tokens_per_sec rose with max_tokens=512"`, `commit: "0c5e0092a1b2c3d4e5f60718293a4b5c6d7e8f90"`) +
-		"author and key=value; http://127.0.0.1:11400/v1\npostgres://reader:@host/db\n" +
+		"author and key=value; http://127.0.0.1:8000/v1\npostgres://reader:@host/db\n" +
 		"npm_install_duration_seconds ASIA_PACIFIC_REGION_LATENCY pypi-mirror-download-latency\n" +
 		"npm_config_registry_url ASIAN_LANGUAGES_BENCHMARK_SUBSET sk-learn-classifier-benchmark pypi-simple-index-mirror\n"
 	m.new(ordinary, "record", "--domain", "inference")

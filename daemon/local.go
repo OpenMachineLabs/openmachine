@@ -5,9 +5,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
-	_ "embed"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -42,11 +40,9 @@ type Opener interface {
 	Devices() []ViewDevice
 	// Approval returns the last lease's approval, if any.
 	Approval() *Approval
-	// Dial opens an OM SSH stream to the machine alias names, for app, that
+	// Dial opens an OM SSH stream to the machine alias names, for a page, that
 	// going offline closes. ErrUnreachable reports a machine that is offline.
-	Dial(alias, app string) (net.Conn, error)
-	// Services returns this computer's listening programs, with their models.
-	Services() []Service
+	Dial(alias string) (net.Conn, error)
 	// Key returns the 32-byte key the cookies of confirmed pages are made with.
 	Key() ([]byte, error)
 	// Pages returns the pages given a port on this computer, the one opened
@@ -77,9 +73,7 @@ const (
 // in this browser. Of the names that reach this computer, only localhost and
 // its addresses are ones no browser sends to a system proxy, so pages differ
 // by port; 127.0.0.1 keeps their cookies apart from this computer's own
-// programs at localhost. At the entry's port it is also the one address of
-// the AI models this computer reaches, through one OM SSH connection for each
-// machine.
+// programs at localhost.
 type Local struct {
 	o           Opener
 	device      string         // this computer's
@@ -87,31 +81,17 @@ type Local struct {
 	first, last int            // the ports pages get
 	path        *regexp.Regexp // an entry's path: a page's alias and port
 	transport   *http.Transport
-	models      *http.Transport // of the models' requests, each on a stream of its own
 
 	mu      sync.Mutex
-	pages   map[string]*pageConn // by alias:port, or alias:models
+	pages   map[string]*pageConn // by alias:port
 	table   []Page               // nil until read; the one opened last first
 	serving context.Context      // set while Serve runs
 	server  *http.Server
 	bound   map[int][]net.Listener       // the pages' listeners, by port
 	set     map[string]map[string]string // the cookies each page set for its script, by page, name and value, while om runs
-
-	listing sync.Mutex // one list of models is read at a time
-	list    []reached  // the models read last, in alias order; with listed, under mu
-	listed  time.Time
 }
 
-// reached is a model the address reaches: on the machine alias names, or at
-// addr, where its server listens on this computer.
-type reached struct {
-	Model
-	server string // its server's name
-	alias  string // the machine's display alias, "" for this computer without one
-	addr   netip.AddrPort
-}
-
-// pageConn is the OM SSH connection of one page, or of a machine's models.
+// pageConn is the OM SSH connection of one page.
 type pageConn struct {
 	host    Host          // as the lease had it when this opened
 	ready   chan struct{} // closed once client or err is set
@@ -148,19 +128,6 @@ func NewLocal(o Opener, deviceID, port string) *Local {
 	// counting one once it is open.
 	l.transport = &http.Transport{DialContext: l.stream, MaxConnsPerHost: pageStreams, MaxIdleConnsPerHost: pageStreams,
 		IdleConnTimeout: time.Minute, DisableCompression: true}
-	// A request to <alias>.om is one models channel to that machine; any other is to this computer's own server,
-	// at the address it listens on.
-	l.models = &http.Transport{DisableKeepAlives: true, DisableCompression: true, DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-		host, _, _ := net.SplitHostPort(addr)
-		if alias, ok := strings.CutSuffix(host, ".om"); ok {
-			return l.stream(ctx, network, alias+":models")
-		}
-		at, err := netip.ParseAddrPort(addr)
-		if err != nil {
-			return nil, err
-		}
-		return dial(loopbacks(at), int(at.Port()), 10*time.Second)
-	}}
 	return l
 }
 
@@ -413,18 +380,8 @@ func own(h http.Header) {
 
 func (l *Local) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	host := strings.ToLower(r.Host)
-	// At the entry's port, /v1/ is the models' address, but for the page of a machine named v1.
-	if slices.Contains([]string{"localhost:" + l.entry, "127.0.0.1:" + l.entry, "[::1]:" + l.entry}, host) &&
-		strings.HasPrefix(r.URL.Path, "/v1/") && !l.path.MatchString(strings.ToLower(r.URL.Path)) {
-		l.serveModels(w, r)
-		return
-	}
 	if host == "localhost:"+l.entry {
 		l.enter(w, r)
-		return
-	}
-	if host == "127.0.0.1:"+l.entry && r.URL.Path == "/" && r.Method == "GET" {
-		l.try(w, r)
 		return
 	}
 	// A page answers only to its own address, so no name that resolves here reaches it.
@@ -648,11 +605,10 @@ func confirming(r *http.Request) bool {
 
 // stream opens one stream of the page addr names, alias:port, to localhost
 // at that port on the machine, over the page's connection, once fewer than
-// 30 are open; alias:models is a models channel, over the connection of that
-// machine's models. It is asked for once more, on a new connection, when the
+// 30 are open. It is asked for once more, on a new connection, when the
 // machine refuses it because its authority changed or when the connection
 // ended meanwhile.
-func (l *Local) stream(ctx context.Context, _, addr string) (net.Conn, error) {
+func (l *Local) stream(_ context.Context, _, addr string) (net.Conn, error) {
 	alias, port, _ := net.SplitHostPort(addr)
 	for first := true; ; first = false {
 		lease, err := l.o.Lease()
@@ -666,11 +622,7 @@ func (l *Local) stream(ctx context.Context, _, addr string) (net.Conn, error) {
 		l.mu.Lock()
 		p := l.pages[addr]
 		if p == nil {
-			streams := pageStreams
-			if port == "models" {
-				streams-- // with the list beside them (listing), as many channels as a page's
-			}
-			p = &pageConn{host: *h, ready: make(chan struct{}), ended: make(chan struct{}), slots: make(chan struct{}, streams)}
+			p = &pageConn{host: *h, ready: make(chan struct{}), ended: make(chan struct{}), slots: make(chan struct{}, pageStreams)}
 			l.pages[addr] = p
 			go l.open(addr, alias, p)
 		}
@@ -696,26 +648,12 @@ func (l *Local) stream(ctx context.Context, _, addr string) (net.Conn, error) {
 			}
 			l.mu.Unlock()
 		}
-		list := ctx.Value(listing{}) != nil
-		give := func() {
-			if !list {
-				<-p.slots
-			}
-		}
-		if err = p.err; err == nil && (list || l.take(p)) {
+		if err = p.err; err == nil && l.take(p) {
 			var c net.Conn
-			if port != "models" {
-				c, err = p.client.Dial("tcp", "localhost:"+port)
-			} else if ch, reqs, cerr := p.client.OpenChannel(modelsChannel, nil); cerr == nil {
-				go ssh.DiscardRequests(reqs)
-				c = channel{ch}
-			} else {
-				err = cerr
+			if c, err = p.client.Dial("tcp", "localhost:"+port); err == nil {
+				return &pageStream{Conn: c, closed: func() { <-p.slots; release() }}, nil
 			}
-			if err == nil {
-				return &pageStream{Conn: c, closed: func() { give(); release() }}, nil
-			}
-			give()
+			<-p.slots
 		} else if err == nil {
 			err = errors.New("the page's connection ended")
 		}
@@ -753,11 +691,7 @@ func (l *Local) take(p *pageConn) bool {
 // it ends, as when the machine's access changes, or until its host changes in
 // the lease, read each second: the next request opens a new one.
 func (l *Local) open(addr, alias string, p *pageConn) {
-	app := "Browser"
-	if strings.HasSuffix(addr, ":models") {
-		app = "Models"
-	}
-	p.client, p.err = l.connect(alias, app, p.host)
+	p.client, p.err = l.connect(alias, p.host)
 	close(p.ready)
 	if p.err == nil {
 		go func() { p.client.Wait(); close(p.ended) }()
@@ -776,14 +710,14 @@ func (l *Local) open(addr, alias string, p *pageConn) {
 	l.drop(addr, p)
 }
 
-// connect runs an SSH client on a new OM SSH stream to h, for app, as its
-// user and accepting only its key; OM SSH asks for no other authentication.
-func (l *Local) connect(alias, app string, h Host) (*ssh.Client, error) {
+// connect runs an SSH client on a new OM SSH stream to h, as its user and
+// accepting only its key; OM SSH asks for no other authentication.
+func (l *Local) connect(alias string, h Host) (*ssh.Client, error) {
 	key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(h.Key))
 	if err != nil {
 		return nil, err
 	}
-	nc, err := l.o.Dial(alias, app)
+	nc, err := l.o.Dial(alias)
 	if err != nil {
 		return nil, err
 	}
@@ -824,210 +758,6 @@ func (s *pageStream) Close() error {
 	return err
 }
 
-// listing marks, in its context, the request for a machine's list of models:
-// it waits for none of the connection's 29 streams, so requests that hold
-// them all hide no model. One list is read at a time, so a machine's models
-// take at most 30 of the 32 channels it allows, as a page does.
-type listing struct{}
-
-// channel is an SSH channel as the connection of one HTTP request: it has no
-// addresses, and the request's own context bounds it.
-type channel struct{ ssh.Channel }
-
-func (channel) LocalAddr() net.Addr              { return &net.TCPAddr{} }
-func (channel) RemoteAddr() net.Addr             { return &net.TCPAddr{} }
-func (channel) SetDeadline(time.Time) error      { return nil }
-func (channel) SetReadDeadline(time.Time) error  { return nil }
-func (channel) SetWriteDeadline(time.Time) error { return nil }
-
-// serveModels answers the models' address, /v1/ at the entry's port: GET
-// /v1/models lists the models this computer reaches, and an inference POST
-// goes to the machine of the model its body names, under that machine's own
-// id for it. /v1/v1/ is /v1/. A website's request is refused: only no Origin,
-// the address's own and one whose scheme is not http or https are answered,
-// and no server sees it.
-func (l *Local) serveModels(w http.ResponseWriter, r *http.Request) {
-	h := w.Header()
-	h.Set("Content-Type", "application/json")
-	refuse := func(status int, message string) {
-		w.WriteHeader(status)
-		json.NewEncoder(w).Encode(modelError(message))
-	}
-	if origin := r.Header.Get("Origin"); origin != "" {
-		scheme, _, ok := strings.Cut(strings.ToLower(origin), "://")
-		if origin != "http://"+r.Host && (!ok || scheme == "http" || scheme == "https") {
-			refuse(http.StatusForbidden, "Websites can’t use the models here.")
-			return
-		}
-		h.Set("Access-Control-Allow-Origin", origin)
-		h.Set("Vary", "Origin")
-		if r.Method == "OPTIONS" {
-			h.Set("Access-Control-Allow-Methods", r.Header.Get("Access-Control-Request-Method"))
-			h.Set("Access-Control-Allow-Headers", r.Header.Get("Access-Control-Request-Headers"))
-			h.Del("Content-Type")
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-	}
-	if path, ok := strings.CutPrefix(r.URL.Path, "/v1/v1/"); ok {
-		r.URL.Path = "/v1/" + path
-	}
-	if r.Method == "GET" && r.URL.Path == "/v1/models" {
-		data, list := []map[string]any{}, l.reach(false)
-		for i, name := range named(list) {
-			data = append(data, map[string]any{"id": name, "object": "model", "owned_by": list[i].server, "chat": list[i].Chat})
-		}
-		json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": data})
-		return
-	}
-	body, model, start, end, status, message := modelRequest(r)
-	if status != 0 {
-		refuse(status, message)
-		return
-	}
-	m := find(l.reach(false), model)
-	if m == nil {
-		m = find(l.reach(true), model)
-	}
-	if m == nil {
-		refuse(http.StatusNotFound, strings.TrimSpace("No machine this computer reaches has the model "+strconv.Quote(model)+". "+l.o.Approval().reason()))
-		return
-	}
-	id, _ := json.Marshal(m.ID)
-	body = slices.Concat(body[:start], id, body[end:])
-	r.Body, r.ContentLength, r.TransferEncoding = io.NopCloser(bytes.NewReader(body)), int64(len(body)), nil
-	to, host := m.alias+".om", m.alias+".om"
-	if m.addr.IsValid() {
-		to, host = m.addr.String(), "localhost:"+strconv.Itoa(int(m.addr.Port()))
-	}
-	(&httputil.ReverseProxy{
-		Transport: l.models,
-		Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.Out.URL.Scheme, pr.Out.URL.Host, pr.Out.Host = "http", to, host
-			pr.Out.Header.Del("Origin")
-			pr.Out.Header.Del("Referer")
-		},
-		// The answer to an app's origin is om's own, whatever the server says to none.
-		ModifyResponse: func(res *http.Response) error {
-			res.Header.Del("Access-Control-Allow-Origin")
-			h.Del("Content-Type")
-			return nil
-		},
-		ErrorHandler: func(_ http.ResponseWriter, _ *http.Request, err error) {
-			message := "This computer can’t reach the model’s machine."
-			if refused := (*ssh.OpenChannelError)(nil); errors.As(err, &refused) {
-				message = strings.TrimPrefix(refused.Message, "om: ") // the machine's reason
-			}
-			refuse(http.StatusBadGateway, message)
-		},
-	}).ServeHTTP(w, r)
-}
-
-// named returns the name the address gives each model of list, which is in
-// alias order: its id, and id@alias on a machine after the first that has it.
-func named(list []reached) []string {
-	names, seen := make([]string, len(list)), map[string]bool{}
-	for i, m := range list {
-		if names[i] = m.ID; seen[m.ID] {
-			names[i] += "@" + m.alias
-		}
-		seen[m.ID] = true
-	}
-	return names
-}
-
-// find returns the model of list that name names: the first, in alias order,
-// that answers to it, or the one on the machine after its @.
-func find(list []reached, name string) *reached {
-	for _, loose := range []bool{false, true} {
-		for i, m := range list {
-			if on, ok := strings.CutSuffix(name, "@"+m.alias); answers(m.ID, name, loose) || ok && answers(m.ID, on, loose) {
-				return &list[i]
-			}
-		}
-	}
-	return nil
-}
-
-// reach returns the models the address reaches, in alias order: this
-// computer's own, and those of each host of its lease, asked at once over a
-// models channel and left out when it gives no list within 3 seconds. The
-// list is read again once it is 15 seconds old, or when fresh is asked for:
-// once for the requests that ask meanwhile, and no other request waits for it.
-func (l *Local) reach(fresh bool) []reached {
-	asked := time.Now()
-	kept := func() []reached {
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		if time.Since(l.listed) < 15*time.Second && (!fresh || l.listed.After(asked)) {
-			return l.list
-		}
-		return nil
-	}
-	if list := kept(); list != nil {
-		return list
-	}
-	l.listing.Lock()
-	defer l.listing.Unlock()
-	if list := kept(); list != nil {
-		return list
-	}
-	own := ""
-	for _, v := range l.o.Devices() {
-		if v.DeviceID == l.device && v.Alias != nil {
-			own = *v.Alias
-		}
-	}
-	list := []reached{}
-	for _, s := range l.o.Services() {
-		for _, m := range s.Models {
-			list = append(list, reached{m, s.Name, own, s.Addr})
-		}
-	}
-	var hosts []Host
-	if lease, err := l.o.Lease(); err == nil {
-		hosts = lease.Hosts
-	}
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	for _, host := range hosts {
-		if len(host.Aliases) == 0 {
-			continue
-		}
-		alias := host.Aliases[len(host.Aliases)-1] // its display alias, as Machines shows it
-		wg.Go(func() {
-			req, _ := http.NewRequestWithContext(context.WithValue(context.Background(), listing{}, true), "GET", "http://"+alias+".om/v1/models", nil)
-			// Its answer is the machine's own: a redirect would lead out of the channel.
-			res, err := (&http.Client{Transport: l.models, Timeout: 3 * time.Second,
-				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
-			if err != nil {
-				return
-			}
-			defer res.Body.Close()
-			var answer struct {
-				Data []struct {
-					Model
-					OwnedBy string `json:"owned_by"`
-				}
-			}
-			if res.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&answer) != nil {
-				return
-			}
-			mu.Lock()
-			defer mu.Unlock()
-			for _, m := range answer.Data {
-				list = append(list, reached{m.Model, m.OwnedBy, alias, netip.AddrPort{}})
-			}
-		})
-	}
-	wg.Wait()
-	slices.SortStableFunc(list, func(a, b reached) int { return strings.Compare(a.alias, b.alias) })
-	l.mu.Lock()
-	l.list, l.listed = list, time.Now()
-	l.mu.Unlock()
-	return list
-}
-
 // again reloads the page.
 const again = `<a class="button" href="" autofocus>Try again</a>`
 
@@ -1049,168 +779,8 @@ func show(w http.ResponseWriter, status int, title, text, action string) {
 }
 
 // theme is the colors of om's own pages, by the system's theme.
-const theme = `:root{--bg:#fff;--side:#f7f5f4;--ink:#1f1e1e;--ink2:#3b3938;--muted:#6b6867;--fill:#efedeb;--pill:#e2dfdd;--line:#e2dfdd;--pri:#1f1e1e;--onpri:#fff;--link:#2b59c3}` +
-	`@media(prefers-color-scheme:dark){:root{--bg:#1f1e1e;--side:#181717;--ink:#f7f5f4;--ink2:#dad6d5;--muted:#afacab;--fill:#2e2d2d;--pill:#444342;--line:#383737;--pri:#f7f5f4;--onpri:#1f1e1e;--link:#93b4f5}}`
-
-// try serves om's chat page, at the root of 127.0.0.1 and the entry's port:
-// the chat models the address reaches, the one ?model= names chosen, also when
-// this computer does not list it, so that its answer says why. Each is drawn
-// with its machine's name, so nothing moves once the page is open. Its script
-// alone runs, and reaches only this address.
-func (l *Local) try(w http.ResponseWriter, r *http.Request) {
-	machines := map[string]string{} // a machine's name by its alias; this computer's also by ""
-	for _, v := range l.o.Devices() {
-		if v.Alias != nil {
-			machines[*v.Alias] = v.Name
-		}
-		if v.DeviceID == l.device {
-			machines[""] = v.Name
-		}
-	}
-	list, asked, options, listed := l.reach(false), r.URL.Query().Get("model"), "", false
-	for i, name := range named(list) {
-		if !list[i].Chat {
-			continue
-		}
-		chosen := ""
-		if name == asked {
-			chosen, listed = " selected", true
-		}
-		machine := machines[list[i].alias]
-		if machine == "" {
-			machine = list[i].alias
-		}
-		name = html.EscapeString(name)
-		options += fmt.Sprintf(`<option value="%s" data-machine="%s"%s>%s</option>`, name, html.EscapeString(machine), chosen, name)
-	}
-	if asked = html.EscapeString(asked); asked != "" && !listed {
-		options = fmt.Sprintf(`<option value="%s" selected>%s</option>`, asked, asked) + options
-	}
-	own(w.Header())
-	w.Header().Set("Content-Security-Policy", tryPolicy)
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	io.WriteString(w, tryHead+options+tryBody)
-}
-
-// The Try page, around its models: om's page look under the Console's brand
-// header, and the script that streams an answer. It stores nothing.
-var (
-	tryHead = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Try a model · Open Machine</title><style>` + theme + inter +
-		`*{box-sizing:border-box}html,body{height:100%}body{margin:0;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:400 14px/20px Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:-.01em;-webkit-font-smoothing:antialiased;overflow-wrap:anywhere}` +
-		`header{flex:none;display:flex;align-items:center;gap:12px;height:56px;padding:0 16px;border-bottom:1px solid var(--line);background:var(--side)}.brand{display:flex;align-items:center;gap:10px;font-weight:600;white-space:nowrap}.brand img{flex:none;display:block;width:22px;height:22px;border-radius:6px;background:#090909}` +
-		`.pick{position:relative;margin-left:auto;min-width:0}select{appearance:none;max-width:100%;height:32px;padding:0 32px 0 12px;border:1px solid var(--pill);border-radius:6px;background:var(--bg);color:var(--ink);font:inherit;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;text-overflow:ellipsis}` +
-		`.pick::after{content:"";position:absolute;right:12px;top:12px;width:6px;height:6px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:rotate(45deg);pointer-events:none}` +
-		`main{flex:1;overflow-y:auto;padding:24px 16px}#log{max-width:720px;margin:0 auto;display:flex;flex-direction:column;gap:16px}` +
-		`#hello{margin:12vh auto 0;max-width:400px;text-align:center}h1{margin:0 0 8px;font-size:24px;line-height:30px;font-weight:600;letter-spacing:-.02em}#hello p{margin:0;color:var(--ink2)}` +
-		`.me{align-self:flex-end;max-width:80%;padding:8px 12px;border-radius:12px;background:var(--fill)}.it{max-width:100%;white-space:pre-wrap}.wait{color:var(--muted)}` +
-		`.think summary{display:inline-flex;align-items:center;gap:8px;color:var(--muted);cursor:pointer;list-style:none;user-select:none}.think summary::-webkit-details-marker{display:none}` +
-		`.think summary::after{content:"";width:5px;height:5px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-1px) rotate(-45deg);transition:transform .12s}.think[open] summary::after{transform:translateY(-2px) rotate(45deg)}` +
-		`.think div{margin-top:8px;padding-left:12px;border-left:2px solid var(--line);color:var(--muted);white-space:pre-wrap}.cut{margin-top:-8px;color:var(--muted);font-size:12px;line-height:16px}` +
-		`@media(prefers-reduced-motion:reduce){.think summary::after{transition:none}}` +
-		`form{padding:12px 16px 16px;border-top:1px solid var(--line)}.box{max-width:720px;margin:0 auto;display:flex;gap:8px}` +
-		`textarea{flex:1;min-height:44px;max-height:160px;padding:11px 12px;border:1px solid var(--pill);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit;resize:none}` +
-		`button{flex:none;height:44px;padding:0 16px;border:0;border-radius:6px;background:var(--pri);color:var(--onpri);font:inherit;font-weight:500;cursor:pointer}button:disabled{opacity:.5;cursor:default}` +
-		`.why{max-width:720px;margin:8px auto 0;color:var(--muted);font-size:12px;line-height:16px;text-align:center}:focus-visible{outline:2px solid var(--link);outline-offset:2px}` +
-		`@media(max-width:520px){.brand span{display:none}}` +
-		`</style></head><body><header><span class="brand"><img src="` + mark + `" width="22" height="22" alt=""><span>Open Machine</span></span><span class="pick"><select id="model" aria-label="Model">`
-	tryBody = `</select></span></header><main><div id="log"><div id="hello"><h1>Chat with a model</h1><p id="where"></p></div></div></main>` +
-		`<form id="form"><div class="box"><textarea id="ask" rows="1" placeholder="Ask anything" aria-label="Message"></textarea><button id="send">Send</button></div>` +
-		`<p class="why">Runs on your machine. Nothing is kept after you close this page.</p></form><script>` + tryScript + `</script></body></html>`
-	tryScript = `const pick = document.getElementById('model'), log = document.getElementById('log'), hello = document.getElementById('hello'), ask = document.getElementById('ask'), send = document.getElementById('send');
-let said = [];
-function where() {
-  const o = pick.selectedOptions[0];
-  document.getElementById('where').textContent = o && o.dataset.machine ? 'Ask ' + o.value + ' on ' + o.dataset.machine + '.' : '';
-  send.disabled = !o;
-}
-pick.addEventListener('change', () => { history.replaceState(null, '', '?model=' + encodeURIComponent(pick.value)); log.querySelectorAll('.me,.it,.think,.cut').forEach(n => n.remove()); hello.hidden = false; said = []; where(); });
-where();
-// A server's error is shown as its text.
-const told = (error, body) => (typeof error === 'string' ? error : error?.message) || body;
-const say = (cls, text) => { const n = document.createElement('div'); n.className = cls; n.textContent = text; log.append(n); n.scrollIntoView({ block: 'end' }); return n; };
-document.getElementById('form').addEventListener('submit', async event => {
-  event.preventDefault();
-  const text = ask.value.trim();
-  if (!text || send.disabled) return;
-  hello.hidden = true; ask.value = ''; send.disabled = pick.disabled = true;
-  say('me', text);
-  said.push({ role: 'user', content: text });
-  const it = say('it wait', '…');
-  // How long since the thinking began: 12s, 1m 12s.
-  const took = () => { const s = Math.floor((Date.now() - start) / 1000); return (s < 60 ? '' : Math.floor(s / 60) + 'm ') + s % 60 + 's'; };
-  let answer = '', think, start, tick, cut;
-  // The model's thinking, while it streams before the answer: one line that counts the time and opens to show it.
-  const thought = () => { clearInterval(tick); tick = 0; think.open = false; think.firstChild.textContent = 'Thought for ' + took(); };
-  try {
-    const res = await fetch('/v1/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: pick.value, messages: said, stream: true }) });
-    if (!res.ok) {
-      const body = await res.text();
-      let error;
-      try { error = JSON.parse(body).error; } catch {}
-      throw new Error(told(error, body));
-    }
-    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-    for (let rest = '';;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      const lines = (rest + value).split('\n');
-      rest = lines.pop();
-      for (const line of lines) {
-        const at = /^(data|error):/.exec(line);
-        if (!at) continue;
-        const text = line.slice(at[0].length);
-        let piece;
-        try { piece = JSON.parse(text); } catch { continue; }
-        // One sent after the answer began, as the stream's data or its own line.
-        if (at[1] === 'error' || piece.error) throw new Error(told(piece.error ?? piece, text));
-        const choice = piece.choices?.[0], more = choice?.delta?.reasoning_content ?? choice?.delta?.reasoning;
-        cut = choice?.finish_reason === 'length' || cut;
-        if (more && !answer) {
-          if (!think) {
-            think = document.createElement('details'); think.className = 'think';
-            think.append(document.createElement('summary'), document.createElement('div'));
-            it.before(think); it.hidden = true; start = Date.now();
-            const count = () => { think.firstChild.textContent = 'Thinking · ' + took(); };
-            count(); tick = setInterval(count, 1000);
-          }
-          think.lastChild.textContent += more;
-          if (think.open) think.scrollIntoView({ block: 'end' });
-        }
-        // Blank lines before the answer, as some servers send after thinking, are not shown.
-        answer = (answer + (choice?.delta?.content ?? '')).replace(/^\s*\n/, '');
-        if (!answer.trim()) continue;
-        if (tick) thought();
-        it.hidden = false; it.className = 'it'; it.textContent = answer; it.scrollIntoView({ block: 'end' });
-      }
-    }
-    // A turn without an answer is not kept, as a failed one.
-    answer ? said.push({ role: 'assistant', content: answer }) : said.pop();
-  } catch (error) {
-    said.pop(); cut = false;
-    answer += (answer && '\n\n') + error.message;
-  }
-  if (tick) thought();
-  it.className = 'it'; it.textContent = answer; it.hidden = !answer;
-  if (cut) say('cut', answer ? 'The answer was cut off here: it reached the model’s length limit.' : 'The model reached its length limit before it could answer.');
-  send.disabled = pick.disabled = false; ask.focus();
-});
-ask.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); document.getElementById('form').requestSubmit(); } });
-`
-)
-
-// tryPolicy lets the Try page run its own script alone, which reaches only this address.
-var tryPolicy = func() string {
-	sum := sha256.Sum256([]byte(tryScript))
-	return "default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'; font-src data:; connect-src 'self'; frame-ancestors 'none'"
-}()
-
-// interFont is the Console's Inter, so that the Try page's brand and text match
-// it; inter-OFL.txt is its license.
-//
-//go:embed inter-latin.woff2
-var interFont []byte
-
-var inter = `@font-face{font-family:Inter;font-weight:400 600;src:url(data:font/woff2;base64,` + base64.StdEncoding.EncodeToString(interFont) + `)}`
+const theme = `:root{--bg:#fff;--ink:#1f1e1e;--ink2:#3b3938;--muted:#6b6867;--fill:#efedeb;--pill:#e2dfdd;--pri:#1f1e1e;--onpri:#fff;--link:#2b59c3}` +
+	`@media(prefers-color-scheme:dark){:root{--bg:#1f1e1e;--ink:#f7f5f4;--ink2:#dad6d5;--muted:#afacab;--fill:#2e2d2d;--pill:#444342;--pri:#f7f5f4;--onpri:#1f1e1e;--link:#93b4f5}}`
 
 // mark is the brand mark of the Console's shell.
 const mark = "data:image/svg+xml;base64,PHN2ZyBwcmVzZXJ2ZUFzcGVjdFJhdGlvPSJub25lIiBvdmVyZmxvdz0idmlzaWJsZSIgc3R5bGU9ImRpc3BsYXk6IGJsb2NrOyIgd2lkdGg9IjI5IiBoZWlnaHQ9IjI5IiB2aWV3Qm94PSIwIDAgMjkgMjkiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxnIGlkPSJPZmZpY2lhbCBPTSAmIzE5NDsmIzE4MzsgdmVjdG9yIHRyYWNlZCBmcm9tIHN1cHBsaWVkIGxvZ28iPgo8cGF0aCBpZD0iVmVjdG9yIiBkPSJNNS44NTA4OCAxMy4yNTEyTDUuNjY1ODcgMTQuMjkxOUw1LjY4OSAxNS4wNTVMNS44NzQgMTUuOTMzOEw2LjI5MDI3IDE2Ljg4Mkw2Ljc1Mjc5IDE3LjU1MjZMNy4zNzcxOSAxOC4xNzdMOC4wMjQ3MiAxOC42MTY0TDguOTQ5NzYgMTkuMDA5Nkw5Ljc4MjMgMTkuMTcxNUgxMC42MzhMMTEuMzA4NiAxOS4wNTU4TDEyLjE2NDMgMTguNzU1MkwxMy40MzYyIDE3LjkyMjZMMTQuMTc2MiAxNy4xNTk1TDE1LjEwMTMgMTUuOTMzOEwxNS45MTA3IDE2LjUzNTFMMTYuNDg4OCAxNi44MTI2TDE3LjE1OTUgMTYuOTA1MUwxNy44NTMzIDE2Ljc2NjNMMTguMzM4OSAxNi40ODg4TDE4Ljg3MDggMTUuOTgwMUwyMC4xNDI3IDE0LjM2MTJMMjAuNjA1MyAxMy45NjgxSDIwLjc5MDNMMjAuOTUyMiAxNC4xOTk0VjE4LjEwNzdMMjEuMDY3OCAxOC41MjM5TDIxLjI3NTkgMTguODAxNEwyMS42NDU5IDE5LjAzMjdMMjIuMjkzNSAxOS4xMDIxTDIyLjkxNzkgMTguODAxNEwyMy4xNDkxIDE4LjM4NTJMMjMuMTI2IDEyLjg4MTJMMjIuNzMyOSAxMi4wMjU1TDIyLjI0NzIgMTEuNjA5M0wyMS44MDc4IDExLjQyNDJMMjAuOTI5IDExLjM3OEwyMC4wNzM0IDExLjY3ODZMMTkuNjM0IDEyLjAwMjRMMTcuNDgzMyAxNC4xNTMxTDE3LjA5MDEgMTQuMzYxMkwxMy44MjkzIDExLjEwMDVMMTIuOTk2OCAxMC40Mjk4TDEyLjQ2NDkgMTAuMTUyM0wxMS42Nzg2IDkuODk3OTNMMTEuMDMxMSA5LjgwNTQyTDEwLjAzNjcgOS44Mjg1NUw4LjgxMSAxMC4xMjkyTDcuOTc4NDcgMTAuNTQ1NUw3LjQyMzQ0IDEwLjkzODZMNi41NDQ2NiAxMS44NjM2TDYuMTk3NzcgMTIuNDE4N0w1Ljg1MDg4IDEzLjI1MTJaIiBmaWxsPSJ1cmwoI3BhaW50MF9saW5lYXJfMF8xMSkiLz4KPHBhdGggaWQ9IlZlY3Rvcl8yIiBkPSJNMTAuMDM2NyAxMi4zNDkzSDEwLjkxNTVMMTEuNjA5MyAxMi41NTc0TDEyLjM3MjQgMTMuMDQzMUwxMi45NTA2IDEzLjY0NDNMMTIuOTI3NCAxNC41Njk0TDEyLjUxMTIgMTUuNTYzOEwxMS44MTc0IDE2LjI1NzZMMTEuMDA4IDE2LjYyNzZMMTAuMTI5MiAxNi42NzM4TDkuMzY2MDMgMTYuNDE5NUw4LjY3MjI1IDE1LjgxODJMOC4zMDIyMyAxNS4wMzE5TDguMjU1OTggMTQuMzM4MUw4LjU1NjYyIDEzLjQ1OTNMOS4xMTE2NCAxMi44MTE4TDkuNjg5NzkgMTIuNDQxOEwxMC4wMzY3IDEyLjM0OTNaIiBmaWxsPSIjMDUwNTA1Ii8+CjwvZz4KPGRlZnM+CjxsaW5lYXJHcmFkaWVudCBpZD0icGFpbnQwX2xpbmVhcl8wXzExIiB4MT0iNS42NjU4NyIgeTE9IjkuODA1NDIiIHgyPSIxMi4yOTc3IiB5Mj0iMjMuNTYwNCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgo8c3RvcCBzdG9wLWNvbG9yPSJ3aGl0ZSIvPgo8c3RvcCBvZmZzZXQ9IjAuNTUiIHN0b3AtY29sb3I9IiNGQUZBRkEiLz4KPHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjQkNCRUMyIi8+CjwvbGluZWFyR3JhZGllbnQ+CjwvZGVmcz4KPC9zdmc+Cg=="
