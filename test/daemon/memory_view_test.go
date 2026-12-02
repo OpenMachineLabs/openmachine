@@ -39,7 +39,7 @@ func TestMemoryView(t *testing.T) {
 	put("knowledge", conclusion, memDoc(memConclusion, `id: "`+conclusion+`"`, `evidence: ["`+experiment+`", "`+note+`", "EXP-20261201T070000.000000Z-0000000d"]`))
 	put("records", experiment, memDoc(memExperiment, `id: "`+experiment+`"`, `change: "Batch 24"`, `change_pct: -12.5`, `status: "adopted"`))
 	put("records", note, "---\nid: \""+note+"\"\nkind: \"note\"\nauthor: \"claude\"\ntitle: \"An old process held the GPU\"\n---\n"+
-		"before \x1b]52;c;aGk=\x07 after \x1b[2J and \u202egnirts\u202c.\n\nneedle 中文\n")
+		"before \x1b]52;c;aGk=\x07 after \x1b[2J and \u202egnirts\u202c.\n\nneedle 中文 cafe\u0301 か\u3099\n")
 	put("records", "NOTE-20261201T060000.000000Z-0000000e", "not a document")
 
 	master, slave := terminalPair(t)
@@ -169,7 +169,8 @@ func TestMemoryView(t *testing.T) {
 	screen("▸ records")
 	send("/needle\r")
 	page = strings.Join(screen("before ·]52;c;aGk=· after ·[2J and ·gnirts·."), "\n")
-	if !strings.Contains(page, "needle 中文") || !strings.Contains(page, "1 file") {
+	// Combining marks stay with the character before them.
+	if !strings.Contains(page, "needle 中文 cafe\u0301 か\u3099") || !strings.Contains(page, "1 file") {
 		t.Errorf("the search's page:\n%s", page)
 	}
 	send("\x1b")

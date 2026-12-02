@@ -1000,11 +1000,15 @@ func wrap(spans []span, w int) [][]span {
 	return lines
 }
 
-// tokens splits s into runs of spaces, runs of other text, and single wide characters.
+// tokens splits s into runs of spaces, runs of other text, and single wide characters. A
+// character of no width, such as a combining mark, stays with the one before it.
 func tokens(s string) []string {
 	var out []string
 	start, prev := 0, -1
 	for i, r := range s {
+		if i > 0 && runeCells(r) == 0 {
+			continue
+		}
 		kind := 1
 		if r == ' ' {
 			kind = 0
@@ -1112,7 +1116,8 @@ func (s *screen) fill(x, y, w, h int, background string) {
 
 // put writes spans at x, y in at most w cells, ending in … when they do not fit, and returns
 // the cells written. A control or bidirectional formatting character prints as ·, so that a
-// file cannot drive the terminal or reorder what it shows.
+// file cannot drive the terminal or reorder what it shows. A combining mark joins the
+// character before it, and other characters of no width are left out.
 func (s *screen) put(x, y, w int, spans ...span) int {
 	if w = min(w, s.w-x); y < 0 || y >= s.h || x < 0 || w <= 0 || len(spans) == 0 {
 		return 0
@@ -1121,7 +1126,7 @@ func (s *screen) put(x, y, w int, spans ...span) int {
 	for _, sp := range spans {
 		total += cells(sp.s)
 	}
-	limit, n := w, 0
+	limit, n, last := w, 0, -1
 	if total > w {
 		limit = w - 1
 	}
@@ -1136,11 +1141,15 @@ write:
 			}
 			rw := runeCells(r)
 			if rw == 0 {
+				if last >= 0 && unicode.In(r, unicode.Mn, unicode.Me) {
+					s.c[last].s += string(r)
+				}
 				continue
 			} else if n+rw > limit {
 				break write
 			}
-			s.set(y*s.w+x+n, string(r), sp.style, rw == 2)
+			last = y*s.w + x + n
+			s.set(last, string(r), sp.style, rw == 2)
 			n += rw
 		}
 	}
