@@ -288,7 +288,7 @@ func (c *command) measured(d *doc) (string, error) {
 		}
 	}
 	theirs, _ := b.num("gpu_count")
-	if ours, _ := d.num("gpu_count"); kept && (b.str("gpu") != d.str("gpu") || theirs != ours) {
+	if ours, _ := d.num("gpu_count"); kept && (foldGPU(b.str("gpu")) != foldGPU(d.str("gpu")) || theirs != ours) {
 		return "", fmt.Errorf("baseline %s ran on %s %s, this one on %s %s: a comparison across hardware is \"diagnostic\", not %q", b.id, b.raw["gpu_count"], b.str("gpu"), d.raw["gpu_count"], d.str("gpu"), status)
 	}
 	if !hasValue {

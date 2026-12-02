@@ -52,12 +52,6 @@ var (
 	release  = regexp.MustCompile(`^[0-9A-Za-z.+-]{1,32}$`)
 )
 
-// repeated is a flag that may be given more than once, with each value it was given.
-type repeated []string
-
-func (r *repeated) String() string     { return strings.Join(*r, ",") }
-func (r *repeated) Set(v string) error { *r = append(*r, v); return nil }
-
 // Main runs om memory in the folder dir on the store in home, and returns its exit status: 0;
 // 1 with one line on stderr and nothing written; 2 with the usage for a command line it does
 // not have. self is the name om was started by, which the commands it prints start with, as
@@ -111,7 +105,7 @@ func (c *command) run(args []string) error {
 	flags.String("domain", "", "") // an older om's, ignored
 	flags.BoolVar(&o.noProject, "no-project", false, "")
 	flags.StringVar(&o.english, "english", "", "")
-	flags.Var((*repeated)(&o.newNames), "new-name", "")
+	flags.Func("new-name", "", func(v string) error { o.newNames = append(o.newNames, v); return nil })
 	// Flags and words may come in any order.
 	var words []string
 	for rest := args[1:]; ; {

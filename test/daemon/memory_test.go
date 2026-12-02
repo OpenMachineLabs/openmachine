@@ -1,8 +1,6 @@
 package daemon
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -1494,8 +1492,7 @@ func TestMemoryBrief(t *testing.T) {
 	spaced := filepath.Join(m.home, "voice bench's")
 	m.repo(spaced, "")
 	m.dir = spaced
-	sum := sha256.Sum256([]byte(spaced))
-	project := "voice bench's-" + hex.EncodeToString(sum[:4])
+	project := "voice bench's-" + memCode(spaced)
 	m.new(memDoc(memNote), "record")
 	m.ok("", "group", "bench", project, "core")
 	for i := range 20 {
@@ -1508,7 +1505,7 @@ func TestMemoryBrief(t *testing.T) {
 				listed++
 				size += len(l)
 			}
-			if rest, ok := strings.CutPrefix(l, "("); ok && strings.HasSuffix(l, ": om memory query knowledge project='voice bench'\\''s-"+hex.EncodeToString(sum[:4])+"',core --text WORDS, when your task may rely on one)\n") {
+			if rest, ok := strings.CutPrefix(l, "("); ok && strings.HasSuffix(l, ": om memory query knowledge project='voice bench'\\''s-"+memCode(spaced)+"',core --text WORDS, when your task may rely on one)\n") {
 				fmt.Sscanf(rest, "%d more here", &more)
 			}
 		}

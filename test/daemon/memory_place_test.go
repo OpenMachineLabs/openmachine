@@ -450,6 +450,20 @@ func TestMemoryTemporary(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(scratch, key)); err == nil {
 		t.Errorf("the entry of the folder removed is still there")
 	}
+	// A folder removed and not made again: the next new entry removes its memory too.
+	second := filepath.Join(tmp, "case-2")
+	m.repo(second, "")
+	m.dir = second
+	m.new(memDoc(memNote), "record")
+	before, _ := os.ReadDir(scratch)
+	os.RemoveAll(second)
+	third := filepath.Join(tmp, "case-3")
+	m.repo(third, "")
+	m.dir = third
+	m.new(memDoc(memNote), "record")
+	if after, _ := os.ReadDir(scratch); len(after) != len(before) {
+		t.Errorf("after case-2 was removed and case-3 written, scratch went from %d to %d entries", len(before), len(after))
+	}
 	for _, k := range keys {
 		if _, err := os.Stat(filepath.Join(scratch, k)); err != nil && k != key {
 			t.Errorf("%s was removed", k)

@@ -83,6 +83,8 @@ func TestMemoryThisComputer(t *testing.T) {
 		if got := m.ok("", "brief"); !strings.Contains(got, " on "+unknown+".\n") {
 			t.Errorf("with names.json unreadable brief printed %q", got)
 		}
+		m.strict = true
+		m.refused(cannot, memDoc(memConclusion, `gpu: "none"`, `machine: "`+memHost()+`"`), "propose")
 	}
 }
 
@@ -98,6 +100,10 @@ func TestMemoryMachines(t *testing.T) {
 		if got := m.stored(m.new(memDoc(memExperiment, `machines: `+in), "record"), "machines"); got != want {
 			t.Errorf("machines %s were written %s, want %s", in, got, want)
 		}
+	}
+	// A note's empty list is written as it is.
+	if got := m.stored(m.new(memDoc(memNote, `machines: []`), "record"), "machines"); got != `[]` {
+		t.Errorf("an empty list was written %s", got)
 	}
 	host := memHost()
 	reaches := "Open Machine reaches gpu-a, dev-3, node5.t; this store names gpu-b, node5"
@@ -205,7 +211,8 @@ func TestMemoryGPUs(t *testing.T) {
 		`"NVIDIA GeForce RTX 3060 [8GB]"`:                `gpu "NVIDIA GeForce RTX 3060 [8GB]" is new here, and om takes a new GPU only from the line the machine prints: ` + cmd,
 		`"NVIDIA Graphics Device, 12282 MiB"`:            `gpu "NVIDIA Graphics Device, 12282 MiB" is what a driver prints for a GPU it does not know, so it names no GPU. Write the card's name from lspci on that machine, or from the person, with the memory nvidia-smi prints (NAME, 12282 MiB)`,
 		`"NVIDIA GeForce RTX 4060 Ti, 16380 MiB, 165 W"`: `gpu "NVIDIA GeForce RTX 4060 Ti, 16380 MiB, 165 W" is not a line om reads: NAME, MEMORY UNIT as the tool prints them, then ", MIG PROFILE" for a slice, ", N CU" for AMD or ", N-core GPU" for a Mac`,
-		`"none"`: `gpu_count 0 goes with gpu "none", and gpu "none" with gpu_count 0`,
+		`"NVIDIA GeForce RTX 3060, 512 MiB"`:             `gpu "NVIDIA GeForce RTX 3060, 512 MiB" is not a line om reads: NAME, MEMORY UNIT as the tool prints them, then ", MIG PROFILE" for a slice, ", N CU" for AMD or ", N-core GPU" for a Mac`,
+		`"none"`:                                         `gpu_count 0 goes with gpu "none", and gpu "none" with gpu_count 0`,
 		`"NVIDIA GeForce RTX 3060 [12GB] + 2x NVIDIA GeForce RTX 5090, 32607 MiB"`: `gpu names 3 GPUs (1x NVIDIA GeForce RTX 3060 [12GB] + 2x NVIDIA GeForce RTX 5090 [32GB]) and gpu_count is 2: give one line for each GPU the job used, joined with " + "`,
 	} {
 		m.refused(want, memDoc(memExperiment, `gpu: `+gpu, "gpu_count: 2"), "record")
@@ -223,6 +230,13 @@ func TestMemoryGPUs(t *testing.T) {
 	if got := m.stored(m.new(memDoc(memExperiment, `gpu: "NONE"`, `gpu_count: 0`), "record"), "gpu"); got != `"none"` {
 		t.Errorf("NONE was written %s", got)
 	}
+	if got := m.stored(m.new(memDoc(memConclusion, `topic: "lower"`, `gpu: "NVIDIA GeForce RTX 5090 [32gb]"`), "propose"), "gpu"); got != `"`+memGPU+`"` {
+		t.Errorf("an identity in lower case was written %s", got)
+	}
+	// A baseline an older om wrote with the tool line is the same hardware as its identity.
+	olderBase := "EXP-20260101T000000.000000Z-0000beef"
+	memPut(t, m.store, "inference", "records", olderBase, "created: \"2026-01-01T00:00:00Z\"\n"+memExperiment+"\nproject: \"inference\"\n")
+	m.new(memDoc(memExperiment, `change: "Batch 32"`, `value: 0.2`, `status: "adopted"`, `baseline: "`+olderBase+`"`), "record")
 
 	// A conclusion an older om wrote with a GPU of no size is superseded once by one that names
 	// its identity, across that difference of scope alone.

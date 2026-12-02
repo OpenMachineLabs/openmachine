@@ -255,7 +255,7 @@ func (c *command) brief() error {
 	// those that hold on any; each tier newest first. Memberships are not listed.
 	var members []string
 	header := ""
-	if m := c.memberships()[strings.ToLower(p)]; !c.place.none && m != nil && len(groupsIn(m)) > 0 {
+	if m := c.memberships()[strings.ToLower(p)]; !c.place.none && len(groupsIn(m)) > 0 {
 		grouped := c.grouped()
 		var each []string
 		for _, g := range groupsIn(m) {

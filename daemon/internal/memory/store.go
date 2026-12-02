@@ -172,12 +172,14 @@ func (s *store) put(domain, id, created, front, body string) (*doc, error) {
 	folder := folders[idForm.FindStringSubmatch(id)[1]]
 	dir := filepath.Join(s.root, domain, folder)
 	text := "---\nid: " + quote(id) + "\ncreated: " + quote(created) + "\n" + front + "---\n" + body
+	d, err := parse(text)
 	if len(text) > maxDoc {
 		return nil, errors.New("the input is not a document: it is over 1 MiB")
+	} else if err != nil {
+		return nil, err
 	} else if err := create(dir, id, text); err != nil {
 		return nil, unwritable(filepath.Join(dir, id+".md"), err)
 	}
-	d, _ := parse(text)
 	d.id, d.domain, d.folder = id, domain, folder
 	s.docs, s.byID[id] = append(s.docs, d), d
 	s.judge()

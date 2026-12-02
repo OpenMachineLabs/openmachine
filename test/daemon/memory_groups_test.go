@@ -186,6 +186,7 @@ no group:   blog dotfiles fib-1c2d3e4f notes-site pixel-farm splitter starfall
 		"alone cannot name a group. To take projects out of their groups: om memory group alone PROJECT...":                 {"group", "Alone", "blog"},
 		"group ac-me is close to the group acme: use that name, or run again with --new-name ac-me":                         {"group", "ac-me", "blog"},
 		"no-project holds what belongs to no project; it is never grouped":                                                  {"group", "x", "no-project"},
+		"--new-name holds a control character; a value is one line of plain text":                                           {"group", "x", "blog", "--new-name", "x\x01"},
 		"no group change 20990101T000000.000000Z-00000000: om memory groups --history lists them":                           {"group", "--undo", "20990101T000000.000000Z-00000000"},
 		membership + " says which groups acme is in; change it with om memory group GROUP|alone acme, on the person's word": {"mark", "archive", membership, "--author", "a", "--reason", "r"},
 	} {

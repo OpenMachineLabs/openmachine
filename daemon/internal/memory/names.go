@@ -386,11 +386,22 @@ func (d *doc) set(key string, v any) {
 	}
 	delete(d.raw, key)
 	delete(d.val, key)
-	if v != nil {
-		d.raw[key], d.val[key] = quote(v), v
+	if list, ok := v.([]string); ok {
+		d.raw[key], d.val[key] = quoteList(list), v
+	} else if v != nil {
+		d.raw[key], d.val[key] = quote(v.(string)), v
 	}
 	d.front = ""
 	for _, k := range d.keys {
 		d.front += k + ": " + d.raw[k] + "\n"
 	}
+}
+
+// quoteList writes a list of strings as the JSON of one front matter line: [] when empty.
+func quoteList(list []string) string {
+	quoted := make([]string, len(list))
+	for i, s := range list {
+		quoted[i] = quote(s)
+	}
+	return "[" + strings.Join(quoted, ",") + "]"
 }

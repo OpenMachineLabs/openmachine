@@ -216,6 +216,11 @@ func (c *command) group(name string, projects []string, also bool, newNames []st
 	} else if err := plain("--reason", why); err != nil {
 		return err
 	}
+	for _, n := range newNames {
+		if err := plain("--new-name", n); err != nil {
+			return err
+		}
+	}
 	c.load(nil, io.Discard)
 	g, alone, known := strings.ToLower(name), name == "alone", c.grouped()
 	switch {
@@ -355,7 +360,7 @@ func (c *command) member(ch change, author, why, token string) error {
 		return err
 	}
 	front := "topic: \"group\"\nclaim: " + quote(claimOf(ch.project, ch.to)) + "\nbasis: \"user_stated\"\nauthor: " + quote(author) +
-		"\nproject: " + quote(ch.project) + "\ngroups: " + quote(ch.to) + "\n" + tag + "reason: " + quote(why) + "\n"
+		"\nproject: " + quote(ch.project) + "\ngroups: " + quoteList(ch.to) + "\n" + tag + "reason: " + quote(why) + "\n"
 	if ch.from != nil {
 		front += "supersedes: " + quote(ch.from.id) + "\n"
 	}

@@ -179,12 +179,12 @@ func (d *doc) controlled() string {
 	return ""
 }
 
-// quote writes v, a string or a list of them, as the JSON of one front matter line.
-func quote(v any) string {
+// quote writes s as the JSON of one front matter line.
+func quote(s string) string {
 	var b strings.Builder
 	encoder := json.NewEncoder(&b)
 	encoder.SetEscapeHTML(false)
-	encoder.Encode(v)
+	encoder.Encode(s)
 	return strings.TrimSuffix(b.String(), "\n")
 }
 

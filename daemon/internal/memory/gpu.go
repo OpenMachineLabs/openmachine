@@ -15,7 +15,7 @@ import (
 // the tool's line, and keeps no list of GPUs: one is known only once the store holds it.
 var (
 	toolLine = regexp.MustCompile(`^([^,\[\]]+), ?([0-9]+(?:\.[0-9]+)?) ?(MiB|MB|GiB|GB|B)(?:, ?(.+))?$`)
-	identity = regexp.MustCompile(`^([^,\[\]]+) \[[0-9]+GB(?: [0-9]+CU| [0-9]+-core)?\]$`)
+	identity = regexp.MustCompile(`(?i)^([^,\[\]]+) \[[0-9]+GB(?: [0-9]+CU| [0-9]+-core)?\]$`)
 	migName  = regexp.MustCompile(` MIG ((?:[0-9]+c\.)?[0-9]+g\.([0-9]+)gb(?:\+[a-z]+)?)$`)
 	cus      = regexp.MustCompile(`^([0-9]+) CUs?$`)
 	cores    = regexp.MustCompile(`^([0-9]+)(?:-core GPU|-core| cores)$`)
@@ -55,19 +55,17 @@ func gpuOf(part string) (id string, fromLine bool, err error) {
 		} else if c := cores.FindStringSubmatch(qualifier); c != nil {
 			more, qualifier = " "+c[1]+"-core", ""
 		}
-		if qualifier != "" || size < 1 {
+		if qualifier != "" || bytes < 1<<30 {
 			return "", true, errNoLine
 		}
 		return name + " [" + strconv.Itoa(size) + "GB" + more + "]", true, nil
 	}
 }
 
-// A gpuPart is one GPU of a gpu value: as written, its identity, how many, and whether a tool's
-// line gave it.
+// A gpuPart is one GPU of a gpu value: its identity and how many.
 type gpuPart struct {
-	text, id string
-	n        int
-	fromLine bool
+	id string
+	n  int
 }
 
 // readGPUs reads a gpu value, its spaces collapsed: one GPU, or several joined by " + ", each
@@ -75,13 +73,13 @@ type gpuPart struct {
 func readGPUs(value string) ([]gpuPart, error) {
 	var parts []gpuPart
 	for _, text := range strings.Split(value, " + ") {
-		part := gpuPart{text: text, n: 1}
+		part := gpuPart{n: 1}
 		if m := counted.FindStringSubmatch(text); m != nil {
 			part.n, _ = strconv.Atoi(m[1])
 			text = m[2]
 		}
 		var err error
-		if part.id, part.fromLine, err = gpuOf(text); err != nil {
+		if part.id, _, err = gpuOf(text); err != nil {
 			return nil, err
 		}
 		parts = append(parts, part)
