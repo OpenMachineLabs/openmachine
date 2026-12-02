@@ -37,9 +37,9 @@ func TestMemoryView(t *testing.T) {
 		}
 	}
 	put("knowledge", conclusion, memDoc(memConclusion, `id: "`+conclusion+`"`, `evidence: ["`+experiment+`", "`+note+`", "EXP-20261201T070000.000000Z-0000000d"]`))
-	put("records", experiment, memDoc(memExperiment, `id: "`+experiment+`"`, `change: "Batch 24"`, `change_pct: -12.5`, `status: "adopted"`))
-	put("records", note, "---\nid: \""+note+"\"\nkind: \"note\"\nauthor: \"claude\"\ntitle: \"An old process held the GPU\"\n---\n"+
-		"before \x1b]52;c;aGk=\x07 after \x1b[2J and \u202egnirts\u202c.\n\nneedle 中文 cafe\u0301 か\u3099\n")
+	put("records", experiment, memDoc(memExperiment, `id: "`+experiment+`"`, `change: "Batch 24"`, `change_pct: -12.5`, `status: "adopted"`, `project: "asr-v2"`))
+	put("records", note, "---\nid: \""+note+"\"\nkind: \"note\"\nauthor: \"claude\"\nproject: \"asr\"\ntitle: \"An old process held the GPU\"\n---\n"+
+		"before \x1b]52;c;aGk=\x07 after \x1b[2J and \u202egnirts\u202c.\n\nneedle 中文 cafe\u0301 か\u3099\n\nSee https://example.com/gpu\n")
 	put("records", "NOTE-20261201T060000.000000Z-0000000e", "not a document")
 
 	master, slave := terminalPair(t)
@@ -175,6 +175,35 @@ func TestMemoryView(t *testing.T) {
 	}
 	send("\x1b")
 	screen("needle 中文", "!search “needle”", "▾ records")
+	// Under the search box are its options. A word begins a key, tab puts it in, and the
+	// values of that key show with how many files hold each.
+	send("/")
+	screen("Search options", "status:", "[basis:user_stated]")
+	send("sta\t")
+	screen("Values of status", `● status:"adopted"`, `● status:"current"`, `status:"note"`)
+	// A click on a value puts it in, which matches that value and no other, as many files as
+	// it says; - leaves out the files that match what follows.
+	send("\x1b/project:")
+	rows = screen(`project:"asr-v2"`, `project:"asr"     1 file`)
+	for y, row := range rows {
+		if i := strings.Index(row, `project:"asr"`); i >= 0 {
+			send(fmt.Sprintf("\x1b[<0;%d;%dM", utf8.RuneCountInString(row[:i])+1, y+1))
+		}
+	}
+	screen(`/ project:"asr" `, "1 file matches")
+	send("-kind:note")
+	screen("-kind:note▏", "0 files match")
+	// In brackets a key is a key, so one no file has matches none.
+	send("\x1b/[nokey:x]")
+	screen("/ [nokey:x]▏", "0 files match")
+	// Inside a phrase a word is not a key, so tab puts none in.
+	send("\x1b/\"needle k\t")
+	screen(`/ "needle k▏`)
+	// A property, a phrase and a URL, which is a word since no file has a key https.
+	for search, want := range map[string]string{"[basis:user_stated]": "Batch 24 is the largest that fits", `"held the"`: "An old process held the GPU", "https://example.com/gpu": "An old process held the GPU"} {
+		send("\x1b/" + search + "\r")
+		screen("search “"+search+"” · 1 file", want)
+	}
 	send("q")
 	select {
 	case code := <-exit:

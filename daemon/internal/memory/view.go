@@ -133,7 +133,11 @@ type viewer struct {
 	zoom     bool              // the right pane at full width, without the list
 	props    bool              // properties shown
 	hideOld  bool              // replaced, superseded and archived files left out
-	query    string            // the search over every file's text
+	query    string            // the search: words, "a phrase", key:value or [key:value], each after - to leave out
+	all      []*doc            // every file shown, newest first
+	isKey    map[string]bool   // the keys a search can name
+	keyList  []string          // the properties the files have, sorted
+	hintAt   [4]int            // the search hints as drawn: from and to column, first row, how many
 	typing   bool              // keys go to the search
 	popup    string            // "help" or "links"
 	links    []link            // the links popup's
@@ -174,7 +178,14 @@ func newViewer(s *store, skipped int) *viewer {
 	v := &viewer{domains: s.domains, byID: s.byID, folders: map[string][]*doc{}, lower: map[*doc]string{}, back: map[string][]link{}, open: map[string]bool{}, props: true, skipped: skipped}
 	docs := slices.DeleteFunc(slices.Clone(s.docs), func(d *doc) bool { return d.bare })
 	slices.SortFunc(docs, func(a, b *doc) int { return strings.Compare(b.stamp(), a.stamp()) })
+	v.all, v.isKey = docs, map[string]bool{"kind": true, "status": true, "domain": true, "id": true}
 	for _, d := range docs {
+		for _, key := range d.keys {
+			if !v.isKey[key] {
+				v.keyList = append(v.keyList, key)
+			}
+			v.isKey[key] = true
+		}
 		v.folders[d.domain+"/"+d.folder] = append(v.folders[d.domain+"/"+d.folder], d)
 		v.lower[d] = strings.ToLower(d.text)
 		for _, key := range naming {
@@ -190,19 +201,260 @@ func newViewer(s *store, skipped int) *viewer {
 			v.open[domain+"/"+kind] = kind == "knowledge" || len(v.folders[domain+"/"+kind]) <= 5
 		}
 	}
+	slices.Sort(v.keyList)
 	v.build()
 	return v
+}
+
+// styled is the search as typed: a key in blue, and a term left out in red.
+func (v *viewer) styled() []span {
+	var spans []span
+	quoted := false
+	for i, word := range strings.Split(v.query, " ") {
+		if i > 0 {
+			spans = append(spans, span{" ", ""})
+		}
+		lead, rest := splitTerm(word)
+		style := bold + fg(255)
+		if strings.HasPrefix(lead, "-") && rest != "" && !quoted {
+			style = bold + fg(203)
+		}
+		if key, _, ok := strings.Cut(rest, ":"); ok && !quoted && (v.isKey[strings.ToLower(key)] || strings.HasSuffix(lead, "[")) {
+			spans = append(spans, span{lead + key + ":", bold + fg(110)}, span{rest[len(key)+1:], style})
+		} else {
+			spans = append(spans, span{word, style})
+		}
+		quoted = quoted != (strings.Count(word, `"`)%2 == 1)
+	}
+	return spans
 }
 
 // files are a folder's files that the search and hideOld leave.
 func (v *viewer) files(key string) []*doc {
 	var found []*doc
+	terms := v.terms(v.query)
 	for _, d := range v.folders[key] {
-		if !(v.hideOld && old(d)) && strings.Contains(v.lower[d], strings.ToLower(v.query)) {
+		if !(v.hideOld && old(d)) && v.matches(d, terms) {
 			found = append(found, d)
 		}
 	}
 	return found
+}
+
+// A term is one part of a search: a word or phrase the file holds, or with a key, a value
+// the file holds under it, or with exact, that value and no other. With not, the files that
+// match it are left out.
+type term struct {
+	key, value string
+	exact, not bool
+}
+
+// terms reads a search: words, "a phrase", key:value or [key:value], each after - to leave
+// out what matches. key:"value" is that value exactly, and a closed [key] any file with key.
+// A word is a key only when some file has it, so that a URL stays a word, and a closed
+// [key:value] whose key none has is a key none has, which matches none. A term with nothing
+// to match yet, such as a lone -, or a [ still open with no key, leaves the files as they are.
+func (v *viewer) terms(q string) []term {
+	var terms []term
+	for q = strings.TrimLeft(q, " "); q != ""; q = strings.TrimLeft(q, " ") {
+		var t term
+		if t.not = q[0] == '-'; t.not {
+			q = q[1:]
+		}
+		bracket := strings.HasPrefix(q, "[")
+		q = strings.TrimPrefix(q, "[")
+		if i := strings.IndexAny(q, ` :"]`); i > 0 && q[i] == ':' && v.isKey[strings.ToLower(q[:i])] {
+			t.key, q = strings.ToLower(q[:i]), q[i+1:]
+		}
+		stop := " "
+		if bracket {
+			stop = "]"
+		}
+		if strings.HasPrefix(q, `"`) {
+			q, stop, t.exact = q[1:], `"`, t.key != ""
+		}
+		end := strings.Index(q, stop)
+		closed := end >= 0 && stop == "]"
+		if end < 0 {
+			end = len(q)
+		}
+		t.value, q = strings.ToLower(q[:end]), q[min(len(q), end+1):]
+		if bracket && stop != "]" {
+			closed, q = strings.HasPrefix(q, "]"), strings.TrimPrefix(q, "]")
+		}
+		switch {
+		case bracket && t.key == "" && closed && t.value != "":
+			t.key, t.value = t.value, ""
+		case bracket && t.key == "", t.key == "" && t.value == "":
+			continue
+		}
+		terms = append(terms, t)
+	}
+	return terms
+}
+
+func (v *viewer) matches(d *doc, terms []term) bool {
+	for _, t := range terms {
+		in := strings.Contains(v.lower[d], t.value)
+		if t.key != "" {
+			in = slices.ContainsFunc(held(d, t.key), func(val string) bool {
+				val = strings.ToLower(val)
+				return val == t.value || !t.exact && strings.Contains(val, t.value)
+			})
+		}
+		if in == t.not {
+			return false
+		}
+	}
+	return true
+}
+
+// held are the values d holds under key as a search reads them: how it stands, its kind,
+// domain or ID, or a property's.
+func held(d *doc, key string) []string {
+	s := ""
+	switch key {
+	case "status":
+		s = status(d)
+	case "domain":
+		s = d.domain
+	case "id":
+		s = d.id
+	case "kind":
+		if s = d.str("kind"); s == "" {
+			s = map[string]string{"knowledge": "conclusion", "events": "event"}[d.folder]
+		}
+	default:
+		if l := d.list(key); l != nil {
+			return l
+		}
+		if s = d.str(key); s == "" {
+			s = d.raw[key]
+		}
+	}
+	if s == "" {
+		return nil
+	}
+	return []string{s}
+}
+
+// A hint is a line under the search box. Choosing it puts text in place of the term being
+// typed, and when done, ends the term.
+type hint struct {
+	text, note string
+	done       bool
+	dot        int // the color of a status's dot, or 0
+}
+
+var searchHints = []hint{
+	{"kind:", "note, experiment, conclusion, event", false, 0},
+	{"status:", "adopted, rejected, current, replaced…", false, 0},
+	{"domain:", "the domain it is in", false, 0},
+	{"author:", "who wrote it", false, 0},
+	{"project:", "the project it is about", false, 0},
+	{"[", "any property, as in [basis:user_stated]", false, 0},
+	{"", "-word leaves out the files with it; \"two words\" is a phrase", false, 0},
+}
+
+// hints are the lines under the search box for the term being typed, with their heading: the
+// options while it is empty, the keys it begins, or the values of the key it names, the most
+// common first, each with the files it would match.
+func (v *viewer) hints() (string, []hint) {
+	lead, word := splitTerm(v.query[typed(v.query):])
+	bracket := strings.HasSuffix(lead, "[")
+	if word == "" && !bracket {
+		return "Search options", searchHints
+	}
+	key, part, named := strings.Cut(strings.ToLower(word), ":")
+	if !named {
+		keys := []string{"kind", "status", "domain", "author", "project", "id"}
+		if bracket {
+			keys = v.keyList
+		}
+		var out []hint
+		for _, k := range keys {
+			if strings.HasPrefix(k, key) {
+				out = append(out, hint{text: k + ":"})
+			}
+		}
+		return "Keys", out
+	}
+	if !v.isKey[key] {
+		return "", nil
+	}
+	part = strings.Trim(part, `"]`)
+	count, first := map[string]int{}, map[string]*doc{}
+	var found []string
+	for _, d := range v.all {
+		if v.hideOld && old(d) {
+			continue
+		}
+		seen := map[string]bool{}
+		for _, val := range held(d, key) {
+			// A value with a quote cannot be written as one, so it is left out.
+			low := strings.ToLower(val)
+			if seen[low] || strings.Contains(val, `"`) || !strings.Contains(low, part) {
+				continue
+			}
+			seen[low] = true
+			if count[low]++; count[low] == 1 {
+				found, first[low] = append(found, val), d
+			}
+		}
+	}
+	slices.SortStableFunc(found, func(a, b string) int { return count[strings.ToLower(b)] - count[strings.ToLower(a)] })
+	var out []hint
+	for _, val := range found {
+		low := strings.ToLower(val)
+		h := hint{text: key + `:"` + val + `"`, note: plural(count[low], "file"), done: true}
+		if key == "status" {
+			h.dot = hue(first[low])
+		}
+		out = append(out, h)
+	}
+	return "Values of " + key, out
+}
+
+// typed is where the term being typed begins: after the last space outside a phrase or
+// brackets.
+func typed(q string) int {
+	start, quoted, bracket := 0, false, false
+	for i, r := range q {
+		switch {
+		case r == '"':
+			quoted = !quoted
+		case quoted:
+		case r == '[' && strings.TrimPrefix(q[start:i], "-") == "":
+			bracket = true
+		case r == ']':
+			bracket = false
+		case r == ' ' && !bracket:
+			start = i + 1
+		}
+	}
+	return start
+}
+
+// splitTerm splits a term as typed into the - and [ before it, and the rest.
+func splitTerm(word string) (string, string) {
+	rest := strings.TrimPrefix(strings.TrimPrefix(word, "-"), "[")
+	return word[:len(word)-len(rest)], rest
+}
+
+// complete puts h in place of the term being typed.
+func (v *viewer) complete(h hint) {
+	if h.text == "" {
+		return
+	}
+	i := typed(v.query)
+	lead, _ := splitTerm(v.query[i:])
+	v.query = v.query[:i] + lead + h.text
+	if h.done {
+		if strings.HasSuffix(lead, "[") {
+			v.query += "]"
+		}
+		v.query += " "
+	}
 }
 
 func old(d *doc) bool { return oneOf("replaced|superseded|archived", d.standing) }
@@ -289,6 +541,18 @@ func (v *viewer) handle(k key) bool {
 		case "up", "down":
 			v.move(map[string]int{"up": -1, "down": 1}[k.name])
 			return true
+		case "tab":
+			_, hs := v.hints()
+			if i := slices.IndexFunc(hs, func(h hint) bool { return h.text != "" }); i >= 0 {
+				v.complete(hs[i])
+			}
+		case "click":
+			_, hs := v.hints()
+			i := k.y - v.hintAt[2]
+			if k.x < v.hintAt[0] || k.x >= v.hintAt[1] || i < 0 || i >= min(len(hs), v.hintAt[3]) {
+				return true
+			}
+			v.complete(hs[i])
 		default:
 			if utf8.RuneCountInString(k.name) != 1 {
 				return true
@@ -567,6 +831,7 @@ const bold, underline = "\x1b[1m", "\x1b[4m"
 
 func (v *viewer) draw() string {
 	s := newScreen(v.w, v.h)
+	v.hintAt = [4]int{}
 	if v.w < 30 || v.h < 8 {
 		s.put(0, 0, v.w, span{"Make the window larger", ""})
 		return s.String()
@@ -600,9 +865,30 @@ func (v *viewer) draw() string {
 	v.drawBars(s, where)
 	switch {
 	case v.typing:
-		x, y, w, _ := s.box(64, 4, 2, "Search")
-		s.put(x, y, w, span{"/ ", fg(110)}, span{v.query, bold + fg(255)}, span{"▏", fg(110)})
+		heading, hs := v.hints()
+		extra := 0
+		if len(hs) > 0 {
+			extra = len(hs) + 2
+		}
+		x, y, w, h := s.box(70, 4+extra, 2, "Search")
+		s.put(x, y, w, append(append([]span{{"/ ", fg(110)}}, v.styled()...), span{"▏", fg(110)})...)
 		s.put(x, y+1, w, span{plural(v.count, "file") + map[bool]string{true: " matches", false: " match"}[v.count == 1], fg(243)})
+		v.hintAt = [4]int{x - 2, x + w + 2, y + 4, max(0, min(len(hs), h-4))}
+		if len(hs) > 0 && h > 3 {
+			s.put(x, y+3, w, span{heading, bold + fg(245)})
+		}
+		for i, hn := range hs[:v.hintAt[3]] {
+			var spans []span
+			if hn.dot != 0 {
+				spans = append(spans, span{"● ", fg(hn.dot)})
+			}
+			pad := max(1, 18-cells(hn.text))
+			if hn.text == "" {
+				pad = 0
+			}
+			spans = append(spans, span{hn.text + strings.Repeat(" ", pad), bold + fg(110)}, span{hn.note, fg(246)})
+			s.put(x, y+4+i, w, spans...)
+		}
 	case v.popup == "help":
 		x, y, w, h := s.box(62, len(help)+4, max(1, (v.h-len(help)-4)/2), "Keys")
 		for i, k := range help[:max(0, min(len(help), h-2))] {
@@ -635,7 +921,7 @@ var help = [][2]string{
 	{"click a link", "open the file it names"},
 	{"l", "list the links to and from the file"},
 	{"backspace", "back to the file the link was in"},
-	{"/", "search the text of every file"},
+	{"/", "search words, key:value, [key:value], -word"},
 	{"p", "show or hide properties"},
 	{"h", "hide replaced, superseded and archived files"},
 	{"z", "full width"},
@@ -834,7 +1120,7 @@ func (v *viewer) drawBars(s *screen, where string) {
 	s.put(x+2, 0, v.w, span{"~/.openmachine/memory", fg(245)})
 	right := plural(v.count, "file") + " · " + plural(len(v.domains), "domain")
 	if v.query != "" {
-		right = "search “" + v.query + "” · " + plural(v.count, "file")
+		right = "search “" + strings.TrimSpace(v.query) + "” · " + plural(v.count, "file")
 	}
 	if v.hideOld {
 		right += " · old hidden"
@@ -846,7 +1132,7 @@ func (v *viewer) drawBars(s *screen, where string) {
 	var hints []string
 	switch {
 	case v.typing:
-		hints = []string{"type", "to search", "↑↓", "move", "enter", "keep", "esc", "clear"}
+		hints = []string{"type", "to search", "tab", "complete", "↑↓", "move", "enter", "keep", "esc", "clear"}
 	case v.popup == "links":
 		hints = []string{"↑↓", "choose", "enter", "open", "esc", "close"}
 	case v.reading || v.zoom:
