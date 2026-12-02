@@ -110,11 +110,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
-      # One test runs the Try page's script in Node.
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        with:
-          node-version: "24.22.1"
-          package-manager-cache: false
       - name: Format, vet and build om
         run: |
           test -z "$(gofmt -l cmd daemon linux test)"

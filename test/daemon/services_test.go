@@ -414,6 +414,13 @@ func TestDiscoveryProbesEachPortAndProcessOnce(t *testing.T) {
 	if got := d.Pass(nil); len(got) != 0 {
 		t.Fatalf("an empty pass listed %+v", got)
 	}
+	// A process om can't read, PID 0, is named each pass by what its owner runs then.
+	unread := closed[0]
+	unread.PID, unread.Name = 0, "postgres"
+	d.Pass([]daemon.Listener{unread})
+	if unread.Name = "redis"; !reflect.DeepEqual(d.Pass([]daemon.Listener{unread}), []daemon.Service{{Port: int(unread.Addr.Port()), Name: "redis"}}) {
+		t.Fatalf("a renamed owner's port kept its first name")
+	}
 }
 
 // A program that answers late is listed by its process and probed again in each of the next 2 passes, as a dev
@@ -532,6 +539,7 @@ func TestDiscoveryReadsEachServersModels(t *testing.T) {
 		{"vLLM", "python3", map[string]string{"GET /v1/models": `200 {"object":"list","data":[{"id":"Qwen/Qwen3-8B","object":"model","owned_by":"vllm","max_model_len":32768}]}`},
 			[]string{"Qwen/Qwen3-8B"}},
 		{"no models loaded", "python3", map[string]string{"GET /v1/models": `200 {"object":"list","data":[]}`}, []string{}},
+		{"an older Ollama with no models", "ollama", map[string]string{"GET /v1/models": `200 {"object":"list","data":null}`}, []string{}},
 		{"llama.cpp", "llama-server", map[string]string{"GET /v1/models": `200 {"object":"list","data":[
 			{"id":"qwen3.gguf","architecture":{"input_modalities":["text"],"output_modalities":["text"]}},
 			{"id":"bge.gguf","architecture":{"output_modalities":["embedding"]}},{"id":"odd","model_type":7,"task":["x"]}]}`},
@@ -551,7 +559,7 @@ func TestDiscoveryReadsEachServersModels(t *testing.T) {
 			"GET /v1/models":              `200 {"object":"list","data":[{"id":"qwen3.gguf"}]}`},
 			[]string{"qwen3.gguf"}},
 		{"no object", "python3", map[string]string{"GET /v1/models": `200 {"data":[{"id":"m"}]}`}, nil},
-		{"no list", "python3", map[string]string{"GET /v1/models": `200 {"object":"list"}`}, nil},
+		{"no data", "python3", map[string]string{"GET /v1/models": `200 {"object":"list"}`}, []string{}},
 		{"an id that is no string", "python3", map[string]string{"GET /v1/models": `200 {"object":"list","data":[{"id":"m"},{"id":5}]}`}, nil},
 		{"an item that is no object", "python3", map[string]string{"GET /v1/models": `200 {"object":"list","data":["m"]}`}, nil},
 	} {
@@ -604,6 +612,7 @@ func TestDiscoveryReadsAModelServersListEveryPass(t *testing.T) {
 		{`200 <title>Busy</title>`, []string{"a", "b"}},
 		{`200 {"object":"list","data":[]}`, []string{}},
 		{list("b"), []string{"b"}},
+		{`200 {"object":"list","data":null}`, []string{}},
 	} {
 		server.set("GET /v1/models", c.answer)
 		if got := d.Pass([]daemon.Listener{l}); len(got) != 1 || !reflect.DeepEqual(got[0].Models, c.want) {

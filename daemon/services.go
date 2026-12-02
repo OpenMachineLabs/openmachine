@@ -27,8 +27,8 @@ import (
 	"unicode/utf8"
 )
 
-// Service is one program listening on this machine, as renewals report it: a
-// model server with the ids of its models, which may be none.
+// Service is one program listening on this machine, as renewals report it,
+// with the ids of its models when it is a model server that lists any.
 type Service struct {
 	Port   int      `json:"port"`
 	Name   string   `json:"name"`
@@ -204,12 +204,13 @@ type Discovery struct {
 }
 
 // probed is a probe's service, with every model id its server lists (nil for
-// no model server), the probes left after it, 0 once settled, and whether its
-// models are still to come.
+// no model server), its page's title, the probes left after it, 0 once
+// settled, and whether its models are still to come.
 type probed struct {
 	Service
-	left int
-	open bool // no answer yet says whether it is a model server
+	title string
+	left  int
+	open  bool // no answer yet says whether it is a model server
 }
 
 // ask reads the models of p at l while it is a model server, keeping its
@@ -255,12 +256,8 @@ func (d *Discovery) Pass(ls []Listener) []Service {
 			if p.left--; !again {
 				p.left = 0
 			}
-			name := Clean(title)
-			if name == "" {
-				name = Clean(l.Name)
-			}
 			p.ask(l)
-			p.Service = Service{key[0], name, web, p.Models}
+			p.title, p.Service = Clean(title), Service{key[0], "", web, p.Models}
 			mu.Lock()
 			known[key] = p
 			mu.Unlock()
@@ -285,7 +282,12 @@ func (d *Discovery) Pass(ls []Listener) []Service {
 		if !ok {
 			continue
 		}
+		// A page is named by its title; anything else by its process's name as this pass reads it, which for a
+		// process that can't be read is its owner's and changes with them.
 		s := p.Service
+		if s.Name = p.title; s.Name == "" {
+			s.Name = Clean(l.Name)
+		}
 		if s.Models != nil {
 			s.Models = []string{}
 		}
@@ -320,11 +322,12 @@ func readModels(addr netip.AddrPort, first bool) (ids []string, again bool) {
 	if status != http.StatusOK {
 		return nil, status == late || status == shut || status/100 == 5
 	}
+	// A list without data is empty: older Ollama releases answer "data":null with no model pulled.
 	var list struct {
 		Object string
 		Data   []struct{ ID any }
 	}
-	if json.Unmarshal(body, &list) != nil || list.Object != "list" || list.Data == nil {
+	if json.Unmarshal(body, &list) != nil || list.Object != "list" {
 		return nil, false
 	}
 	ids = []string{}
