@@ -352,6 +352,91 @@ has it use the store, even when an entry is missing or could not be taken out;
 - An agent too old to read the file named here prints `on` all the same;
   Crush and Zed read theirs only in recent versions.
 
+## Skills
+
+`om skills` adds an [Agent Skill](https://agentskills.io), a folder with a
+`SKILL.md`, once for every agent on this computer. It is local: it never asks
+the daemon, works signed out, and connects only to the source a person names.
+
+- **The folder.** A skill has one copy, `~/.openmachine/skills/personal/<name>/`,
+  in the home the user database names, as Memory's store is. `om` never edits
+  its files. `.versions/<name>/<digest>/` beside it keeps the last 10 versions
+  an update or a rollback replaced, one for each digest and never the one in
+  use. `~/.openmachine/skills.lock` holds each skill's source, digest,
+  approval, kept versions and links.
+- **Sources.** `om skills add SOURCE` takes a `SKILL.md`; a `.zip`, `.skill`,
+  `.tar`, `.tar.gz` or `.tgz` with the skill at its top or in a folder; a
+  folder; `owner/repo` on GitHub or any Git address, fetched with the system's
+  `git` as the person's own, one commit and no submodules; a link to one
+  folder or file of a repository (`/tree/`, `/blob/`, `/-/tree/`, `/src/` or a
+  raw file), which installs that skill only; and an `https` link to a
+  `SKILL.md` or an archive. Several skills in one source are listed, and
+  `--skill NAME`, repeated, picks. Of a plugin only its skills are imported.
+  A command that installs a skill is refused: give the repository it names.
+- **Limits.** A file 1 MiB, a skill 16 MiB and 512 files, counted while it is
+  read, downloaded or unpacked; an archive is counted whole. `.git`,
+  `__MACOSX` and `.DS_Store` are left out.
+- **Digest.** `sha256:` and the SHA-256 of one line for each file,
+  `<the file's SHA-256> <644, or 755 with an execute bit> <path>`, in the
+  order of the paths' bytes, each path in NFC. An approval is of one digest.
+- **Approval.** `add`, `update`, `rollback` and `remove` show what they will
+  do and ask `[y/N]` in a terminal, whatever flags they were given. Without
+  one, as for an agent, they print the same, exit 1 and change nothing until
+  run again with `--yes`, which an agent passes only after the person's yes.
+  The lock records who approved a version, when, and `terminal` or `agent`.
+- **Checks.** Refused, with the reason: no `SKILL.md`; a front matter that is
+  not the standard's, or a `name` that is not the folder's; a symbolic link,
+  device or pipe; an archive entry outside its folder, which refuses the whole
+  archive; a binary executable; a limit passed. Flagged, each with its file
+  and line: a script (an execute bit, a `#!` line, or under `scripts/`);
+  `allowed-tools` or `hooks` in the front matter; a command run when the skill
+  loads; a download or `base64 -d` piped into a shell; reading `~/.ssh`,
+  `~/.aws` or a token's variable; `curl` or `wget` sending data out; text
+  telling an agent to ignore what it was told; zero-width or bidirectional
+  characters; a secret `om` recognizes. A flagged skill needs the person's
+  approval on their own device, which this `om` cannot ask for: it lists the
+  findings and installs nothing, and no flag or input changes that. The checks
+  catch obvious problems only; [SECURITY.md](../SECURITY.md) says what that
+  means.
+- **Links.** `om` makes at most two symbolic links to a skill's folder:
+  `~/.agents/skills/<name>`, and `<Claude Code's folder>/skills/<name>` while
+  that folder, `$CLAUDE_CONFIG_DIR` or else `~/.claude`, exists. Every command
+  makes missing links again. A name something else holds there is never
+  replaced: the other link is made, the command exits 1 naming the path, and
+  `list` shows `conflict <path>`. `om` removes only the links its lock
+  records.
+- **Versions.** Nothing updates by itself. A Git source reached over `https`
+  is asked for its commit at most once a day, with no credential and none of
+  the person's Git configuration, and `list` then shows `newer version`.
+  `update [NAME]` fetches a skill's source again, shows the files added,
+  removed and changed with the lines of `SKILL.md` that differ, and asks.
+  `versions NAME` lists the version in use and those kept, newest first;
+  `rollback NAME` puts the one before back in use, or with `--to` the one
+  whose digest begins so, by 8 characters or more.
+- **The rest.** `disable` and `enable` take and make the links and keep the
+  files; `remove` deletes this computer's links, the skill and its versions;
+  `sync` makes every link right and prints each skill's and each link's
+  state, and `sync --status` only prints; `show NAME` prints the `SKILL.md`
+  and what the lock holds.
+- **Failing closed.** Every change holds `skills.lock.lck`, waiting up to 10
+  seconds for another command. A lock `om` cannot read, or none beside a
+  store that holds skills, stops every command before it changes anything; it
+  names the links it found and says how to start again. In a Read only or
+  Workspace session a change fails as Memory's writes do, and reads work.
+
+Which folder each agent reads, by its own documents; some list skills only in
+a new session, and Gemini CLI and Zed ask before a skill is used:
+
+| Agent | Reads skills from |
+| --- | --- |
+| Claude Code, from 2.0.20 | its own `skills` folder only |
+| Codex, from 0.95.0 | `~/.agents/skills` |
+| Gemini CLI, from 0.28.0 | `~/.agents/skills` |
+| GitHub Copilot CLI, from 1.0.62 | `~/.agents/skills`, unless `COPILOT_HOME` or `--config-dir` is set |
+| OpenCode, Goose, Amp, Crush, Auggie | `~/.agents/skills` and `~/.claude/skills` |
+| Qwen Code, Factory Droid, Zed | `~/.agents/skills` |
+| Kiro | the CLI, `~/.agents/skills`; the IDE, `~/.kiro/skills`, which `om` does not link |
+
 ## Linux
 
 On Linux `om` is the product, as the app is on a Mac. Its commands are

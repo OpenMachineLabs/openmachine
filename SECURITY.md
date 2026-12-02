@@ -45,6 +45,9 @@ another account, or a token reaching a machine.
   each request. A session given GitHub access reaches every repository the
   account's GitHub connection can reach; there is no per-repository
   allow-list. Only Full access pushes and opens pull requests.
+- **Skills.** The checks `om skills` runs catch obvious problems only: an
+  agent runs a skill's instructions, and a careful author can write harm that
+  no rule matches. Add skills only from sources you trust.
 - **A Mac sets its own access level**, with a request signed by its device
   key. Code running as that Mac's user can do the same.
 - **Mac preview limitation.** The app starts `om` from a file the user can
