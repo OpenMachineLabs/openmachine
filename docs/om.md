@@ -251,8 +251,15 @@ program.
   on the left; on the right the chosen file's title, how it stands in color,
   its properties, its text and its links, to the files it names and from the
   files that name it. A click or `l` follows a link and backspace comes back;
-  `/` searches every file's text and `?` lists the keys. It only reads, and
-  needs a terminal; an agent reads with `query` and `get`.
+  `?` lists the keys. It only reads, and needs a terminal; an agent reads with
+  `query` and `get`.
+- Its search, `/`, matches every word in a file's text, `"a phrase"` as typed,
+  and `key:value` or `[key:value]` in a property, where `key:"value"` is that
+  value exactly and `[key]` any file with it; `-` before any of them leaves out
+  the files that match. `kind`, `status` and `domain` are what the list shows.
+  Under the box it lists these options, then the keys a word begins or the
+  values of the key it names, with how many files hold each; tab or a click
+  puts one in.
 - Writes fail closed and reads fail open. A write that fails a check, as one
   that holds a secret or a result with no comparable baseline, writes nothing
   and says which check. A file `om` cannot read is skipped with one line on
