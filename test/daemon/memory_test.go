@@ -783,7 +783,8 @@ func TestMemoryQuery(t *testing.T) {
 		}
 	}
 	// Text of several words keeps the files that hold each of them, in any order and case, in the body or the front matter.
-	for text, want := range map[string][]string{"CAUSE zombie": {note}, "zombie training": {note}, "two shards": {worse}, "zombie nothing-of-the-kind": nil} {
+	// The names of the keys are not text: every file holds them.
+	for text, want := range map[string][]string{"CAUSE zombie": {note}, "zombie training": {note}, "two shards": {worse}, "zombie nothing-of-the-kind": nil, "codex": {worse, base}, "author": nil} {
 		if ids := memIDs(m.ok("", "query", "records", "--text", text)); !slices.Equal(ids, want) {
 			t.Errorf("query records --text %q printed %v, want %v", text, ids, want)
 		}
@@ -1255,6 +1256,16 @@ func TestMemoryBrief(t *testing.T) {
 	if out := m.ok("", "brief"); !strings.HasPrefix(out, want) || !strings.HasSuffix(out, tail) {
 		t.Errorf("after a line over 16 KiB brief printed\n%s\nwant it to start\n%s", out, want)
 	}
+	// Outside a repository, the query names project=: those that name no project, as brief counts them.
+	m.new(memDoc(memConclusion, `topic: "vast"`, "gpu", `task: "`+strings.Repeat("sweep ", 3000)+`"`), "propose", "--domain", "data")
+	t.Chdir(t.TempDir())
+	if out := m.ok("", "brief"); !strings.Contains(out, "\n(1 more, in data 1: om memory query knowledge project= domain=DOMAIN --text WORDS)\n") {
+		t.Errorf("outside a repository past 16 KiB brief printed\n%s", out)
+	}
+	if ids := memIDs(m.ok("", "query", "knowledge", "project=", "topic=vast")); len(ids) != 1 {
+		t.Errorf("query knowledge project= topic=vast printed %v", ids)
+	}
+	t.Chdir(repo)
 
 	// A name that is not one plain word is quoted in the commands brief prints.
 	spaced := filepath.Join(t.TempDir(), "voice bench's")
