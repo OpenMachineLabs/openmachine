@@ -268,12 +268,10 @@ program.
 - `om memory brief` prints what holds for the project it is run in, on
   whatever machine, each line with its machine; outside a repository, what
   names no project. It lists every conclusion that holds there, one line each,
-  up to 16 KiB, so that an agent picks those its task needs; past that it says
-  how many more are in each domain, and asks for those that say the same to be
-  merged. Then come the five newest records. `om memory query --text` keeps the
-  files that hold every word it is given. `om memory guide` says how to read
-  and write the store: an agent keeps only what a later task would act on,
-  never a task's own progress.
+  while they fit in 16 KiB, so that an agent picks those its task needs, and
+  counts the rest in each domain, with the query that reads them. Then come the
+  five newest records. `om memory query --text` keeps the files that hold every
+  word it is given. `om memory guide` says how to read and write the store.
   An agent uses both once its instructions hold the line below, which
   `om memory setup` writes. For an agent `setup` does not know, add it by
   hand. An Open Machine session finds `om` on `PATH`; elsewhere, write `om`'s
