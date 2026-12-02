@@ -84,12 +84,23 @@ class DesktopSetup(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.act("start"))["status"], "verified")
         self.assertEqual(self.store.read("config.json"), config)
 
-    async def test_only_one_original_setup_can_be_pending(self):
+    async def test_a_new_setup_supersedes_one_that_did_not_finish(self):
         with patch.object(setup.service, "install", side_effect=OSError("interrupted")), self.assertRaises(OSError):
             await self.act("start")
-        with self.assertRaises(ConnectorError) as pending:
-            await self.act("start", {"operation_id": "b" * 32})
-        self.assertEqual(pending.exception.code, "setup_pending")
+        # A newer App brings another bundle, with which the original setup cannot continue.
+        self.bundle = write_bundle(self.root / "other", "0.2.0")
+        self.assertEqual((await self.act("start", {"operation_id": "b" * 32}))["status"], "verified")
+        self.assertEqual(self.store.read("installation.json")["bundle_sha256"], verify_bundle(self.bundle)[1])
+        self.assertEqual((await self.act("status"))["status"], "cancelled")
+        self.assertEqual((await self.act("continue"))["status"], "cancelled")
+
+    async def test_a_setup_whose_bundle_is_no_longer_installable_ends(self):
+        with patch.object(setup.service, "install", side_effect=OSError("interrupted")), self.assertRaises(OSError):
+            await self.act("start")
+        self.bundle = write_bundle(self.root / "other", "0.2.0")
+        setup.service.install(self.store, self.bundle)
+        self.assertEqual((await self.act("status"))["status"], "cancelled")
+        self.assertEqual((await self.act("start", {"operation_id": "b" * 32}))["status"], "verified")
 
     async def test_core_inputs_have_no_effect(self):
         result = await self.act("start", {"operation_id": "c" * 32, "core_socket": "/example/core.sock",

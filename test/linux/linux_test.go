@@ -402,14 +402,44 @@ func TestInstall(t *testing.T) {
 		}
 	})
 
-	t.Run("a Core operation that needs recovery is reported with what to do", func(t *testing.T) {
+	t.Run("a recorded Core operation Core never admitted is forgotten", func(t *testing.T) {
 		h := newHost(t, "1000", false)
-		edit(h.world, func(w *world) { w.Faults["core install"] = "recovery" })
 		r := h.release("0.0.16")
-		_, errOut, code := h.install(r, "--no-up")
-		// No om is linked yet: the line names the om that can uninstall.
-		want(t, "install", fmt.Sprint(code, errOut), "1om: Core stopped an update it can neither finish nor end (recovery_required: maintenance_effect_unverified), "+
-			"and it blocks every later one. Run: "+filepath.Join(r.dir, "connector/om")+" uninstall, then the install command.\n")
+		state := filepath.Join(h.home, ".local/state/openmachine-om")
+		os.MkdirAll(state, 0o700)
+		os.WriteFile(filepath.Join(state, "headless.json"), []byte(`{"operations":{"core":{"id":"`+strings.Repeat("a", 32)+
+			`","action":"install","input":{"payload":"`+filepath.Join(h.dir, "gone")+`"}}}}`), 0o600)
+		// A read that failed is no answer: the operation stays recorded.
+		edit(h.world, func(w *world) { w.Faults["core operation"] = "unknown" })
+		if _, _, code := h.install(r, "--no-up"); code != 1 || h.record().Operations["core"].ID == "" {
+			t.Fatalf("install with Core unreadable = %d, %+v", code, h.record().Operations)
+		}
+		h.calls()
+		if out, errOut, code := h.install(r, "--no-up"); code != 0 || len(h.record().Operations) != 0 {
+			t.Fatalf("install = %d, %+v\n%s%s", code, h.record().Operations, out, errOut)
+		}
+		want(t, "the first owner calls", h.calls(2)[:4], []string{"core operation", "core status", "core configure", "core install"})
+	})
+
+	t.Run("a setup whose bundle is gone is superseded by a new one", func(t *testing.T) {
+		h := newHost(t, "1000", false)
+		r := h.release("0.0.16")
+		edit(h.world, func(w *world) { w.Faults["setup start"] = "interrupt" })
+		if _, _, code := h.install(r, "--no-up"); code != 1 || h.record().Operations["setup"].ID == "" {
+			t.Fatalf("interrupted install = %d, %+v", code, h.record().Operations)
+		}
+		os.RemoveAll(filepath.Dir(r.dir))
+		h.calls()
+		if out, errOut, code := h.install(h.release("0.0.17"), "--no-up"); code != 0 || len(h.record().Operations) != 0 {
+			t.Fatalf("install = %d, %+v\n%s%s", code, h.record().Operations, out, errOut)
+		}
+		var setups []string
+		for _, call := range h.calls(3) {
+			if strings.HasPrefix(call, "connector setup") {
+				setups = append(setups, call)
+			}
+		}
+		want(t, "the setup calls", setups, []string{"connector setup status", "connector setup start"})
 	})
 
 	t.Run("a HOME that is another user's is refused", func(t *testing.T) {

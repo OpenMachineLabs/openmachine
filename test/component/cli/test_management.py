@@ -43,10 +43,11 @@ class ManagementCliTests(unittest.TestCase):
                                                  contract=2 if "--contract" in argv else 1, **inputs)
 
     def test_failure_statuses_exit_nonzero(self):
-        for status in ("unknown", "incompatible", "busy", "rejected", "recovery_required"):
+        for status in ("unknown", "incompatible", "busy", "rejected"):
             with self.subTest(status=status):
                 self.assertEqual(self.run_cli(["status"], status)[0], 1)
-        for status in ("installed", "not_installed", "configured", "accepted", "completed", "continuation_required"):
+        for status in ("installed", "not_installed", "configured", "accepted", "completed", "continuation_required",
+                       "not_admitted"):
             with self.subTest(status=status):
                 self.assertEqual(self.run_cli(["status"], status)[0], 0)
 

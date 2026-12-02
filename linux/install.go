@@ -178,8 +178,8 @@ func (m *machine) bind(status map[string]any) error {
 
 // resumeCore follows a recorded Core operation to its end. Core admits an ID
 // once, so sending it again reads it back. Without its payload it can only be
-// read, by the installed Core or else this release's, and one Core holds no
-// record of was never admitted.
+// read, by the installed Core or else this release's, and one Core reports as
+// not admitted never will be.
 func (m *machine) resumeCore(op operation, payload string) error {
 	if op.Action == "update" {
 		payload = "" // the installed Core admitted it
@@ -194,7 +194,7 @@ func (m *machine) resumeCore(op operation, payload string) error {
 	if err != nil {
 		return err
 	}
-	if _, admitted := reply["operation"]; !admitted {
+	if reply["status"] == "not_admitted" {
 		return m.end("core")
 	}
 	return m.follow(payload, op, reply, true)
@@ -210,9 +210,6 @@ func (m *machine) command() string {
 
 // coreFailure is the line for a Core operation that did not complete.
 func (m *machine) coreFailure(err error) error {
-	if errors.Is(err, errRecovery) {
-		return fail("Core stopped an update it can neither finish nor end (%v), and it blocks every later one. Run: %s uninstall, then the install command.", err, m.command())
-	}
 	if f := (*failure)(nil); errors.As(err, &f) {
 		return err
 	}
@@ -233,17 +230,18 @@ func (m *machine) installConnector(source, sha, server string) error {
 		return m.end(owner)
 	}
 	if op, ok := m.rec.Operations["setup"]; ok {
-		// The Connector continues a setup only from the bundle it began with.
-		began := op.Input["bundle"]
+		// The Connector continues a setup only from the bundle it began with;
+		// without that bundle, the setup started below supersedes it.
+		began, kept := op.Input["bundle"], true
 		if _, err := os.Stat(began); err != nil {
-			began = source
+			began, kept = source, false
 		}
 		request := map[string]any{"operation_id": op.ID}
 		reply, err := m.connector(began, request, "setup", "status")
-		if err == nil && reply["can_continue"] == true {
+		if err == nil && reply["can_continue"] == true && kept {
 			reply, err = m.connector(began, request, "setup", "continue")
 		}
-		if err == nil && (reply["status"] == "rejected" || reply["status"] == "cancelled") {
+		if err == nil && (reply["status"] == "rejected" || reply["status"] == "cancelled" || reply["can_continue"] == true) {
 			reply["status"] = "verified" // over without an installation: set up again below
 		}
 		if err := done(reply, err, "setup"); err != nil {
@@ -286,18 +284,22 @@ func (m *machine) installConnector(source, sha, server string) error {
 }
 
 // resumeUpgrade reads back a recorded Connector upgrade by its ID and
-// continues one the Connector had prepared.
+// continues one the Connector had prepared, which always ends it: verified, or
+// rejected with nothing switched.
 func (m *machine) resumeUpgrade(bundle string) error {
 	op, ok := m.rec.Operations["upgrade"]
 	if !ok {
 		return nil
 	}
+	over := func(reply map[string]any) bool {
+		return reply["status"] == "verified" || reply["status"] == "rejected" || reply["status"] == "not_admitted"
+	}
 	reply, err := m.connector(bundle, nil, "upgrade", "--status", "--operation-id", op.ID)
-	if err == nil && reply["status"] != "verified" && reply["status"] != "not_admitted" {
+	if err == nil && !over(reply) {
 		reply, err = m.connector(bundle, nil, "upgrade", "--continue", "--operation-id", op.ID,
 			"--expected-current", op.Input["current"], "--expected-target", op.Input["target"])
 	}
-	if err == nil && reply["status"] != "verified" && reply["status"] != "not_admitted" {
+	if err == nil && !over(reply) {
 		err = &ownerError{fmt.Sprint(reply["status"])}
 	}
 	if err != nil {
@@ -330,9 +332,6 @@ func (m *machine) relink() error {
 // home and running jobs are kept.
 func (m *machine) uninstall() error {
 	if err := m.take(); err != nil {
-		return err
-	}
-	if err := m.resumeUpgrade(m.bundle); err != nil { // the Connector removes nothing while one is pending
 		return err
 	}
 	// The service goes first: the Connector's removal deletes the bundle om and the daemon run from.

@@ -58,7 +58,7 @@ type fakeConnector struct {
 	Approve    int               // snapshots until a pending sign-in is approved
 	Ops        map[string]record // companion operations by ID
 	Setups     map[string]string // setup operations: preparing or verified
-	Upgrades   map[string]string // upgrade operations: prepared or verified
+	Upgrades   map[string]string // upgrade operations: prepared, verified or rejected
 }
 
 type record map[string]any
@@ -189,7 +189,7 @@ func (w *world) core(home, self string, args []string) (any, int) {
 	read := func(id string) record {
 		op, ok := w.Core.Ops[id]
 		if !ok {
-			return record{"status": "unknown", "reason": "service_state_invalid"}
+			return record{"status": "not_admitted", "operation_id": id, "reason": ""}
 		}
 		status := map[string]string{"interrupted": "continuation_required"}[op.Phase]
 		if status == "" {
@@ -227,8 +227,8 @@ func (w *world) core(home, self string, args []string) (any, int) {
 			return read(id), 0
 		}
 		for _, other := range w.Core.Ops {
-			if other.Phase != "completed" && other.Phase != "rejected" {
-				return record{"status": "busy", "reason": "maintenance_busy"}, 1
+			if other.Phase != "completed" && other.Phase != "rejected" { // stopped before activation: admission ends it
+				other.Phase, other.Reason = "rejected", "maintenance_superseded"
 			}
 		}
 		if _, err := os.Stat(filepath.Join(option("--payload"), "manifest.json")); err != nil {
@@ -246,8 +246,6 @@ func (w *world) core(home, self string, args []string) (any, int) {
 		case "died": // its process died before activation, and no reply came
 			op.Phase = "interrupted"
 			return nil, 1
-		case "recovery":
-			op.Phase, op.Reason = "recovery_required", "maintenance_effect_unverified"
 		case "lost": // completed, and the reply never arrived
 			complete(op)
 			return nil, 1
@@ -256,6 +254,9 @@ func (w *world) core(home, self string, args []string) (any, int) {
 		}
 		return record{"status": "accepted", "operation": record{"operation_id": id, "phase": "accepted", "reason": ""}}, 0
 	case "operation":
+		if w.fault("core operation") == "unknown" { // Core could not read its state
+			return record{"status": "unknown", "reason": "management_unavailable"}, 1
+		}
 		return read(id), 0
 	case "continue":
 		if op := w.Core.Ops[id]; w.fault("core continue") == "reject" { // stopped before activation: ended, nothing selected
@@ -366,6 +367,9 @@ func (w *world) connector(home, self string, args []string, value record) (any, 
 			retain(option("--bundle"))
 			c.Upgrades[id] = "prepared"
 			return nil, 1
+		case phase == "prepared" && w.fault("upgrade continue") == "reject": // its retained bundle changed: ended, nothing switched
+			c.Upgrades[id] = "rejected"
+			return record{"status": "rejected", "operation_id": id, "phase": "rejected", "reason": "bundle_changed"}, 0
 		case phase == "":
 			retain(option("--bundle"))
 		}

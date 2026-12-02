@@ -1,4 +1,9 @@
-"""Bound management CLI and finite, independent product install and update operations."""
+"""Bound management CLI and finite, independent product install and update operations.
+
+Every admitted operation ends `completed` or `rejected`, and none blocks a later one. `continue` ends one that
+stopped from the one selection write its activation makes, or runs its next step once more when that step has no
+effect yet; admitting a new operation ends any other first. `status` names the one that has not ended, and
+`operation` answers `not_admitted` for an ID Core never admitted."""
 
 import json
 import os
@@ -21,13 +26,15 @@ from . import state as service_state
 MAX_OPERATIONS = 128
 KEPT_OPERATIONS = 32
 UNPREPARED = {"accepted", "retaining", "retained", "preparing"}
-PHASES = UNPREPARED | {"prepared", "activating", "completed", "rejected", "recovery_required"}
+PHASES = UNPREPARED | {"prepared", "activating", "completed", "rejected"}
 TERMINAL = {"completed", "rejected"}
-CONTINUABLE = {"accepted", "retained", "prepared", "activating"}
-# Stopped before activation began: nothing was selected, so continue ends the operation.
-INTERRUPTED = {"retaining", "preparing"}
+# Phases whose next step has no effect yet: continue may run them once more. Every other phase that is not
+# terminal stopped in an effect, so continue ends it from the selection.
+RUNNABLE = {"accepted", "retained", "prepared"}
+# The reason a continued phase carries until its process moves it on; a second continue ends it instead.
+CONTINUED = "maintenance_continued"
 CAPABILITIES = ["status", "configure", "configure:verify_existing", "install", "update", "update:selection_consent",
-                "operation", "continue"]
+                "operation", "continue", "continue:settle"]
 
 
 def _selection(state: Path) -> str | None:
@@ -90,20 +97,31 @@ def _save(state: Path, record: dict, phase: str, *, reason: str = "", **changes)
     return value
 
 
+def _records(state: Path) -> list[dict]:
+    """Every retained operation record. The caller holds the operation lock, so a temporary file here is one a
+    killed write left before its rename, and it is removed."""
+    records = []
+    for count, path in enumerate((state / "service/operations").iterdir(), 1):
+        if path.name.startswith(".record-") and not path.is_symlink():
+            path.unlink()
+        elif count > MAX_OPERATIONS or not re.fullmatch(r"[0-9a-f]{32}\.json", path.name):
+            raise Fault("maintenance_store_full", "Preserve retained maintenance history; no new operation was admitted.")
+        else:
+            records.append(_read(state, path.stem))
+    return records
+
+
 def _available(state: Path) -> None:
+    """A new operation supersedes one that did not end: no process runs it while the caller holds the lock."""
     root = state / "service/operations"
     if not os.path.lexists(root):
         return
     if root.is_symlink() or not root.is_dir() or root.stat().st_mode & 0o077 or root.stat().st_uid != os.getuid():
         raise Fault("maintenance_state_invalid", "The maintenance store is not a private owned directory.")
-    count = 0
-    for path in root.iterdir():
-        count += 1
-        if count > MAX_OPERATIONS or not re.fullmatch(r"[0-9a-f]{32}\.json", path.name):
-            raise Fault("maintenance_store_full", "Preserve retained maintenance history; no new operation was admitted.")
-        if _read(state, path.stem)["phase"] not in TERMINAL:
-            raise Fault("maintenance_busy", "Read or explicitly continue the original maintenance operation; do not allocate a replacement ID.")
-    if count == MAX_OPERATIONS:
+    for record in _records(state):
+        if record["phase"] not in TERMINAL:
+            _settle(state, record, "maintenance_superseded")
+    if len(_records(state)) >= MAX_OPERATIONS:
         raise Fault("maintenance_store_full", "The bounded maintenance store has reached 128 retained operations.")
 
 
@@ -124,6 +142,9 @@ def _busy(state: Path) -> bool | None:
 
 
 def read_operation(config_path: Path, state: Path, identity: str) -> dict:
+    if not os.path.lexists(_operation_path(state, identity)):
+        # Core never admitted this ID; once the process that sent it has ended, it never will.
+        return {"status": "not_admitted", "operation_id": identity, "reason": ""}
     record = _read(state, identity)
     if record["request"]["config"] != str(config_path):
         raise Fault("service_configuration_mismatch", "This operation belongs to a different explicit configuration.")
@@ -134,8 +155,7 @@ def read_operation(config_path: Path, state: Path, identity: str) -> dict:
     except Fault:
         selection, reason = None, "service_selection_unknown"
     phase = record["phase"]
-    status = phase if phase in TERMINAL else "busy" if busy else (
-        "continuation_required" if phase in CONTINUABLE | INTERRUPTED and busy is False else "recovery_required")
+    status = phase if phase in TERMINAL else "busy" if busy else "unknown" if busy is None else "continuation_required"
     return {"status": status, "operation": record, "owner_busy": busy,
             "selection_sha256": selection, "reason": reason, "observed_at_ms": time.time_ns() // 1000000}
 
@@ -207,30 +227,56 @@ def _activated(state: Path, target: str) -> bool:
     return os.path.lexists(state / "service/service.json") and service_state._record(state)["current"] == target
 
 
+def _settle(state: Path, record: dict, reason: str) -> dict:
+    """End an operation no process runs, from the one selection write its activation makes: completed when the
+    selection names its installation, else rejected with nothing selected. No effect is ever replayed."""
+    if record["phase"] == "activating" and _activated(state, record["prepared"]["identity"]):
+        record = _save(state, record, "completed", outcome={"current": record["prepared"]["identity"]})
+    else:
+        if (record["phase"] == "activating" and record["request"]["action"] == "install"
+                and not os.path.lexists(state / "service/service.json")):
+            # A registration stopped before its selection: the entry it wrote selects nothing.
+            (state / "service/manage.py").unlink(missing_ok=True)
+        record = _save(state, record, "rejected", reason=reason)
+    _retain(state)
+    return record
+
+
 def continue_operation(config_path: Path, state: Path, identity: str) -> dict:
+    """End an operation that stopped, or run its next step once more when that step has no effect yet."""
+    if not os.path.lexists(_operation_path(state, identity)):
+        return read_operation(config_path, state, identity)
     with lease(state / "service/operation.lock", create=False) as lock:
         record = _read(state, identity)
         if record["request"]["config"] != str(config_path):
             raise Fault("service_configuration_mismatch", "Use the original operation's configuration.")
-        if record["phase"] in INTERRUPTED:
-            record = _save(state, record, "rejected", reason="maintenance_interrupted")
-            _retain(state)
-            return {"status": "rejected", "operation": record}
-        if record["phase"] not in CONTINUABLE:
-            raise Fault("maintenance_not_continuable", "Preparation or activation may have occurred; read original state without replay.")
-        python = sys.executable
-        if record["phase"] != "accepted":
-            retained = state / "service/payloads" / record["request"]["payload_sha256"]
-            payload.verify(retained, record["request"]["payload_sha256"])
-            python = str(retained / "python/bin/python3")
-        _spawn(state, identity, lock, python)
+        if record["phase"] not in TERMINAL and (record["phase"] not in RUNNABLE or record["reason"] == CONTINUED):
+            record = _settle(state, record, "maintenance_interrupted")
+        if record["phase"] in TERMINAL:
+            return {"status": record["phase"], "operation": record}
+        try:
+            _unchanged(state, record["request"])
+            python = sys.executable
+            if record["phase"] != "accepted":
+                retained = state / "service/payloads" / record["request"]["payload_sha256"]
+                payload.verify(retained, record["request"]["payload_sha256"])
+                python = str(retained / "python/bin/python3")
+        except Fault as error:
+            record = _settle(state, record, error.code)
+            return {"status": record["phase"], "operation": record}
+        record = _save(state, record, record["phase"], reason=CONTINUED)
+        try:
+            _spawn(state, identity, lock, python)
+        except OSError:
+            record = _settle(state, record, "maintenance_launch_unavailable")
+            return {"status": record["phase"], "operation": record}
         return {"status": "accepted", "operation": record}
 
 
 def run_operation(state: Path, identity: str, lock_fd: int) -> None:
     """One admitted operation; the caller owns the inherited operation flock."""
     record = _read(state, identity)
-    if record["phase"] not in CONTINUABLE:
+    if record["phase"] not in RUNNABLE:
         return
     request = record["request"]
     retained = state / "service/payloads" / request["payload_sha256"]
@@ -249,26 +295,16 @@ def run_operation(state: Path, identity: str, lock_fd: int) -> None:
             record = _save(state, record, "preparing")
             record = _save(state, record, "prepared", prepared=install.prepare(state, retained, request["payload_sha256"]))
         target = record["prepared"]["identity"]
-        # An interrupted activation is settled from the selection it would have written, never replayed blindly.
-        if record["phase"] != "activating" or not _activated(state, target):
-            _unchanged(state, request)
-            record = _save(state, record, "activating")
-            if request["action"] == "install":
-                transition.register(Path(request["config"]), state, target)
-            else:
-                transition.select(state, target)
-        _save(state, record, "completed", outcome={"current": target})
-    except Fault as error:
-        phase = ("recovery_required" if record["phase"] == "activating" or error.code.endswith("unverified")
-                 or error.code == "service_output_limit" else "rejected")
-        _save(state, record, phase, reason=error.code)
-        if phase != "rejected":
-            return
-    except OSError:
-        # Filesystem acknowledgement loss can follow a completed atomic effect; continue settles an activation
-        # and ends an operation interrupted before it.
-        _save(state, record, record["phase"] if record["phase"] in INTERRUPTED | {"activating"} else "recovery_required",
-              reason="maintenance_effect_unverified")
+        _unchanged(state, request)
+        record = _save(state, record, "activating")
+        if request["action"] == "install":
+            transition.register(Path(request["config"]), state, target)
+        else:
+            transition.select(state, target)
+        record = _save(state, record, "completed", outcome={"current": target})
+    except (Fault, OSError) as error:
+        # The phase names the last effect begun; an activation is read back from the selection it would have written.
+        _settle(state, record, error.code if isinstance(error, Fault) else "maintenance_effect_unverified")
         return
     _retain(state)
 
@@ -278,8 +314,7 @@ def _retain(state: Path) -> None:
     and the one before it, the installations and payloads of those two selections and the management entry's
     payload; remove the rest."""
     root = state / "service"
-    records = sorted((_read(state, path.stem) for path in (root / "operations").iterdir()),
-                     key=lambda record: record["updated_at_ms"], reverse=True)
+    records = sorted(_records(state), key=lambda record: record["updated_at_ms"], reverse=True)
     selection = service_state._record(state) if os.path.lexists(root / "service.json") else None
     current = selection and selection["current"]
     completed = [record for record in records if record["phase"] == "completed"]
@@ -300,11 +335,29 @@ def _retain(state: Path) -> None:
                 shutil.rmtree(path)
 
 
+def _pending(state: Path) -> str | None:
+    """The ID of the operation that has not ended, if any; admission ends any other first. Read without the
+    lock, so a finished record that retention removes meanwhile is skipped."""
+    root = state / "service/operations"
+    for path in sorted(root.iterdir()) if os.path.lexists(root) else ():
+        if re.fullmatch(r"[0-9a-f]{32}\.json", path.name):
+            try:
+                record = _read(state, path.stem)
+            except Fault:
+                if os.path.lexists(path):
+                    raise
+                continue
+            if record["phase"] not in TERMINAL:
+                return record["operation_id"]
+    return None
+
+
 def observe(config_path: Path, state: Path) -> dict:
     status = "busy" if _busy(state) else None
+    pending = _pending(state)
     if not os.path.lexists(state / "service/service.json"):
         return {"status": status or "not_installed", "current": None, "selection_sha256": None,
-                "product_version": None, "product_commit": None, "entry": None}
+                "product_version": None, "product_commit": None, "entry": None, "pending_operation_id": pending}
     record = service_state._record(state)
     if record["config"] != str(config_path):
         raise Fault("service_configuration_mismatch", "Use the explicit configuration registered with this state.")
@@ -316,7 +369,8 @@ def observe(config_path: Path, state: Path) -> dict:
             "entry": {"python": binding["launch_python"],
                       "access_python": str(state / "service/payloads" / installed["payload_sha256"] / "python/bin/python3"),
                       "path": str(state / "service/manage.py"), "config": str(config_path), "state": str(state),
-                      "identity": binding["identity"]}}
+                      "identity": binding["identity"]},
+            "pending_operation_id": pending}
 
 
 def dispatch(config_path: Path, state: Path, action: str, *, contract: int = 1, **inputs) -> dict:
@@ -342,7 +396,7 @@ def dispatch(config_path: Path, state: Path, action: str, *, contract: int = 1, 
             result = continue_operation(config_path, state, **inputs)
     except (Fault, OSError) as error:
         code = error.code if isinstance(error, Fault) else "management_unavailable"
-        result = {"status": "busy" if code in {"resource_busy", "maintenance_busy"} else
+        result = {"status": "busy" if code == "resource_busy" else
                   "incompatible" if code.startswith("incompatible") else "unknown", "reason": code}
         if action == "update" and code == "selection_changed" and not os.path.lexists(_operation_path(state, inputs["identity"])):
             result.update(status="rejected", admitted=False, operation_id=inputs["identity"])

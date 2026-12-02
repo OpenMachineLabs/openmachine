@@ -102,14 +102,20 @@ class Store:
         private_directory(self.root)
         target = self._path(name)
         if create:
+            # Published whole by a hard link, which never replaces a file: a process stopped while writing
+            # leaves no partial file under the name, which would block every later read of it.
+            descriptor, temporary = tempfile.mkstemp(prefix="pending-", dir=self.root)
             try:
-                descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-            except FileExistsError:
-                raise ConnectorError("local_state_exists", "The existing connector identity was preserved.") from None
-            with os.fdopen(descriptor, "wb") as handle:
-                handle.write(value)
-                handle.flush()
-                os.fsync(handle.fileno())
+                with os.fdopen(descriptor, "wb") as handle:
+                    handle.write(value)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                try:
+                    os.link(temporary, target)
+                except FileExistsError:
+                    raise ConnectorError("local_state_exists", "The existing connector identity was preserved.") from None
+            finally:
+                os.unlink(temporary)
         else:
             self.read_bytes(name, missing=True)
             descriptor, temporary = tempfile.mkstemp(prefix="pending-", dir=self.root)

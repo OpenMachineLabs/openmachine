@@ -40,7 +40,7 @@ def main() -> int:
         inputs["expected_selection_sha256"] = args.expected_selection_sha256
     result = dispatch(args.config, args.state_dir, args.action, contract=args.contract, **inputs)
     print(json.dumps(result))
-    return int(result["status"] in {"unknown", "incompatible", "busy", "rejected", "recovery_required"})
+    return int(result["status"] in {"unknown", "incompatible", "busy", "rejected"})
 
 
 if __name__ == "__main__":
