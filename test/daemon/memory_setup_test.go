@@ -416,24 +416,29 @@ func TestMemorySetupAgents(t *testing.T) {
 		}
 	}
 
-	// An agent is off when any one of its entries is missing, and setup writes what is missing.
+	// An agent is on while its line is there, which is what has it use the store, even with an
+	// entry missing; it is off once the line is gone. setup writes what is missing.
 	m = memSetup(t)
 	m.put(".claude/settings.json", `{"permissions": {"allow": ["Bash(/x/bin/om memory *)"]}}`)
 	m.all("on", map[string]string{"OpenCode": ".claude/CLAUDE.md"})
-	for agent, lose := range map[string]func(){
-		"Claude Code": func() {
+	for agent, c := range map[string]struct {
+		lose  func()
+		state string
+	}{
+		"Claude Code": {func() {
 			m.put(".claude/settings.json", strings.Replace(m.get(".claude/settings.json"), `"~/.openmachine"`, `"~/.openmachine/memory"`, 1))
-		},
-		"Codex": func() { os.Remove(filepath.Join(m.home, ".codex/rules/om-memory.rules")) },
-		"Gemini CLI": func() {
+		}, "on"},
+		"Codex": {func() { os.Remove(filepath.Join(m.home, ".codex/rules/om-memory.rules")) }, "on"},
+		"Gemini CLI": {func() {
 			m.put(".gemini/policies/om-memory.toml", strings.Replace(memPolicy, "/x/bin/om", "/y/bin/om", 1))
-		},
-		"Qwen Code": func() { m.put(".qwen/QWEN.md", "") },
-		"Kiro":      func() { m.put(".kiro/steering/om-memory.md", memLine) },
+		}, "on"},
+		"Qwen Code": {func() { m.put(".qwen/QWEN.md", "") }, "off"},
+		"Kiro":      {func() { m.put(".kiro/steering/om-memory.md", memLine) }, "off"},
 	} {
-		lose()
-		if code, stands, errs := m.unchanged("--status"); code != 0 || errs != "" || !strings.HasPrefix(stands[agent], "off ") || strings.Count(fmt.Sprint(stands), ":off ") != 1 {
-			t.Errorf("with an entry of %s missing: exit %d, %q, %v", agent, code, errs, stands)
+		c.lose()
+		offs := map[string]int{"on": 0, "off": 1}[c.state]
+		if code, stands, errs := m.unchanged("--status"); code != 0 || errs != "" || !strings.HasPrefix(stands[agent], c.state+" ") || strings.Count(fmt.Sprint(stands), ":off ") != offs {
+			t.Errorf("with an entry of %s missing: exit %d, %q, %v; want it %s", agent, code, errs, stands, c.state)
 		}
 		m.all("on", map[string]string{"OpenCode": ".claude/CLAUDE.md"})
 	}
@@ -508,21 +513,21 @@ func TestMemorySetupCannotWrite(t *testing.T) {
 		errs    string // each file it cannot write, under the home, and why
 		after   string // how the agent then stands
 	}{
-		{"Claude Code", func(m *mem) { m.put(".claude/settings.json", "{\"model\": \"opus\",}\n") }, nil, ".claude/settings.json: not a JSON object", "off"},
+		{"Claude Code", func(m *mem) { m.put(".claude/settings.json", "{\"model\": \"opus\",}\n") }, nil, ".claude/settings.json: not a JSON object", "on"},
 		{"Claude Code", func(m *mem) { m.put(".claude/settings.json", "{\"model\": \"opus\",}\n") }, []string{"--remove"}, ".claude/settings.json: not a JSON object", "off"},
-		{"Claude Code", func(m *mem) { m.put(".claude/settings.json", "") }, nil, ".claude/settings.json: not a JSON object", "off"},
-		{"Claude Code", func(m *mem) { m.put(".claude/settings.json", "[\"Bash(/x/bin/om memory *)\"]") }, nil, ".claude/settings.json: not a JSON object", "off"},
-		{"Claude Code", func(m *mem) { m.put(".claude/settings.json", "{\"permissions\": \"all\", \"sandbox\": {}}") }, nil, ".claude/settings.json: permissions is not a JSON object", "off"},
+		{"Claude Code", func(m *mem) { m.put(".claude/settings.json", "") }, nil, ".claude/settings.json: not a JSON object", "on"},
+		{"Claude Code", func(m *mem) { m.put(".claude/settings.json", "[\"Bash(/x/bin/om memory *)\"]") }, nil, ".claude/settings.json: not a JSON object", "on"},
+		{"Claude Code", func(m *mem) { m.put(".claude/settings.json", "{\"permissions\": \"all\", \"sandbox\": {}}") }, nil, ".claude/settings.json: permissions is not a JSON object", "on"},
 		{"Claude Code", func(m *mem) {
 			m.put(".claude/settings.json", "{\"sandbox\": {\"filesystem\": {\"allowWrite\": null}}}")
-		}, nil, ".claude/settings.json: sandbox.filesystem.allowWrite is not a JSON list", "off"},
+		}, nil, ".claude/settings.json: sandbox.filesystem.allowWrite is not a JSON list", "on"},
 		// A file the person made read-only, and a folder om may not write in.
 		{"Claude Code", func(m *mem) {
 			m.put(".claude/CLAUDE.md", "Mine.\n")
 			os.Chmod(filepath.Join(m.home, ".claude/CLAUDE.md"), 0o444)
 		}, nil, ".claude/CLAUDE.md: permission denied", "off"},
 		{"Gemini CLI", func(m *mem) { m.put(".gemini/GEMINI.md", "Mine.\n"); os.Chmod(filepath.Join(m.home, ".gemini"), 0o555) }, nil, ".gemini/GEMINI.md: permission denied\n.gemini/policies/om-memory.toml: permission denied", "off"},
-		{"Gemini CLI", func(m *mem) { m.all("on", nil); os.Chmod(filepath.Join(m.home, ".gemini"), 0o555) }, []string{"--remove"}, ".gemini/GEMINI.md: permission denied", "off"},
+		{"Gemini CLI", func(m *mem) { m.all("on", nil); os.Chmod(filepath.Join(m.home, ".gemini"), 0o555) }, []string{"--remove"}, ".gemini/GEMINI.md: permission denied", "on"},
 		{"Kiro", func(m *mem) { m.all("on", nil); os.Chmod(filepath.Join(m.home, ".kiro/steering"), 0o555) }, []string{"--remove"}, ".kiro/steering/om-memory.md: permission denied", "on"},
 		// A file where the store's folder goes: Claude Code is on all the same, and the file stays.
 		{"Claude Code", func(m *mem) { m.put(".openmachine", "mine") }, nil, ".openmachine: not a directory", "on"},
@@ -531,7 +536,7 @@ func TestMemorySetupCannotWrite(t *testing.T) {
 		{"Qwen Code", func(m *mem) { link(m, "..", ".qwen/QWEN.md") }, nil, ".qwen/QWEN.md: it is not a file", "off"},
 		{"Qwen Code", func(m *mem) { link(m, "..", ".qwen/QWEN.md") }, []string{"--remove"}, ".qwen/QWEN.md: it is not a file", "off"},
 		{"Auggie", func(m *mem) { os.MkdirAll(filepath.Join(m.home, ".augment/rules/om-memory.md"), 0o755) }, nil, ".augment/rules/om-memory.md: it is not a file", "off"},
-		{"Codex", func(m *mem) { m.put(".codex/rules", "") }, nil, ".codex/rules/om-memory.rules: not a directory", "off"},
+		{"Codex", func(m *mem) { m.put(".codex/rules", "") }, nil, ".codex/rules/om-memory.rules: not a directory", "on"},
 		// An override om cannot read is not taken for a blank one.
 		{"Codex", func(m *mem) { link(m, "rules", ".codex/AGENTS.override.md"); m.put(".codex/rules/x", "") }, nil, ".codex/AGENTS.override.md: it is not a file", "off"},
 	} {
@@ -574,10 +579,10 @@ func TestMemorySetupCannotWrite(t *testing.T) {
 		}
 	}
 
-	// The agent's other file is still written, and a run after the fault is mended writes the rest.
+	// The agent's other file is still written, so it is on, and a run after the fault is mended writes the rest.
 	m := memSetup(t, "Claude Code")
 	m.put(".claude/settings.json", "not JSON")
-	if code, stands, _ := m.setup(); code != 1 || stands["Claude Code"] != "off .claude/CLAUDE.md" || m.get(".claude/CLAUDE.md") != memLine+"\n" || m.get(".claude/settings.json") != "not JSON" {
+	if code, stands, _ := m.setup(); code != 1 || stands["Claude Code"] != "on .claude/CLAUDE.md" || m.get(".claude/CLAUDE.md") != memLine+"\n" || m.get(".claude/settings.json") != "not JSON" {
 		t.Errorf("setup with settings that are not JSON: exit %d, %q, %q", code, stands["Claude Code"], m.get(".claude/CLAUDE.md"))
 	}
 	m.put(".claude/settings.json", "{}")

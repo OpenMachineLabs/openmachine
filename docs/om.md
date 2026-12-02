@@ -292,7 +292,9 @@ At the start of every task, and when I ask you to remember something, run om mem
 computer, `om memory setup --remove` turns it off and keeps the store, and
 `om memory setup --status` only reports. Each prints one line per agent, its
 fields separated by a tab: the agent, `on`, `off` or `not found`, and the file
-its line is in. An agent is `on` when its line and its entries are all there.
+its line is in. An agent is `on` while its line is there, since the line is what
+has it use the store, even when an entry is missing or could not be taken out;
+`setup` writes what is missing.
 
 | Agent | Folder | The line goes in | Runs `om memory` without asking |
 | --- | --- | --- | --- |

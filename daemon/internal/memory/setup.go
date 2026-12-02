@@ -120,7 +120,6 @@ func (c *command) setup(remove, status bool) error {
 				failed = true
 			}
 		}
-		state := "on"
 		for _, f := range files {
 			if !status && (remove || !f.old) {
 				if _, err := f.turn(!remove, true); err != nil {
@@ -128,13 +127,13 @@ func (c *command) setup(remove, status bool) error {
 					failed = true
 				}
 			}
-			if f.old {
-				continue
-			}
-			// How it stands is read back from the files, whatever was written.
-			if is, _ := f.turn(true, false); !is {
-				state = "off"
-			}
+		}
+		// How it stands is read back from the file the line is in, whatever was written: the
+		// line is what has the agent use the store, so while it stays the agent is on, even
+		// when an entry is missing or could not be taken out.
+		state := "off"
+		if is, _ := files[0].turn(true, false); is {
+			state = "on"
 		}
 		fmt.Fprintf(c.stdout, "%s\t%s\t%s\n", a.name, state, oneLine(files[0].path))
 	}
