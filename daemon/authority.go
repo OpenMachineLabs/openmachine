@@ -90,8 +90,8 @@ type Source struct {
 	DeviceID      string   `json:"device_id"`
 	NodeKey       string   `json:"node_key"`
 	GrantRevision int64    `json:"grant_revision"`
-	Allow         []string `json:"allow"`           // what it gets besides its sessions: github, their GitHub routing; huggingface, their Hugging Face broker; models, this machine's AI models
-	Limit         string   `json:"limit,omitempty"` // read_only: its sessions run Read only, whatever the target's policy; models: it gets the AI models only
+	Allow         []string `json:"allow"`           // what it gets besides its sessions: github, their GitHub routing; huggingface, their Hugging Face broker
+	Limit         string   `json:"limit,omitempty"` // read_only: its sessions run Read only, whatever the target's policy
 	Home          string   `json:"home,omitempty"`  // the key of its owner's sandbox home here, for Core; "" for the machine's own
 }
 
@@ -549,7 +549,7 @@ func (m message) lease() (Lease, error) {
 	}
 	for _, raw := range m.Sources {
 		var s Source
-		if strict(raw, &s) == nil && (s.Limit == "" || s.Limit == "read_only" || s.Limit == "models") {
+		if strict(raw, &s) == nil && (s.Limit == "" || s.Limit == "read_only") {
 			l.Sources = append(l.Sources, s)
 		}
 	}

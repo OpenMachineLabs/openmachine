@@ -11,7 +11,7 @@ their inventories.
 
 | Lives in the open engine | Part |
 | --- | --- |
-| Private network, OM SSH, proxy, Services, Models | [`om`](om.md) |
+| Private network, OM SSH, proxy, Services | [`om`](om.md) |
 | Rules matching, log collection and redaction | `om` |
 | GitHub relay client; no GitHub token on the machine | `om` |
 | Device key, sign-in, sign-out, revocation, writing this Mac's permission | [device identity](device.md) |

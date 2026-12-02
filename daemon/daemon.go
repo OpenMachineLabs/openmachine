@@ -61,7 +61,6 @@ type daemon struct {
 	node      atomic.Pointer[connector.Node]
 	netlog    *netLog                         // the network node's, over every start
 	allowed   atomic.Pointer[map[string]bool] // node keys of the sources and hosts applied last
-	services  atomic.Pointer[[]Service]       // this machine's listening programs; nil until the first pass
 	configMu  sync.Mutex
 	coreRead  chan struct{} // closed once Core's capabilities were first asked
 	githubMu  sync.Mutex
@@ -369,19 +368,10 @@ func (d *daemon) Devices() []ViewDevice { return d.authority.Devices() }
 // Approval returns the last lease's approval, if any.
 func (d *daemon) Approval() *Approval { return d.authority.Approval() }
 
-// Services returns this machine's listening programs, as discovery listed
-// them last.
-func (d *daemon) Services() []Service {
-	if list := d.services.Load(); list != nil {
-		return *list
-	}
-	return nil
-}
-
-// Dial opens an OM SSH stream to a machine for its pages or its models, as
-// serveProxy does for ssh: named for app and held in d.streams, so that going
-// offline closes it.
-func (d *daemon) Dial(alias, app string) (net.Conn, error) {
+// Dial opens an OM SSH stream to a machine for its pages, as serveProxy does
+// for ssh: named for the Browser and held in d.streams, so that going offline
+// closes it.
+func (d *daemon) Dial(alias string) (net.Conn, error) {
 	host, err := d.host(alias + ".om")
 	if err != nil {
 		return nil, err
@@ -399,7 +389,7 @@ func (d *daemon) Dial(alias, app string) (net.Conn, error) {
 		held.Close()
 		return nil, disconnected("this computer")
 	}
-	if _, err := io.WriteString(target, "OM-APP "+app+"\r\n"); err != nil {
+	if _, err := io.WriteString(target, "OM-APP Browser\r\n"); err != nil {
 		held.Close()
 		return nil, err
 	}

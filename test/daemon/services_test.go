@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/OpenMachineLabs/openmachine/daemon"
@@ -27,7 +28,7 @@ import (
 func TestProcNet(t *testing.T) {
 	// Little-endian words, as on amd64 and arm64.
 	tcp := `  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
-   0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 101 1 0000000000000000 100 0 0 10 0
+   0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000   996        0 101 1 0000000000000000 100 0 0 10 0
    1: 00000000:0050 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 102 1 0000000000000000 100 0 0 10 0
    2: 0100007F:1F90 0100007F:D431 01 00000000:00000000 00:00000000 00000000  1000        0 103 1 0000000000000000 20 4 30 10 -1
    3: 0500A8C0:0BB8 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 104 1 0000000000000000 100 0 0 10 0
@@ -37,23 +38,49 @@ func TestProcNet(t *testing.T) {
    1: 00000000000000000000000000000000:22B8 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 202 1 0000000000000000 100 0 0 10 0
    2: 0000000000000000FFFF00000100007F:2382 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 203 1 0000000000000000 100 0 0 10 0
 `
-	want := map[string]string{"101": "127.0.0.1:8080", "102": "0.0.0.0:80", "104": "192.168.0.5:3000"}
+	want := map[string]string{"101": "127.0.0.1:8080 996", "102": "0.0.0.0:80 0", "104": "192.168.0.5:3000 1000"}
 	got := map[string]string{}
-	for inode, addr := range daemon.ProcNet([]byte(tcp)) {
-		got[inode] = addr.String()
+	for inode, s := range daemon.ProcNet([]byte(tcp)) {
+		got[inode] = fmt.Sprint(s.Addr, " ", s.UID)
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("tcp = %v, want %v (LISTEN only)", got, want)
 	}
-	want, got = map[string]string{"201": "[::1]:6379", "202": "[::]:8888", "203": "[::ffff:127.0.0.1]:9090"}, map[string]string{}
-	for inode, addr := range daemon.ProcNet([]byte(tcp6)) {
-		got[inode] = addr.String()
+	want, got = map[string]string{"201": "[::1]:6379 1000", "202": "[::]:8888 1000", "203": "[::ffff:127.0.0.1]:9090 1000"}, map[string]string{}
+	for inode, s := range daemon.ProcNet([]byte(tcp6)) {
+		got[inode] = fmt.Sprint(s.Addr, " ", s.UID)
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("tcp6 = %v, want %v", got, want)
 	}
 	if len(daemon.ProcNet(nil)) != 0 {
 		t.Error("an empty file lists sockets")
+	}
+}
+
+// A socket whose process om cannot read is named by its owner's processes, when they all have one name.
+func TestOwners(t *testing.T) {
+	proc := fstest.MapFS{"self/status": {Data: []byte("Name:\tom\nUid:\t1000\t1000\t1000\t1000\n")}, "net/tcp": {}}
+	process := func(pid int, uids, comm string) {
+		proc[fmt.Sprint(pid, "/status")] = &fstest.MapFile{Data: []byte("Name:\t" + comm + "\nPid:\t" + fmt.Sprint(pid) + "\nUid:\t" + uids + "\nGid:\t0\t0\t0\t0\n")}
+		proc[fmt.Sprint(pid, "/comm")] = &fstest.MapFile{Data: []byte(comm + "\n")}
+	}
+	process(1, "0\t0\t0\t0", "systemd")
+	process(2, "0\t0\t0\t0", "kthreadd")
+	process(10, "997\t997\t997\t997", "ollama") // a service's user, as Ollama's install script makes it
+	process(11, "997\t997\t997\t997", "ollama")
+	process(20, "999\t0\t0\t0", "sudo") // by its effective user, root
+	process(21, "999\t999\t999\t999", "redis-server")
+	process(30, "1000\t1000\t1000\t1000", "bash") // a person's many programs
+	process(31, "1000\t1000\t1000\t1000", "node")
+	process(40, "996\t996\t996\t996", "postgres")
+	delete(proc, "40/comm")                                   // a name it cannot read is no name
+	proc["50/comm"] = &fstest.MapFile{Data: []byte("gone\n")} // a process that ended between its files
+	if got, want := daemon.Owners(proc), map[uint32]string{997: "ollama", 999: "redis-server"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Owners = %v, want %v", got, want)
+	}
+	if got := daemon.Owners(fstest.MapFS{}); len(got) != 0 {
+		t.Errorf("Owners of no processes = %v", got)
 	}
 }
 
@@ -365,7 +392,7 @@ func TestDiscoveryProbesEachPortAndProcessOnce(t *testing.T) {
 	}
 	var d daemon.Discovery
 	page := listener(port, 7, "python3")
-	if got := d.Pass([]daemon.Listener{page}); !reflect.DeepEqual(got, []daemon.Service{{Port: port, Name: "ComfyUI", Web: true, Addr: page.Addr}}) {
+	if got := d.Pass([]daemon.Listener{page}); !reflect.DeepEqual(got, []daemon.Service{{Port: port, Name: "ComfyUI", Web: true}}) {
 		t.Fatalf("Pass = %+v, want the page named by its cleaned title", got)
 	}
 	d.Pass([]daemon.Listener{page})
@@ -377,7 +404,7 @@ func TestDiscoveryProbesEachPortAndProcessOnce(t *testing.T) {
 	if n := conns.Load(); n != 4 {
 		t.Fatalf("a new process on the port was asked %d times in all, want 4", n)
 	}
-	if got := d.Pass(closed); len(got) != 8 || !reflect.DeepEqual(got[0], daemon.Service{Port: int(closed[0].Addr.Port()), Name: "prog 0", Addr: closed[0].Addr}) {
+	if got := d.Pass(closed); len(got) != 8 || !reflect.DeepEqual(got[0], daemon.Service{Port: int(closed[0].Addr.Port()), Name: "prog 0"}) {
 		t.Fatalf("the first pass listed %+v, want the first 8 as programs named by their process", got)
 	}
 	began := time.Now()
@@ -409,7 +436,7 @@ func TestDiscoveryProbesALateAnswerAgain(t *testing.T) {
 			hold(c)
 		} else {
 			r.ReadString('\n')
-			io.WriteString(c, "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n{\"models\":[{\"name\":\"qwen3:latest\"}]}")
+			io.WriteString(c, "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n{\"object\":\"list\",\"data\":[{\"id\":\"qwen3:latest\"}]}")
 		}
 	})
 	listener := func(port, pid int, name string) daemon.Listener {
@@ -417,13 +444,12 @@ func TestDiscoveryProbesALateAnswerAgain(t *testing.T) {
 	}
 	ls := []daemon.Listener{listener(starting, 7, "node"), listener(silent, 8, "ollama")}
 	var d daemon.Discovery
-	model := []daemon.Model{{ID: "qwen3:latest", Chat: true}}
 	for pass, want := range [][]daemon.Service{
-		{{Port: starting, Name: "node", Addr: ls[0].Addr}, {Port: silent, Name: "ollama", Addr: ls[1].Addr}},
-		{{Port: starting, Name: "node", Addr: ls[0].Addr}, {Port: silent, Name: "ollama", Addr: ls[1].Addr}},
-		{{Port: starting, Name: "Next App", Web: true, Addr: ls[0].Addr}, {Port: silent, Name: "ollama", Addr: ls[1].Addr}},
-		{{Port: starting, Name: "Next App", Web: true, Addr: ls[0].Addr}, {Port: silent, Name: "ollama", Addr: ls[1].Addr}},
-		{{Port: starting, Name: "Next App", Web: true, Addr: ls[0].Addr}, {Port: silent, Name: "ollama", Models: model, Addr: ls[1].Addr}},
+		{{Port: starting, Name: "node"}, {Port: silent, Name: "ollama"}},
+		{{Port: starting, Name: "node"}, {Port: silent, Name: "ollama"}},
+		{{Port: starting, Name: "Next App", Web: true}, {Port: silent, Name: "ollama"}},
+		{{Port: starting, Name: "Next App", Web: true}, {Port: silent, Name: "ollama"}},
+		{{Port: starting, Name: "Next App", Web: true}, {Port: silent, Name: "ollama", Models: []string{"qwen3:latest"}}},
 	} {
 		up.Store(pass >= 2)
 		serving.Store(pass >= 4)
@@ -432,9 +458,9 @@ func TestDiscoveryProbesALateAnswerAgain(t *testing.T) {
 		}
 	}
 	// Each of a page's 3 probes, and its models every pass until its page, which is no list, answers: 2, 2, 2.
-	// The silent one: 2, 2, 2, then its models alone, 1, and 2 that answer: its list and that model's kind.
-	if s, n := startingConns.Load(), silentConns.Load(); s != 6 || n != 9 {
-		t.Fatalf("asked %d and %d times, want 6 and 9", s, n)
+	// The silent one: 2, 2, 2, then its models alone, 1, and 1 that answers with its list.
+	if s, n := startingConns.Load(), silentConns.Load(); s != 6 || n != 8 {
+		t.Fatalf("asked %d and %d times, want 6 and 8", s, n)
 	}
 }
 
@@ -501,34 +527,21 @@ func TestDiscoveryReadsEachServersModels(t *testing.T) {
 	for _, c := range []struct {
 		name, process string
 		routes        map[string]string
-		want          []daemon.Model // nil: not a model server
+		want          []string // nil: not a model server
 	}{
 		{"vLLM", "python3", map[string]string{"GET /v1/models": `200 {"object":"list","data":[{"id":"Qwen/Qwen3-8B","object":"model","owned_by":"vllm","max_model_len":32768}]}`},
-			[]daemon.Model{{ID: "Qwen/Qwen3-8B", Chat: true}}},
-		{"no models loaded", "python3", map[string]string{"GET /v1/models": `200 {"object":"list","data":[]}`}, []daemon.Model{}},
+			[]string{"Qwen/Qwen3-8B"}},
+		{"no models loaded", "python3", map[string]string{"GET /v1/models": `200 {"object":"list","data":[]}`}, []string{}},
 		{"llama.cpp", "llama-server", map[string]string{"GET /v1/models": `200 {"object":"list","data":[
 			{"id":"qwen3.gguf","architecture":{"input_modalities":["text"],"output_modalities":["text"]}},
-			{"id":"bge.gguf","architecture":{"output_modalities":["embedding"]}}]}`},
-			[]daemon.Model{{ID: "qwen3.gguf", Chat: true}, {ID: "bge.gguf"}}},
-		{"Speaches", "python3", map[string]string{"GET /v1/models": `200 {"object":"list","data":[
-			{"id":"whisper","task":"automatic-speech-recognition"},{"id":"smol","task":"text-generation"}]}`},
-			[]daemon.Model{{ID: "whisper"}, {ID: "smol", Chat: true}}},
-		{"Xinference", "python3", map[string]string{"GET /v1/models": `200 {"object":"list","data":[
-			{"id":"qwen","model_type":"LLM"},{"id":"bge","model_type":"embedding"},{"id":"odd","model_type":7,"task":["x"]}]}`},
-			[]daemon.Model{{ID: "qwen", Chat: true}, {ID: "bge"}, {ID: "odd"}}},
-		{"Ollama", "ollama", map[string]string{
-			"GET /v1/models": `200 {"object":"list","data":[{"id":"never-read"}]}`,
-			"GET /api/tags": `200 {"models":[{"name":"qwen3:latest","digest":"a1"},{"name":"nomic-embed-text:latest","digest":"b2"},
-				{"name":"gpt-oss:120b-cloud","digest":"c3","remote_host":"https://ollama.com:443"},{"name":"old:1","digest":"d4"},{"name":"gone:1","digest":"e5"}]}`,
-			`POST /api/show {"model":"qwen3:latest"}`:            `200 {"capabilities":["completion","tools"]}`,
-			`POST /api/show {"model":"nomic-embed-text:latest"}`: `200 {"capabilities":["embedding"]}`,
-			`POST /api/show {"model":"old:1"}`:                   `200 {"details":{}}`,
-			`POST /api/show {"model":"gone:1"}`:                  `404 {"error":"model 'gone:1' not found"}`},
-			[]daemon.Model{{ID: "qwen3:latest", Chat: true}, {ID: "nomic-embed-text:latest"}, {ID: "gpt-oss:120b-cloud", Chat: true},
-				{ID: "old:1", Chat: true}, {ID: "gone:1", Chat: true}}},
+			{"id":"bge.gguf","architecture":{"output_modalities":["embedding"]}},{"id":"odd","model_type":7,"task":["x"]}]}`},
+			[]string{"qwen3.gguf", "bge.gguf", "odd"}},
+		{"Ollama", "ollama", map[string]string{"GET /v1/models": `200 {"object":"list","data":[
+			{"id":"qwen3:latest","object":"model","created":1764000000,"owned_by":"library"},{"id":"gpt-oss:120b-cloud","object":"model","created":1764000000,"owned_by":"library"}]}`},
+			[]string{"qwen3:latest", "gpt-oss:120b-cloud"}},
 		{"ids", "python3", map[string]string{"GET /v1/models": `200 {"object":"list","data":[{"id":"a\u0000b​ c\n"},{"id":"` + long + `"},
 			{"id":"` + long + `x"},{"id":"​"},{"id":""}]}`},
-			[]daemon.Model{{ID: "ab c", Chat: true}, {ID: long, Chat: true}}},
+			[]string{"ab c", long}},
 		{"a web page", "node", map[string]string{"GET /v1/models": "200 <title>App</title>"}, nil},
 		{"ComfyUI", "python3", map[string]string{"GET /v1/models": `200 ["checkpoints","loras"]`}, nil},
 		{"an API key", "python3", map[string]string{"GET /v1/models": `401 {"error":"Unauthorized"}`}, nil},
@@ -536,12 +549,11 @@ func TestDiscoveryReadsEachServersModels(t *testing.T) {
 		{"llama.cpp with tools", "llama-server", map[string]string{ // it refuses a request without a Host line
 			"GET /v1/models without Host": `403 {"error":{"message":"Cross-origin request not allowed (see --cors-origins)","code":403}}`,
 			"GET /v1/models":              `200 {"object":"list","data":[{"id":"qwen3.gguf"}]}`},
-			[]daemon.Model{{ID: "qwen3.gguf", Chat: true}}},
+			[]string{"qwen3.gguf"}},
 		{"no object", "python3", map[string]string{"GET /v1/models": `200 {"data":[{"id":"m"}]}`}, nil},
 		{"no list", "python3", map[string]string{"GET /v1/models": `200 {"object":"list"}`}, nil},
 		{"an id that is no string", "python3", map[string]string{"GET /v1/models": `200 {"object":"list","data":[{"id":"m"},{"id":5}]}`}, nil},
 		{"an item that is no object", "python3", map[string]string{"GET /v1/models": `200 {"object":"list","data":["m"]}`}, nil},
-		{"Ollama without tags", "ollama", map[string]string{"GET /v1/models": `200 {"object":"list","data":[{"id":"m"}]}`}, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			server, l := newModelServer(t, 7, c.process, c.routes)
@@ -556,17 +568,17 @@ func TestDiscoveryReadsEachServersModels(t *testing.T) {
 				if !strings.HasPrefix(r, "GET / ") && !strings.HasSuffix(r, " application/json") {
 					t.Errorf("discovery asked %q without Accept: application/json", r)
 				}
-				if what := strings.Fields(r)[1]; !slices.Contains([]string{"/", "/v1/models", "/api/tags", "/api/show"}, what) {
+				if what := strings.Fields(r)[1]; !slices.Contains([]string{"/", "/v1/models"}, what) {
 					t.Errorf("discovery asked %q", r)
 				}
 			}
-			// After the first pass: nothing for a program that is no model server, its list for one, and no kind
-			// twice, whatever the answer was. A 403 is asked once more with a Host line, each time.
+			// After the first pass: nothing for a program that is no model server, and its list for one. A 403 is
+			// asked once more with a Host line, each time.
 			again := 1
 			if c.want == nil {
 				again = 0
 			}
-			more := map[string]int{"Ollama": 4, "forbidden": 1, "llama.cpp with tools": 1 + again}[c.name]
+			more := map[string]int{"forbidden": 1, "llama.cpp with tools": 1 + again}[c.name]
 			if len(asked) != 2+more+again {
 				t.Errorf("discovery asked %d times in two passes, want %d: %q", len(asked), 2+more+again, asked)
 			}
@@ -584,14 +596,14 @@ func TestDiscoveryReadsAModelServersListEveryPass(t *testing.T) {
 	var d daemon.Discovery
 	for step, c := range []struct {
 		answer string
-		want   []daemon.Model
+		want   []string
 	}{
-		{list("a"), []daemon.Model{{ID: "a", Chat: true}}},
-		{list("a", "b"), []daemon.Model{{ID: "a", Chat: true}, {ID: "b", Chat: true}}},
-		{`503 {"error":"loading"}`, []daemon.Model{{ID: "a", Chat: true}, {ID: "b", Chat: true}}},
-		{`200 <title>Busy</title>`, []daemon.Model{{ID: "a", Chat: true}, {ID: "b", Chat: true}}},
-		{`200 {"object":"list","data":[]}`, []daemon.Model{}},
-		{list("b"), []daemon.Model{{ID: "b", Chat: true}}},
+		{list("a"), []string{"a"}},
+		{list("a", "b"), []string{"a", "b"}},
+		{`503 {"error":"loading"}`, []string{"a", "b"}},
+		{`200 <title>Busy</title>`, []string{"a", "b"}},
+		{`200 {"object":"list","data":[]}`, []string{}},
+		{list("b"), []string{"b"}},
 	} {
 		server.set("GET /v1/models", c.answer)
 		if got := d.Pass([]daemon.Listener{l}); len(got) != 1 || !reflect.DeepEqual(got[0].Models, c.want) {
@@ -615,7 +627,7 @@ func TestDiscoveryAsksAgainForALateList(t *testing.T) {
 		t.Fatalf("Pass = %+v, want no models yet", got)
 	}
 	server.set("GET /v1/models", "200 "+list)
-	if got := d.Pass([]daemon.Listener{l}); len(got) != 1 || !reflect.DeepEqual(got[0].Models, []daemon.Model{{ID: "a", Chat: true}}) {
+	if got := d.Pass([]daemon.Listener{l}); len(got) != 1 || !reflect.DeepEqual(got[0].Models, []string{"a"}) {
 		t.Fatalf("the next Pass = %+v, want the model a", got)
 	}
 }
@@ -627,7 +639,7 @@ func TestDiscoveryAsksUntilAModelServerIsReady(t *testing.T) {
 	t.Parallel()
 	const list = `{"object":"list","data":[{"id":"qwen3.gguf"}]}`
 	loading := `503 {"error":{"message":"Loading model","type":"unavailable_error","code":503}}`
-	want := []daemon.Model{{ID: "qwen3.gguf", Chat: true}}
+	want := []string{"qwen3.gguf"}
 	t.Run("llama.cpp loading a model", func(t *testing.T) {
 		server, l := newModelServer(t, 7, "llama-server", map[string]string{"GET /": "200 <title>llama.cpp</title>", "GET /v1/models": loading})
 		var d daemon.Discovery
@@ -689,7 +701,7 @@ func TestDiscoveryLimitsAMachinesModels(t *testing.T) {
 	_, second := newModelServer(t, 8, "b", map[string]string{"GET /v1/models": list(150, func(i int) string { return fmt.Sprint("m", i+100) })})
 	var d daemon.Discovery
 	got := d.Pass([]daemon.Listener{first, second})
-	if len(got) != 2 || len(got[0].Models) != 150 || len(got[1].Models) != 50 || got[1].Models[0].ID != "m150" || got[1].Models[49].ID != "m199" {
+	if len(got) != 2 || len(got[0].Models) != 150 || len(got[1].Models) != 50 || got[1].Models[0] != "m150" || got[1].Models[49] != "m199" {
 		t.Fatalf("Pass listed %d and %d models, want 150 and the next 50 the first does not list", len(got[0].Models), len(got[1].Models))
 	}
 	_, wide := newModelServer(t, 9, "c", map[string]string{"GET /v1/models": list(190, func(i int) string { return strings.Repeat("é", 124) + fmt.Sprintf("%04d", i) })})

@@ -22,7 +22,7 @@ another account, or a token reaching a machine.
   processes' environments, so it can use another Read only or Workspace
   session's GitHub access, which only reads; a Full access session's needs a
   proof it cannot read.
-- **Pages and models on a Mac.** On macOS, `om`'s address `localhost:11400`
+- **Pages on a Mac.** On macOS, `om`'s address `localhost:11400`
   and the ports of opened pages answer any user of that Mac; on Linux, only
   `om`'s own user.
 - **The machine enforces.** Rules, Read only and Workspace, and command

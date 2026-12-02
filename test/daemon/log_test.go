@@ -368,12 +368,6 @@ func TestLogVisits(t *testing.T) {
 		if records, _ = held(t, l); records[3].Access != "read_only" || records[3].Folder != "~" || records[3].App != "" {
 			t.Fatalf("a limited source connects as %+v", records[3])
 		}
-		// One limited to the AI models connects with that access, whatever the machine's mode.
-		limited.DeviceID, limited.Limit = "dev_models", "models"
-		l.Enter(source, limited, "Models")
-		if records, _ = held(t, l); records[4].Access != "models" || records[4].Folder != "~" || records[4].App != "Models" {
-			t.Fatalf("a source limited to AI models connects as %+v", records[4])
-		}
 	})
 
 	t.Run("a refusal is recorded once for its stage and reason, in a connection a later transport connects", func(t *testing.T) {

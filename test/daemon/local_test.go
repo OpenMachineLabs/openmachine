@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"bufio"
 	"context"
 	"crypto/ed25519"
 	"crypto/hmac"
@@ -9,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"io"
 	"net"
 	"net/http"
@@ -42,12 +40,6 @@ type machine struct {
 	changed int // channels still to refuse as after a change of authority
 	open    int // streams open now
 	most    int // and the most there were at once
-
-	services  []daemon.Service // its model servers
-	off       bool             // AI models are off for the computer
-	answer    string           // what it answers a models channel in place of its models; "hold" is nothing
-	asked     int              // models channels it took
-	forwarded []int            // the ports its model requests went to
 }
 
 // What the machine does with a stream to each port: refuses it, or answers without HTTP.
@@ -102,37 +94,7 @@ func (m *machine) stream(nch ssh.NewChannel) {
 	if changed {
 		m.changed--
 	}
-	models, services, off, answer := nch.ChannelType() == "models@openmachine.app", m.services, m.off, m.answer
-	if models && !changed && !off {
-		m.asked++
-	}
 	m.mu.Unlock()
-	if models && !changed {
-		if off {
-			nch.Reject(ssh.Prohibited, "om: AI models are off for you on this machine")
-			return
-		}
-		ch, reqs, err := nch.Accept()
-		if err != nil {
-			return
-		}
-		defer ch.Close()
-		go ssh.DiscardRequests(reqs)
-		if answer == "hold" {
-			io.Copy(io.Discard, ch)
-			return
-		} else if answer != "" {
-			http.ReadRequest(bufio.NewReader(ch))
-			io.WriteString(ch, answer)
-			return
-		}
-		daemon.ServeModels(ch, services, func(port int) {
-			m.mu.Lock()
-			defer m.mu.Unlock()
-			m.forwarded = append(m.forwarded, port)
-		})
-		return
-	}
 	if r, ok := refusals[to.Port]; nch.ChannelType() != "direct-tcpip" || to.Host != "localhost" || changed || ok {
 		if changed {
 			r.reason, r.text = ssh.Prohibited, "om: Code authority changed; reconnect"
@@ -192,10 +154,6 @@ type computer struct {
 	streams []net.Conn
 	pages   []daemon.Page // as the state file keeps them
 	approve *daemon.Approval
-
-	services []daemon.Service  // its own model servers
-	others   map[string]string // where another machine listens, by alias
-	apps     []string          // what each stream was opened for
 }
 
 func (c *computer) Lease() (*daemon.Lease, error) {
@@ -222,23 +180,13 @@ func (c *computer) SavePages(p []daemon.Page) error {
 	c.pages = slices.Clone(p)
 	return nil
 }
-func (c *computer) Services() []daemon.Service {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.services
-}
-func (c *computer) Dial(alias, app string) (net.Conn, error) {
+func (c *computer) Dial(string) (net.Conn, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.dial != nil {
 		return nil, c.dial
 	}
-	c.apps = append(c.apps, app+" "+alias)
-	to := c.to
-	if other, ok := c.others[alias]; ok {
-		to = other
-	}
-	s, err := net.Dial("tcp", to)
+	s, err := net.Dial("tcp", c.to)
 	c.streams = append(c.streams, s)
 	return s, err
 }
@@ -762,7 +710,7 @@ func TestLocalRefusals(t *testing.T) {
 }
 
 // A machine of a team that has not approved this computer says why, on a page of a name of the team no host
-// has and at the models' address; any other name, and a state om does not know, say what they said.
+// has; any other name, and a state om does not know, say what they said.
 func TestLocalApproval(t *testing.T) {
 	e := newEntry(t)
 	e.computer.set(func() { e.computer.dial = errors.New("not a machine this computer can use") })
@@ -795,15 +743,6 @@ func TestLocalApproval(t *testing.T) {
 			if want := "<h1>Can’t reach " + p.name + "</h1><p>" + p.text + "</p></main>"; res.StatusCode != 502 || !strings.Contains(body, want) {
 				t.Errorf("with %s, %s = %d, want %q:\n%s", c.approval, p.alias, res.StatusCode, want, body)
 			}
-		}
-		model := `No machine this computer reaches has the model "none".`
-		if c.why != "" {
-			model += " " + html.UnescapeString(c.why)
-		}
-		res, text := e.do("POST", "127.0.0.1:11400", "/v1/chat/completions", `{"model":"none"}`)
-		var refusal struct{ Error struct{ Message string } }
-		if json.Unmarshal([]byte(text), &refusal); res.StatusCode != 404 || refusal.Error.Message != model {
-			t.Errorf("with %s, the model = %d %q, want %q", c.approval, res.StatusCode, text, model)
 		}
 	}
 }
