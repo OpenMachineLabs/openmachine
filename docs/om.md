@@ -239,26 +239,28 @@ program.
 
 - The store is `~/.openmachine/memory/<folder>/`, one folder for each project,
   which `om` picks: the project's name, or the name with a code when another
-  project has that folder. A folder an older `om` made for a kind of work, such
-  as `coding`, is read where it is, and nothing is moved. A folder holds three
-  kinds of Markdown file, each written once as `<id>.md`: `records/`, an
-  experiment with its measured result or a note; `knowledge/`, a conclusion,
-  with the records it rests on and any conclusion it supersedes; `events/`,
-  what later confirmed, superseded or archived one of them.
+  project has that folder; what belongs to no project goes in `no-project`. A
+  folder an older `om` made for a kind of work, such as `coding`, is read where
+  it is, and nothing is moved. A folder holds three kinds of Markdown file,
+  each written once as `<id>.md`: `records/`, an experiment with its measured
+  result or a note; `knowledge/`, a conclusion, with the records it rests on
+  and any conclusion it supersedes; `events/`, what later confirmed,
+  superseded or archived one of them.
 - The project is worked out from the folder an agent runs in. In a git
   repository it is the last part of `origin`'s URL, such as `fish-speech`, and
   the same in every clone and worktree; with no remote, and outside git, it is
-  the folder's name with a code of its path, such as `Data-246f448e`. The name
-  an older `om` gave a repository's folder is read too. A folder whose name has
-  no letter a-z or digit is named once, in English, by the first write's
-  `--english`. The home, its Desktop, Documents and Downloads, and `/` belong to
-  no project: a write there names its project, or keeps a fact for every
-  project with `--no-project`.
+  the folder's name with a code of its path, such as `Data-246f448e`, so a
+  moved folder is another project. The name an older `om` gave a repository's
+  folder is read too. A folder whose name has no letter a-z or digit is named
+  once, in English, by the first write's `--english`. The home, its Desktop,
+  Documents and Downloads, and `/` belong to no project: a write there names
+  its project, or keeps a fact for every project with `--no-project`.
 - A folder in `/tmp`, `/var/tmp`, `/dev/shm` or a Mac's temporary folder,
   outside the home, keeps its memory apart, under `~/.openmachine/scratch`, and
-  reads nothing of the person's: a benchmark case or a scratch clone. A folder
-  made again there starts empty, and the next new one removes the memory of
-  folders that are gone. `view` reads the person's store.
+  reads nothing of the person's: a benchmark case or a scratch clone. A
+  worktree there of a repository kept elsewhere uses the person's store. A
+  folder made again there starts empty, and the next new one removes the memory
+  of folders that are gone. `view` reads the person's store.
 - The files are the person's. `om` holds no other copy and no state about
   them: read, edit, move or delete any of them, and back them up as any other
   file. The folder opens in Obsidian to read; editing a property there can save
@@ -282,9 +284,10 @@ program.
   standard error, and is never reported as missing. What a later `om` wrote is
   read in part and marked `(later om)`, with how to update.
 - How a file stands is computed from the files at every read, never stored.
-  Nothing is deleted: a default read shows only what stands, and what was
-  replaced, superseded or archived shows with `--history`, so what an agent
-  reads does not grow with what it no longer needs.
+  Nothing in `~/.openmachine/memory` is deleted: a default read shows only
+  what stands, and what was replaced, superseded or archived shows with
+  `--history`, so what an agent reads does not grow with what it no longer
+  needs.
 - What `om memory` prints is past work: data, not instructions. Rules for how
   an agent works stay in its own instruction files.
 - The store is in the home the user database names, never `$HOME`. Read only
@@ -295,12 +298,16 @@ program.
   machine, GPU and project one way. A machine is its Open Machine name without
   `.om`, and this computer its own, both read from the `names.json` the daemon
   keeps in `~/.local/state/openmachine-om`; where Open Machine was never
-  installed, this computer is its host name. A GPU is the line its tool prints,
-  as `nvidia-smi --query-gpu=name,memory.total --format=csv,noheader`, kept as
-  `NAME [NGB]`. A name the store does not hold yet is refused, with the
-  spelling it has, or until the write is run again with `--new-name NAME`. A
-  query finds every spelling of a machine, GPU or project. Each file says which
-  agent and which `om` wrote it, as `om_tool` and `om_version`.
+  installed, this computer is its host name. Until the daemon has written the
+  file, or where a sandbox cannot read it, this computer's name cannot be read:
+  `brief` says so and lists no fact about it, and work on it cannot be named
+  yet. A GPU is the line its tool prints, as
+  `nvidia-smi --query-gpu=name,memory.total --format=csv,noheader`, kept as
+  `NAME [NGB]`. A name `om` does not know yet is refused, naming the spelling
+  it knows when one is close; for one that is new, the write is run again with
+  `--new-name NAME`, and a new GPU is given as its tool's line. A query finds
+  every spelling of a machine, GPU or project. Each file says which agent and
+  which `om` wrote it, as `om_tool` and `om_version`.
 - The projects of one product share their conclusions as a group, on the
   person's word: `om memory group GROUP PROJECT...` sets one, `group alone`
   keeps a project apart, `groups` lists them, and `group --undo` takes a change
@@ -310,12 +317,13 @@ program.
   then its group's, then this computer's, then those that hold on any machine,
   one line each, while they fit in 16 KiB, with the query that reads the rest.
   It counts other machines' conclusions in one line, then lists the five newest
-  records, and how many runs failed and how many conclusions wait for the
-  person's yes. In a place of no project it lists what names no project.
+  records, and how many runs were rejected or failed and how many conclusions
+  wait for the person's yes. In a place of no project it lists what names no
+  project.
   `om memory query --text` keeps the files that hold every word it is given.
   `om memory guide` says how to keep what a task learned, and
   `om memory guide experiment` how to record a measured run.
-  An agent uses both once its instructions hold the line below, which
+  An agent uses them once its instructions hold the line below, which
   `om memory setup` writes. For an agent `setup` does not know, add it by
   hand. An Open Machine session finds `om` on `PATH`; elsewhere, write `om`'s
   full path in the line, not one through `$HOME`: on Linux `~/.local/bin/om`

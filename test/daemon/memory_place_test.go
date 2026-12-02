@@ -114,6 +114,11 @@ func TestMemoryPlaceNames(t *testing.T) {
 			places[dir] = filepath.Base(dir) + "-" + memCode(dir)
 		}
 	}
+	// The remote's section as a person may write it, and git reads it: a tab inside, a comment after.
+	commented := filepath.Join(home, "r", "commented")
+	os.MkdirAll(filepath.Join(commented, ".git"), 0o700)
+	os.WriteFile(filepath.Join(commented, ".git", "config"), []byte("[remote\t\"origin\"] # where it came from\n\turl = https://h/o/repo.git\n"), 0o600)
+	places[commented] = "repo"
 	for dir, want := range places {
 		m.dir = dir
 		if got := m.project(); got != want {

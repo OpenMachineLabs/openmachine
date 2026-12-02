@@ -1327,7 +1327,7 @@ func TestMemoryDamagedAndLater(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		spaced := *m
 		spaced.self = "/opt/a b/om"
-		if _, _, errs := spaced.run("", "guide"); !strings.HasSuffix(errs, ": run '/opt/a b/om' update\n") {
+		if _, _, errs := spaced.run("", "brief"); !strings.HasSuffix(errs, ": the person can run '/opt/a b/om' update\n") {
 			t.Errorf("as %s, the update hint is %q", spaced.self, errs)
 		}
 	}

@@ -303,7 +303,7 @@ func (c *command) brief() error {
 		switch project := d.str("project"); {
 		case d.folder == "knowledge" && d.standing == "pending" && (project == "" || c.holds(d)): // as its query lists them
 			waiting++
-		case d.folder == "knowledge" && membership(d):
+		case membership(d):
 		case d.folder == "knowledge" && shown(d) && tier(d) > 0:
 			knowledge = append(knowledge, d)
 		case d.folder == "knowledge" && live(d) && project == "" && d.str("machine") != "":

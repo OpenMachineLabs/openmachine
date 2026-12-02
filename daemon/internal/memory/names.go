@@ -69,9 +69,9 @@ func readMachine(v string) string { return strings.TrimSuffix(foldMachine(v), ".
 // nearMachine reports whether two folded names may be one machine's: equal in their letters and
 // digits, less .local, or one the other's first label.
 func nearMachine(a, b string) bool {
-	loose := func(s string) string { return notSlug.ReplaceAllString(strings.TrimSuffix(s, ".local"), "") }
+	letters := func(s string) string { return notSlug.ReplaceAllString(strings.TrimSuffix(s, ".local"), "") }
 	first := func(s string) string { label, _, _ := strings.Cut(s, "."); return label }
-	return loose(a) == loose(b) || first(a) == b || first(b) == a
+	return letters(a) == letters(b) || first(a) == b || first(b) == a
 }
 
 // nearProject reports whether two projects' names hold the same letters and digits.
@@ -87,7 +87,7 @@ func (c *command) stored(keys ...string) []string {
 	var values []string
 	for _, d := range c.docs {
 		for _, key := range keys {
-			for _, v := range append(d.list(key), d.str(key)) {
+			for _, v := range append([]string{d.str(key)}, d.list(key)...) {
 				if v != "" && !slices.Contains(values, v) {
 					values = append(values, v)
 				}
@@ -146,7 +146,7 @@ func (c *command) settle(d *doc, o options) error {
 			d.set("project", p)
 		}
 	}
-	if v, ok := d.val["machine"].(string); ok && v != "" {
+	if v := d.str("machine"); v != "" {
 		if m, problem := c.machine(v, named(foldMachine, v)); problem != "" {
 			problems = append(problems, problem)
 		} else {
@@ -164,7 +164,7 @@ func (c *command) settle(d *doc, o options) error {
 		}
 		d.set("machines", machines)
 	}
-	if v, ok := d.val["gpu"].(string); ok && v != "" {
+	if v := d.str("gpu"); v != "" {
 		count, _ := d.num("gpu_count")
 		if g, found := c.gpus(v, count, d.str("kind") == "experiment", named); found != nil {
 			problems = append(problems, found...)
@@ -302,30 +302,22 @@ func (c *command) gpus(v string, count float64, experiment bool, named func(func
 	prints := "nvidia-smi --query-gpu=name,memory.total --format=csv,noheader (AMD, a Mac: " + c.self + " memory guide)"
 	var identities []string // the store's, each once
 	for _, s := range c.stored("gpu") {
-		for _, part := range strings.Split(s, " + ") {
-			if m := counted.FindStringSubmatch(part); m != nil {
-				part = m[2]
-			}
-			if identity.MatchString(part) && !slices.Contains(identities, part) {
-				identities = append(identities, part)
+		for _, part := range gpuParts(s) {
+			if identity.MatchString(part.text) && !slices.Contains(identities, part.text) {
+				identities = append(identities, part.text)
 			}
 		}
 	}
 	var problems []string
-	ids, many := map[string]int{}, false
-	parts := strings.Split(v, " + ")
-	for _, text := range parts {
-		n := 1
-		if m := counted.FindStringSubmatch(text); m != nil {
-			n, _ = strconv.Atoi(m[1])
-			text, many = m[2], true
-		}
+	ids, parts := map[string]int{}, gpuParts(v)
+	for _, part := range parts {
+		text := part.text
 		id, fromLine, err := gpuOf(text)
 		admitted := named(foldGPU, text)
 		near := ""
 		for _, s := range identities {
 			if strings.EqualFold(s, id) {
-				id, near = s, ""
+				id = s
 				break
 			} else if near == "" && err == nil && loose(s) == loose(id) && strings.EqualFold(bracket(s), bracket(id)) {
 				near = s
@@ -357,13 +349,13 @@ func (c *command) gpus(v string, count float64, experiment bool, named func(func
 		default:
 			problems = append(problems, fmt.Sprintf("gpu %q is new here, and om takes a new GPU only from the line the machine prints: %s", id, prints))
 		}
-		ids[id] += n
+		ids[id] += part.n
 	}
 	if problems != nil {
 		return "", problems
 	}
 	value, each, total := gpuValue(ids)
-	if experiment && (many || len(parts) > 1) && float64(total) != count {
+	if experiment && (len(parts) > 1 || counted.MatchString(v)) && float64(total) != count {
 		return "", []string{fmt.Sprintf(`gpu names %d GPUs (%s) and gpu_count is %s: give one line for each GPU the job used, joined with " + "`, total, each, strconv.FormatFloat(count, 'f', -1, 64))}
 	}
 	return value, nil

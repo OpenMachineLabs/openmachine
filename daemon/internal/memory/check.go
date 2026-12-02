@@ -250,11 +250,11 @@ func (c *command) measured(d *doc) (string, error) {
 		}
 		slices.Sort(runs) // an experiment's ID starts with its instant
 		slices.Reverse(runs)
-		named := ""
+		listed := ""
 		if len(runs) > 0 {
-			named = " (" + strings.Join(runs[:min(3, len(runs))], ", ") + ")"
+			listed = " (" + strings.Join(runs[:min(3, len(runs))], ", ") + ")"
 		}
-		return "", fmt.Errorf("status %q needs a baseline: name a standing \"baseline\" or \"adopted\" run of this task and workload%s, or record the reference run first", status, named)
+		return "", fmt.Errorf("status %q needs a baseline: name a standing \"baseline\" or \"adopted\" run of this task and workload%s, or record the reference run first", status, listed)
 	case status == "baseline" && named:
 		return "", errors.New("a baseline run names no baseline")
 	case d.str("baseline") == "":

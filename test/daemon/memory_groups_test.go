@@ -194,6 +194,9 @@ no group:   blog dotfiles fib-1c2d3e4f notes-site pixel-farm splitter starfall
 	}
 	m.refused("topic group is kept by om memory group: on the person's word, run om memory group GROUP PROJECT...", memDoc(memConclusion, `topic: "group"`), "propose")
 	m.ok("", "group", "ac-me", "blog", "--new-name", "ac-me")
+	for range 8 { // close to two groups: the first by name, every time
+		m.refused("group a-cme is close to the group ac-me: use that name, or run again with --new-name a-cme", "", "group", "a-cme", "blog")
+	}
 	for _, args := range [][]string{{"group", "x"}, {"group", "alone", "blog", "--also"}, {"group", "--undo", token, "blog"}, {"group", "--undo", token, "--also"}, {"groups", "x"}, {"groups", "--also"}} {
 		if code, _, errs := m.run("", args...); code != 2 || !strings.HasPrefix(errs, "usage: ") {
 			t.Errorf("om memory %q: exit %d, %q", args, code, errs)
@@ -273,5 +276,12 @@ no group:   blog dotfiles fib-1c2d3e4f notes-site pixel-farm splitter starfall
 	}
 	if lines := memLines(m.ok("", "query", "knowledge", "topic=group", "project=todo-cli")); len(lines) != 1 || lines[0][4] != "todo-cli is in group blue." {
 		t.Errorf("after the next change: %v", lines)
+	}
+
+	// A membership with no project, as an older om accepts one, is a change of history like any other.
+	memPut(t, m.store, "coding", "knowledge", "K-20991231T000000.000000Z-00000003",
+		"topic: \"group\"\nclaim: \"In a group.\"\nbasis: \"user_stated\"\nauthor: \"a\"\ngroups: [\"red\"]\ngroup_change: \"20991231T000000.000000Z-00000003\"\nreason: \"r\"\n")
+	if out := m.ok("", "groups", "--history"); !strings.HasPrefix(out, "2099-12-31 a 20991231T000000.000000Z-00000003: r\n  : no group -> red\n") {
+		t.Errorf("--history with a membership of no project printed\n%s", out)
 	}
 }

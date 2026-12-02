@@ -58,9 +58,12 @@ func (c *command) projects() []string {
 			projects = append(projects, p)
 		}
 	}
-	slices.SortFunc(projects, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
+	slices.SortFunc(projects, byName)
 	return projects
 }
+
+// byName orders projects by name, case ignored.
+func byName(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) }
 
 // grouped are the groups some project is in, each with its projects as their memberships name
 // them, sorted.
@@ -142,7 +145,7 @@ func (c *command) groups(history bool) error {
 	}
 	fmt.Fprintf(c.stdout, "om memory groups: %s, %s\n", plural(len(projects), "project"), plural(len(in), "group"))
 	for _, row := range rows {
-		line := fmt.Sprintf("%-*s", width, row[0])
+		line := fmt.Sprintf("%-*s", width-1, row[0])
 		for i, p := range row[1:] {
 			if len(groupsIn(current[strings.ToLower(p)])) > 1 {
 				p += "+"
@@ -150,12 +153,9 @@ func (c *command) groups(history bool) error {
 			}
 			if i > 0 && len(line)+1+len(p) > 80 {
 				fmt.Fprintln(c.stdout, line)
-				line = strings.Repeat(" ", width) + p
-			} else if i > 0 {
-				line += " " + p
-			} else {
-				line += p
+				line = strings.Repeat(" ", width-1)
 			}
+			line += " " + p
 		}
 		fmt.Fprintln(c.stdout, line)
 	}
@@ -171,24 +171,14 @@ func (c *command) history() {
 	var tokens []string
 	lines := map[string][]string{}
 	for _, d := range c.docs {
-		token, from, to := d.str("group_change"), []string(nil), []string(nil)
-		switch {
-		case !idForm.MatchString("K-" + token):
-			continue
-		case membership(d):
-			from, to = groupsIn(c.byID[d.str("supersedes")]), d.list("groups")
-		case d.folder == "events" && d.str("type") == "archive" && c.byID[d.str("target")] != nil:
-			from = groupsIn(c.byID[d.str("target")])
-		default:
+		token := d.str("group_change")
+		project, _, from, to, ok := c.changed(d)
+		if !ok || !idForm.MatchString("K-"+token) {
 			continue
 		}
 		if lines[token] == nil {
 			tokens = append(tokens, token)
 			lines[token] = []string{fmt.Sprintf("%s-%s-%s %s %s: %s", token[:4], token[4:6], token[6:8], d.str("author"), token, d.str("reason"))}
-		}
-		project := d.str("project")
-		if project == "" {
-			project = c.byID[d.str("target")].str("project")
 		}
 		lines[token] = append(lines[token], "  "+project+": "+shownGroups(from)+" -> "+shownGroups(to))
 	}
@@ -198,6 +188,19 @@ func (c *command) history() {
 			fmt.Fprintln(c.stdout, line)
 		}
 	}
+}
+
+// changed is what d, a file of a change of groups, did: it set project's groups from before to
+// after, leaving left as the project's newest live membership, nil after an archive. ok is false
+// for any other file.
+func (c *command) changed(d *doc) (project string, left *doc, before, after []string, ok bool) {
+	switch m := c.byID[d.str("target")]; {
+	case membership(d):
+		return d.str("project"), d, groupsIn(c.byID[d.str("supersedes")]), d.list("groups"), true
+	case d.folder == "events" && d.str("type") == "archive" && m != nil && membership(m):
+		return m.str("project"), nil, m.list("groups"), nil, true
+	}
+	return "", nil, nil, nil, false
 }
 
 // A change sets a project's groups: from its newest live membership, or none, to groups; nil
@@ -231,8 +234,9 @@ func (c *command) group(name string, projects []string, also bool, newNames []st
 	case !alone && !domainName.MatchString(g):
 		return fmt.Errorf("a group name is 1 to 32 of a-z, 0-9 and -, not starting with -: %s is not one", name)
 	}
-	for other := range known {
-		if !alone && other != g && strings.ReplaceAll(other, "-", "") == strings.ReplaceAll(g, "-", "") && !slices.ContainsFunc(newNames, func(n string) bool { return strings.ToLower(n) == g }) {
+	admitted := slices.ContainsFunc(newNames, func(n string) bool { return strings.ToLower(n) == g })
+	for _, other := range slices.Sorted(maps.Keys(known)) {
+		if !alone && !admitted && other != g && nearProject(other, g) {
 			return fmt.Errorf("group %s is close to the group %s: use that name, or run again with --new-name %s", g, other, g)
 		}
 	}
@@ -267,16 +271,11 @@ func (c *command) group(name string, projects []string, also bool, newNames []st
 
 // nearest names, as a question, the project of projects nearest to p, or "" when there is none.
 func nearest(p string, projects []string) string {
-	best, far := "", 0
-	for _, q := range projects {
-		if d := distance(strings.ToLower(p), strings.ToLower(q)); best == "" || d < far {
-			best, far = q, d
-		}
-	}
-	if best == "" {
+	if len(projects) == 0 {
 		return ""
 	}
-	return " (did you mean " + best + "?)"
+	far := func(q string) int { return distance(strings.ToLower(p), strings.ToLower(q)) }
+	return " (did you mean " + slices.MinFunc(projects, func(a, b string) int { return cmp.Compare(far(a), far(b)) }) + "?)"
 }
 
 // distance is how many characters to insert, delete or change to make a into b.
@@ -313,16 +312,12 @@ func (c *command) undo(token, author string) error {
 			continue
 		}
 		found = true
-		switch m := c.byID[d.str("target")]; {
-		case membership(d) && current[strings.ToLower(d.str("project"))] == d:
-			before := c.byID[d.str("supersedes")]
-			changes = append(changes, change{d.str("project"), d, groupsIn(before)})
-		case membership(d):
-			fmt.Fprintf(c.stdout, "%s: changed since: left as it is\n", d.str("project"))
-		case d.folder == "events" && d.str("type") == "archive" && m != nil && membership(m) && current[strings.ToLower(m.str("project"))] == nil:
-			changes = append(changes, change{m.str("project"), nil, m.list("groups")})
-		case d.folder == "events" && d.str("type") == "archive" && m != nil && membership(m):
-			fmt.Fprintf(c.stdout, "%s: changed since: left as it is\n", m.str("project"))
+		switch project, left, before, _, ok := c.changed(d); {
+		case !ok:
+		case current[strings.ToLower(project)] == left:
+			changes = append(changes, change{project, left, before})
+		default:
+			fmt.Fprintf(c.stdout, "%s: changed since: left as it is\n", project)
 		}
 	}
 	if !found {
@@ -364,15 +359,9 @@ func (c *command) member(ch change, author, why, token string) error {
 	if ch.from != nil {
 		front += "supersedes: " + quote(ch.from.id) + "\n"
 	}
-	var others []*doc
-	for _, d := range c.docs {
-		if membership(d) && live(d) && d != ch.from && strings.EqualFold(d.str("project"), ch.project) {
-			others = append(others, d)
-		}
-	}
 	written, err := c.write(c.folder(ch.project), "K", front, "Written by "+c.said()+".\n")
-	for _, d := range others {
-		if err == nil {
+	for _, d := range c.docs {
+		if err == nil && d != written && d != ch.from && membership(d) && live(d) && strings.EqualFold(d.str("project"), ch.project) {
 			_, err = c.write(d.domain, "EV", event("supersede", d.id, written.id, why, author)+tag, "")
 		}
 	}
@@ -437,7 +426,6 @@ func (c *command) join(written *doc) {
 			in[g] = append(in[g], q)
 		}
 	}
-	byName := func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) }
 	switch {
 	case len(like) == 0:
 	case len(in) == 1:
@@ -447,7 +435,7 @@ func (c *command) join(written *doc) {
 			fmt.Fprintf(c.stdout, "%s's name starts like %s, of group %s. In your final message, ask the person once whether to add %s to group %s. For yes: %s memory group %s %s; for no: %s memory group alone %s\n",
 				p, and(members), h, and(add), h, c.self, h, asWords(add), c.self, word(p))
 		}
-	case len(in) == 0 && domainName.MatchString(w) && w != "alone" && w != "no-project":
+	case len(in) == 0 && domainName.MatchString(w) && w != "alone": // w holds no -, so it is never no-project
 		all := append([]string{p}, like...)
 		slices.SortFunc(all, byName)
 		fmt.Fprintf(c.stdout, "%s's name starts like %s. In your final message, ask the person once whether to keep their memory together as group %s; later projects named %s-… then join it by themselves. For yes: %s memory group %s %s; for no: %s memory group alone %s\n",

@@ -62,29 +62,25 @@ func gpuOf(part string) (id string, fromLine bool, err error) {
 	}
 }
 
-// A gpuPart is one GPU of a gpu value: its identity and how many.
+// A gpuPart is one GPU of a gpu value as written, and how many: its Nx, else 1.
 type gpuPart struct {
-	id string
-	n  int
+	text string
+	n    int
 }
 
-// readGPUs reads a gpu value, its spaces collapsed: one GPU, or several joined by " + ", each
-// with an optional Nx.
-func readGPUs(value string) ([]gpuPart, error) {
+// gpuParts splits a gpu value into its GPUs: one, or several joined by " + ", each with an
+// optional Nx.
+func gpuParts(v string) []gpuPart {
 	var parts []gpuPart
-	for _, text := range strings.Split(value, " + ") {
-		part := gpuPart{n: 1}
+	for _, text := range strings.Split(v, " + ") {
+		part := gpuPart{text, 1}
 		if m := counted.FindStringSubmatch(text); m != nil {
 			part.n, _ = strconv.Atoi(m[1])
-			text = m[2]
-		}
-		var err error
-		if part.id, _, err = gpuOf(text); err != nil {
-			return nil, err
+			part.text = m[2]
 		}
 		parts = append(parts, part)
 	}
-	return parts, nil
+	return parts
 }
 
 // gpuValue is how GPUs counted by identity are stored: one kind alone, its count in gpu_count,
@@ -121,12 +117,14 @@ func bracket(id string) string {
 // GPU, in lower case.
 func foldGPU(v string) string {
 	v = spaces.ReplaceAllString(strings.TrimSpace(v), " ")
-	if parts, err := readGPUs(v); err == nil {
-		count := map[string]int{}
-		for _, part := range parts {
-			count[part.id] += part.n
+	count := map[string]int{}
+	for _, part := range gpuParts(v) {
+		id, _, err := gpuOf(part.text)
+		if err != nil {
+			return strings.ToLower(v)
 		}
-		v, _, _ = gpuValue(count)
+		count[id] += part.n
 	}
+	v, _, _ = gpuValue(count)
 	return strings.ToLower(v)
 }

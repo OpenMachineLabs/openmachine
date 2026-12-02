@@ -152,8 +152,9 @@ func origin(config string) string {
 	for _, line := range strings.Split(string(b), "\n") {
 		line = strings.TrimSpace(line)
 		if head, ok := strings.CutPrefix(line, "["); ok {
-			section, sub, _ := strings.Cut(strings.TrimSuffix(head, "]"), " ")
-			in = strings.EqualFold(section, "remote") && strings.TrimSpace(sub) == `"origin"`
+			section, _, _ := strings.Cut(head, "]")
+			words := strings.Fields(section)
+			in = len(words) == 2 && strings.EqualFold(words[0], "remote") && words[1] == `"origin"`
 		} else if key, value, ok := strings.Cut(line, "="); in && ok && strings.EqualFold(strings.TrimSpace(key), "url") {
 			var url strings.Builder
 			quoted := false
@@ -241,18 +242,15 @@ func (p *place) project(docs []*doc) string {
 	case p.none:
 		return ""
 	case p.coded != "":
-		var oldest *doc
+		project, first := "", ""
 		for _, d := range docs {
 			// An English name is its own slug, then the code.
 			name, ok := strings.CutSuffix(d.str("project"), "-"+p.coded)
-			if ok && name != "" && slug(name, len(name)) == name && (oldest == nil || d.stamp() < oldest.stamp()) {
-				oldest = d
+			if ok && name != "" && slug(name, len(name)) == name && (project == "" || d.stamp() < first) {
+				project, first = d.str("project"), d.stamp()
 			}
 		}
-		if oldest != nil {
-			return oldest.str("project")
-		}
-		return ""
+		return project
 	case p.remote:
 		return p.name
 	}
