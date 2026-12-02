@@ -149,10 +149,11 @@ func (d *doc) scope() string {
 
 // control reports whether s holds a control character or a line separator, which would
 // print a value on more than its one line.
-func control(s string) bool {
-	return strings.ContainsFunc(s, func(r rune) bool {
-		return r < 0x20 || r >= 0x7f && r <= 0x9f || r == 0x2028 || r == 0x2029
-	})
+func control(s string) bool { return strings.ContainsFunc(s, controlRune) }
+
+// controlRune reports whether r is a control character or a line separator.
+func controlRune(r rune) bool {
+	return r < 0x20 || r >= 0x7f && r <= 0x9f || r == 0x2028 || r == 0x2029
 }
 
 // controlled names a key of d whose value holds a control character, or "".

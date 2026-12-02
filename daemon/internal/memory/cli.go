@@ -15,6 +15,7 @@ import (
 const usage = `usage: om memory record --domain DOMAIN [--file FILE]                            one record, in FILE or on standard input
        om memory query records|knowledge [KEY=VALUE]... [--text TEXT] [--history]
        om memory get ID
+       om memory view
        om memory propose --domain DOMAIN [--file FILE] [--supersede ID --reason TEXT | --dispute]   one conclusion, the same
        om memory mark supersede ID --by ID --author NAME --reason TEXT
        om memory mark confirm|archive ID --author NAME --reason TEXT
@@ -33,6 +34,7 @@ type command struct {
 	started, home  string // how om was started, as it was given, and the home, for setup
 	stdin          io.Reader
 	stdout, stderr io.Writer
+	tty            *Terminal // standard input and output, when they are a terminal, for view
 	*store
 }
 
@@ -40,10 +42,10 @@ type command struct {
 // on stderr and nothing written; 2 with the usage for a command line it does not have. self
 // is the name om was started by, which the commands it prints start with, as one shell word.
 // setup alone writes outside the store, in the agents' folders in home, and exits 1 after
-// one line for each file it could not write.
-func Main(self, home string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+// one line for each file it could not write. tty is the terminal view draws on, or nil.
+func Main(self, home string, args []string, stdin io.Reader, stdout, stderr io.Writer, tty *Terminal) int {
 	// The store's folder is chosen here and nowhere else.
-	c := &command{self: word(self), root: filepath.Join(home, ".openmachine", "memory"), started: self, home: home, stdin: stdin, stdout: stdout, stderr: stderr}
+	c := &command{self: word(self), root: filepath.Join(home, ".openmachine", "memory"), started: self, home: home, stdin: stdin, stdout: stdout, stderr: stderr, tty: tty}
 	switch err := c.run(args); {
 	case err == nil:
 		return 0
@@ -125,6 +127,8 @@ func (c *command) run(args []string) error {
 		return c.query(words[0], filters, *text, *history)
 	case command == "get" && has(1, nil):
 		return c.get(words[0])
+	case command == "view" && has(0, nil):
+		return c.view()
 	case command == "brief" && has(0, nil):
 		return c.brief()
 	case command == "guide" && has(0, nil):

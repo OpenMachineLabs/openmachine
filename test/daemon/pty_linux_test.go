@@ -8,6 +8,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// getTermios reads a terminal's attributes.
+const getTermios = unix.TCGETS
+
 // terminalPair opens a pseudo-terminal: what a command writes to slave, the test reads from master.
 func terminalPair(t *testing.T) (master, slave *os.File) {
 	t.Helper()
