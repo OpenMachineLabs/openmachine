@@ -1241,8 +1241,9 @@ func TestMemoryUsage(t *testing.T) {
 		{"get"}, {"get", "K-1", "K-2"}, {"get", "K-1", "--history"}, {"brief", "now"}, {"guide", "--text", "x"}, {"guide", "--unknown"}, {"guide", "--status"}, {"brief", "--remove"},
 		{"record", "--domain", "a", "--file"}, {"get", "K-1", "--file", "x"}, {"mark", "archive", "K-1", "--author", "a", "--reason", "r", "--file", "x"},
 		{"setup", "now"}, {"setup", "--remove", "--status"}, {"setup", "--history"}, {"setup", "--domain", "a"}, {"setup", "--all"},
+		{"view", "now"}, {"view", "--history"}, {"view", "--text", "x"},
 	} {
-		if code, out, errs := m.run(memDoc(memNote), args...); code != 2 || out != "" || !strings.HasPrefix(errs, "usage: om memory record --domain DOMAIN") || !strings.HasSuffix(errs, "\n       om memory setup [--remove | --status]\n") || strings.Count(errs, "\n") != 9 {
+		if code, out, errs := m.run(memDoc(memNote), args...); code != 2 || out != "" || !strings.HasPrefix(errs, "usage: om memory record --domain DOMAIN") || !strings.HasSuffix(errs, "\n       om memory setup [--remove | --status]\n") || strings.Count(errs, "\n") != 10 {
 			t.Errorf("om memory %q: exit %d, %q, %q", args, code, out, errs)
 		}
 	}

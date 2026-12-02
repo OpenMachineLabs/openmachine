@@ -247,6 +247,12 @@ program.
   them: read, edit, move or delete any of them, and back them up as any other
   file. The folder opens in Obsidian to read; editing a property there can save
   the file in a form `om` skips.
+- `om memory view` reads the store in a terminal: the domains and their folders
+  on the left; on the right the chosen file's title, how it stands in color,
+  its properties, its text and its links, to the files it names and from the
+  files that name it. A click or `l` follows a link and backspace comes back;
+  `/` searches every file's text and `?` lists the keys. It only reads, and
+  needs a terminal; an agent reads with `query` and `get`.
 - Writes fail closed and reads fail open. A write that fails a check, as one
   that holds a secret or a result with no comparable baseline, writes nothing
   and says which check. A file `om` cannot read is skipped with one line on

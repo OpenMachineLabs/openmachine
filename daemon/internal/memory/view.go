@@ -1,0 +1,1247 @@
+package memory
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+// A Terminal is the person's terminal that view draws on. Its caller owns the system calls:
+// Raw has it pass each key as typed and returns what sets it back, and Size returns its
+// columns and rows.
+type Terminal struct {
+	Raw  func() (restore func(), err error)
+	Size func() (cols, rows int, err error)
+}
+
+// view is om memory view: the store as a person reads it in a terminal, its folders on the
+// left and the chosen file on the right. It only reads.
+func (c *command) view() error {
+	if c.tty == nil {
+		return fmt.Errorf("view needs a terminal; an agent reads the store with %s memory query and %s memory get", c.self, c.self)
+	}
+	var warn strings.Builder
+	c.load(func(string) bool { return true }, &warn)
+	// What a read says on standard error is said once the terminal is set back.
+	defer func() {
+		io.WriteString(c.stderr, warn.String())
+		c.updates()
+	}()
+	v := newViewer(c.store, strings.Count(warn.String(), "\n"))
+	// A signal from outside ends the view, so the terminal is set back.
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGTERM)
+	defer signal.Stop(stop)
+	restore, err := c.tty.Raw()
+	if err != nil {
+		return err
+	}
+	defer restore()
+	// The other screen, no cursor, no wrap at the right edge, and clicks and the wheel sent as SGR mouse reports.
+	io.WriteString(c.stdout, "\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?1000h\x1b[?1006h")
+	defer io.WriteString(c.stdout, "\x1b[?1006l\x1b[?1000l\x1b[?7h\x1b[?25h\x1b[?1049l")
+	input, done := make(chan []byte), make(chan struct{})
+	defer close(done)
+	go func() {
+		defer close(input)
+		for {
+			b := make([]byte, 1024)
+			n, err := c.stdin.Read(b)
+			if n > 0 {
+				select {
+				case input <- b[:n]:
+				case <-done:
+					return
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	// The size is read again at each tick, so a resized window is drawn again.
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	pending := "" // the start of a key sequence the next read ends
+	held := false // pending was there at the last tick
+	for dirty := true; ; {
+		cols, rows, err := c.tty.Size()
+		if err != nil {
+			return err
+		}
+		if dirty || cols != v.w || rows != v.h {
+			v.w, v.h = cols, rows
+			if _, err := io.WriteString(c.stdout, v.draw()); err != nil {
+				return err
+			}
+		}
+		dirty = false
+		select {
+		case b, open := <-input:
+			if !open {
+				return nil
+			}
+			var got []key
+			got, pending = keys(pending + string(b))
+			held = false
+			for _, k := range got {
+				if !v.handle(k) {
+					return nil
+				}
+			}
+			dirty = true
+		case <-tick.C:
+			// A lone ESC that nothing followed for a whole tick is the Esc key.
+			if pending == "\x1b" && held {
+				pending, dirty = "", true
+				if !v.handle(key{name: "esc"}) {
+					return nil
+				}
+			}
+			held = pending != ""
+		case <-stop:
+			return nil
+		}
+	}
+}
+
+// A viewer is what view shows and where the person is in it.
+type viewer struct {
+	domains  []string
+	byID     map[string]*doc
+	folders  map[string][]*doc // each domain/folder's files, newest first
+	lower    map[*doc]string   // each file's text in lower case, for search
+	back     map[string][]link // the files that name each file
+	open     map[string]bool   // the folders open, by domain or domain/folder
+	rows     []row             // the list on the left
+	count    int               // the files in it
+	sel, top int               // the chosen row, and the first on screen
+	scroll   int               // the first line of the right pane on screen
+	shown    string            // the row the right pane was drawn for
+	to       []*doc            // the file a click on each line of the right pane opens
+	history  []*doc            // the files links were followed from
+	reading  bool              // the keys scroll the right pane, not the list
+	zoom     bool              // the right pane at full width, without the list
+	props    bool              // properties shown
+	hideOld  bool              // replaced, superseded and archived files left out
+	query    string            // the search over every file's text
+	typing   bool              // keys go to the search
+	popup    string            // "help" or "links"
+	links    []link            // the links popup's
+	pick     int               // the chosen link
+	pickTop  int               // the first link the popup shows
+	pickBox  [3]int            // the popup's columns as drawn, from and to, and how many links it shows
+	skipped  int               // files the store could not read
+	w, h     int
+	listW    int // the list's width as last drawn, 0 when hidden
+}
+
+type row struct {
+	depth int
+	key   string // a folder's domain or domain/folder
+	doc   *doc
+	n     int
+}
+
+func (r row) id() string {
+	if r.doc != nil {
+		return r.doc.id
+	}
+	return r.key
+}
+
+type link struct {
+	rel string
+	doc *doc
+}
+
+var (
+	kinds = []string{"knowledge", "records", "events"}
+	// backName says what a file is to one that names it under a key.
+	backName = map[string]string{"evidence": "evidence for", "replaces": "replaced by", "supersedes": "superseded by", "baseline": "baseline of", "target": "event", "by": "named by"}
+)
+
+func newViewer(s *store, skipped int) *viewer {
+	v := &viewer{domains: s.domains, byID: s.byID, folders: map[string][]*doc{}, lower: map[*doc]string{}, back: map[string][]link{}, open: map[string]bool{}, props: true, skipped: skipped}
+	docs := slices.DeleteFunc(slices.Clone(s.docs), func(d *doc) bool { return d.bare })
+	slices.SortFunc(docs, func(a, b *doc) int { return strings.Compare(b.stamp(), a.stamp()) })
+	for _, d := range docs {
+		v.folders[d.domain+"/"+d.folder] = append(v.folders[d.domain+"/"+d.folder], d)
+		v.lower[d] = strings.ToLower(d.text)
+		for _, key := range naming {
+			for _, id := range d.names(key) {
+				v.back[id] = append(v.back[id], link{backName[key], d})
+			}
+		}
+	}
+	// Domains and conclusions start open, and so does a folder of a few files.
+	for _, domain := range v.domains {
+		v.open[domain] = true
+		for _, kind := range kinds {
+			v.open[domain+"/"+kind] = kind == "knowledge" || len(v.folders[domain+"/"+kind]) <= 5
+		}
+	}
+	v.build()
+	return v
+}
+
+// files are a folder's files that the search and hideOld leave.
+func (v *viewer) files(key string) []*doc {
+	var found []*doc
+	for _, d := range v.folders[key] {
+		if !(v.hideOld && old(d)) && strings.Contains(v.lower[d], strings.ToLower(v.query)) {
+			found = append(found, d)
+		}
+	}
+	return found
+}
+
+func old(d *doc) bool { return oneOf("replaced|superseded|archived", d.standing) }
+
+// build lays out the list again, keeping the chosen row when it is still there, else
+// choosing the first file.
+func (v *viewer) build() {
+	keep := ""
+	if r := v.row(); r != nil {
+		keep = r.id()
+	}
+	v.rows, v.count = nil, 0
+	all := v.query != ""
+	for _, domain := range v.domains {
+		var inner []row
+		n := 0
+		for _, kind := range kinds {
+			key := domain + "/" + kind
+			files := v.files(key)
+			if len(files) == 0 {
+				continue
+			}
+			n += len(files)
+			inner = append(inner, row{depth: 1, key: key, n: len(files)})
+			for _, d := range files {
+				if v.open[key] || all {
+					inner = append(inner, row{depth: 2, doc: d})
+				}
+			}
+		}
+		if n > 0 {
+			v.count += n
+			v.rows = append(v.rows, row{key: domain, n: n})
+			if v.open[domain] || all {
+				v.rows = append(v.rows, inner...)
+			}
+		}
+	}
+	if v.sel = slices.IndexFunc(v.rows, func(r row) bool { return r.id() == keep }); v.sel < 0 {
+		v.sel = max(0, slices.IndexFunc(v.rows, func(r row) bool { return r.doc != nil }))
+	}
+}
+
+func (v *viewer) doc() *doc {
+	if r := v.row(); r != nil {
+		return r.doc
+	}
+	return nil
+}
+
+// handle acts on one key, and reports whether the view goes on.
+func (v *viewer) handle(k key) bool {
+	switch {
+	case k.name == "ctrl-c":
+		return false
+	case v.popup == "help":
+		v.popup = ""
+	case v.popup == "links":
+		v.popup = ""
+		switch i := v.pickTop + k.y - linksY - 2; k.name {
+		case "up", "k":
+			v.pick, v.popup = max(0, v.pick-1), "links"
+		case "down", "j":
+			v.pick, v.popup = min(len(v.links)-1, v.pick+1), "links"
+		case "enter", "right":
+			v.follow(v.links[v.pick].doc)
+		case "click":
+			if inside := k.x >= v.pickBox[0] && k.x < v.pickBox[1]; inside && i >= v.pickTop && i < min(len(v.links), v.pickTop+v.pickBox[2]) {
+				v.follow(v.links[i].doc)
+			}
+		}
+	case v.typing:
+		switch k.name {
+		case "esc":
+			v.typing = false
+			v.endSearch()
+			return true
+		case "enter":
+			v.typing = false
+			return true
+		case "backspace":
+			_, size := utf8.DecodeLastRuneInString(v.query)
+			v.query = v.query[:len(v.query)-size]
+		case "up", "down":
+			v.move(map[string]int{"up": -1, "down": 1}[k.name])
+			return true
+		default:
+			if utf8.RuneCountInString(k.name) != 1 {
+				return true
+			}
+			v.query += k.name
+		}
+		v.sel = len(v.rows) // so that build chooses the first file
+		v.build()
+	default:
+		return v.key(k)
+	}
+	return true
+}
+
+func (v *viewer) key(k key) bool {
+	reading := v.reading || v.zoom
+	switch k.name {
+	case "q":
+		return false
+	case "?":
+		v.popup = "help"
+	case "/":
+		v.typing = true
+	case "esc":
+		switch {
+		case v.zoom:
+			v.zoom = false
+		case v.reading:
+			v.reading = false
+		case v.query != "":
+			v.endSearch()
+		}
+	case "tab", "btab":
+		v.reading = v.doc() != nil && !v.reading
+	case "p":
+		v.props = !v.props
+	case "h":
+		v.hideOld = !v.hideOld
+		v.build()
+	case "z":
+		v.zoom = v.doc() != nil && !v.zoom
+	case "l":
+		if d := v.doc(); d != nil {
+			if v.links = v.linksOf(d); len(v.links) > 0 {
+				v.popup, v.pick, v.pickTop = "links", 0, 0
+			}
+		}
+	case "backspace":
+		if n := len(v.history); n > 0 {
+			d := v.history[n-1]
+			v.history = v.history[:n-1]
+			v.jump(d)
+		}
+	case "up", "k", "down", "j":
+		n := map[string]int{"up": -1, "k": -1, "down": 1, "j": 1}[k.name]
+		if reading {
+			v.scrollBy(n)
+		} else {
+			v.move(n)
+		}
+	case "pgup", "b":
+		v.scrollBy(-max(1, v.h-4))
+	case "pgdn", " ":
+		v.scrollBy(max(1, v.h-4))
+	case "home", "g", "end", "G":
+		n := map[string]int{"home": -1 << 30, "g": -1 << 30, "end": 1 << 30, "G": 1 << 30}[k.name]
+		if reading {
+			v.scrollBy(n)
+		} else {
+			v.move(n)
+		}
+	case "right", "enter":
+		switch r := v.row(); {
+		case r == nil:
+		case r.doc == nil && v.query == "":
+			v.open[r.key] = k.name == "right" || !v.open[r.key]
+			v.build()
+		case r.doc != nil && v.reading && k.name == "enter":
+			v.zoom = true
+		case r.doc != nil:
+			v.reading = true
+		}
+	case "left":
+		v.left()
+	case "click":
+		v.click(k.x, k.y)
+	case "wheelup", "wheeldown":
+		n := map[string]int{"wheelup": -1, "wheeldown": 1}[k.name]
+		if k.x >= v.listW {
+			v.scrollBy(3 * n)
+		} else {
+			v.move(n)
+		}
+	}
+	return true
+}
+
+func (v *viewer) row() *row {
+	if v.sel >= 0 && v.sel < len(v.rows) {
+		return &v.rows[v.sel]
+	}
+	return nil
+}
+
+// endSearch clears the search and keeps the chosen file, opening its folders.
+func (v *viewer) endSearch() {
+	v.query = ""
+	if d := v.doc(); d != nil {
+		v.open[d.domain], v.open[d.domain+"/"+d.folder] = true, true
+	}
+	v.build()
+}
+
+func (v *viewer) move(n int) { v.sel = max(0, min(len(v.rows)-1, v.sel+n)) }
+
+// scrollBy scrolls the right pane by n lines, within the lines last drawn.
+func (v *viewer) scrollBy(n int) { v.scroll = max(0, min(v.scroll+n, len(v.to)-(v.h-2))) }
+
+func (v *viewer) left() {
+	r := v.row()
+	switch {
+	case v.zoom:
+		v.zoom = false
+	case v.reading:
+		v.reading = false
+	case r == nil:
+	case r.doc == nil && v.open[r.key] && v.query == "":
+		v.open[r.key] = false
+		v.build()
+	default:
+		for i := v.sel - 1; i >= 0; i-- {
+			if v.rows[i].depth < r.depth {
+				v.sel = i
+				return
+			}
+		}
+	}
+}
+
+// click acts on a click at the cell x, y: in the list it chooses a row, and opens or closes
+// a folder; on the right it follows the link it is on.
+func (v *viewer) click(x, y int) {
+	switch i := v.top + y - 1; {
+	case y < 1 || y > v.h-2:
+	case x >= v.listW:
+		if line := v.scroll + y - 1; line >= 0 && line < len(v.to) && v.to[line] != nil {
+			v.follow(v.to[line])
+		} else {
+			v.reading = v.doc() != nil
+		}
+	case i < len(v.rows):
+		if i == v.sel && v.rows[i].doc != nil {
+			v.reading = true
+			return
+		}
+		v.sel, v.reading = i, false
+		if r := v.rows[i]; r.doc == nil && v.query == "" {
+			v.open[r.key] = !v.open[r.key]
+			v.build()
+		}
+	}
+}
+
+// follow opens d from a link, so that backspace returns to the file it was followed from.
+func (v *viewer) follow(d *doc) {
+	if from := v.doc(); from != nil && from != d {
+		v.history = append(v.history, from)
+	}
+	v.jump(d)
+}
+
+// jump chooses d in the list, opening its folders, and clearing the search when it hides d.
+func (v *viewer) jump(d *doc) {
+	v.open[d.domain], v.open[d.domain+"/"+d.folder] = true, true
+	for _, clear := range []bool{false, true} {
+		if clear {
+			v.query, v.hideOld = "", false
+		}
+		v.build()
+		if i := slices.IndexFunc(v.rows, func(r row) bool { return r.doc == d }); i >= 0 {
+			v.sel = i
+			return
+		}
+	}
+}
+
+// linksOf lists the files d names, then the files that name it.
+func (v *viewer) linksOf(d *doc) []link {
+	var links []link
+	for _, key := range naming {
+		for _, id := range d.names(key) {
+			if to := v.byID[id]; to != nil && !to.bare {
+				links = append(links, link{key, to})
+			}
+		}
+	}
+	return append(links, v.back[d.id]...)
+}
+
+// What a file is called, and how it stands.
+
+func title(d *doc) string {
+	switch {
+	case d.folder == "knowledge":
+		return d.str("topic")
+	case d.folder == "events":
+		return d.str("type") + " " + d.str("target")
+	case d.str("kind") == "experiment":
+		return d.str("change")
+	}
+	return d.str("title")
+}
+
+func label(d *doc) string {
+	if pct, ok := d.raw["change_pct"]; ok {
+		if !strings.HasPrefix(pct, "-") {
+			pct = "+" + pct
+		}
+		return title(d) + "  " + pct + "%"
+	}
+	return title(d)
+}
+
+func status(d *doc) string {
+	switch {
+	case d.folder == "events":
+		return d.str("type")
+	case d.folder == "knowledge" || old(d):
+		return d.standing
+	case d.str("kind") == "experiment":
+		return d.str("status")
+	}
+	return d.str("kind")
+}
+
+// hue is the color of how d stands: green kept, red rejected, yellow open, blue a note, grey old.
+func hue(d *doc) int {
+	if old(d) {
+		return 241
+	}
+	if c, ok := map[string]int{"adopted": 114, "current": 114, "rejected": 203, "failed": 209, "pending": 221, "disputed": 221, "baseline": 250, "unknown": 177}[status(d)]; ok {
+		return c
+	}
+	return 111
+}
+
+func when(d *doc, long bool) string {
+	t, err := time.Parse(time.RFC3339Nano, d.str("created"))
+	now := time.Now()
+	switch t = t.Local(); {
+	case err != nil:
+		return ""
+	case long:
+		return t.Format("Jan 2, 2006 15:04")
+	case t.YearDay() == now.YearDay() && t.Year() == now.Year():
+		return t.Format("15:04")
+	}
+	return t.Format("Jan 2")
+}
+
+// Drawing.
+
+type span struct{ s, style string }
+
+func plural(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	return strconv.Itoa(n) + " " + word + "s"
+}
+
+func fg(n int) string { return "\x1b[38;5;" + strconv.Itoa(n) + "m" }
+func bg(n int) string { return "\x1b[48;5;" + strconv.Itoa(n) + "m" }
+
+const bold, underline = "\x1b[1m", "\x1b[4m"
+
+func (v *viewer) draw() string {
+	s := newScreen(v.w, v.h)
+	if v.w < 30 || v.h < 8 {
+		s.put(0, 0, v.w, span{"Make the window larger", ""})
+		return s.String()
+	}
+	listW, list, page := min(46, max(30, v.w*2/5)), true, true
+	if v.w < 80 {
+		listW, list, page = v.w, !v.reading, v.reading
+	}
+	if v.zoom {
+		list, page = false, true
+	}
+	v.listW = 0
+	if list {
+		v.listW = listW
+		v.drawList(s, listW)
+	}
+	if list && page {
+		for y := 1; y < v.h-1; y++ {
+			s.put(listW, y, 1, span{"│", fg(map[bool]int{true: 240, false: 237}[v.reading])})
+		}
+	}
+	where := ""
+	if page {
+		x, w := listW+2, v.w-listW-4
+		if !list {
+			w = min(v.w-6, 100)
+			x = (v.w - w) / 2
+		}
+		where = v.drawPage(s, x, w)
+	}
+	v.drawBars(s, where)
+	switch {
+	case v.typing:
+		x, y, w, _ := s.box(64, 4, 2, "Search")
+		s.put(x, y, w, span{"/ ", fg(110)}, span{v.query, bold + fg(255)}, span{"▏", fg(110)})
+		s.put(x, y+1, w, span{plural(v.count, "file") + map[bool]string{true: " matches", false: " match"}[v.count == 1], fg(243)})
+	case v.popup == "help":
+		x, y, w, h := s.box(62, len(help)+4, max(1, (v.h-len(help)-4)/2), "Keys")
+		for i, k := range help[:max(0, min(len(help), h-2))] {
+			s.put(x, y+1+i, w, span{fmt.Sprintf("%-15s", k[0]), bold + fg(252)}, span{k[1], fg(246)})
+		}
+	case v.popup == "links":
+		x, y, w, h := s.box(76, len(v.links)+4, linksY, "Links")
+		shown := max(0, min(len(v.links), h-2))
+		v.pickBox = [3]int{x - 2, x + w + 2, shown}
+		v.pickTop = max(0, min(v.pickTop, v.pick, len(v.links)-shown), v.pick-shown+1)
+		for i := 0; i < shown; i++ {
+			l := v.links[v.pickTop+i]
+			if v.pickTop+i == v.pick {
+				s.fill(x-1, y+1+i, w+2, 1, bg(239))
+			}
+			s.put(x, y+1+i, w, span{fmt.Sprintf("%-14s", l.rel), fg(245)}, span{"● ", fg(hue(l.doc))}, span{label(l.doc), fg(253)})
+		}
+	}
+	return s.String()
+}
+
+// linksY is the row the links popup starts at.
+const linksY = 3
+
+var help = [][2]string{
+	{"↑ ↓   j k", "move, or scroll the file"},
+	{"→ ←   click", "open and close a folder"},
+	{"enter  tab", "read the file; enter again for full width"},
+	{"space  b", "page down and up"},
+	{"click a link", "open the file it names"},
+	{"l", "list the links to and from the file"},
+	{"backspace", "back to the file the link was in"},
+	{"/", "search the text of every file"},
+	{"p", "show or hide properties"},
+	{"h", "hide replaced, superseded and archived files"},
+	{"z", "full width"},
+	{"esc  ←", "back"},
+	{"q", "quit"},
+}
+
+func (v *viewer) drawList(s *screen, w int) {
+	h := v.h - 2
+	if v.sel < v.top {
+		v.top = v.sel
+	} else if v.sel >= v.top+h {
+		v.top = v.sel - h + 1
+	}
+	v.top = max(0, min(v.top, len(v.rows)-h))
+	if len(v.rows) == 0 {
+		s.put(2, 2, w-3, span{map[bool]string{true: "No file matches", false: "No files yet"}[v.query != ""], fg(243)})
+	}
+	for i := v.top; i < min(len(v.rows), v.top+h); i++ {
+		r, y, x := v.rows[i], 1+i-v.top, 1+2*v.rows[i].depth
+		if i == v.sel {
+			s.fill(0, y, w, 1, bg(map[bool]int{true: 236, false: 238}[v.reading]))
+		}
+		if r.doc == nil {
+			arrow := map[bool]string{true: "▾ ", false: "▸ "}[v.open[r.key] || v.query != ""]
+			name, style := r.key, bold+fg(253)
+			if r.depth > 0 {
+				name, style = r.key[strings.Index(r.key, "/")+1:], fg(250)
+			}
+			n := strconv.Itoa(r.n)
+			s.put(w-1-len(n), y, len(n), span{n, fg(242)})
+			s.put(x, y, w-x-len(n)-2, span{arrow, fg(243)}, span{name, style})
+			continue
+		}
+		date := when(r.doc, false)
+		s.put(w-1-cells(date), y, cells(date), span{date, fg(241)})
+		s.put(x, y, w-x-cells(date)-2, span{"● ", fg(hue(r.doc))}, span{label(r.doc), fg(map[bool]int{true: 243, false: 252}[old(r.doc)])})
+	}
+}
+
+// drawPage draws the chosen file, or the chosen folder's files, and returns where in it the screen is.
+func (v *viewer) drawPage(s *screen, x, w int) string {
+	h := v.h - 2
+	var t text
+	if r := v.row(); r != nil && r.doc != nil {
+		v.page(&t, r.doc, w)
+	} else if r != nil {
+		v.folder(&t, *r, w)
+	}
+	if r := v.row(); r != nil && r.id() != v.shown {
+		v.scroll, v.shown = 0, r.id()
+	}
+	v.to = t.to
+	end := max(0, len(t.lines)-h)
+	v.scroll = max(0, min(v.scroll, end))
+	for i := v.scroll; i < min(len(t.lines), v.scroll+h); i++ {
+		s.put(x, 1+i-v.scroll, w, t.lines[i]...)
+	}
+	if end == 0 {
+		return ""
+	}
+	// A scroll bar on the window's edge.
+	thumb := max(1, h*h/len(t.lines))
+	at := v.scroll * (h - thumb) / end
+	for y := 0; y < h; y++ {
+		on := y >= at && y < at+thumb
+		s.put(v.w-1, 1+y, 1, span{map[bool]string{true: "┃", false: "│"}[on], fg(map[bool]int{true: 244, false: 236}[on])})
+	}
+	switch v.scroll {
+	case 0:
+		return "top"
+	case end:
+		return "end"
+	}
+	return strconv.Itoa(100*v.scroll/end) + "%"
+}
+
+// A text is the right pane's lines, each with the file a click on it opens, if any.
+type text struct {
+	lines [][]span
+	to    []*doc
+}
+
+func (t *text) add(to *doc, lines ...[]span) {
+	for _, line := range lines {
+		t.lines, t.to = append(t.lines, line), append(t.to, to)
+	}
+}
+
+func (t *text) gap() {
+	if n := len(t.lines); n > 0 && t.lines[n-1] != nil {
+		t.lines, t.to = append(t.lines, nil), append(t.to, nil)
+	}
+}
+
+// page is d as Obsidian shows a note: its title and how it stands, its properties, its body, then its links.
+func (v *viewer) page(t *text, d *doc, w int) {
+	t.add(nil, wrap([]span{{title(d), bold + fg(255)}}, w)...)
+	meta := []span{{"● " + status(d), fg(hue(d))}}
+	if d.mark != "" {
+		meta = append(meta, span{"  ·  ", fg(239)}, span{"evidence " + d.mark, fg(221)})
+	}
+	for _, m := range []string{d.domain + " › " + d.folder, when(d, true), d.str("author"), d.str("project")} {
+		if m != "" {
+			meta = append(meta, span{"  ·  ", fg(239)}, span{m, fg(246)})
+		}
+	}
+	t.add(nil, wrap(meta, w)...)
+	t.add(nil, []span{{d.id, fg(239)}})
+	if lead := lead(d); lead != "" {
+		t.gap()
+		t.add(nil, wrap(inline(lead, fg(254)), w)...)
+	}
+	if keys := shownKeys(d); v.props && len(keys) > 0 {
+		t.gap()
+		t.add(nil, []span{{"Properties", bold + fg(245)}})
+		kw := 0
+		for _, k := range keys {
+			kw = max(kw, len(k))
+		}
+		for _, k := range keys {
+			value := d.raw[k]
+			if list := d.list(k); list != nil {
+				value = strings.Join(list, ", ")
+			} else if _, ok := d.val[k].(string); ok {
+				value = d.str(k)
+			}
+			for i, line := range wrap([]span{{value, fg(251)}}, w-kw-2) {
+				t.add(nil, append([]span{{fmt.Sprintf("%-*s  ", kw, map[bool]string{true: k}[i == 0]), fg(243)}}, line...))
+			}
+		}
+	}
+	if body := strings.TrimSpace(d.body); body != "" {
+		t.gap()
+		t.add(nil, markdown(body, w)...)
+	}
+	if links := v.linksOf(d); len(links) > 0 {
+		t.gap()
+		t.add(nil, []span{{"Links", bold + fg(245)}, {"   click one, or press l", fg(240)}})
+		for _, l := range links {
+			t.add(l.doc, wrap([]span{{l.rel + "  ", fg(243)}, {"● ", fg(hue(l.doc))}, {label(l.doc), underline + fg(111)}}, w)...)
+		}
+	}
+}
+
+// lead is what a file says first: a conclusion's claim, or an experiment's result.
+func lead(d *doc) string {
+	if d.folder == "knowledge" {
+		return d.str("claim")
+	}
+	value, ok := d.raw["value"]
+	if !ok || d.str("metric") == "" {
+		return ""
+	}
+	lead := "**" + d.str("metric") + " " + value + "**"
+	if dir := d.str("direction"); dir != "" {
+		lead += " (" + dir + " is better)"
+	}
+	if c := d.str("correctness"); c != "" {
+		lead += " · correctness " + c
+	}
+	return lead
+}
+
+// shownKeys are d's keys the page does not show elsewhere: not in its title, status line
+// or lead, and not a link.
+func shownKeys(d *doc) []string {
+	var keys []string
+	for _, k := range d.keys {
+		if !slices.Contains(naming, k) && !oneOf("id|created|kind|author|project|title|topic|claim|change|status|type|metric|value|direction|correctness", k) {
+			keys = append(keys, k)
+		}
+	}
+	return keys
+}
+
+// folder lists a domain's folders, or a folder's files, each file a link.
+func (v *viewer) folder(t *text, r row, w int) {
+	t.add(nil, []span{{strings.ReplaceAll(r.key, "/", " › "), bold + fg(255)}}, []span{{plural(r.n, "file"), fg(246)}}, nil)
+	if r.depth == 0 {
+		for _, kind := range kinds {
+			if n := len(v.files(r.key + "/" + kind)); n > 0 {
+				t.add(nil, []span{{"▸ ", fg(243)}, {kind, fg(250)}, {"  " + strconv.Itoa(n), fg(242)}})
+			}
+		}
+		return
+	}
+	for _, d := range v.files(r.key) {
+		t.add(d, wrap([]span{{"● ", fg(hue(d))}, {label(d), fg(252)}, {"  " + when(d, false), fg(241)}}, w)...)
+	}
+}
+
+func (v *viewer) drawBars(s *screen, where string) {
+	s.fill(0, 0, v.w, 1, bg(235))
+	x := s.put(1, 0, v.w, span{" om memory ", bold + fg(235) + bg(110)})
+	s.put(x+2, 0, v.w, span{"~/.openmachine/memory", fg(245)})
+	right := plural(v.count, "file") + " · " + plural(len(v.domains), "domain")
+	if v.query != "" {
+		right = "search “" + v.query + "” · " + plural(v.count, "file")
+	}
+	if v.hideOld {
+		right += " · old hidden"
+	}
+	if v.skipped > 0 {
+		right += " · " + strconv.Itoa(v.skipped) + " unreadable"
+	}
+	s.put(max(x+24, v.w-1-cells(right)), 0, v.w, span{right, fg(250)})
+	var hints []string
+	switch {
+	case v.typing:
+		hints = []string{"type", "to search", "↑↓", "move", "enter", "keep", "esc", "clear"}
+	case v.popup == "links":
+		hints = []string{"↑↓", "choose", "enter", "open", "esc", "close"}
+	case v.reading || v.zoom:
+		hints = []string{"↑↓", "scroll", "space", "page", "←", "list", "z", "full width", "l", "links", "p", "properties", "?", "help"}
+	default:
+		hints = []string{"↑↓", "move", "→←", "open", "enter", "read", "/", "search", "l", "links", "h", "old", "?", "help", "q", "quit"}
+	}
+	if len(v.history) > 0 && !v.typing && v.popup == "" {
+		hints = append([]string{"⌫", "back"}, hints...)
+	}
+	var spans []span
+	for i := 0; i < len(hints); i += 2 {
+		spans = append(spans, span{hints[i], bold + fg(252)}, span{" " + hints[i+1] + "   ", fg(243)})
+	}
+	s.put(1, v.h-1, v.w-2-cells(where), spans...)
+	s.put(v.w-1-cells(where), v.h-1, cells(where), span{where, fg(243)})
+}
+
+// box draws a framed popup in the middle at row y, and returns where its inside starts, and its width and height.
+func (s *screen) box(w, h, y int, name string) (int, int, int, int) {
+	w, h = min(w, s.w-4), min(h, s.h-1-y)
+	x, line := (s.w-w)/2, fg(244)
+	s.fill(x, y, w, h, bg(235))
+	s.put(x, y, w, span{"╭─ ", line}, span{name, bold + fg(253)}, span{" " + strings.Repeat("─", max(0, w-5-cells(name))) + "╮", line})
+	for j := y + 1; j < y+h-1; j++ {
+		s.put(x, j, 1, span{"│", line})
+		s.put(x+w-1, j, 1, span{"│", line})
+	}
+	s.put(x, y+h-1, w, span{"╰" + strings.Repeat("─", w-2) + "╯", line})
+	return x + 2, y + 1, w - 4, h - 2
+}
+
+// Markdown, as lines of styled text no wider than w.
+
+var (
+	headingLine = regexp.MustCompile(`^#{1,6}\s+`)
+	itemLine    = regexp.MustCompile(`^(\s*)([-*+]|\d+[.)])\s+(.*)$`)
+	inlineForm  = regexp.MustCompile("\\*\\*[^*]+\\*\\*|`[^`]+`|\\[[^\\]]+\\]\\([^)]+\\)|https?://[^\\s)>\\]]+")
+)
+
+func markdown(body string, w int) [][]span {
+	var lines [][]span
+	var para []string
+	flush := func() {
+		if len(para) > 0 {
+			lines = append(lines, wrap(inline(strings.Join(para, " "), fg(252)), w)...)
+			para = nil
+		}
+	}
+	fence := false
+	for _, line := range strings.Split(body, "\n") {
+		trim := strings.TrimSpace(line)
+		item := itemLine.FindStringSubmatch(line)
+		if strings.HasPrefix(trim, "```") || fence || trim == "" || headingLine.MatchString(trim) || item != nil || strings.HasPrefix(trim, ">") {
+			flush()
+		}
+		switch {
+		case strings.HasPrefix(trim, "```"):
+			fence = !fence
+		case fence:
+			lines = append(lines, []span{{"  " + line, fg(180)}})
+		case trim == "":
+			if len(lines) > 0 && lines[len(lines)-1] != nil {
+				lines = append(lines, nil)
+			}
+		case headingLine.MatchString(trim):
+			lines = append(lines, wrap([]span{{headingLine.ReplaceAllString(trim, ""), bold + fg(255)}}, w)...)
+		case item != nil:
+			mark := map[bool]string{true: item[2], false: "•"}[item[2][0] >= '0' && item[2][0] <= '9']
+			indent := 2 + len(item[1])/2*2
+			for i, l := range wrap(inline(item[3], fg(252)), w-indent-cells(mark)-1) {
+				lead := strings.Repeat(" ", indent+cells(mark)+1)
+				if i == 0 {
+					lead = strings.Repeat(" ", indent) + mark + " "
+				}
+				lines = append(lines, append([]span{{lead, fg(244)}}, l...))
+			}
+		case strings.HasPrefix(trim, ">"):
+			for _, l := range wrap(inline(strings.TrimSpace(trim[1:]), fg(246)), w-2) {
+				lines = append(lines, append([]span{{"│ ", fg(240)}}, l...))
+			}
+		default:
+			para = append(para, trim)
+		}
+	}
+	flush()
+	return lines
+}
+
+// inline styles **bold**, `code`, [links](...) and bare URLs.
+func inline(s, base string) []span {
+	var out []span
+	last := 0
+	for _, m := range inlineForm.FindAllStringIndex(s, -1) {
+		out = append(out, span{s[last:m[0]], base})
+		switch t := s[m[0]:m[1]]; {
+		case strings.HasPrefix(t, "**"):
+			out = append(out, span{t[2 : len(t)-2], bold + base})
+		case t[0] == '`':
+			out = append(out, span{t[1 : len(t)-1], fg(180)})
+		case t[0] == '[':
+			out = append(out, span{t[1:strings.Index(t, "](")], underline + fg(111)})
+		default:
+			out = append(out, span{t, underline + fg(111)})
+		}
+		last = m[1]
+	}
+	return append(out, span{s[last:], base})
+}
+
+// wrap breaks spans into lines of at most w cells: between words, and inside a word longer than a line.
+func wrap(spans []span, w int) [][]span {
+	w = max(1, w)
+	var lines [][]span
+	var line []span
+	n := 0
+	add := func(t, style string) {
+		if k := len(line); k > 0 && line[k-1].style == style {
+			line[k-1].s += t
+		} else {
+			line = append(line, span{t, style})
+		}
+		n += cells(t)
+	}
+	next := func() { lines, line, n = append(lines, line), nil, 0 }
+	for _, sp := range spans {
+		for _, t := range tokens(sp.s) {
+			if t[0] == ' ' {
+				if n > 0 && n+cells(t) <= w {
+					add(t, sp.style)
+				} else if n > 0 {
+					next()
+				}
+				continue
+			}
+			if n > 0 && n+cells(t) > w {
+				next()
+			}
+			for cells(t) > w {
+				head := cut(t, w)
+				add(head, sp.style)
+				next()
+				t = t[len(head):]
+			}
+			add(t, sp.style)
+		}
+	}
+	if len(line) > 0 || len(lines) == 0 {
+		next()
+	}
+	return lines
+}
+
+// tokens splits s into runs of spaces, runs of other text, and single wide characters.
+func tokens(s string) []string {
+	var out []string
+	start, prev := 0, -1
+	for i, r := range s {
+		kind := 1
+		if r == ' ' {
+			kind = 0
+		} else if runeCells(r) == 2 {
+			kind = 2
+		}
+		if i > start && (kind != prev || kind == 2) {
+			out, start = append(out, s[start:i]), i
+		}
+		prev = kind
+	}
+	if start < len(s) {
+		out = append(out, s[start:])
+	}
+	return out
+}
+
+// cut is the longest start of s, of at least one character, that fits in w cells.
+func cut(s string, w int) string {
+	n := 0
+	for i, r := range s {
+		if n += runeCells(r); n > w && i > 0 {
+			return s[:i]
+		}
+	}
+	return s
+}
+
+func cells(s string) int {
+	n := 0
+	for _, r := range s {
+		n += runeCells(r)
+	}
+	return n
+}
+
+// wide are the characters a terminal gives two cells: East Asian wide characters and emoji.
+var wide = [][2]rune{{0x1100, 0x115f}, {0x231a, 0x231b}, {0x23e9, 0x23ec}, {0x23f0, 0x23f0}, {0x23f3, 0x23f3},
+	{0x25fd, 0x25fe}, {0x2614, 0x2615}, {0x2648, 0x2653}, {0x267f, 0x267f}, {0x2693, 0x2693}, {0x26a1, 0x26a1},
+	{0x26aa, 0x26ab}, {0x26bd, 0x26be}, {0x26c4, 0x26c5}, {0x26ce, 0x26ce}, {0x26d4, 0x26d4}, {0x26ea, 0x26ea},
+	{0x26f2, 0x26f3}, {0x26f5, 0x26f5}, {0x26fa, 0x26fa}, {0x26fd, 0x26fd}, {0x2705, 0x2705}, {0x270a, 0x270b},
+	{0x2728, 0x2728}, {0x274c, 0x274c}, {0x274e, 0x274e}, {0x2753, 0x2755}, {0x2757, 0x2757}, {0x2795, 0x2797},
+	{0x27b0, 0x27b0}, {0x27bf, 0x27bf}, {0x2b1b, 0x2b1c}, {0x2b50, 0x2b50}, {0x2b55, 0x2b55}, {0x2e80, 0x303e},
+	{0x3040, 0xa4cf}, {0xac00, 0xd7a3}, {0xf900, 0xfaff}, {0xfe30, 0xfe6f}, {0xff00, 0xff60}, {0xffe0, 0xffe6},
+	{0x1f004, 0x1f004}, {0x1f0cf, 0x1f0cf}, {0x1f18e, 0x1f18e}, {0x1f191, 0x1f19a}, {0x1f200, 0x1f251},
+	{0x1f300, 0x1f64f}, {0x1f680, 0x1f6ff}, {0x1f7e0, 0x1f7eb}, {0x1f90c, 0x1f9ff}, {0x1fa70, 0x1faff}, {0x20000, 0x3fffd}}
+
+// runeCells is how many cells r takes as put draws it.
+func runeCells(r rune) int {
+	switch {
+	case r == '\t' || inert(r):
+		return 1
+	case unicode.In(r, unicode.Mn, unicode.Me, unicode.Cf):
+		return 0
+	}
+	for _, span := range wide {
+		if r >= span[0] && r <= span[1] {
+			return 2
+		}
+	}
+	return 1
+}
+
+// A screen is one frame, cell by cell, written to the terminal at once.
+type screen struct {
+	w, h int
+	c    []cell
+}
+
+// A cell holds one character, or "" for the right half of the wide character before it.
+type cell struct{ s, style, bg string }
+
+func newScreen(w, h int) *screen {
+	s := &screen{w, h, make([]cell, w*h)}
+	for i := range s.c {
+		s.c[i].s = " "
+	}
+	return s
+}
+
+// set writes ch at cell i, and a wide character's right half after it, blanking a wide
+// character it cuts in two.
+func (s *screen) set(i int, ch, style string, wide bool) {
+	if s.c[i].s == "" {
+		s.c[i-1].s = " "
+	}
+	s.c[i].s, s.c[i].style = ch, style
+	if wide {
+		i++
+		s.c[i].s, s.c[i].style = "", style
+	}
+	if i+1 < len(s.c) && s.c[i+1].s == "" {
+		s.c[i+1].s = " "
+	}
+}
+
+func (s *screen) fill(x, y, w, h int, background string) {
+	for j := max(0, y); j < min(s.h, y+h); j++ {
+		for i := max(0, x); i < min(s.w, x+w); i++ {
+			s.set(j*s.w+i, " ", "", false)
+			s.c[j*s.w+i].bg = background
+		}
+	}
+}
+
+// put writes spans at x, y in at most w cells, ending in … when they do not fit, and returns
+// the cells written. A control or bidirectional formatting character prints as ·, so that a
+// file cannot drive the terminal or reorder what it shows.
+func (s *screen) put(x, y, w int, spans ...span) int {
+	if w = min(w, s.w-x); y < 0 || y >= s.h || x < 0 || w <= 0 || len(spans) == 0 {
+		return 0
+	}
+	total := 0
+	for _, sp := range spans {
+		total += cells(sp.s)
+	}
+	limit, n := w, 0
+	if total > w {
+		limit = w - 1
+	}
+write:
+	for _, sp := range spans {
+		for _, r := range sp.s {
+			switch {
+			case r == '\t':
+				r = ' '
+			case inert(r):
+				r = '·'
+			}
+			rw := runeCells(r)
+			if rw == 0 {
+				continue
+			} else if n+rw > limit {
+				break write
+			}
+			s.set(y*s.w+x+n, string(r), sp.style, rw == 2)
+			n += rw
+		}
+	}
+	if total > w {
+		s.set(y*s.w+x+n, "…", spans[len(spans)-1].style, false)
+		n++
+	}
+	return n
+}
+
+// inert reports whether put draws r as ·: a control character, or a bidirectional
+// formatting character, which would reorder what the terminal shows.
+func inert(r rune) bool {
+	return controlRune(r) || r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069
+}
+
+func (s *screen) String() string {
+	var b strings.Builder
+	b.WriteString("\x1b[H")
+	style := ""
+	for y := 0; y < s.h; y++ {
+		if y > 0 {
+			b.WriteString("\r\n")
+		}
+		for _, c := range s.c[y*s.w : (y+1)*s.w] {
+			if c.s == "" {
+				continue
+			}
+			if c.bg+c.style != style {
+				style = c.bg + c.style
+				b.WriteString("\x1b[0m" + style)
+			}
+			b.WriteString(c.s)
+		}
+	}
+	return b.String() + "\x1b[0m"
+}
+
+// A key is one key pressed, or a click or a turn of the wheel at the cell x, y.
+type key struct {
+	name string
+	x, y int
+}
+
+var (
+	mouseReport = regexp.MustCompile(`^\x1b\[<(\d+);(\d+);(\d+)([Mm])`)
+	keyNames    = map[string]string{"[A": "up", "[B": "down", "[C": "right", "[D": "left", "OA": "up", "OB": "down", "OC": "right", "OD": "left",
+		"[5~": "pgup", "[6~": "pgdn", "[H": "home", "[F": "end", "OH": "home", "OF": "end", "[1~": "home", "[4~": "end", "[Z": "btab"}
+	byteNames = map[rune]string{0x1b: "esc", '\r': "enter", '\n': "enter", '\t': "tab", 0x7f: "backspace", 0x08: "backspace", 0x03: "ctrl-c"}
+)
+
+// keys reads what the terminal sent: a character, a key's escape sequence or a mouse report
+// each, and returns the start of a sequence that the next read ends.
+func keys(s string) ([]key, string) {
+	var out []key
+	for s != "" {
+		if m := mouseReport.FindStringSubmatch(s); m != nil {
+			button, _ := strconv.Atoi(m[1])
+			x, _ := strconv.Atoi(m[2])
+			y, _ := strconv.Atoi(m[3])
+			out = append(out, mouse(button, x, y, m[4] == "M")...)
+			s = s[len(m[0]):]
+			continue
+		}
+		if len(s) >= 2 && s[0] == 0x1b && (s[1] == '[' || s[1] == 'O') {
+			j := 2
+			for j < len(s) && (s[j] < 0x40 || s[j] > 0x7e) {
+				j++
+			}
+			switch {
+			case j == len(s), s[1:j+1] == "[M" && len(s) < j+4:
+				return out, s
+			case s[1:j+1] == "[M": // a mouse report in the older form: button, column and row, each plus 32
+				out = append(out, mouse(int(s[3])-32, int(s[4])-32, int(s[5])-32, s[3]&3 != 3)...)
+				s = s[j+4:]
+			default:
+				if name, ok := keyNames[s[1:j+1]]; ok {
+					out = append(out, key{name: name})
+				}
+				s = s[j+1:]
+			}
+			continue
+		}
+		if s == "\x1b" || !utf8.FullRuneInString(s) {
+			return out, s
+		}
+		r, size := utf8.DecodeRuneInString(s)
+		s = s[size:]
+		if name := byteNames[r]; name != "" {
+			out = append(out, key{name: name})
+		} else if r >= 0x20 && r != utf8.RuneError {
+			out = append(out, key{name: string(r)})
+		}
+	}
+	return out, ""
+}
+
+// mouse is a press of the left button, or a turn of the wheel, at column x and row y, counted from 1.
+func mouse(button, x, y int, press bool) []key {
+	if name := map[int]string{0: "click", 64: "wheelup", 65: "wheeldown"}[button]; name != "" && press {
+		return []key{{name, x - 1, y - 1}}
+	}
+	return nil
+}
