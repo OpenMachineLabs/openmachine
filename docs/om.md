@@ -269,8 +269,11 @@ program.
   closed at first; on the right the chosen file's title, how it stands in color,
   its properties, its text and its links, to the files it names and from the
   files that name it. A click or `l` follows a link and backspace comes back;
-  `?` lists the keys. It only reads, and needs a terminal; an agent reads with
-  `query` and `get`.
+  `?` lists the keys. While a project is in a group, the first row, `Groups`,
+  opens a page that lists each group and its projects as `groups` does, and
+  the page of a project's folder names its groups with their other projects,
+  or says `no group` or `alone`. It only reads, and needs a terminal; an agent
+  reads with `query` and `get`.
 - Its search, `/`, matches every word in a file's text, `"a phrase"` as typed,
   and `key:value` or `[key:value]` in a property, where `key:"value"` is that
   value exactly and `[key]` any file with it; `-` before any of them leaves out

@@ -19,9 +19,9 @@ func membership(d *doc) bool {
 }
 
 // memberships are each project's newest live membership, by its project in lower case.
-func (c *command) memberships() map[string]*doc {
+func (s *store) memberships() map[string]*doc {
 	newest := map[string]*doc{}
-	for _, d := range c.docs {
+	for _, d := range s.docs {
 		p := strings.ToLower(d.str("project"))
 		if membership(d) && live(d) && (newest[p] == nil || d.stamp() > newest[p].stamp()) {
 			newest[p] = d
@@ -50,9 +50,9 @@ func shownGroups(groups []string) string {
 }
 
 // projects are the store's projects, once each with case ignored, as first read, sorted.
-func (c *command) projects() []string {
+func (s *store) projects() []string {
 	var projects []string
-	for _, d := range c.docs {
+	for _, d := range s.docs {
 		p := d.str("project")
 		if d.folder != "events" && p != "" && !strings.EqualFold(p, "no-project") && !slices.ContainsFunc(projects, func(q string) bool { return strings.EqualFold(p, q) }) {
 			projects = append(projects, p)
@@ -67,9 +67,9 @@ func byName(a, b string) int { return strings.Compare(strings.ToLower(a), string
 
 // grouped are the groups some project is in, each with its projects as their memberships name
 // them, sorted.
-func (c *command) grouped() map[string][]string {
+func (s *store) grouped() map[string][]string {
 	in := map[string][]string{}
-	for _, m := range c.memberships() {
+	for _, m := range s.memberships() {
 		for _, g := range m.list("groups") {
 			in[g] = append(in[g], m.str("project"))
 		}
@@ -125,32 +125,15 @@ func (c *command) groups(history bool) error {
 		fmt.Fprintln(c.stdout, "om memory groups: no projects yet.")
 		return nil
 	}
-	in, current, many := c.grouped(), c.memberships(), false
-	var rows [][]string
-	for _, g := range slices.Sorted(maps.Keys(in)) {
-		rows = append(rows, append([]string{g + ":"}, in[g]...))
-	}
-	alone := []string{"no group:"}
-	for _, p := range projects {
-		if len(groupsIn(current[strings.ToLower(p)])) == 0 {
-			alone = append(alone, p)
-		}
-	}
-	if len(alone) > 1 {
-		rows = append(rows, alone)
-	}
+	rows, many := c.table()
 	width := 0
 	for _, row := range rows {
 		width = max(width, len(row[0])+1)
 	}
-	fmt.Fprintf(c.stdout, "om memory groups: %s, %s\n", plural(len(projects), "project"), plural(len(in), "group"))
+	fmt.Fprintf(c.stdout, "om memory groups: %s, %s\n", plural(len(projects), "project"), plural(len(c.grouped()), "group"))
 	for _, row := range rows {
 		line := fmt.Sprintf("%-*s", width-1, row[0])
 		for i, p := range row[1:] {
-			if len(groupsIn(current[strings.ToLower(p)])) > 1 {
-				p += "+"
-				many = true
-			}
 			if i > 0 && len(line)+1+len(p) > 80 {
 				fmt.Fprintln(c.stdout, line)
 				line = strings.Repeat(" ", width-1)
@@ -163,6 +146,33 @@ func (c *command) groups(history bool) error {
 		fmt.Fprintln(c.stdout, "+ in more than one group")
 	}
 	return nil
+}
+
+// table is what om memory groups lists, and view's Groups page: a row for each group, then one
+// for the projects in no group, each a name with a colon and its projects, a + after one in
+// two groups or more; and whether one is.
+func (s *store) table() (rows [][]string, many bool) {
+	in, current := s.grouped(), s.memberships()
+	for _, g := range slices.Sorted(maps.Keys(in)) {
+		rows = append(rows, append([]string{g + ":"}, in[g]...))
+	}
+	alone := []string{"no group:"}
+	for _, p := range s.projects() {
+		if len(groupsIn(current[strings.ToLower(p)])) == 0 {
+			alone = append(alone, p)
+		}
+	}
+	if len(alone) > 1 {
+		rows = append(rows, alone)
+	}
+	for _, row := range rows {
+		for i, p := range row[1:] {
+			if len(groupsIn(current[strings.ToLower(p)])) > 1 {
+				row[i+1], many = p+"+", true
+			}
+		}
+	}
+	return rows, many
 }
 
 // history prints the 20 newest changes of groups: when, by whom, the change and why, then
