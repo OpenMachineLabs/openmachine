@@ -476,6 +476,23 @@ func TestMemoryTemporary(t *testing.T) {
 		}
 	}
 
+	// A store that cannot be made, as under a link to nothing, is said once, not tried again.
+	other := memHome(t)
+	os.MkdirAll(filepath.Join(other.home, ".openmachine"), 0o700)
+	os.Symlink(filepath.Join(other.home, "gone"), filepath.Join(other.home, ".openmachine", "scratch"))
+	other.dir = filepath.Join(tmp, "case-4")
+	other.repo(other.dir, "")
+	done := make(chan string, 1)
+	go func() { _, _, errs := other.run(memDoc(memNote), "record"); done <- errs }()
+	select {
+	case errs := <-done:
+		if !strings.HasPrefix(errs, "om: cannot write "+filepath.Join(other.home, ".openmachine", "scratch")+"/") || !strings.Contains(errs, ": file exists.") {
+			t.Errorf("a write under a scratch link to nothing printed %q", errs)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a write under a scratch link to nothing did not end")
+	}
+
 	// view reads the person's store.
 	master, slave := terminalPair(t)
 	unix.IoctlSetWinsize(int(master.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: 20, Col: 100})

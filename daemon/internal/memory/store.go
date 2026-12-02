@@ -179,7 +179,7 @@ func (s *store) put(domain, id, created, front, body string, ready func() error)
 	} else if err != nil {
 		return nil, err
 	} else if err := ready(); err != nil {
-		return nil, err
+		return nil, errors.New(err.Error()) // never a taken ID, which write would try again
 	} else if err := create(dir, id, text); err != nil {
 		return nil, unwritable(filepath.Join(dir, id+".md"), err)
 	}
