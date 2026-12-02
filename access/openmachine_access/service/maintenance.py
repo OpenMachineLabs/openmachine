@@ -3,7 +3,8 @@
 Every admitted operation ends `completed` or `rejected`, and none blocks a later one. `continue` ends one that
 stopped from the one selection write its activation makes, or runs its next step once more when that step has no
 effect yet; admitting a new operation ends any other first. `status` names the one that has not ended, and
-`operation` answers `not_admitted` for an ID Core never admitted."""
+`operation` answers `not_admitted` for an ID with no record: one Core never admitted, or one that ended and that
+retention removed."""
 
 import json
 import os
@@ -143,7 +144,8 @@ def _busy(state: Path) -> bool | None:
 
 def read_operation(config_path: Path, state: Path, identity: str) -> dict:
     if not os.path.lexists(_operation_path(state, identity)):
-        # Core never admitted this ID; once the process that sent it has ended, it never will.
+        # No record: Core never admitted this ID, and once the process that sent it has ended it never will, or
+        # the operation ended and retention removed it. Retention never removes one that has not ended.
         return {"status": "not_admitted", "operation_id": identity, "reason": ""}
     record = _read(state, identity)
     if record["request"]["config"] != str(config_path):
