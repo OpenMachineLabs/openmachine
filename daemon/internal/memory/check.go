@@ -444,15 +444,18 @@ func (c *command) projectOf(d *doc) string {
 	return c.project
 }
 
-// scope is d's scope, as scope says, its project as projectOf says: so a conclusion kept under
-// an older name of this place's project holds for the project.
+// scope is d's scope as a write compares it: its project as projectOf says, so a conclusion kept
+// under an older name of this place's project holds for the project, and its machine and GPU as
+// a query folds them, so one an older om spelled otherwise holds for the same ones.
 func (c *command) scope(d *doc) string {
-	return strings.TrimSuffix(d.scope(), d.str("project")) + c.projectOf(d) // project is the last scope key
+	folded := *d
+	folded.val = maps.Clone(d.val)
+	folded.val["machine"], folded.val["gpu"], folded.val["project"] = readMachine(d.str("machine")), foldGPU(d.str("gpu")), c.projectOf(d)
+	return folded.scope()
 }
 
 // resized reports whether by may supersede old once, across scopes: old names a GPU with no
-// size, by one identity of it, and their scopes are equal with old's GPU so named and its
-// machine folded.
+// size, by one identity of it, and their scopes are equal with old's GPU so named.
 func (c *command) resized(old, by *doc) bool {
 	gpu := old.str("gpu")
 	if gpu == "" || strings.Contains(gpu, "[") || !identity.MatchString(by.str("gpu")) || loose(gpu) != loose(by.str("gpu")) {
@@ -460,7 +463,7 @@ func (c *command) resized(old, by *doc) bool {
 	}
 	was := *old
 	was.val = maps.Clone(old.val)
-	was.val["gpu"], was.val["machine"] = by.str("gpu"), foldMachine(old.str("machine"))
+	was.val["gpu"] = by.str("gpu")
 	return c.scope(&was) == c.scope(by)
 }
 

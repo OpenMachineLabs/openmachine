@@ -375,6 +375,12 @@ func TestMemoryLinksAndScope(t *testing.T) {
 	if got := memLines(m.ok("", "query", "knowledge", "id="+old+","+k, "--history")); len(got) != 2 {
 		t.Errorf("after the supersede: %v", got)
 	}
+	// A machine or a GPU as an older om spelled it is the scope of the one this om writes.
+	older := "K-20260101T000000.000000Z-00000003"
+	memPut(t, m.store, "coding", "knowledge", older, "topic: \"tile-size\"\nclaim: \"Tile 64.\"\nbasis: \"user_stated\"\nproject: \"fish-speech\"\nmachine: \"GPU-A.om\"\ngpu: \"NVIDIA GeForce RTX 5090, 32607 MiB\"\n")
+	same := memDoc(memConclusion, `topic: "tile-size"`, `machine: "gpu-a"`)
+	m.refused(memStands(older), same, "propose")
+	m.new(same, "propose", "--supersede", older, "--reason", "measured again")
 }
 
 func TestMemoryTemporary(t *testing.T) {
