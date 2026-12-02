@@ -125,6 +125,18 @@ func (d *doc) texts() []string {
 	return texts
 }
 
+// holds reports whether each of words, in lower case, is in one of d's values, as decoded or as
+// written, or in its body: a number, a boolean and a later om's value too, never a key's name.
+func (d *doc) holds(words []string) bool {
+	text := append(d.texts(), d.body)
+	for _, line := range strings.Split(d.front, "\n") {
+		_, value, _ := strings.Cut(line, ": ")
+		text = append(text, value)
+	}
+	lower := strings.ToLower(strings.Join(text, "\n"))
+	return !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(lower, w) })
+}
+
 // names returns the IDs d holds under key, one of naming.
 func (d *doc) names(key string) []string {
 	if id := d.str(key); id != "" {

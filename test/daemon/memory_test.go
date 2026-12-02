@@ -784,7 +784,7 @@ func TestMemoryQuery(t *testing.T) {
 	}
 	// Text of several words keeps the files that hold each of them, in any order and case, in the body or the front matter.
 	// The names of the keys are not text: every file holds them.
-	for text, want := range map[string][]string{"CAUSE zombie": {note}, "zombie training": {note}, "two shards": {worse}, "zombie nothing-of-the-kind": nil, "codex": {worse, base}, "author": nil} {
+	for text, want := range map[string][]string{"CAUSE zombie": {note}, "zombie training": {note}, "two shards": {worse}, "zombie nothing-of-the-kind": nil, "codex": {worse, base}, "author": nil, "true": {worse}, "-21.57": {worse}} {
 		if ids := memIDs(m.ok("", "query", "records", "--text", text)); !slices.Equal(ids, want) {
 			t.Errorf("query records --text %q printed %v, want %v", text, ids, want)
 		}
@@ -1132,6 +1132,9 @@ func TestMemoryDamagedAndLater(t *testing.T) {
 	if _, out, _ := m.run("", "query", "records", "kind=note"); slices.Contains(memIDs(out), format) {
 		t.Errorf("a later format's keys are read")
 	}
+	if _, out, _ := m.run("", "query", "records", "--text", "an OBJECT"); !slices.Equal(memIDs(out), []string{format}) {
+		t.Errorf("--text did not find a later format's value: %v", memIDs(out))
+	}
 	_, out, _ = m.run("", "query", "knowledge", "topic=cited,cites", "--history")
 	if got := memLines(out); len(got) != 2 || got[0][0] != cited || got[0][1] != "current" || got[1][0] != cites || got[1][1] != "unknown" {
 		t.Errorf("beside a later format: %v", got)
@@ -1257,13 +1260,13 @@ func TestMemoryBrief(t *testing.T) {
 		t.Errorf("after a line over 16 KiB brief printed\n%s\nwant it to start\n%s", out, want)
 	}
 	// Outside a repository, the query names project=: those that name no project, as brief counts them.
-	m.new(memDoc(memConclusion, `topic: "vast"`, "gpu", `task: "`+strings.Repeat("sweep ", 3000)+`"`), "propose", "--domain", "data")
+	vast := m.new(memDoc(memConclusion, `topic: "vast"`, "gpu", `task: "`+strings.Repeat("sweep ", 3000)+`"`), "propose", "--domain", "data")
 	t.Chdir(t.TempDir())
 	if out := m.ok("", "brief"); !strings.Contains(out, "\n(1 more, in data 1: om memory query knowledge project= domain=DOMAIN --text WORDS)\n") {
 		t.Errorf("outside a repository past 16 KiB brief printed\n%s", out)
 	}
-	if ids := memIDs(m.ok("", "query", "knowledge", "project=", "topic=vast")); len(ids) != 1 {
-		t.Errorf("query knowledge project= topic=vast printed %v", ids)
+	if ids := memIDs(m.ok("", "query", "knowledge", "project=", "domain=data", "--text", "sweep")); !slices.Equal(ids, []string{vast}) {
+		t.Errorf("the query brief printed, with --text sweep, printed %v, want %s", ids, vast)
 	}
 	t.Chdir(repo)
 
