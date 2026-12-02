@@ -30,7 +30,7 @@ func load(root string, whole func(name string) bool, warn io.Writer) *store {
 	// A file's name is whatever was put in the folder: it is printed on one line, its control characters escaped.
 	skip := func(path string, err error) {
 		path = printable(strings.NewReplacer("\n", `\n`, "\t", `\t`).Replace(path))
-		fmt.Fprintf(warn, "om: skipped %s: %s\n", path, reason(err))
+		fmt.Fprintf(warn, "om: skipped %s: %s; it is left as it is\n", path, reason(err))
 	}
 	domains, err := os.ReadDir(root)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -175,7 +175,7 @@ func (s *store) put(domain, id, created, front, body string) (*doc, error) {
 	if len(text) > maxDoc {
 		return nil, errors.New("the input is not a document: it is over 1 MiB")
 	} else if err := create(dir, id, text); err != nil {
-		return nil, fmt.Errorf("cannot write %s: %w. If you run in a sandbox, ask the person to allow writes to ~/.openmachine", filepath.Join(dir, id+".md"), cause(err))
+		return nil, unwritable(filepath.Join(dir, id+".md"), err)
 	}
 	d, _ := parse(text)
 	d.id, d.domain, d.folder = id, domain, folder
@@ -207,6 +207,11 @@ func create(dir, id, text string) error {
 		return err
 	}
 	return os.Link(temporary, filepath.Join(dir, id+".md"))
+}
+
+// unwritable says that path could not be written, and how a sandbox may allow it.
+func unwritable(path string, err error) error {
+	return fmt.Errorf("cannot write %s: %w. If you run in a sandbox, ask the person to allow writes to ~/.openmachine", path, cause(err))
 }
 
 // cause is the error under err, whose text is the system's own words without the path.

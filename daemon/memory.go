@@ -13,10 +13,18 @@ import (
 )
 
 // Memory is om memory: what an agent tried and learned on this computer, kept as files
-// the person owns under home's .openmachine/memory. self is how om was started. It opens no
-// connection and never asks the running daemon.
-func Memory(self, home string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	return memory.Main(self, home, args, stdin, stdout, stderr, memoryTerminal(stdin, stdout))
+// the person owns under home's .openmachine/memory. self is how om was started, and dir the
+// folder it runs in, which decides the project. It opens no connection and never asks the
+// running daemon.
+func Memory(self, home, dir string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	tool, release := MemoryBy()
+	return memory.Main(self, home, dir, tool, release, args, stdin, stdout, stderr, memoryTerminal(stdin, stdout))
+}
+
+// MemoryBy names, in each file om memory writes, the agent tool that runs om and om's release.
+// Tests replace it.
+var MemoryBy = func() (tool, release string) {
+	return Tool(os.Getppid(), os.Getenv, process), version()
 }
 
 // memoryTerminal is the terminal om memory view draws on, or nil when standard input or

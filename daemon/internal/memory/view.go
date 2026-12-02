@@ -178,7 +178,7 @@ func newViewer(s *store, skipped int) *viewer {
 	v := &viewer{domains: s.domains, byID: s.byID, folders: map[string][]*doc{}, lower: map[*doc]string{}, back: map[string][]link{}, open: map[string]bool{}, props: true, skipped: skipped}
 	docs := slices.DeleteFunc(slices.Clone(s.docs), func(d *doc) bool { return d.bare })
 	slices.SortFunc(docs, func(a, b *doc) int { return strings.Compare(b.stamp(), a.stamp()) })
-	v.all, v.isKey = docs, map[string]bool{"kind": true, "status": true, "domain": true, "id": true}
+	v.all, v.isKey = docs, map[string]bool{"kind": true, "status": true, "folder": true, "id": true}
 	for _, d := range docs {
 		for _, key := range d.keys {
 			if !v.isKey[key] {
@@ -194,9 +194,8 @@ func newViewer(s *store, skipped int) *viewer {
 			}
 		}
 	}
-	// Domains and conclusions start open, and so does a folder of a few files.
+	// Top folders start closed; in one, conclusions start open, and so does a folder of a few files.
 	for _, domain := range v.domains {
-		v.open[domain] = true
 		for _, kind := range kinds {
 			v.open[domain+"/"+kind] = kind == "knowledge" || len(v.folders[domain+"/"+kind]) <= 5
 		}
@@ -312,13 +311,13 @@ func (v *viewer) matches(d *doc, terms []term) bool {
 }
 
 // held are the values d holds under key as a search reads them: how it stands, its kind,
-// domain or ID, or a property's.
+// top folder or ID, or a property's.
 func held(d *doc, key string) []string {
 	s := ""
 	switch key {
 	case "status":
 		s = status(d)
-	case "domain":
+	case "folder":
 		s = d.domain
 	case "id":
 		s = d.id
@@ -351,7 +350,7 @@ type hint struct {
 var searchHints = []hint{
 	{"kind:", "note, experiment, conclusion, event", false, 0},
 	{"status:", "adopted, rejected, current, replaced…", false, 0},
-	{"domain:", "the domain it is in", false, 0},
+	{"folder:", "the top folder it is in", false, 0},
 	{"author:", "who wrote it", false, 0},
 	{"project:", "the project it is about", false, 0},
 	{"[", "any property, as in [basis:user_stated]", false, 0},
@@ -369,7 +368,7 @@ func (v *viewer) hints() (string, []hint) {
 	}
 	key, part, named := strings.Cut(strings.ToLower(word), ":")
 	if !named {
-		keys := []string{"kind", "status", "domain", "author", "project", "id"}
+		keys := []string{"kind", "status", "folder", "author", "project", "id"}
 		if bracket {
 			keys = v.keyList
 		}
@@ -1120,7 +1119,7 @@ func (v *viewer) drawBars(s *screen, where string) {
 	s.fill(0, 0, v.w, 1, bg(235))
 	x := s.put(1, 0, v.w, span{" om memory ", bold + fg(235) + bg(110)})
 	s.put(x+2, 0, v.w, span{"~/.openmachine/memory", fg(245)})
-	right := plural(v.count, "file") + " · " + plural(len(v.domains), "domain")
+	right := plural(v.count, "file") + " · " + plural(len(v.domains), "project")
 	if v.query != "" {
 		right = "search “" + strings.TrimSpace(v.query) + "” · " + plural(v.count, "file")
 	}

@@ -7,45 +7,82 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
 )
 
-const usage = `usage: om memory record --domain DOMAIN [--file FILE]                            one record, in FILE or on standard input
-       om memory query records|knowledge [KEY=VALUE]... [--text WORDS] [--history]
-       om memory get ID
-       om memory view
-       om memory propose --domain DOMAIN [--file FILE] [--supersede ID --reason TEXT | --dispute]   one conclusion, the same
-       om memory mark supersede ID --by ID --author NAME --reason TEXT
+const usage = `usage: om memory brief                                    what holds here, at the start of a task
+       om memory guide [experiment]                       how to keep what a task learned
+       om memory record [--no-project | --english NAME] [--new-name NAME]... [--file FILE]
+       om memory propose [--no-project | --english NAME] [--new-name NAME]... [--file FILE] [--supersede ID --reason TEXT | --dispute]
        om memory mark confirm|archive ID --author NAME --reason TEXT
-       om memory brief
-       om memory guide
-       om memory setup [--remove | --status]`
+       om memory mark supersede ID --by ID --author NAME --reason TEXT
+       om memory get ID
+       om memory query records|knowledge [KEY=VALUE]... [--text WORDS] [--history]
+       om memory groups [--history]
+       om memory group GROUP|alone PROJECT... [--also] [--new-name GROUP] [--author NAME] [--reason TEXT]
+       om memory group --undo CHANGE [--author NAME]
+       om memory view                                     for a person, in a terminal
+       om memory setup [--remove | --status]              for a person`
 
 // errUsage is a command line om memory does not have; errSaid, a failure it already printed.
 var errUsage, errSaid = errors.New("usage"), errors.New("said")
 
 // A command is one run of om memory: it reads the store once, decides with no further
-// file access, and writes only through the store's write. setup alone leaves the store
-// unread, and writes the agents' files.
+// file access, and writes only through its write. setup alone leaves the store unread, and
+// writes the agents' files.
 type command struct {
 	self, root     string // how om was started, as one shell word, and the store's folder
-	started, home  string // how om was started, as it was given, and the home, for setup
+	started, home  string // how om was started, as it was given, and the home
+	tool, by       string // the tool that runs om, and the lines that say in a file what wrote it
+	args           []string
+	place          *place
+	project        string   // this place's project in the store, or ""
+	names          computer // this computer's names, as the daemon keeps them
 	stdin          io.Reader
 	stdout, stderr io.Writer
 	tty            *Terminal // standard input and output, when they are a terminal, for view
 	*store
 }
 
-// Main runs om memory on the store in home, and returns its exit status: 0; 1 with one line
-// on stderr and nothing written; 2 with the usage for a command line it does not have. self
-// is the name om was started by, which the commands it prints start with, as one shell word.
-// setup alone writes outside the store, in the agents' folders in home, and exits 1 after
-// one line for each file it could not write. tty is the terminal view draws on, or nil.
-func Main(self, home string, args []string, stdin io.Reader, stdout, stderr io.Writer, tty *Terminal) int {
-	// The store's folder is chosen here and nowhere else.
-	c := &command{self: word(self), root: filepath.Join(home, ".openmachine", "memory"), started: self, home: home, stdin: stdin, stdout: stdout, stderr: stderr, tty: tty}
+var (
+	toolName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+	release  = regexp.MustCompile(`^[0-9A-Za-z.+-]{1,32}$`)
+)
+
+// repeated is a flag that may be given more than once, with each value it was given.
+type repeated []string
+
+func (r *repeated) String() string     { return strings.Join(*r, ",") }
+func (r *repeated) Set(v string) error { *r = append(*r, v); return nil }
+
+// Main runs om memory in the folder dir on the store in home, and returns its exit status: 0;
+// 1 with one line on stderr and nothing written; 2 with the usage for a command line it does
+// not have. self is the name om was started by, which the commands it prints start with, as
+// one shell word; tool and version say what writes, in each file written. setup alone writes
+// outside the store, in the agents' folders in home, and exits 1 after one line for each file
+// it could not write; group may stop part way, and says how to finish. tty is the terminal
+// view draws on, or nil.
+func Main(self, home, dir, tool, version string, args []string, stdin io.Reader, stdout, stderr io.Writer, tty *Terminal) int {
+	if real, err := filepath.EvalSymlinks(home); err == nil {
+		home = real
+	}
+	if !toolName.MatchString(tool) {
+		tool = "unknown"
+	}
+	if !release.MatchString(version) {
+		version = "unknown"
+	}
+	c := &command{self: word(self), started: self, home: home, tool: tool, args: args, place: locate(dir, home), stdin: stdin, stdout: stdout, stderr: stderr, tty: tty}
+	c.by = "om_tool: " + quote(tool) + "\nom_version: " + quote(version) + "\n"
+	// The store's folder is chosen here and nowhere else: a temporary folder's own, but for a
+	// person's view and setup.
+	c.root = filepath.Join(home, ".openmachine", "memory")
+	if len(args) > 0 && c.place.key != "" && args[0] != "view" && args[0] != "setup" {
+		c.root = filepath.Join(home, ".openmachine", "scratch", c.place.key)
+	}
 	switch err := c.run(args); {
 	case err == nil:
 		return 0
@@ -66,10 +103,15 @@ func (c *command) run(args []string) error {
 	}
 	flags := flag.NewFlagSet("", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	domain, supersede, why := flags.String("domain", "", ""), flags.String("supersede", "", ""), flags.String("reason", "", "")
+	supersede, why, undo := flags.String("supersede", "", ""), flags.String("reason", "", ""), flags.String("undo", "", "")
 	by, author, text, file := flags.String("by", "", ""), flags.String("author", "", ""), flags.String("text", "", ""), flags.String("file", "", "")
-	dispute, history := flags.Bool("dispute", false, ""), flags.Bool("history", false, "")
+	dispute, history, also := flags.Bool("dispute", false, ""), flags.Bool("history", false, ""), flags.Bool("also", false, "")
 	remove, status := flags.Bool("remove", false, ""), flags.Bool("status", false, "")
+	var o options
+	flags.String("domain", "", "") // an older om's, ignored
+	flags.BoolVar(&o.noProject, "no-project", false, "")
+	flags.StringVar(&o.english, "english", "", "")
+	flags.Var((*repeated)(&o.newNames), "new-name", "")
 	// Flags and words may come in any order.
 	var words []string
 	for rest := args[1:]; ; {
@@ -81,26 +123,23 @@ func (c *command) run(args []string) error {
 		}
 		words, rest = append(words, flags.Arg(0)), flags.Args()[1:]
 	}
+	given := map[string]bool{}
+	flags.Visit(func(f *flag.Flag) { given[f.Name] = true })
 	// has reports whether the command line holds n words and only this command's flags, each of them unless optional.
 	has := func(n int, needed []string, optional ...string) bool {
 		ok := len(words) == n || n < 0 && len(words) >= -n
-		given := map[string]bool{}
-		flags.Visit(func(f *flag.Flag) { given[f.Name] = true })
 		flags.VisitAll(func(f *flag.Flag) {
 			ok = ok && (given[f.Name] && slices.Contains(optional, f.Name) || given[f.Name] == slices.Contains(needed, f.Name))
 		})
 		return ok
 	}
 	switch command := args[0]; {
-	case command == "record" && has(0, []string{"domain"}, "file"), command == "propose" && has(0, []string{"domain"}, "file", "supersede", "reason", "dispute") && (*supersede == "") == (*why == "") && !(*dispute && *supersede != ""):
-		if !domainName.MatchString(*domain) {
-			return errors.New("a domain is 1 to 32 of a-z, 0-9 and -, not starting with -")
-		}
+	case given["no-project"] && given["english"]:
+		return errUsage
+	case command == "record" && has(0, nil, "domain", "file", "no-project", "english", "new-name"), command == "propose" && has(0, nil, "domain", "file", "no-project", "english", "new-name", "supersede", "reason", "dispute") && (*supersede == "") == (*why == "") && !(*dispute && *supersede != ""):
 		// The document is the file --file names, so the command is plain words: one with
 		// < is asked about, or kept in the sandbox, by an agent that allows om memory.
-		named := false
-		flags.Visit(func(f *flag.Flag) { named = named || f.Name == "file" })
-		if named {
+		if given["file"] {
 			from, err := os.Open(*file)
 			if err != nil {
 				return fmt.Errorf("cannot read %s: %s", oneLine(*file), reason(err))
@@ -109,9 +148,9 @@ func (c *command) run(args []string) error {
 			c.stdin = from
 		}
 		if command == "record" {
-			return c.record(*domain)
+			return c.record(o)
 		}
-		return c.propose(*domain, *supersede, *why, *dispute)
+		return c.propose(o, *supersede, *why, *dispute)
 	case command == "mark" && len(words) > 0 && *author != "" && *why != "" &&
 		(words[0] == "supersede" && *by != "" && has(2, []string{"by", "author", "reason"}) || oneOf("confirm|archive", words[0]) && has(2, []string{"author", "reason"})):
 		return c.mark(words[0], words[1], *by, *author, *why)
@@ -122,7 +161,7 @@ func (c *command) run(args []string) error {
 			if !ok || !keyName.MatchString(key) {
 				return errUsage
 			}
-			filters = append(filters, filter{key, strings.Split(values, ",")})
+			filters = append(filters, filter{key: key, values: strings.Split(values, ",")})
 		}
 		return c.query(words[0], filters, *text, *history)
 	case command == "get" && has(1, nil):
@@ -131,17 +170,34 @@ func (c *command) run(args []string) error {
 		return c.view()
 	case command == "brief" && has(0, nil):
 		return c.brief()
-	case command == "guide" && has(0, nil):
-		return c.guide()
+	case command == "guide" && (has(0, nil) || has(1, nil) && words[0] == "experiment"):
+		return c.guide(len(words) > 0)
+	case command == "groups" && has(0, nil, "history"):
+		return c.groups(*history)
+	case command == "group" && has(0, []string{"undo"}, "author"):
+		return c.undo(*undo, *author)
+	case command == "group" && has(-2, nil, "also", "new-name", "author", "reason") && !(words[0] == "alone" && *also):
+		return c.group(words[0], words[1:], *also, o.newNames, *author, *why)
 	case command == "setup" && has(0, nil, "remove", "status") && !(*remove && *status):
 		return c.setup(*remove, *status)
 	}
 	return errUsage
 }
 
-// load reads the store for this command.
+// load reads the store for this command, and works out this place's project in it.
 func (c *command) load(whole func(name string) bool, warn io.Writer) {
 	c.store = load(c.root, whole, warn)
+	c.project = c.place.project(c.docs)
+	c.names = readComputer(c.home)
+}
+
+// write creates one file in folder, as the store's write does, and says in it what wrote it.
+// The first write of a temporary folder makes its own store.
+func (c *command) write(folder, prefix, front, body string) (*doc, error) {
+	if err := c.claim(); err != nil {
+		return nil, err
+	}
+	return c.store.write(folder, prefix, c.by+front, body)
 }
 
 // how says how to update Open Machine on this computer.
@@ -149,12 +205,12 @@ func (c *command) how() string {
 	if runtime.GOOS == "darwin" {
 		return "in the app, Settings, About, Check for Updates"
 	}
-	return "run " + c.self + " update"
+	return "the person can run " + c.self + " update"
 }
 
-// updates says, after a read, that a later om wrote some of what it read.
+// updates says, after a read, that a newer om wrote some of what it read.
 func (c *command) updates() {
 	if c.later > 0 {
-		fmt.Fprintf(c.stderr, "om: a later om wrote %d files here; this om reads them in part. To read them in full, update Open Machine: %s\n", c.later, c.how())
+		fmt.Fprintf(c.stderr, "om: a newer om wrote %d files here; this om reads them in part. The person can update Open Machine to read them in full: %s\n", c.later, c.how())
 	}
 }

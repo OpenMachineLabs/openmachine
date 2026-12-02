@@ -77,7 +77,7 @@ func TestMemoryView(t *testing.T) {
 	}
 	var errs strings.Builder
 	exit := make(chan int, 1)
-	go func() { exit <- daemon.Memory(m.self, m.home, []string{"view"}, slave, slave, &errs) }()
+	go func() { exit <- daemon.Memory(m.self, m.home, m.dir, []string{"view"}, slave, slave, &errs) }()
 
 	// screen waits until the last frame, drawn whole, shows each of wants, and none that starts
 	// with !, and returns its rows as plain text.
@@ -107,10 +107,15 @@ func TestMemoryView(t *testing.T) {
 		}
 	}
 
-	// The conclusion opens first: its claim, properties and the links to its evidence.
+	// Top folders start closed, each counted as a project. In one, its conclusion comes first:
+	// its claim, properties and the links to its evidence.
+	screen("▸ training", "3 files · 1 project · 1 unreadable")
+	send("\x1b[C")
+	screen("▾ training")
+	send("\x1b[B\x1b[B")
 	rows := screen("Batch 24 is the largest that fits")
 	page := strings.Join(rows, "\n")
-	for _, want := range []string{"asr-batch-size", "● current  ·  evidence missing", "Properties", "basis", "user_stated", "Links", "evidence  ● An old process held the GPU", "3 files · 1 domain · 1 unreadable"} {
+	for _, want := range []string{"asr-batch-size", "● current  ·  evidence missing", "Properties", "basis", "user_stated", "Links", "evidence  ● An old process held the GPU"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the conclusion's page lacks %q:\n%s", want, page)
 		}
@@ -178,7 +183,7 @@ func TestMemoryView(t *testing.T) {
 	// Under the search box are its options. A word begins a key, tab puts it in, and the
 	// values of that key show with how many files hold each.
 	send("/")
-	screen("Search options", "status:", "[basis:user_stated]")
+	screen("Search options", "status:", "folder:", "!domain:", "[basis:user_stated]")
 	send("sta\t")
 	screen("Values of status", `● status:"adopted"`, `● status:"current"`, `status:"note"`)
 	// A click on a value puts it in, which matches that value and no other, as many files as
