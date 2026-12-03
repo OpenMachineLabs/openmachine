@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/base64"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -158,7 +159,7 @@ func TestMemoryView(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	s := v.written()
-	if !strings.HasSuffix(s, "\x1b[?1006l\x1b[?1000l\x1b[?7h\x1b[?25h\x1b[?1049l") {
+	if !strings.HasSuffix(s, "\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?7h\x1b[?25h\x1b[?1049l") {
 		t.Errorf("the view did not leave the other screen and mouse reports: ends %q", s[max(0, len(s)-40):])
 	}
 	for _, injected := range []string{"\x1b]52", "\x1b[2J", "\u202e"} {
@@ -169,6 +170,67 @@ func TestMemoryView(t *testing.T) {
 	after, err := unix.IoctlGetTermios(int(v.slave.Fd()), getTermios)
 	if err != nil || *after != *v.before {
 		t.Errorf("the terminal was not set back: %+v, %v; was %+v", after, err, v.before)
+	}
+}
+
+// A drag over the file's text copies it as the file has it: a paragraph wrapped over lines
+// whole, Chinese joined with no space, and paragraphs apart with a list item's lines joined
+// without their indent. A drag in the list copies nothing, and c copies the claim and body.
+func TestMemoryViewCopy(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	para := "The first paragraph is long enough that the page has to wrap it over three lines at this width."
+	chinese := "中文段落在这里被折行切开，接回的地方不能多出空格，也不能少任何一个字。"
+	item := "A list item long enough to wrap onto a second line under its bullet."
+	body := para + "\n\n" + chinese + "\n\n- " + item + "\n- Short.\n"
+	m.new(strings.TrimSuffix(memDoc(memConclusion), "The body.\n")+body, "propose")
+
+	// At 80 columns the page is 44 wide, from column 34. Each drag starts on its first line's
+	// first cell and lets go past its last line's end: the second starts on the right half of
+	// 中 and lets go with Ctrl held, and the third lets go on a row below the text.
+	v := memView(t, m, 80, 40)
+	v.send("\x1b[C\x1b[B\x1b[B")
+	rows := v.screen("The first paragraph")
+	row := func(text string) int {
+		return slices.IndexFunc(rows, func(r string) bool { return strings.Contains(r, text) }) + 1
+	}
+	for i, c := range []struct{ drag, from, to, want string }{
+		{"\x1b[<0;35;%[1]dM\x1b[<32;50;%[2]dM\x1b[<0;80;%[2]dm", "The first paragraph", "│ width.", para},
+		{"\x1b[<0;36;%[1]dM\x1b[<32;50;%[2]dM\x1b[<16;80;%[2]dm", "中文段落", "一个字。", chinese},
+		{"\x1b[<0;35;%[1]dM\x1b[<32;50;%[2]dM\x1b[<0;40;%[3]dm", "中文段落", "• Short.", chinese + "\n\n  • " + item + "\n  • Short."},
+	} {
+		from, to := row(c.from), row(c.to)
+		v.send(fmt.Sprintf(c.drag, from, to, to+3))
+		if got := v.copied(i + 1); got != c.want {
+			t.Errorf("a drag from %q to %q copied %q; want %q", c.from, c.to, got, c.want)
+		}
+		v.screen(fmt.Sprintf("copied %d lines", to-from+1))
+	}
+	// In the older form of report, 67 is the wheel turned right, not the button coming up.
+	from := row("The first paragraph")
+	v.send(fmt.Sprintf("\x1b[M %c%c\x1b[M@%c%c\x1b[Mc%c%c\x1b[M#%c%c", 35+32, from+32, 50+32, from+32, 40+32, from+32, 80+32, from+2+32))
+	if got := v.copied(4); got != para {
+		t.Errorf("a drag in the older form copied %q; want %q", got, para)
+	}
+	// A drag that starts in the list copies nothing.
+	file := row("● asr-batch-size")
+	v.send(fmt.Sprintf("\x1b[<0;6;%dM\x1b[<32;20;%dM\x1b[<0;20;%dm", file, file+1, file+1))
+	v.send("c")
+	if got, want := v.copied(5), "Batch 24 is the largest that fits; 32 runs out of memory.\n\n"+strings.TrimSpace(body); got != want {
+		t.Errorf("c copied %q; want %q", got, want)
+	}
+	v.screen("copied the file")
+	// With 10 rows of page, a wheel turned before the drag moves no part of the selection,
+	// and the button let go on the bar below scrolls no further: the copy runs from the
+	// press to the last row the drag showed, the one under gpu.
+	v.resize(80, 12)
+	v.screen("!Short.")
+	v.send("\x1b[<0;35;2M\x1b[<65;50;5M\x1b[<32;80;12M\x1b[<0;80;12m")
+	if got := v.copied(6); !strings.HasPrefix(got, "asr-batch-size\n") || !strings.HasSuffix(got, "[32GB]\n") {
+		t.Errorf("a drag past the page's foot copied %q; want it from asr-batch-size to the row under gpu", got)
+	}
+	if code := v.quit(); code != 0 {
+		t.Errorf("om memory view: exit %d, %q", code, v.errs.String())
 	}
 }
 
@@ -367,6 +429,25 @@ func (v *viewTerm) screen(wants ...string) []string {
 	}
 	v.t.Fatalf("the screen never showed %q; it shows:\n%s", wants, frame)
 	return nil
+}
+
+// viewCopy is what the view writes to put text on the clipboard: OSC 52 with the text in base64.
+var viewCopy = regexp.MustCompile("\x1b]52;c;([A-Za-z0-9+/=]*)\a")
+
+// copied waits for the view's nth copy, counted from 1, and returns its text.
+func (v *viewTerm) copied(n int) string {
+	v.t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if found := viewCopy.FindAllStringSubmatch(v.written(), -1); len(found) >= n {
+			text, err := base64.StdEncoding.DecodeString(found[n-1][1])
+			if err != nil {
+				v.t.Fatal(err)
+			}
+			return string(text)
+		}
+	}
+	v.t.Fatalf("the view never copied %d times", n)
+	return ""
 }
 
 func (v *viewTerm) send(keys string) {
