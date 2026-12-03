@@ -1007,9 +1007,10 @@ Write the document to a file and pass it with --file: a command with < or a
 here-document is asked about where the plain one is not.
   om memory record --file note.md          what happened
   om memory propose --file conclusion.md   what holds, for later tasks to rely on
-om fills in the project you work in and your tool. Write project: "NAME" only
-to keep it for another project, and run with --no-project for what holds in
-every project, most often a fact about one machine.
+om fills in your tool, and the project of the folder it runs in: run it in the
+task's folder, wherever the file is. Write project: "NAME" only to keep it for
+another project, and run with --no-project for what holds in every project,
+most often a fact about one machine.
 
   ---
   kind: "note"

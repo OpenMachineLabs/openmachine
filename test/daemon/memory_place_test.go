@@ -431,6 +431,25 @@ func TestMemoryEmptyGit(t *testing.T) {
 	}
 }
 
+// A write in a temporary folder that names a file of the person's store says where that file
+// is kept, and how to write it there.
+func TestMemoryTemporaryNamesKept(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	base := m.new(memDoc(memExperiment), "record")
+	tmp, _ := filepath.EvalSymlinks(t.TempDir())
+	m.dir = filepath.Join(tmp, "omrec")
+	os.Mkdir(m.dir, 0o700)
+	run := func(baseline string) string {
+		return memDoc(memExperiment, `change: "Batch 32"`, `value: 0.2`, `status: "adopted"`, `baseline: "`+baseline+`"`)
+	}
+	m.refused(base+" is in ~/.openmachine/memory, which om does not use in a temporary folder: run this write in the task's folder, giving --file the document's full path", run(base), "record")
+	none := "EXP-20260101T000000.000000Z-00000000"
+	m.refused(none+" does not exist", run(none), "record")
+	m.dir = filepath.Join(m.home, "inference")
+	m.new(run(base), "record")
+}
+
 func TestMemoryTemporary(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)

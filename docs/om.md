@@ -257,10 +257,12 @@ program.
   its project, or keeps a fact for every project with `--no-project`.
 - A folder in `/tmp`, `/var/tmp`, `/dev/shm` or a Mac's temporary folder,
   outside the home, keeps its memory apart, under `~/.openmachine/scratch`, and
-  reads nothing of the person's: a benchmark case or a scratch clone. A
-  worktree there of a repository kept elsewhere uses the person's store. A
-  folder made again there starts empty, and the next new one removes the memory
-  of folders that are gone. `view` reads the person's store.
+  reads nothing of the person's: a benchmark case or a scratch clone. A task's
+  write belongs in its own folder, with `--file` naming a file anywhere; one
+  run in a temporary folder that names a file of the person's store is refused,
+  saying so. A worktree there of a repository kept elsewhere uses the person's
+  store. A folder made again there starts empty, and the next new one removes
+  the memory of folders that are gone. `view` reads the person's store.
 - The files are the person's. `om` holds no other copy and no state about
   them: read, edit, move or delete any of them, and back them up as any other
   file. The folder opens in Obsidian to read; editing a property there can save

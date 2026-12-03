@@ -6,6 +6,7 @@ import (
 	"io"
 	"maps"
 	"math"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -150,12 +151,25 @@ func (c *command) ref(id string) (*doc, error) {
 	switch {
 	case d == nil && c.exists(id):
 		return nil, fmt.Errorf("%s cannot be read by this om: its file is damaged, or a later om wrote it", id)
+	case d == nil && c.kept(id):
+		return nil, fmt.Errorf("%s is in ~/.openmachine/memory, which om does not use in a temporary folder: run this write in the task's folder, giving --file the document's full path", id)
 	case d == nil:
 		return nil, fmt.Errorf("%s does not exist", id)
 	case d.later || d.standing == "unknown":
 		return nil, fmt.Errorf("%s is from a later om, or was changed by one; this om writes nothing about it. The person can update Open Machine: %s", id, c.how())
 	}
 	return d, nil
+}
+
+// kept reports whether the person's store holds a file of id while this command uses a
+// temporary folder's own store; only the file's name is looked for.
+func (c *command) kept(id string) bool {
+	person := filepath.Join(c.home, ".openmachine", "memory")
+	if c.root == person || !idForm.MatchString(id) {
+		return false
+	}
+	found, _ := filepath.Glob(filepath.Join(person, "*", "*", id+".md"))
+	return len(found) > 0
 }
 
 // conclusion returns the conclusion a write names.
