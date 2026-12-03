@@ -48,7 +48,7 @@ func (c *command) forget(id, author, why string) error {
 	}
 	c.load(func(name string) bool { return name == id }, io.Discard)
 	d := c.byID[id]
-	if d == nil || d.later {
+	if d == nil || d.later || d.standing == "unknown" {
 		_, err := c.ref(id)
 		return err
 	}

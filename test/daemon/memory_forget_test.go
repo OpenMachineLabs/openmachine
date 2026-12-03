@@ -154,6 +154,9 @@ func TestMemoryForget(t *testing.T) {
 	later := "K-20260101T000000.000000Z-0000000f"
 	memPut(t, m.store, "inference", "knowledge", later, "om_format: 2\n")
 	memPut(t, m.store, "inference", "knowledge", "K-20260101T000000.000000Z-0000000e", "not: a document\n")
+	// A file a later om's event names stands unknown, so it is refused as that om's.
+	governed := m.new(memDoc(memNote), "record")
+	memPut(t, m.store, "inference", "events", "EV-20260101T000000.000000Z-0000000c", "om_format: 2\ntype: \"archive\"\ntarget: \""+governed+"\"\n")
 	kept := m.new(strings.Replace(memDoc(memNote), "The body.", "Reach it at node-77.internal.", 1), "record")
 	// A value written with escapes is read as it is decoded.
 	escaped := m.new(memDoc(memNote, `title: "Key at C:\\Users\\ana\\vault-key.txt, phrase gr\u00fcn-katze-77"`), "record")
@@ -162,6 +165,7 @@ func TestMemoryForget(t *testing.T) {
 		{"K-20260101T000000.000000Z-0000000e cannot be read by this om: its file is damaged, or a later om wrote it", "K-20260101T000000.000000Z-0000000e", "r"},
 		{later + " is from a later om, or was changed by one; this om writes nothing about it. The person can update Open Machine: " + memHow(), later, "r"},
 		{note + " is forgotten already", note, "r"},
+		{governed + " is from a later om, or was changed by one; this om writes nothing about it. The person can update Open Machine: " + memHow(), governed, "r"},
 		{"the reason repeats what the file held: give it in general words", kept, "it said node-77.internal by mistake"},
 		{"the reason repeats what the file held: give it in general words", kept, "it said (node-77.internal)"},
 		{"the reason repeats what the file held: give it in general words", kept, `it said "NODE-77.INTERNAL"`},
