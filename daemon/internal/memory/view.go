@@ -164,6 +164,7 @@ type viewer struct {
 	pane         text               // the right pane's lines as last drawn
 	pageX, pageW int                // the column they start at, and their width
 	down         *key               // the left button's press on the right pane, then where it was dragged, until it comes up
+	from         int                // where in pane the press was, as spot gives it
 	mark         *[2]int            // the selection: where the drag began and where it is, each a line of pane times pageW plus a cell
 	note         span               // what the last copy says in the bar, until the next key or report
 	clip         func(string) error // what puts text on the clipboard
@@ -703,7 +704,7 @@ func (v *viewer) key(k key) bool {
 	case "click":
 		// A press on the right pane acts when the button comes up: a click, unless it drags.
 		if k.x >= v.listW && k.y >= 1 && k.y <= v.h-2 {
-			v.down = &k
+			v.down, v.from = &k, v.spot(k.x, k.y)
 		} else {
 			v.click(k.x, k.y)
 		}
@@ -789,11 +790,11 @@ func (v *viewer) click(x, y int) {
 // or, when it never moved, clicks where it was pressed.
 func (v *viewer) drag(k key) {
 	if v.mark == nil && (k.x != v.down.x || k.y != v.down.y) {
-		at := v.spot(v.down.x, v.down.y)
-		v.reading, v.mark = v.readable(), &[2]int{at, at}
+		v.reading, v.mark = v.readable(), &[2]int{v.from, v.from}
 	}
 	if v.mark != nil {
 		switch {
+		case k.name == "release": // the edges scroll only while the button is held
 		case k.y < 1:
 			v.scrollBy(-1)
 		case k.y > v.h-2:
@@ -1743,7 +1744,8 @@ func keys(s string) ([]key, string) {
 			case j == len(s), s[1:j+1] == "[M" && len(s) < j+4:
 				return out, s
 			case s[1:j+1] == "[M": // a mouse report in the older form: button, column and row, each plus 32
-				out = append(out, mouse(int(s[3])-32, int(s[4])-32, int(s[5])-32, s[3]&3 != 3)...)
+				b := int(s[3]) - 32 // 3 is a release, but 67 is the wheel turning right
+				out = append(out, mouse(b, int(s[4])-32, int(s[5])-32, b&3 != 3 || b&64 != 0)...)
 				s = s[j+4:]
 			default:
 				if name, ok := keyNames[s[1:j+1]]; ok {

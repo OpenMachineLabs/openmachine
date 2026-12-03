@@ -206,14 +206,29 @@ func TestMemoryViewCopy(t *testing.T) {
 		}
 		v.screen(fmt.Sprintf("copied %d lines", to-from+1))
 	}
+	// In the older form of report, 67 is the wheel turned right, not the button coming up.
+	from := row("The first paragraph")
+	v.send(fmt.Sprintf("\x1b[M %c%c\x1b[M@%c%c\x1b[Mc%c%c\x1b[M#%c%c", 35+32, from+32, 50+32, from+32, 40+32, from+32, 80+32, from+2+32))
+	if got := v.copied(4); got != para {
+		t.Errorf("a drag in the older form copied %q; want %q", got, para)
+	}
 	// A drag that starts in the list copies nothing.
 	file := row("● asr-batch-size")
 	v.send(fmt.Sprintf("\x1b[<0;6;%dM\x1b[<32;20;%dM\x1b[<0;20;%dm", file, file+1, file+1))
 	v.send("c")
-	if got, want := v.copied(4), "Batch 24 is the largest that fits; 32 runs out of memory.\n\n"+strings.TrimSpace(body); got != want {
+	if got, want := v.copied(5), "Batch 24 is the largest that fits; 32 runs out of memory.\n\n"+strings.TrimSpace(body); got != want {
 		t.Errorf("c copied %q; want %q", got, want)
 	}
 	v.screen("copied the file")
+	// With 10 rows of page, a wheel turned before the drag moves no part of the selection,
+	// and the button let go on the bar below scrolls no further: the copy runs from the
+	// press to the last row the drag showed, the one under gpu.
+	v.resize(80, 12)
+	v.screen("!Short.")
+	v.send("\x1b[<0;35;2M\x1b[<65;50;5M\x1b[<32;80;12M\x1b[<0;80;12m")
+	if got := v.copied(6); !strings.HasPrefix(got, "asr-batch-size\n") || !strings.HasSuffix(got, "[32GB]\n") {
+		t.Errorf("a drag past the page's foot copied %q; want it from asr-batch-size to the row under gpu", got)
+	}
 	if code := v.quit(); code != 0 {
 		t.Errorf("om memory view: exit %d, %q", code, v.errs.String())
 	}
