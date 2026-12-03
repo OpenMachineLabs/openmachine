@@ -64,7 +64,7 @@ jobs:
         env:
           CGO_ENABLED: "0"  # static, so a cached copy runs on any later runner
         run: |
-          GOBIN="$RUNNER_TEMP/bin" go install github.com/juanfont/headscale/cmd/headscale@v0.29.7
+          GOBIN="$RUNNER_TEMP/bin" go install github.com/juanfont/headscale/cmd/headscale@v0.29.8
           GOBIN="$RUNNER_TEMP/bin" go install "tailscale.com/cmd/derper@$(go list -m -f '{{.Version}}' tailscale.com)"
       - name: Test, including the network proof
         env:

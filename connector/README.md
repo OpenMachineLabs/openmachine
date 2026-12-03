@@ -47,11 +47,11 @@ go test ./...
 `test/proof_test.go` runs two-node proofs against pinned, unmodified Headscale
 and DERP servers on loopback. Without `OM_HEADSCALE` and `OM_DERPER` set to those
 binaries, it is skipped and must be reported as not run. The proof uses
-Headscale v0.29.7 and `derper` at the `tailscale.com` version in `go.mod`:
+Headscale v0.29.8 and `derper` at the `tailscale.com` version in `go.mod`:
 
 ```sh
 bin="$(mktemp -d)"
-GOBIN="$bin" go install github.com/juanfont/headscale/cmd/headscale@v0.29.7
+GOBIN="$bin" go install github.com/juanfont/headscale/cmd/headscale@v0.29.8
 GOBIN="$bin" go install "tailscale.com/cmd/derper@$(go list -m -f '{{.Version}}' tailscale.com)"
 OM_HEADSCALE="$bin/headscale" OM_DERPER="$bin/derper" go test ./...
 ```
