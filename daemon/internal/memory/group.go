@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -360,10 +362,14 @@ func (c *command) apply(changes []change, author, why string) error {
 	return nil
 }
 
-// unknown refuses a change of project p, as a write naming the file, while p's newest membership
-// is one a later om wrote or changed: this om cannot tell what p's groups are. An older one under
-// a newer live membership changes nothing.
+// unknown refuses a change of project p while this om cannot tell what p's groups are: a
+// knowledge file or folder it could not read may hold p's membership, or p's newest membership
+// is one a later om wrote or changed, refused as a write naming the file. An older one under a
+// newer live membership changes nothing.
 func (c *command) unknown(p string) error {
+	if path := c.hides(p); path != "" {
+		return fmt.Errorf("%s cannot be read by this om and may hold the groups of %s: this om changes them only once it can read it", shownPath(path), p)
+	}
 	var newest *doc
 	for _, d := range c.docs {
 		if d.folder == "knowledge" && d.str("topic") == "group" && strings.EqualFold(d.str("project"), p) &&
@@ -376,6 +382,38 @@ func (c *command) unknown(p string) error {
 	}
 	_, err := c.ref(newest.id)
 	return err
+}
+
+// hides returns a knowledge folder or file this om could not read that may hold a membership of
+// p, or "". A file holds none when its front matter gives another topic, or another project.
+func (c *command) hides(p string) string {
+	for _, path := range c.hidden {
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Size() <= maxDoc {
+			if text, err := os.ReadFile(path); err == nil && (other(string(text), "topic", "group") || other(string(text), "project", p)) {
+				continue
+			}
+		}
+		return path
+	}
+	return ""
+}
+
+// other reports whether text's front matter gives key, each time it gives it, a quoted value
+// other than v, case ignored. A value cut short or not quoted may be v.
+func other(text, key, v string) bool {
+	front, _, _ := strings.Cut(strings.TrimPrefix(text, "---\n"), "\n---")
+	given := false
+	for _, line := range strings.Split(front, "\n") {
+		k, value, ok := strings.Cut(line, ":")
+		if !ok || strings.TrimSpace(k) != key {
+			continue
+		}
+		if value, err := strconv.Unquote(strings.TrimSpace(value)); err != nil || strings.EqualFold(value, v) {
+			return false
+		}
+		given = true
+	}
+	return given
 }
 
 // member writes one change of a project's groups: a membership that supersedes its newest live
@@ -414,7 +452,8 @@ func claimOf(p string, groups []string) string {
 
 // join follows a project's first write by this om: it puts the project in the group its name
 // starts with, or, once, asks the agent to ask the person whether to group it with the
-// projects named like it. A project named by its path is never matched by its name.
+// projects named like it. A project named by its path is never matched by its name, and one
+// whose membership a file this om could not read may hold is left as it is.
 func (c *command) join(written *doc) {
 	p := written.str("project")
 	if p == "" || codedName.MatchString(p) {
@@ -424,6 +463,9 @@ func (c *command) join(written *doc) {
 		if _, newer := d.val["om_version"]; d != written && strings.EqualFold(d.str("project"), p) && (newer || membership(d)) {
 			return
 		}
+	}
+	if c.hides(p) != "" {
+		return
 	}
 	k, best := nameKey(p), ""
 	grouped, current := c.grouped(), c.memberships()

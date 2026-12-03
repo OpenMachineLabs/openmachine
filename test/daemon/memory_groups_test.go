@@ -340,3 +340,58 @@ func TestMemoryGroupLaterOm(t *testing.T) {
 		t.Errorf("taking back the change of acme and other printed %q", out)
 	}
 }
+
+func TestMemoryGroupSkipped(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	for _, p := range []string{"acme", "blog", "notes"} {
+		m.new(memDoc(memNote, `project: "`+p+`"`), "record")
+	}
+	hides := func(path, p string) string {
+		return path + " cannot be read by this om and may hold the groups of " + p + ": this om changes them only once it can read it"
+	}
+
+	// acme's membership is damaged, so this om cannot tell acme's groups: no change of them.
+	m.ok("", "group", "red", "acme")
+	_, out, _ := m.run("", "query", "knowledge", "topic=group", "project=acme")
+	red := memIDs(out)[0]
+	folder := m.folderOf(red)
+	memPut(t, m.store, folder, "knowledge", red, "topic: \"group\"\nclaim: \"acme is in group red.\"\nbasis: \"user_stated\"\nproject: \"acme\"\ngroups: [\"red\"\n")
+	damaged := filepath.Join(m.store, folder, "knowledge", red+".md")
+	if _, _, errs := m.run("", "query", "knowledge", "topic=group"); !strings.HasPrefix(errs, "om: skipped "+damaged+": ") {
+		t.Fatalf("the damaged membership: %q", errs)
+	}
+	for _, args := range [][]string{{"group", "blue", "acme", "--also"}, {"group", "blue", "acme"}, {"group", "alone", "acme"}, {"group", "blue", "blog", "acme"}} {
+		m.refused(hides(damaged, "acme"), "", args...)
+	}
+
+	// A damaged file that names another project, or another topic, changes nothing.
+	memPut(t, m.store, folder, "knowledge", "K-20260101T000000.000000Z-00000001", "topic: \"tile\"\nclaim: \"Tile 64.\nbasis: \"user_stated\"\nproject: \"blog\"\n")
+	change := memChange(m.ok("", "group", "blue", "blog"))
+
+	// One whose topic is cut short, and gives no project, may hold any project's membership.
+	unread := filepath.Join(m.store, "misc", "knowledge", "K-20260101T000000.000000Z-00000002.md")
+	memPut(t, m.store, "misc", "knowledge", "K-20260101T000000.000000Z-00000002", "topic: \"gro\n")
+	m.refused(hides(unread, "notes"), "", "group", "blue", "notes")
+	m.refused(hides(unread, "blog"), "", "group", "--undo", change)
+	os.Remove(unread)
+
+	// So may a knowledge folder this om cannot list.
+	if os.Getuid() != 0 {
+		closed := filepath.Join(m.store, "misc", "knowledge")
+		os.Chmod(closed, 0)
+		m.refused(hides(closed, "notes"), "", "group", "blue", "notes")
+		os.Chmod(closed, 0o700)
+	}
+
+	// A project whose membership may be damaged joins no group by its name.
+	m.ok("", "group", "shop", "notes")
+	memPut(t, m.store, "misc", "knowledge", "K-20260101T000000.000000Z-00000003", "topic: \"group\"\nproject: \"shop-cart\"\ngroups: [\n")
+	if out := m.conclude("shop-cart", "x"); strings.Count(out, "\n") != 1 {
+		t.Errorf("beside a damaged membership shop-cart's first write printed %q", out)
+	}
+	if out := m.conclude("shop-web", "x"); !strings.Contains(out, "\nshop-web joined group shop by its name.") {
+		t.Errorf("shop-web's first write printed %q", out)
+	}
+}
+

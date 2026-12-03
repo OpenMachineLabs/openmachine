@@ -18,6 +18,7 @@ type store struct {
 	docs    []*doc
 	byID    map[string]*doc
 	skipped map[string]bool // the names, less .md, of files this om could not read
+	hidden  []string        // the knowledge folders and <id>.md files in them this om could not read
 	unread  bool            // a folder could not be listed, so a file not read may still exist
 	later   int             // how many files a later om wrote
 }
@@ -29,8 +30,7 @@ func load(root string, whole func(name string) bool, warn io.Writer) *store {
 	s := &store{root: root, byID: map[string]*doc{}, skipped: map[string]bool{}}
 	// A file's name is whatever was put in the folder: it is printed on one line, its control characters escaped.
 	skip := func(path string, err error) {
-		path = printable(strings.NewReplacer("\n", `\n`, "\t", `\t`).Replace(path))
-		fmt.Fprintf(warn, "om: skipped %s: %s; it is left as it is\n", path, reason(err))
+		fmt.Fprintf(warn, "om: skipped %s: %s; it is left as it is\n", shownPath(path), reason(err))
 	}
 	domains, err := os.ReadDir(root)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -49,6 +49,9 @@ func load(root string, whole func(name string) bool, warn io.Writer) *store {
 			files, err := os.ReadDir(dir)
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				s.unread = true
+				if folder == "knowledge" {
+					s.hidden = append(s.hidden, dir)
+				}
 				skip(dir, err)
 			}
 			for _, file := range files {
@@ -64,6 +67,9 @@ func load(root string, whole func(name string) bool, warn io.Writer) *store {
 				}
 				if err != nil {
 					s.skipped[name] = true
+					if folder == "knowledge" && idForm.MatchString(name) {
+						s.hidden = append(s.hidden, path)
+					}
 					skip(path, err)
 				}
 			}
@@ -71,6 +77,11 @@ func load(root string, whole func(name string) bool, warn io.Writer) *store {
 	}
 	s.judge()
 	return s
+}
+
+// shownPath is path as om prints it, on one line, its control characters escaped.
+func shownPath(path string) string {
+	return printable(strings.NewReplacer("\n", `\n`, "\t", `\t`).Replace(path))
 }
 
 // read returns the document in the file at path: its front matter, and the rest too when whole.
