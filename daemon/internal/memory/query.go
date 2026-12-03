@@ -287,7 +287,7 @@ func (c *command) brief() error {
 		switch project, machine := d.str("project"), d.str("machine"); {
 		case project != "" && c.holds(d):
 			return 1
-		case project != "" && slices.Contains(members, project):
+		case project != "" && slices.ContainsFunc(members, func(q string) bool { return strings.EqualFold(q, project) }):
 			return 2
 		case project == "" && machine != "" && mine(machine):
 			return 3

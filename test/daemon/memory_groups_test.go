@@ -395,3 +395,22 @@ func TestMemoryGroupSkipped(t *testing.T) {
 	}
 }
 
+// A group's member counts in brief whatever the case its files spell it in, as a query finds it.
+func TestMemoryGroupMemberCase(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	m.conclude("acme", "a")
+	cloud := strings.Fields(m.conclude("acme-cloud", "b"))[0]
+	older := "K-20260101T000000.000000Z-00000001"
+	memPut(t, m.store, "coding", "knowledge", older, "topic: \"c\"\nclaim: \"Older.\"\nbasis: \"user_stated\"\nproject: \"Acme-Cloud\"\n")
+	m.ok("", "group", "acme", "acme", "acme-cloud")
+	m.in("acme")
+	brief := m.ok("", "brief")
+	var ids []string
+	for _, line := range memLines(brief)[1:] {
+		ids = append(ids, line[0])
+	}
+	if len(ids) < 3 || !slices.Equal(ids[1:3], []string{cloud, older}) {
+		t.Errorf("brief in acme printed\n%s\nwant %s and %s after acme's own", brief, cloud, older)
+	}
+}
