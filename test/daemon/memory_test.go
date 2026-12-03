@@ -523,7 +523,7 @@ func TestMemoryRefusals(t *testing.T) {
 	m.new(ordinary, "record")
 
 	// The system's refusal says what to ask the person for.
-	sandbox := ". If you run in a sandbox, ask the person to allow writes to ~/.openmachine\n"
+	sandbox := ". If you run in a sandbox, ask the person to allow writes to ~/.openmachine/memory and ~/.openmachine/scratch\n"
 	if os.Geteuid() != 0 {
 		dir := filepath.Join(store, "inference", "records")
 		os.Chmod(dir, 0o500)
@@ -1064,13 +1064,22 @@ om keeps one spelling for each name, and says which when yours differs:
 - a project: the name brief prints there.
 
 CHANGING WHAT HOLDS
-Files are never edited; a change is a new file. Change only what your task
-relies on, and leave the rest to the tasks that need it.
+Files are never edited but by forget; a change is a new file. Change only
+what your task relies on, and leave the rest to the tasks that need it.
 - Your work shows a claim changed: propose the new one with --supersede ID
   --reason TEXT.
 - It shows a record or a conclusion no longer holds: om memory mark archive ID
   --author NAME --reason TEXT. One the person stated: only on their word, or
   when another says exactly the same.
+- Only when the person asks to forget what must not be kept (a password, key
+  or token, personal data, a private log): om memory forget ID --author NAME
+  --reason TEXT. Its text goes for good and a stub keeps its place; what it
+  superseded stays so. Give the reason in general words, never what it held,
+  and tell the person what om printed. What is only wrong or old is archived.
+- On the person's word, om memory restore ID --author NAME --reason TEXT
+  brings back an archived file; if it waited for their yes and they now
+  agree, confirm it too. Your tool asks the person first; if it refuses, give
+  the person the command.
 - When om refuses because one already stands, or two are disputed, it says
   what to run.
 
@@ -1617,6 +1626,9 @@ func TestMemoryUsage(t *testing.T) {
 		{"groups", "x"}, {"groups", "--also"}, {"groups", "--undo", "x"}, {"group"}, {"group", "g"}, {"group", "alone", "p", "--also"},
 		{"group", "--undo", "T", "x"}, {"group", "--undo", "T", "--also"}, {"group", "--undo", "T", "--reason", "r"}, {"group", "g", "p", "--history"},
 		{"query", "records", "--new-name", "x"}, {"mark", "archive", "K-1", "--author", "a", "--reason", "r", "--no-project"},
+		{"forget"}, {"forget", "K-1"}, {"forget", "K-1", "--author", "a"}, {"forget", "K-1", "--reason", "r"}, {"forget", "K-1", "--author", "", "--reason", "r"},
+		{"forget", "K-1", "--author", "a", "--reason", ""}, {"forget", "K-1", "K-2", "--author", "a", "--reason", "r"}, {"forget", "K-1", "--author", "a", "--reason", "r", "--by", "K-2"},
+		{"restore", "K-1", "--author", "a"}, {"restore", "--author", "a", "--reason", "r"}, {"restore", "K-1", "--author", "a", "--reason", "r", "--history"},
 	} {
 		if code, out, errs := m.run(memDoc(memNote), args...); code != 2 || out != "" || errs != memUsage {
 			t.Errorf("om memory %q: exit %d, %q, %q", args, code, out, errs)
@@ -1645,6 +1657,8 @@ const memUsage = `usage: om memory brief                                    what
        om memory groups [--history]
        om memory group GROUP|alone PROJECT... [--also] [--new-name GROUP] [--author NAME] [--reason TEXT]
        om memory group --undo CHANGE [--author NAME]
+       om memory forget ID --author NAME --reason TEXT    only when the person asks: erase a file's text for good
+       om memory restore ID --author NAME --reason TEXT   only when the person asks: bring back an archived file
        om memory view                                     for a person, in a terminal
        om memory setup [--remove | --status]              for a person
 `

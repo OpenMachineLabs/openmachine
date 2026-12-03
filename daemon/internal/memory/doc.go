@@ -33,7 +33,7 @@ var (
 	// scopeKeys say where a conclusion holds; one it leaves out means anywhere.
 	scopeKeys = []string{"gpu", "machine", "workload", "task", "project"}
 	// naming are the keys whose values are the IDs of other files.
-	naming = []string{"baseline", "evidence", "replaces", "supersedes", "target", "by"}
+	naming = []string{"baseline", "evidence", "replaces", "supersedes", "target", "by", "archives"}
 )
 
 // A doc is one file of the store: front matter of one "key: JSON" a line between two
@@ -50,7 +50,8 @@ type doc struct {
 	bare               bool              // of a later om_format: only id, om_format, target and replaces are read
 	standing           string            // how a record or a conclusion stands (standing.go)
 	by                 string            // the newest record that replaces this one
-	mark               string            // what became of a live conclusion's evidence: missing, replaced or archived
+	mark               string            // what became of a live conclusion's evidence: missing, forgotten, replaced or archived
+	archives           []string          // the archives of a record or a conclusion that count: those no restore lists
 }
 
 // parse reads a document's text. A value is a string, a number, true, false or a list of
@@ -100,6 +101,12 @@ func parse(text string) (*doc, error) {
 		}
 	}
 	return d, nil
+}
+
+// forgotten reports whether d is a stub that forget left in place of a file.
+func (d *doc) forgotten() bool {
+	_, ok := d.val["om_forgotten"]
+	return ok
 }
 
 func (d *doc) str(key string) string {

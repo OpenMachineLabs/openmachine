@@ -147,7 +147,7 @@ func (s *store) admit(d *doc, name string) error {
 		needs = d.str("topic") != "" && d.str("basis") != ""
 		known = !needs || oneOf(bases, d.str("basis"))
 	case "events":
-		needs = d.str("type") != "" && d.str("target") != "" && (d.str("type") != "supersede" || d.str("by") != "")
+		needs = d.str("type") != "" && d.str("target") != "" && (d.str("type") != "supersede" || d.str("by") != "") && (d.str("type") != "restore" || len(d.list("archives")) > 0)
 		known = d.str("type") == "" || oneOf(types, d.str("type"))
 	}
 	if d.later = d.bare || folders[form[1]] == "" || !known; d.later {
@@ -227,7 +227,7 @@ func create(dir, id, text string) error {
 
 // unwritable says that path could not be written, and how a sandbox may allow it.
 func unwritable(path string, err error) error {
-	return fmt.Errorf("cannot write %s: %w. If you run in a sandbox, ask the person to allow writes to ~/.openmachine", path, cause(err))
+	return fmt.Errorf("cannot write %s: %w. If you run in a sandbox, ask the person to allow writes to ~/.openmachine/memory and ~/.openmachine/scratch", path, cause(err))
 }
 
 // cause is the error under err, whose text is the system's own words without the path.

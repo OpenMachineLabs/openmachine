@@ -77,13 +77,22 @@ om keeps one spelling for each name, and says which when yours differs:
 - a project: the name brief prints there.
 
 CHANGING WHAT HOLDS
-Files are never edited; a change is a new file. Change only what your task
-relies on, and leave the rest to the tasks that need it.
+Files are never edited but by forget; a change is a new file. Change only
+what your task relies on, and leave the rest to the tasks that need it.
 - Your work shows a claim changed: propose the new one with --supersede ID
   --reason TEXT.
 - It shows a record or a conclusion no longer holds: om memory mark archive ID
   --author NAME --reason TEXT. One the person stated: only on their word, or
   when another says exactly the same.
+- Only when the person asks to forget what must not be kept (a password, key
+  or token, personal data, a private log): om memory forget ID --author NAME
+  --reason TEXT. Its text goes for good and a stub keeps its place; what it
+  superseded stays so. Give the reason in general words, never what it held,
+  and tell the person what om printed. What is only wrong or old is archived.
+- On the person's word, om memory restore ID --author NAME --reason TEXT
+  brings back an archived file; if it waited for their yes and they now
+  agree, confirm it too. Your tool asks the person first; if it refuses, give
+  the person the command.
 - When om refuses because one already stands, or two are disputed, it says
   what to run.
 

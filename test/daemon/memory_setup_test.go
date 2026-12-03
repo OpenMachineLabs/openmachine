@@ -32,12 +32,42 @@ var memAgents = [][3]string{
 	{"Crush", ".config/crush", "CRUSH.md"}, {"Zed", ".config/zed", "AGENTS.md"}, {"Kiro", ".kiro", "steering/om-memory.md"}, {"Auggie", ".augment", "rules/om-memory.md"},
 }
 
-// The line setup writes for an om started as /x/bin/om, and what lets that om run unasked.
+// The line setup writes for an om started as /x/bin/om, and what has that om run unasked, or ask first.
 const (
-	memLine   = "At the start of every task, and when I ask you to remember something, run /x/bin/om memory brief and follow it."
-	memRule   = `prefix_rule(pattern = ["/x/bin/om", "memory"], decision = "allow", justification = "Open Machine memory: reads and writes only ~/.openmachine/memory")` + "\n"
-	memPolicy = "[[rule]]\ntoolName = \"run_shell_command\"\ncommandPrefix = \"/x/bin/om memory\"\ndecision = \"allow\"\npriority = 100\n"
-	memMade   = "{\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(/x/bin/om memory *)\"\n    ]\n  },\n  \"sandbox\": {\n    \"filesystem\": {\n      \"allowWrite\": [\n        \"~/.openmachine\"\n      ]\n    }\n  }\n}\n"
+	memLine = "At the start of every task, and when I ask you to remember something, run /x/bin/om memory brief and follow it."
+	memRule = `prefix_rule(pattern = ["/x/bin/om", "memory", ["brief", "guide", "get", "query", "record", "propose", "mark", "groups", "group"]], decision = "allow", justification = "Open Machine memory: reads and writes only ~/.openmachine")
+prefix_rule(pattern = ["/x/bin/om", "memory", ["forget", "restore"]], decision = "prompt", justification = "Open Machine memory: forget erases a memory for good and restore brings one back, so the person says yes first")
+prefix_rule(pattern = ["om", "memory", ["forget", "restore"]], decision = "prompt", justification = "Open Machine memory: forget erases a memory for good and restore brings one back, so the person says yes first")
+`
+	memPolicy = `[[rule]]
+toolName = "run_shell_command"
+commandPrefix = ["/x/bin/om memory brief", "/x/bin/om memory guide", "/x/bin/om memory get", "/x/bin/om memory query", "/x/bin/om memory record", "/x/bin/om memory propose", "/x/bin/om memory mark", "/x/bin/om memory groups", "/x/bin/om memory group"]
+decision = "allow"
+priority = 100
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = ["/x/bin/om memory forget", "/x/bin/om memory restore", "om memory forget", "om memory restore"]
+decision = "ask_user"
+priority = 200
+`
+	// memAllow, memAsk and memWrite are the values setup adds to Claude Code's settings, as it indents them.
+	memAllow = `"Bash(/x/bin/om memory brief *)",
+      "Bash(/x/bin/om memory guide *)",
+      "Bash(/x/bin/om memory get *)",
+      "Bash(/x/bin/om memory query *)",
+      "Bash(/x/bin/om memory record *)",
+      "Bash(/x/bin/om memory propose *)",
+      "Bash(/x/bin/om memory mark *)",
+      "Bash(/x/bin/om memory groups *)",
+      "Bash(/x/bin/om memory group *)"`
+	memAsk = `"Bash(/x/bin/om memory forget *)",
+      "Bash(/x/bin/om memory restore *)",
+      "Bash(om memory forget *)",
+      "Bash(om memory restore *)"`
+	memWrite = `"~/.openmachine/memory",
+        "~/.openmachine/scratch"`
+	memMade = "{\n  \"permissions\": {\n    \"allow\": [\n      " + memAllow + "\n    ],\n    \"ask\": [\n      " + memAsk + "\n    ]\n  },\n  \"sandbox\": {\n    \"filesystem\": {\n      \"allowWrite\": [\n        " + memWrite + "\n      ]\n    }\n  }\n}\n"
 )
 
 // memSetup gives the test a home that holds the folder of each agent named, or of every
@@ -247,7 +277,7 @@ func TestMemorySetup(t *testing.T) {
 			t.Errorf("%s holds %q, want %q", file[0], got, file[1]+file[2])
 		}
 	}
-	gained := strings.NewReplacer("\"Bash(git status)\"\n", "\"Bash(git status)\",\n      \"Bash(/x/bin/om memory *)\"\n", "\"/tmp/x\"\n", "\"/tmp/x\",\n        \"~/.openmachine\"\n").Replace(settings)
+	gained := strings.NewReplacer("\"Bash(git status)\"\n", "\"Bash(git status)\",\n      "+memAllow+"\n", "\"deny\": []", "\"deny\": [],\n    \"ask\": [\n      "+memAsk+"\n    ]", "\"/tmp/x\"\n", "\"/tmp/x\",\n        "+memWrite+"\n").Replace(settings)
 	for name, want := range map[string]string{
 		".config/goose/.goosehints": memLine + "\n", ".kiro/steering/om-memory.md": memLine + "\n", ".augment/rules/om-memory.md": memLine + "\n",
 		".codex/rules/om-memory.rules": memRule, ".gemini/policies/om-memory.toml": memPolicy, ".claude/settings.json": gained,
@@ -271,10 +301,11 @@ func TestMemorySetup(t *testing.T) {
 	}
 
 	// --remove gives back every first byte, deletes om's own files, and leaves the file it made, empty,
-	// and the folder it made for the store, which only the person may read.
+	// and the folders it made for the store, which only the person may read.
 	m.all("off", nil, "--remove")
 	after := memHeld(m.tree())
-	for name, want := range map[string]string{".config/goose/.goosehints": `-rw-r--r-- ""`, ".codex/rules": "d", ".gemini/policies": "d", ".kiro/steering": "d", ".augment/rules": "d", ".openmachine": "drwx------"} {
+	for name, want := range map[string]string{".config/goose/.goosehints": `-rw-r--r-- ""`, ".codex/rules": "d", ".gemini/policies": "d", ".kiro/steering": "d", ".augment/rules": "d",
+		".openmachine": "drwx------", ".openmachine/memory": "drwx------", ".openmachine/scratch": "drwx------"} {
 		if made := filepath.Join(m.home, name); first[made] != "" || !strings.HasPrefix(after[made], want) {
 			t.Errorf("after --remove %s, which setup made, is %q; want %q", name, after[made], want)
 		} else {
@@ -287,11 +318,43 @@ func TestMemorySetup(t *testing.T) {
 	if code, _, errs := m.unchanged("--remove"); code != 0 || errs != "" {
 		t.Errorf("a second --remove: exit %d, %q", code, errs)
 	}
-	// The store is never made in its folder, and no temporary file is left.
+	// Nothing is made in the store's folders, and no temporary file is left.
 	for name := range m.tree() {
-		if strings.Contains(name, ".openmachine/") || strings.Contains(name, ".tmp") {
+		if strings.Contains(name, ".openmachine/memory/") || strings.Contains(name, ".openmachine/scratch/") || strings.Contains(name, ".tmp") {
 			t.Errorf("setup left %s", name)
 		}
+	}
+}
+
+// What v0.3.5 to v0.3.7 wrote is replaced: forget and restore are asked, the rest allowed, and
+// the sandbox writes only the store's folders. The person's own entries stay.
+func TestMemorySetupUpgrade(t *testing.T) {
+	t.Parallel()
+	m := memSetup(t, "Claude Code", "Codex", "Gemini CLI")
+	m.put(".claude/settings.json", "{\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(npm test)\",\n      \"Bash(/x/bin/om memory *)\"\n    ],\n    \"ask\": [\n      \"Bash(git push *)\"\n    ]\n  },\n  \"sandbox\": {\n    \"filesystem\": {\n      \"allowWrite\": [\n        \"~/.openmachine\"\n      ]\n    }\n  }\n}\n")
+	m.put(".codex/rules/om-memory.rules", `prefix_rule(pattern = ["/x/bin/om", "memory"], decision = "allow", justification = "Open Machine memory: reads and writes only ~/.openmachine/memory")`+"\n")
+	m.put(".gemini/policies/om-memory.toml", "[[rule]]\ntoolName = \"run_shell_command\"\ncommandPrefix = \"/x/bin/om memory\"\ndecision = \"allow\"\npriority = 100\n")
+	for _, agent := range memAgents[:3] {
+		m.put(agent[1]+"/"+agent[2], memLine+"\n")
+	}
+	m.all("on", nil)
+	for name, want := range map[string]string{
+		".claude/settings.json":        "{\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(npm test)\",\n      " + memAllow + "\n    ],\n    \"ask\": [\n      \"Bash(git push *)\",\n      " + memAsk + "\n    ]\n  },\n  \"sandbox\": {\n    \"filesystem\": {\n      \"allowWrite\": [\n        " + memWrite + "\n      ]\n    }\n  }\n}\n",
+		".codex/rules/om-memory.rules": memRule, ".gemini/policies/om-memory.toml": memPolicy,
+	} {
+		if got := m.get(name); got != want {
+			t.Errorf("%s holds %q, want %q", name, got, want)
+		}
+	}
+	for _, folder := range []string{".openmachine/memory", ".openmachine/scratch"} {
+		if m.mode(folder) != fs.ModeDir|0o700 {
+			t.Errorf("%s has mode %v", folder, m.mode(folder))
+		}
+	}
+	m.unchanged()
+	m.all("off", nil, "--remove")
+	if got := m.get(".claude/settings.json"); got != "{\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(npm test)\"\n    ],\n    \"ask\": [\n      \"Bash(git push *)\"\n    ]\n  }\n}\n" {
+		t.Errorf("--remove left %q", got)
 	}
 }
 
@@ -426,11 +489,11 @@ func TestMemorySetupAgents(t *testing.T) {
 		state string
 	}{
 		"Claude Code": {func() {
-			m.put(".claude/settings.json", strings.Replace(m.get(".claude/settings.json"), `"~/.openmachine"`, `"~/.openmachine/memory"`, 1))
+			m.put(".claude/settings.json", strings.Replace(m.get(".claude/settings.json"), `"~/.openmachine/scratch"`, `"~/.openmachine"`, 1))
 		}, "on"},
 		"Codex": {func() { os.Remove(filepath.Join(m.home, ".codex/rules/om-memory.rules")) }, "on"},
 		"Gemini CLI": {func() {
-			m.put(".gemini/policies/om-memory.toml", strings.Replace(memPolicy, "/x/bin/om", "/y/bin/om", 1))
+			m.put(".gemini/policies/om-memory.toml", strings.ReplaceAll(memPolicy, "/x/bin/om", "/y/bin/om"))
 		}, "on"},
 		"Qwen Code": {func() { m.put(".qwen/QWEN.md", "") }, "off"},
 		"Kiro":      {func() { m.put(".kiro/steering/om-memory.md", memLine) }, "off"},
@@ -442,29 +505,37 @@ func TestMemorySetupAgents(t *testing.T) {
 		}
 		m.all("on", map[string]string{"OpenCode": ".claude/CLAUDE.md"})
 	}
-	if m.get(".gemini/policies/om-memory.toml") != memPolicy || m.get(".kiro/steering/om-memory.md") != memLine+"\n" || m.get(".claude/settings.json")+"\n" != strings.Replace(memMade, `"~/.openmachine"`, "\"~/.openmachine/memory\",\n        \"~/.openmachine\"", 1) {
+	if m.get(".gemini/policies/om-memory.toml") != memPolicy || m.get(".kiro/steering/om-memory.md") != memLine+"\n" || m.get(".claude/settings.json")+"\n" != memMade {
 		t.Errorf("setup did not write what was missing: %q, %q, %q", m.get(".gemini/policies/om-memory.toml"), m.get(".kiro/steering/om-memory.md"), m.get(".claude/settings.json"))
 	}
 }
 
-// Claude Code's settings gain two values and lose only those.
+// Claude Code's settings gain om's values and lose only those, and an older om's.
 func TestMemorySetupSettings(t *testing.T) {
 	t.Parallel()
+	// memMade with its keys and values on lines of their own, and two values written otherwise.
+	escaped := strings.NewReplacer("\n", "", "  ", "", "/x/bin/om memory brief *", `\/x/bin/om memory brief \u002a`, "openmachine/scratch", `openmachine\/scratch`).Replace(memMade) + "\n"
 	for _, c := range []struct{ first, on, off string }{
-		// A missing file is made, and --remove leaves the keys and lists it made, empty.
-		{"(no file)", memMade, "{\n  \"permissions\": {\n    \"allow\": []\n  },\n  \"sandbox\": {\n    \"filesystem\": {\n      \"allowWrite\": []\n    }\n  }\n}\n"},
-		// Any indentation becomes two spaces; the file ends in a line break only if it did.
+		// A missing file is made, and --remove leaves it {}.
+		{"(no file)", memMade, "{}\n"},
+		// Any indentation becomes two spaces; the file ends in a line break only if it did. --remove
+		// drops what it leaves empty, a person's empty list on its way too.
 		{"{\"model\":\t\"opus\" , \"sandbox\" : {\"enabled\":true,\n\"filesystem\":{ }},\"permissions\":{\"allow\":[ ],\"ask\":[\"Bash(rm *)\"]}}",
-			"{\n  \"model\": \"opus\",\n  \"sandbox\": {\n    \"enabled\": true,\n    \"filesystem\": {\n      \"allowWrite\": [\n        \"~/.openmachine\"\n      ]\n    }\n  },\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(/x/bin/om memory *)\"\n    ],\n    \"ask\": [\n      \"Bash(rm *)\"\n    ]\n  }\n}",
-			"{\n  \"model\": \"opus\",\n  \"sandbox\": {\n    \"enabled\": true,\n    \"filesystem\": {\n      \"allowWrite\": []\n    }\n  },\n  \"permissions\": {\n    \"allow\": [],\n    \"ask\": [\n      \"Bash(rm *)\"\n    ]\n  }\n}"},
-		// A value that is there is not added again, however it is written; a file that has both is left as it is.
-		{"{\"permissions\":{\"allow\":[\"Bash(\\/x/bin/om memory \\u002a)\"]},\"sandbox\":{\"filesystem\":{\"allowWrite\":[\"~/.openmachine\"]}}}\n",
-			"{\"permissions\":{\"allow\":[\"Bash(\\/x/bin/om memory \\u002a)\"]},\"sandbox\":{\"filesystem\":{\"allowWrite\":[\"~/.openmachine\"]}}}\n",
-			"{\n  \"permissions\": {\n    \"allow\": []\n  },\n  \"sandbox\": {\n    \"filesystem\": {\n      \"allowWrite\": []\n    }\n  }\n}\n"},
-		// Of a key written twice, the last is the one read. Another om's value is not this om's.
-		{"{\"permissions\":{\"allow\":[\"a\"]},\"permissions\":{\"allow\":[\"Bash(/y/bin/om memory *)\",7,null]},\"sandbox\":{\"filesystem\":{\"allowWrite\":[\"~/.openmachine\"]}}}",
-			"{\n  \"permissions\": {\n    \"allow\": [\n      \"a\"\n    ]\n  },\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(/y/bin/om memory *)\",\n      7,\n      null,\n      \"Bash(/x/bin/om memory *)\"\n    ]\n  },\n  \"sandbox\": {\n    \"filesystem\": {\n      \"allowWrite\": [\n        \"~/.openmachine\"\n      ]\n    }\n  }\n}",
-			"{\n  \"permissions\": {\n    \"allow\": [\n      \"a\"\n    ]\n  },\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(/y/bin/om memory *)\",\n      7,\n      null\n    ]\n  },\n  \"sandbox\": {\n    \"filesystem\": {\n      \"allowWrite\": []\n    }\n  }\n}"},
+			"{\n  \"model\": \"opus\",\n  \"sandbox\": {\n    \"enabled\": true,\n    \"filesystem\": {\n      \"allowWrite\": [\n        " + memWrite + "\n      ]\n    }\n  },\n  \"permissions\": {\n    \"allow\": [\n      " + memAllow + "\n    ],\n    \"ask\": [\n      \"Bash(rm *)\",\n      " + memAsk + "\n    ]\n  }\n}",
+			"{\n  \"model\": \"opus\",\n  \"sandbox\": {\n    \"enabled\": true\n  },\n  \"permissions\": {\n    \"ask\": [\n      \"Bash(rm *)\"\n    ]\n  }\n}"},
+		// A value that is there is not added again, however it is written; a file that has them all is left as it is.
+		{escaped, escaped, "{}\n"},
+		// Of a key written twice, the last is the one read. Another om's value is not this om's; this om's older ones go.
+		{"{\"permissions\":{\"allow\":[\"a\"]},\"permissions\":{\"allow\":[\"Bash(/y/bin/om memory *)\",7,null,\"Bash(/x/bin/om memory *)\"]},\"sandbox\":{\"filesystem\":{\"allowWrite\":[\"~/.openmachine\"]}}}",
+			"{\n  \"permissions\": {\n    \"allow\": [\n      \"a\"\n    ]\n  },\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(/y/bin/om memory *)\",\n      7,\n      null,\n      " + memAllow + "\n    ],\n    \"ask\": [\n      " + memAsk + "\n    ]\n  },\n  \"sandbox\": {\n    \"filesystem\": {\n      \"allowWrite\": [\n        " + memWrite + "\n      ]\n    }\n  }\n}",
+			"{\n  \"permissions\": {\n    \"allow\": [\n      \"a\"\n    ]\n  },\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(/y/bin/om memory *)\",\n      7,\n      null\n    ]\n  }\n}"},
+		// An emptied key that was written twice stays, so the earlier one is still not read.
+		{"{\"permissions\":{\"allow\":[\"a\"]},\"permissions\":{}}",
+			"{\n  \"permissions\": {\n    \"allow\": [\n      \"a\"\n    ]\n  },\n  \"permissions\": {\n    \"allow\": [\n      " + memAllow + "\n    ],\n    \"ask\": [\n      " + memAsk + "\n    ]\n  },\n  \"sandbox\": {\n    \"filesystem\": {\n      \"allowWrite\": [\n        " + memWrite + "\n      ]\n    }\n  }\n}",
+			"{\n  \"permissions\": {\n    \"allow\": [\n      \"a\"\n    ]\n  },\n  \"permissions\": {}\n}"},
+		{"{\"permissions\":{\"allow\":[\"a\"]},\"permissions\":{\"ask\":[\"b\"],\"ask\":[]}}",
+			"{\n  \"permissions\": {\n    \"allow\": [\n      \"a\"\n    ]\n  },\n  \"permissions\": {\n    \"ask\": [\n      \"b\"\n    ],\n    \"ask\": [\n      " + memAsk + "\n    ],\n    \"allow\": [\n      " + memAllow + "\n    ]\n  },\n  \"sandbox\": {\n    \"filesystem\": {\n      \"allowWrite\": [\n        " + memWrite + "\n      ]\n    }\n  }\n}",
+			"{\n  \"permissions\": {\n    \"allow\": [\n      \"a\"\n    ]\n  },\n  \"permissions\": {\n    \"ask\": [\n      \"b\"\n    ],\n    \"ask\": []\n  }\n}"},
 	} {
 		m := memSetup(t, "Claude Code")
 		if c.first != "(no file)" {
@@ -530,7 +601,7 @@ func TestMemorySetupCannotWrite(t *testing.T) {
 		{"Gemini CLI", func(m *mem) { m.all("on", nil); os.Chmod(filepath.Join(m.home, ".gemini"), 0o555) }, []string{"--remove"}, ".gemini/GEMINI.md: permission denied", "on"},
 		{"Kiro", func(m *mem) { m.all("on", nil); os.Chmod(filepath.Join(m.home, ".kiro/steering"), 0o555) }, []string{"--remove"}, ".kiro/steering/om-memory.md: permission denied", "on"},
 		// A file where the store's folder goes: Claude Code is on all the same, and the file stays.
-		{"Claude Code", func(m *mem) { m.put(".openmachine", "mine") }, nil, ".openmachine: not a directory", "on"},
+		{"Claude Code", func(m *mem) { m.put(".openmachine/memory", "mine") }, nil, ".openmachine/memory: not a directory", "on"},
 		// A link to no file, to a folder, and a folder where a file goes: none is replaced.
 		{"Codex", func(m *mem) { link(m, "nowhere/AGENTS.md", ".codex/AGENTS.md") }, nil, ".codex/AGENTS.md: it is a link that leads to no file", "off"},
 		{"Qwen Code", func(m *mem) { link(m, "..", ".qwen/QWEN.md") }, nil, ".qwen/QWEN.md: it is not a file", "off"},
@@ -628,7 +699,7 @@ func TestMemorySetupLinks(t *testing.T) {
 	check("Mine.\n\n"+memLine+"\n", memMade, "Mine too.\n\n"+memLine, memRule)
 	m.unchanged()
 	m.all("off", nil, "--remove")
-	check("Mine.\n", "{\n  \"permissions\": {\n    \"allow\": []\n  },\n  \"sandbox\": {\n    \"filesystem\": {\n      \"allowWrite\": []\n    }\n  }\n}\n", "Mine too.", "(no file)")
+	check("Mine.\n", "{}\n", "Mine too.", "(no file)")
 }
 
 // The line and the entries name om by its full path, each as its reader takes it.
@@ -645,9 +716,9 @@ func TestMemorySetupName(t *testing.T) {
 	m.all("on", map[string]string{"OpenCode": ".claude/CLAUDE.md"})
 	for name, want := range map[string]string{
 		".claude/CLAUDE.md": "Mine.\n\n" + line + "\n", ".kiro/steering/om-memory.md": line + "\n",
-		".claude/settings.json":           strings.Replace(memMade, "/x/bin/om", `'/Users/a/Library/Application Support/Bob'\\''s \"om\"/om'`, 1),
-		".gemini/policies/om-memory.toml": strings.Replace(memPolicy, "/x/bin/om", `'/Users/a/Library/Application Support/Bob'\\''s \"om\"/om'`, 1),
-		".codex/rules/om-memory.rules":    strings.Replace(memRule, "/x/bin/om", `/Users/a/Library/Application Support/Bob's \"om\"/om`, 1),
+		".claude/settings.json":           strings.ReplaceAll(memMade, "/x/bin/om", `'/Users/a/Library/Application Support/Bob'\\''s \"om\"/om'`),
+		".gemini/policies/om-memory.toml": strings.ReplaceAll(memPolicy, "/x/bin/om", `'/Users/a/Library/Application Support/Bob'\\''s \"om\"/om'`),
+		".codex/rules/om-memory.rules":    strings.ReplaceAll(memRule, "/x/bin/om", `/Users/a/Library/Application Support/Bob's \"om\"/om`),
 	} {
 		if got := m.get(name); got != want {
 			t.Errorf("%s holds %q, want %q", name, got, want)
@@ -660,7 +731,7 @@ func TestMemorySetupName(t *testing.T) {
 	m.self = "/x/bin/om"
 	m.all("off", map[string]string{"OpenCode": ".claude/CLAUDE.md"}, "--status")
 	m.all("on", map[string]string{"OpenCode": ".claude/CLAUDE.md"})
-	if m.get(".claude/CLAUDE.md") != "Mine.\n\n"+memLine+"\n" || m.get(".codex/rules/om-memory.rules") != memRule || !strings.Contains(m.get(".claude/settings.json"), `Bob'\\''s`) || !strings.Contains(m.get(".claude/settings.json"), `"Bash(/x/bin/om memory *)"`) {
+	if m.get(".claude/CLAUDE.md") != "Mine.\n\n"+memLine+"\n" || m.get(".codex/rules/om-memory.rules") != memRule || !strings.Contains(m.get(".claude/settings.json"), `Bob'\\''s`) || !strings.Contains(m.get(".claude/settings.json"), `"Bash(/x/bin/om memory brief *)"`) {
 		t.Errorf("as another om: %q, %q, %q", m.get(".claude/CLAUDE.md"), m.get(".codex/rules/om-memory.rules"), m.get(".claude/settings.json"))
 	}
 	m.all("off", map[string]string{"OpenCode": ".claude/CLAUDE.md"}, "--remove")
@@ -737,8 +808,8 @@ func TestMemorySetupMoved(t *testing.T) {
 		}
 	}
 	for name, want := range map[string]string{
-		"moved/.codex/rules/om-memory.rules": strings.Replace(memRule, "/x/bin/om", bin+"/om", 1), "moved/.gemini/.gemini/policies/om-memory.toml": strings.Replace(memPolicy, "/x/bin/om", bin+"/om", 1),
-		"moved/.claude/settings.json": strings.Replace(memMade, "/x/bin/om", bin+"/om", 1), ".qwen/QWEN.md": line + "\n",
+		"moved/.codex/rules/om-memory.rules": strings.ReplaceAll(memRule, "/x/bin/om", bin+"/om"), "moved/.gemini/.gemini/policies/om-memory.toml": strings.ReplaceAll(memPolicy, "/x/bin/om", bin+"/om"),
+		"moved/.claude/settings.json": strings.ReplaceAll(memMade, "/x/bin/om", bin+"/om"), ".qwen/QWEN.md": line + "\n",
 	} {
 		if got := m.get(name); got != want {
 			t.Errorf("%s holds %q, want %q", name, got, want)
@@ -752,7 +823,7 @@ func TestMemorySetupMoved(t *testing.T) {
 		}
 	}
 	for name := range after {
-		if _, was := usual[name]; !was && !strings.Contains(name, "/moved/") && !strings.Contains(name, ".qwen/") && name != filepath.Join(m.home, ".openmachine") {
+		if _, was := usual[name]; !was && !strings.Contains(name, "/moved/") && !strings.Contains(name, ".qwen/") && !strings.HasPrefix(name, filepath.Join(m.home, ".openmachine")) {
 			t.Errorf("setup made %s", name)
 		}
 	}
