@@ -8,7 +8,7 @@
 //	om proxy [-state DIR] HOST
 //	om git-credential get|store|erase
 //	om github pr create|view|list ... | ci [REF]
-//	om memory record|query|get|view|propose|mark|brief|guide|setup ...
+//	om memory brief|guide|record|propose|mark|get|query|groups|group|view|setup ...
 //
 // The daemon takes its state and the Connector's identity from HOME. On
 // Linux every other command is the headless product's.
@@ -94,7 +94,9 @@ func main() {
 			fmt.Fprintf(os.Stderr, "om: %v\n", err)
 			os.Exit(1)
 		}
-		os.Exit(daemon.Memory(self, account, os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+		// The folder it runs in decides the project, as getcwd names it: $PWD may be stale.
+		dir, _ := syscall.Getwd()
+		os.Exit(daemon.Memory(self, account, dir, os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	default:
 		usage()
 	}
@@ -103,6 +105,6 @@ func main() {
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: om daemon -core-python PATH [-core-state DIR] [-core-config FILE]\n       om proxy [-state DIR] HOST\n"+
 		"       om git-credential get|store|erase\n       om github pr create|view|list ... | ci [REF]\n"+
-		"       om memory record|query|get|view|propose|mark|brief|guide|setup ...")
+		"       om memory brief|guide|record|propose|mark|get|query|groups|group|view|setup ...")
 	os.Exit(2)
 }

@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -149,12 +151,25 @@ func (c *command) ref(id string) (*doc, error) {
 	switch {
 	case d == nil && c.exists(id):
 		return nil, fmt.Errorf("%s cannot be read by this om: its file is damaged, or a later om wrote it", id)
+	case d == nil && c.kept(id):
+		return nil, fmt.Errorf("%s is in ~/.openmachine/memory, which om does not use in a temporary folder: run this write in the task's folder, giving --file the document's full path", id)
 	case d == nil:
 		return nil, fmt.Errorf("%s does not exist", id)
 	case d.later || d.standing == "unknown":
-		return nil, fmt.Errorf("%s is from a later om, or was changed by one; this om writes nothing about it. To update Open Machine: %s", id, c.how())
+		return nil, fmt.Errorf("%s is from a later om, or was changed by one; this om writes nothing about it. The person can update Open Machine: %s", id, c.how())
 	}
 	return d, nil
+}
+
+// kept reports whether the person's store holds a file of id while this command uses a
+// temporary folder's own store; only the file's name is looked for.
+func (c *command) kept(id string) bool {
+	person := filepath.Join(c.home, ".openmachine", "memory")
+	if c.root == person || !idForm.MatchString(id) {
+		return false
+	}
+	found, _ := filepath.Glob(filepath.Join(person, "*", "*", id+".md"))
+	return len(found) > 0
 }
 
 // conclusion returns the conclusion a write names.
@@ -174,7 +189,7 @@ func (c *command) conclusion(id string) (*doc, error) {
 func live(d *doc) bool { return d.standing == "current" || d.standing == "disputed" }
 
 // record is om memory record: one experiment or note, checked and written.
-func (c *command) record(domain string) error {
+func (c *command) record(o options) error {
 	d, err := c.input()
 	if err == nil {
 		err = verify(d, record[:1])
@@ -190,9 +205,12 @@ func (c *command) record(domain string) error {
 		return err
 	}
 	c.load(nil, io.Discard)
+	if err := c.settle(d, o); err != nil {
+		return err
+	}
 	front := d.front
 	if prefix == "EXP" {
-		computed, err := c.measured(d, domain)
+		computed, err := c.measured(d)
 		if err != nil {
 			return err
 		}
@@ -201,21 +219,22 @@ func (c *command) record(domain string) error {
 	if id := d.str("replaces"); id != "" {
 		if old, err := c.ref(id); err != nil {
 			return err
-		} else if old.folder != "records" || old.str("kind") != d.str("kind") || old.domain != domain {
-			return fmt.Errorf("replaces %s is not %s in %s", id, a, domain)
+		} else if old.folder != "records" || old.str("kind") != d.str("kind") {
+			return fmt.Errorf("replaces %s is not %s", id, a)
 		}
 	}
-	written, err := c.write(domain, prefix, front, d.body)
+	written, err := c.write(c.folder(d.str("project")), prefix, front, d.body)
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(c.stdout, "%s\n%s\n", written.id, line(written))
+	c.join(written)
 	return nil
 }
 
 // measured checks what an experiment's status claims, against its baseline when it names
 // one, and returns the lines om computes: baseline_value and change_pct.
-func (c *command) measured(d *doc, domain string) (string, error) {
+func (c *command) measured(d *doc) (string, error) {
 	status := d.str("status")
 	value, hasValue := d.num("value")
 	kept := status == "adopted" || status == "rejected"
@@ -236,7 +255,20 @@ func (c *command) measured(d *doc, domain string) (string, error) {
 	case (kept || status == "baseline") && !hasValue:
 		return "", fmt.Errorf("status %q needs a value", status)
 	case kept && d.str("baseline") == "":
-		return "", fmt.Errorf("status %q needs a baseline: record the reference run first", status)
+		// Name the runs this one may compare with: the newest that stand, of this task and workload.
+		var runs []string
+		for _, b := range c.docs {
+			if b.folder == "records" && b.standing == "standing" && oneOf("baseline|adopted", b.str("status")) && b.str("task") == d.str("task") && b.str("workload") == d.str("workload") {
+				runs = append(runs, b.id)
+			}
+		}
+		slices.Sort(runs) // an experiment's ID starts with its instant
+		slices.Reverse(runs)
+		listed := ""
+		if len(runs) > 0 {
+			listed = " (" + strings.Join(runs[:min(3, len(runs))], ", ") + ")"
+		}
+		return "", fmt.Errorf("status %q needs a baseline: name a standing \"baseline\" or \"adopted\" run of this task and workload%s, or record the reference run first", status, listed)
 	case status == "baseline" && named:
 		return "", errors.New("a baseline run names no baseline")
 	case d.str("baseline") == "":
@@ -248,8 +280,8 @@ func (c *command) measured(d *doc, domain string) (string, error) {
 	}
 	base, measured := b.num("value")
 	switch {
-	case b.folder != "records" || b.str("kind") != "experiment" || b.domain != domain || !measured:
-		return "", fmt.Errorf("baseline %s is not a measured experiment in %s", b.id, domain)
+	case b.folder != "records" || b.str("kind") != "experiment" || !measured:
+		return "", fmt.Errorf("baseline %s is not a measured experiment", b.id)
 	case b.standing == "replaced":
 		return "", fmt.Errorf("baseline %s is replaced by %s: name that one, or another that stands", b.id, b.by)
 	case b.standing != "standing":
@@ -270,7 +302,7 @@ func (c *command) measured(d *doc, domain string) (string, error) {
 		}
 	}
 	theirs, _ := b.num("gpu_count")
-	if ours, _ := d.num("gpu_count"); kept && (b.str("gpu") != d.str("gpu") || theirs != ours) {
+	if ours, _ := d.num("gpu_count"); kept && (foldGPU(b.str("gpu")) != foldGPU(d.str("gpu")) || theirs != ours) {
 		return "", fmt.Errorf("baseline %s ran on %s %s, this one on %s %s: a comparison across hardware is \"diagnostic\", not %q", b.id, b.raw["gpu_count"], b.str("gpu"), d.raw["gpu_count"], d.str("gpu"), status)
 	}
 	if !hasValue {
@@ -291,7 +323,7 @@ func (c *command) measured(d *doc, domain string) (string, error) {
 
 // propose is om memory propose: one conclusion, checked and written, which names the
 // conclusion it supersedes, if any.
-func (c *command) propose(domain, supersede, why string, dispute bool) error {
+func (c *command) propose(o options, supersede, why string, dispute bool) error {
 	d, err := c.input("software", "supersedes", "reason")
 	if err == nil {
 		err = d.check("claim", conclusion)
@@ -304,10 +336,15 @@ func (c *command) propose(domain, supersede, why string, dispute bool) error {
 		return err
 	case !topicName.MatchString(d.str("topic")):
 		return errors.New("topic must be 1 to 64 of a-z, 0-9 and -")
+	case d.str("topic") == "group":
+		return fmt.Errorf("topic group is kept by om memory group: on the person's word, run %s memory group GROUP PROJECT...", c.self)
 	case supersede != "" && d.str("basis") == "inferred":
 		return errors.New("an inferred conclusion waits for its person. Propose it without --supersede; after their yes, mark confirm, then mark supersede")
 	}
 	c.load(nil, io.Discard)
+	if err := c.settle(d, o); err != nil {
+		return err
+	}
 	var newest *doc // the newest experiment in evidence
 	for _, id := range d.list("evidence") {
 		e, err := c.ref(id)
@@ -328,17 +365,19 @@ func (c *command) propose(domain, supersede, why string, dispute bool) error {
 			return err
 		} else if !live(old) {
 			return fmt.Errorf("%s is %s; only a standing conclusion can be superseded", old.id, old.standing)
-		} else if err := sameScope(old, d, "this one"); err != nil {
+		} else if p := c.projectOf(old); p != "" && p != c.projectOf(d) {
+			return fmt.Errorf(`%s is a conclusion of project %s, so this one cannot supersede it. To replace it, write yours with "project": %s`, old.id, p, quote(p))
+		} else if err := c.sameScope(old, d, "this one"); err != nil && !c.resized(old, d) {
 			return err
 		}
 	}
 	for _, k := range c.docs {
-		if k.folder == "knowledge" && k != old && live(k) && k.scope() == d.scope() && d.str("basis") != "inferred" && !dispute {
+		if k.folder == "knowledge" && k != old && live(k) && c.scope(k) == c.scope(d) && d.str("basis") != "inferred" && !dispute {
 			// Two already in dispute: superseding either names the other, so say how to settle them.
 			if old != nil {
 				return fmt.Errorf("%s also stands for this topic and scope, in dispute with %s. Settle them first with mark supersede LOSER --by WINNER --author NAME --reason TEXT, then supersede the one that is left", k.id, old.id)
 			}
-			return fmt.Errorf("%s already stands for this topic and scope. Run again with --supersede %s --reason TEXT to replace it, or --dispute to keep both", k.id, k.id)
+			return fmt.Errorf("%s already stands for this topic and scope. If your evidence is newer and like for like, run again with --supersede %s --reason TEXT; if its conditions differ, give a narrower scope; if you cannot tell, use --dispute and tell the person", k.id, k.id)
 		}
 	}
 	front := d.front
@@ -350,11 +389,12 @@ func (c *command) propose(domain, supersede, why string, dispute bool) error {
 	if old != nil {
 		front += "supersedes: " + quote(old.id) + "\nreason: " + quote(why) + "\n"
 	}
-	written, err := c.write(domain, "K", front, d.body)
+	written, err := c.write(c.folder(d.str("project")), "K", front, d.body)
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(c.stdout, "%s\t%s\n", written.id, written.standing)
+	c.join(written)
 	return nil
 }
 
@@ -374,6 +414,8 @@ func (c *command) mark(kind, id, by, author, why string) error {
 	switch {
 	case err != nil:
 		return err
+	case membership(target):
+		return fmt.Errorf("%s says which groups %s is in; change it with %s memory group GROUP|alone %s, on the person's word", id, target.str("project"), c.self, word(target.str("project")))
 	case kind == "archive" && target.standing == "archived":
 		return fmt.Errorf("%s is archived already", id)
 	case kind == "confirm" && target.standing != "pending":
@@ -387,7 +429,7 @@ func (c *command) mark(kind, id, by, author, why string) error {
 			return err
 		} else if !live(other) {
 			return fmt.Errorf("%s is %s; only a standing conclusion can supersede another", by, other.standing)
-		} else if err := sameScope(target, other, by); err != nil {
+		} else if err := c.sameScope(target, other, by); err != nil {
 			return err
 		}
 	}
@@ -401,11 +443,42 @@ func (c *command) mark(kind, id, by, author, why string) error {
 
 // sameScope refuses a conclusion, named, that would supersede old with another topic or scope:
 // a narrower scope stands beside old, and what no longer holds anywhere is archived.
-func sameScope(old, by *doc, named string) error {
-	if old.scope() == by.scope() {
+func (c *command) sameScope(old, by *doc, named string) error {
+	if c.scope(old) == c.scope(by) {
 		return nil
 	}
 	return fmt.Errorf("%s is not of the topic and scope of %s, so it cannot supersede it. A conclusion of a narrower scope stands beside it; archive one that no longer holds", named, old.id)
+}
+
+// projectOf is d's project, one of this place's reading set counted as this place's project.
+func (c *command) projectOf(d *doc) string {
+	if p := d.str("project"); p == "" || c.project == "" || !c.holds(d) {
+		return p
+	}
+	return c.project
+}
+
+// scope is d's scope as a write compares it: its project as projectOf says, so a conclusion kept
+// under an older name of this place's project holds for the project, and its machine and GPU as
+// a query folds them, so one an older om spelled otherwise holds for the same ones.
+func (c *command) scope(d *doc) string {
+	folded := *d
+	folded.val = maps.Clone(d.val)
+	folded.val["machine"], folded.val["gpu"], folded.val["project"] = readMachine(d.str("machine")), foldGPU(d.str("gpu")), c.projectOf(d)
+	return folded.scope()
+}
+
+// resized reports whether by may supersede old once, across scopes: old names a GPU with no
+// size, by one identity of it, and their scopes are equal with old's GPU so named.
+func (c *command) resized(old, by *doc) bool {
+	gpu := old.str("gpu")
+	if gpu == "" || strings.Contains(gpu, "[") || !identity.MatchString(by.str("gpu")) || loose(gpu) != loose(by.str("gpu")) {
+		return false
+	}
+	was := *old
+	was.val = maps.Clone(old.val)
+	was.val["gpu"] = by.str("gpu")
+	return c.scope(&was) == c.scope(by)
 }
 
 // event is the front matter of an event, which has no body.

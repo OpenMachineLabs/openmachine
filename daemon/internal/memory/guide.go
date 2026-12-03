@@ -6,39 +6,23 @@ import (
 	"strings"
 )
 
-// guideText teaches an agent the store and its commands. It is all an agent is told:
-// one line in its instructions has it run brief, whose last line names the guide.
-//
-//go:embed guide.md
-var guideText string
+// guideText teaches an agent the store and its commands, and experimentText how to keep a
+// measured run. An agent is told no more: one line in its instructions has it run brief,
+// whose last line names the guide, which names the measuring page.
+var (
+	//go:embed guide.md
+	guideText string
+	//go:embed experiment.md
+	experimentText string
+)
 
-// guide is om memory guide: the text, each command under the name om was started by,
-// then what each domain holds.
-func (c *command) guide() error {
-	c.load(nil, c.stderr)
-	fmt.Fprint(c.stdout, strings.ReplaceAll(guideText, "om memory ", c.self+" memory "))
-	for i, domain := range c.domains {
-		records, conclusions, waiting := 0, 0, 0
-		for _, d := range c.docs {
-			switch {
-			case d.domain != domain:
-			case d.standing == "pending":
-				waiting++
-			case shown(d) && d.folder == "records":
-				records++
-			case shown(d):
-				conclusions++
-			}
-		}
-		if i == 0 {
-			fmt.Fprintln(c.stdout)
-		}
-		fmt.Fprintf(c.stdout, "%s: %d records, %d conclusions standing", domain, records, conclusions)
-		if waiting > 0 {
-			fmt.Fprintf(c.stdout, ", %d waiting for the person", waiting)
-		}
-		fmt.Fprintln(c.stdout)
+// guide is om memory guide: the text, or the measuring page, each command under the name om
+// was started by. It reads nothing.
+func (c *command) guide(experiment bool) error {
+	text := guideText
+	if experiment {
+		text = experimentText
 	}
-	c.updates()
+	fmt.Fprint(c.stdout, strings.ReplaceAll(text, "om memory ", c.self+" memory "))
 	return nil
 }

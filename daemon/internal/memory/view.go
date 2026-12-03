@@ -147,7 +147,17 @@ type viewer struct {
 	skipped  int               // files the store could not read
 	w, h     int
 	listW    int // the list's width as last drawn, 0 when hidden
+
+	// The Groups page as om memory groups lists it, whether a project there is in two groups
+	// or more, each group's projects, and each top folder's project's membership.
+	table  [][]string
+	many   bool
+	in     map[string][]string
+	member map[string]*doc
 }
+
+// groupsKey is the Groups row's, which no folder's name can be.
+const groupsKey = "/groups"
 
 type row struct {
 	depth int
@@ -178,7 +188,7 @@ func newViewer(s *store, skipped int) *viewer {
 	v := &viewer{domains: s.domains, byID: s.byID, folders: map[string][]*doc{}, lower: map[*doc]string{}, back: map[string][]link{}, open: map[string]bool{}, props: true, skipped: skipped}
 	docs := slices.DeleteFunc(slices.Clone(s.docs), func(d *doc) bool { return d.bare })
 	slices.SortFunc(docs, func(a, b *doc) int { return strings.Compare(b.stamp(), a.stamp()) })
-	v.all, v.isKey = docs, map[string]bool{"kind": true, "status": true, "domain": true, "id": true}
+	v.all, v.isKey = docs, map[string]bool{"kind": true, "status": true, "folder": true, "id": true}
 	for _, d := range docs {
 		for _, key := range d.keys {
 			if !v.isKey[key] {
@@ -194,12 +204,16 @@ func newViewer(s *store, skipped int) *viewer {
 			}
 		}
 	}
-	// Domains and conclusions start open, and so does a folder of a few files.
+	// Top folders start closed; in one, conclusions start open, and so does a folder of a few files.
 	for _, domain := range v.domains {
-		v.open[domain] = true
 		for _, kind := range kinds {
 			v.open[domain+"/"+kind] = kind == "knowledge" || len(v.folders[domain+"/"+kind]) <= 5
 		}
+	}
+	v.table, v.many = s.table()
+	v.in, v.member = s.grouped(), map[string]*doc{}
+	for _, m := range s.memberships() {
+		v.member[m.domain] = m
 	}
 	slices.Sort(v.keyList)
 	v.build()
@@ -312,13 +326,13 @@ func (v *viewer) matches(d *doc, terms []term) bool {
 }
 
 // held are the values d holds under key as a search reads them: how it stands, its kind,
-// domain or ID, or a property's.
+// top folder or ID, or a property's.
 func held(d *doc, key string) []string {
 	s := ""
 	switch key {
 	case "status":
 		s = status(d)
-	case "domain":
+	case "folder":
 		s = d.domain
 	case "id":
 		s = d.id
@@ -351,7 +365,7 @@ type hint struct {
 var searchHints = []hint{
 	{"kind:", "note, experiment, conclusion, event", false, 0},
 	{"status:", "adopted, rejected, current, replaced…", false, 0},
-	{"domain:", "the domain it is in", false, 0},
+	{"folder:", "the top folder it is in", false, 0},
 	{"author:", "who wrote it", false, 0},
 	{"project:", "the project it is about", false, 0},
 	{"[", "any property, as in [basis:user_stated]", false, 0},
@@ -369,7 +383,7 @@ func (v *viewer) hints() (string, []hint) {
 	}
 	key, part, named := strings.Cut(strings.ToLower(word), ":")
 	if !named {
-		keys := []string{"kind", "status", "domain", "author", "project", "id"}
+		keys := []string{"kind", "status", "folder", "author", "project", "id"}
 		if bracket {
 			keys = v.keyList
 		}
@@ -470,6 +484,9 @@ func (v *viewer) build() {
 	}
 	v.rows, v.count = nil, 0
 	all := v.query != ""
+	if len(v.in) > 0 && !all {
+		v.rows = append(v.rows, row{key: groupsKey, n: len(v.in)})
+	}
 	for _, domain := range v.domains {
 		var inner []row
 		n := 0
@@ -505,6 +522,12 @@ func (v *viewer) doc() *doc {
 		return r.doc
 	}
 	return nil
+}
+
+// readable reports whether the chosen row is read as a page: a file, or the Groups row.
+func (v *viewer) readable() bool {
+	r := v.row()
+	return r != nil && (r.doc != nil || r.key == groupsKey)
 }
 
 // handle acts on one key, and reports whether the view goes on.
@@ -588,14 +611,14 @@ func (v *viewer) key(k key) bool {
 			v.endSearch()
 		}
 	case "tab", "btab":
-		v.reading = v.doc() != nil && !v.reading
+		v.reading = v.readable() && !v.reading
 	case "p":
 		v.props = !v.props
 	case "h":
 		v.hideOld = !v.hideOld
 		v.build()
 	case "z":
-		v.zoom = v.doc() != nil && !v.zoom
+		v.zoom = v.readable() && !v.zoom
 	case "l":
 		if d := v.doc(); d != nil {
 			if v.links = v.linksOf(d); len(v.links) > 0 {
@@ -629,12 +652,12 @@ func (v *viewer) key(k key) bool {
 	case "right", "enter":
 		switch r := v.row(); {
 		case r == nil:
-		case r.doc == nil && v.query == "":
+		case !v.readable() && v.query == "":
 			v.open[r.key] = k.name == "right" || !v.open[r.key]
 			v.build()
-		case r.doc != nil && v.reading && k.name == "enter":
+		case v.readable() && v.reading && k.name == "enter":
 			v.zoom = true
-		case r.doc != nil:
+		case v.readable():
 			v.reading = true
 		}
 	case "left":
@@ -703,15 +726,15 @@ func (v *viewer) click(x, y int) {
 		if line := v.scroll + y - 1; line >= 0 && line < len(v.to) && v.to[line] != nil {
 			v.follow(v.to[line])
 		} else {
-			v.reading = v.doc() != nil
+			v.reading = v.readable()
 		}
 	case i < len(v.rows):
-		if i == v.sel && v.rows[i].doc != nil {
+		if i == v.sel && v.readable() {
 			v.reading = true
 			return
 		}
 		v.sel, v.reading = i, false
-		if r := v.rows[i]; r.doc == nil && v.query == "" {
+		if r := v.rows[i]; !v.readable() && v.query == "" {
 			v.open[r.key] = !v.open[r.key]
 			v.build()
 		}
@@ -950,7 +973,9 @@ func (v *viewer) drawList(s *screen, w int) {
 		if r.doc == nil {
 			arrow := map[bool]string{true: "▾ ", false: "▸ "}[v.open[r.key] || v.query != ""]
 			name, style := r.key, bold+fg(253)
-			if r.depth > 0 {
+			if r.key == groupsKey {
+				arrow, name, style = "◆ ", "Groups", bold+fg(110)
+			} else if r.depth > 0 {
 				name, style = r.key[strings.Index(r.key, "/")+1:], fg(250)
 			}
 			n := strconv.Itoa(r.n)
@@ -1102,7 +1127,25 @@ func shownKeys(d *doc) []string {
 
 // folder lists a domain's folders, or a folder's files, each file a link.
 func (v *viewer) folder(t *text, r row, w int) {
-	t.add(nil, []span{{strings.ReplaceAll(r.key, "/", " › "), bold + fg(255)}}, []span{{plural(r.n, "file"), fg(246)}}, nil)
+	if r.key == groupsKey {
+		v.groups(t, w)
+		return
+	}
+	t.add(nil, []span{{strings.ReplaceAll(r.key, "/", " › "), bold + fg(255)}}, []span{{plural(r.n, "file"), fg(246)}})
+	if r.depth == 0 && len(v.in) > 0 && r.key != "no-project" {
+		m := v.member[r.key]
+		if len(groupsIn(m)) == 0 {
+			t.add(nil, []span{{shownGroups(groupsIn(m)), fg(243)}})
+		}
+		for _, g := range groupsIn(m) {
+			line := []span{{"group ", fg(246)}, {g, bold + fg(110)}}
+			if others := slices.DeleteFunc(slices.Clone(v.in[g]), func(q string) bool { return strings.EqualFold(q, m.str("project")) }); len(others) > 0 {
+				line = append(line, span{", with " + strings.Join(others, ", "), fg(246)})
+			}
+			t.add(nil, wrap(line, w)...)
+		}
+	}
+	t.add(nil, nil)
 	if r.depth == 0 {
 		for _, kind := range kinds {
 			if n := len(v.files(r.key + "/" + kind)); n > 0 {
@@ -1116,11 +1159,49 @@ func (v *viewer) folder(t *text, r row, w int) {
 	}
 }
 
+// groups is the Groups page: each group and its projects as om memory groups lists them,
+// wrapped at w.
+func (v *viewer) groups(t *text, w int) {
+	t.add(nil, []span{{"Groups", bold + fg(255)}}, []span{{plural(len(v.in), "group") + " · to change one, tell your agent", fg(246)}}, nil)
+	width := 0
+	for _, row := range v.table {
+		width = max(width, cells(row[0])+1)
+	}
+	for _, row := range v.table {
+		style := bold + fg(110)
+		if row[0] == "no group:" {
+			style = bold + fg(245)
+		}
+		line, n := []span{{fmt.Sprintf("%-*s", width, row[0]), style}}, width
+		for i, p := range row[1:] {
+			if i > 0 && n+1+cells(p) > w {
+				t.add(nil, line)
+				line, n = []span{{strings.Repeat(" ", width), ""}}, width
+			} else if i > 0 {
+				line, n = append(line, span{" ", ""}), n+1
+			}
+			name, many := strings.CutSuffix(p, "+")
+			line, n = append(line, span{name, fg(252)}), n+cells(p)
+			if many {
+				line = append(line, span{"+", bold + fg(221)})
+			}
+		}
+		t.add(nil, line)
+	}
+	if v.many {
+		t.gap()
+		t.add(nil, []span{{"+", bold + fg(221)}, {" in more than one group", fg(243)}})
+	}
+}
+
 func (v *viewer) drawBars(s *screen, where string) {
 	s.fill(0, 0, v.w, 1, bg(235))
 	x := s.put(1, 0, v.w, span{" om memory ", bold + fg(235) + bg(110)})
 	s.put(x+2, 0, v.w, span{"~/.openmachine/memory", fg(245)})
-	right := plural(v.count, "file") + " · " + plural(len(v.domains), "domain")
+	right := plural(v.count, "file") + " · " + plural(len(v.domains), "project")
+	if len(v.in) > 0 {
+		right += " · " + plural(len(v.in), "group")
+	}
 	if v.query != "" {
 		right = "search “" + strings.TrimSpace(v.query) + "” · " + plural(v.count, "file")
 	}

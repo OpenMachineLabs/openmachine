@@ -42,75 +42,18 @@ func TestMemoryView(t *testing.T) {
 		"before \x1b]52;c;aGk=\x07 after \x1b[2J and \u202egnirts\u202c.\n\nneedle 中文 cafe\u0301 か\u3099\n\nSee https://example.com/gpu\n")
 	put("records", "NOTE-20261201T060000.000000Z-0000000e", "not a document")
 
-	master, slave := terminalPair(t)
-	height := 0
-	resize := func(rows int) {
-		t.Helper()
-		if err := unix.IoctlSetWinsize(int(master.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: uint16(rows), Col: 110}); err != nil {
-			t.Fatal(err)
-		}
-		height = rows
-	}
-	resize(30)
-	before, err := unix.IoctlGetTermios(int(slave.Fd()), getTermios)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var mu sync.Mutex
-	var out strings.Builder
-	go func() {
-		b := make([]byte, 4096)
-		for {
-			n, err := master.Read(b)
-			mu.Lock()
-			out.Write(b[:n])
-			mu.Unlock()
-			if err != nil {
-				return
-			}
-		}
-	}()
-	written := func() string {
-		mu.Lock()
-		defer mu.Unlock()
-		return out.String()
-	}
-	var errs strings.Builder
-	exit := make(chan int, 1)
-	go func() { exit <- daemon.Memory(m.self, m.home, []string{"view"}, slave, slave, &errs) }()
+	v := memView(t, m, 110, 30)
 
-	// screen waits until the last frame, drawn whole, shows each of wants, and none that starts
-	// with !, and returns its rows as plain text.
-	sequence := regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
-	screen := func(wants ...string) []string {
-		t.Helper()
-		frame := ""
-		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-			s := written()
-			if i := strings.LastIndex(s, "\x1b[H"); i >= 0 && strings.HasSuffix(s, "\x1b[0m") && strings.Count(s[i:], "\r\n") == height-1 {
-				frame = sequence.ReplaceAllString(s[i+3:], "")
-				if !slices.ContainsFunc(wants, func(want string) bool {
-					absent, negated := strings.CutPrefix(want, "!")
-					return strings.Contains(frame, absent) == negated
-				}) {
-					return strings.Split(frame, "\r\n")
-				}
-			}
-		}
-		t.Fatalf("the screen never showed %q; it shows:\n%s", wants, frame)
-		return nil
-	}
-	send := func(keys string) {
-		t.Helper()
-		if _, err := master.WriteString(keys); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	// The conclusion opens first: its claim, properties and the links to its evidence.
-	rows := screen("Batch 24 is the largest that fits")
+	// Top folders start closed, each counted as a project; with no group, no Groups row and no
+	// project's groups. In one, its conclusion comes first: its claim, properties and the links
+	// to its evidence.
+	v.screen("▸ training", "3 files · 1 project · 1 unreadable", "!Groups", "!no group")
+	v.send("\x1b[C")
+	v.screen("▾ training")
+	v.send("\x1b[B\x1b[B")
+	rows := v.screen("Batch 24 is the largest that fits")
 	page := strings.Join(rows, "\n")
-	for _, want := range []string{"asr-batch-size", "● current  ·  evidence missing", "Properties", "basis", "user_stated", "Links", "evidence  ● An old process held the GPU", "3 files · 1 domain · 1 unreadable"} {
+	for _, want := range []string{"asr-batch-size", "● current  ·  evidence missing", "Properties", "basis", "user_stated", "Links", "evidence  ● An old process held the GPU"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the conclusion's page lacks %q:\n%s", want, page)
 		}
@@ -120,107 +63,101 @@ func TestMemoryView(t *testing.T) {
 	for y, row := range rows {
 		if i := strings.Index(row, "evidence  ● Batch 24  -12.5%"); i >= 0 {
 			x := utf8.RuneCountInString(row[:i]) + 1
-			send("\x1b[<0;")
+			v.send("\x1b[<0;")
 			time.Sleep(50 * time.Millisecond)
-			send(fmt.Sprintf("%d;%dM\x1b[<0;%d;%dm", x, y+1, x, y+1))
+			v.send(fmt.Sprintf("%d;%dM\x1b[<0;%d;%dm", x, y+1, x, y+1))
 			clicked = true
 		}
 	}
 	if !clicked {
 		t.Fatalf("no link to the experiment:\n%s", page)
 	}
-	page = strings.Join(screen("audio_hours_per_wall_sec 0.153 (higher is better)"), "\n")
+	page = strings.Join(v.screen("audio_hours_per_wall_sec 0.153 (higher is better)"), "\n")
 	if !strings.Contains(page, "evidence for  ● asr-batch-size") || !strings.Contains(page, "● adopted") {
 		t.Errorf("the experiment's page:\n%s", page)
 	}
 	// Esc, with nothing typed, leaves a search on the file it started from.
-	send("/")
-	screen("3 files match")
-	send("\x1b")
-	screen("audio_hours_per_wall_sec 0.153 (higher is better)", "!files match")
+	v.send("/")
+	v.screen("3 files match")
+	v.send("\x1b")
+	v.screen("audio_hours_per_wall_sec 0.153 (higher is better)", "!files match")
 	// Backspace returns to the conclusion the link was in.
-	send("\x7f")
-	screen("Batch 24 is the largest that fits")
+	v.send("\x7f")
+	v.screen("Batch 24 is the largest that fits")
 	// The links popup, scrolled down in a short window, is drawn whole when the window grows.
-	resize(9)
-	send("l")
-	screen("evidence      ● Batch 24", "!evidence      ● An old process")
-	send("\x1b[B")
-	screen("evidence      ● An old process", "!evidence      ● Batch 24")
-	resize(30)
-	screen("evidence      ● Batch 24", "evidence      ● An old process")
-	send("q")
-	screen("!evidence      ●")
+	v.resize(110, 9)
+	v.send("l")
+	v.screen("evidence      ● Batch 24", "!evidence      ● An old process")
+	v.send("\x1b[B")
+	v.screen("evidence      ● An old process", "!evidence      ● Batch 24")
+	v.resize(110, 30)
+	v.screen("evidence      ● Batch 24", "evidence      ● An old process")
+	v.send("q")
+	v.screen("!evidence      ●")
 	// In a search, enter keeps the file chosen among the matches.
-	send("/batch")
-	screen("2 files match")
-	send("\x1b[B\x1b[B\r")
-	screen("search “batch” · 2 files", "audio_hours_per_wall_sec 0.153 (higher is better)")
+	v.send("/batch")
+	v.screen("2 files match")
+	v.send("\x1b[B\x1b[B\r")
+	v.screen("search “batch” · 2 files", "audio_hours_per_wall_sec 0.153 (higher is better)")
 	// A search finds the note by its text, which shows with its control characters inert.
-	send("\x1b")
-	rows = screen("!search “batch”")
+	v.send("\x1b")
+	rows = v.screen("!search “batch”")
 	// A click closes the records folder; a search still finds the note, and ending it keeps the note.
 	for y, row := range rows {
 		if i := strings.Index(row, "▾ records"); i >= 0 {
 			x := utf8.RuneCountInString(row[:i]) + 1
-			send(fmt.Sprintf("\x1b[<0;%d;%dM", x, y+1))
+			v.send(fmt.Sprintf("\x1b[<0;%d;%dM", x, y+1))
 		}
 	}
-	screen("▸ records")
-	send("/needle\r")
-	page = strings.Join(screen("before ·]52;c;aGk=· after ·[2J and ·gnirts·."), "\n")
+	v.screen("▸ records")
+	v.send("/needle\r")
+	page = strings.Join(v.screen("before ·]52;c;aGk=· after ·[2J and ·gnirts·."), "\n")
 	// Combining marks stay with the character before them.
 	if !strings.Contains(page, "needle 中文 cafe\u0301 か\u3099") || !strings.Contains(page, "1 file") {
 		t.Errorf("the search's page:\n%s", page)
 	}
-	send("\x1b")
-	screen("needle 中文", "!search “needle”", "▾ records")
+	v.send("\x1b")
+	v.screen("needle 中文", "!search “needle”", "▾ records")
 	// Under the search box are its options. A word begins a key, tab puts it in, and the
 	// values of that key show with how many files hold each.
-	send("/")
-	screen("Search options", "status:", "[basis:user_stated]")
-	send("sta\t")
-	screen("Values of status", `● status:"adopted"`, `● status:"current"`, `status:"note"`)
+	v.send("/")
+	v.screen("Search options", "status:", "folder:", "!domain:", "[basis:user_stated]")
+	v.send("sta\t")
+	v.screen("Values of status", `● status:"adopted"`, `● status:"current"`, `status:"note"`)
 	// A click on a value puts it in, which matches that value and no other, as many files as
 	// it says; - leaves out the files that match what follows.
-	send("\x1b/project:")
-	rows = screen(`project:"asr-v2"`, `project:"asr"     1 file`)
+	v.send("\x1b/project:")
+	rows = v.screen(`project:"asr-v2"`, `project:"asr"     1 file`)
 	for y, row := range rows {
 		if i := strings.Index(row, `project:"asr"`); i >= 0 {
-			send(fmt.Sprintf("\x1b[<0;%d;%dM", utf8.RuneCountInString(row[:i])+1, y+1))
+			v.send(fmt.Sprintf("\x1b[<0;%d;%dM", utf8.RuneCountInString(row[:i])+1, y+1))
 		}
 	}
-	screen(`/ project:"asr" `, "1 file matches")
-	send("-kind:note")
-	screen("-kind:note▏", "0 files match")
+	v.screen(`/ project:"asr" `, "1 file matches")
+	v.send("-kind:note")
+	v.screen("-kind:note▏", "0 files match")
 	// In brackets a key is a key, so one no file has matches none.
-	send("\x1b/[nokey:x]")
-	screen("/ [nokey:x]▏", "0 files match")
+	v.send("\x1b/[nokey:x]")
+	v.screen("/ [nokey:x]▏", "0 files match")
 	// Inside a phrase a word is not a key, so tab puts none in.
-	send("\x1b/\"needle k\t")
-	screen(`/ "needle k▏`)
+	v.send("\x1b/\"needle k\t")
+	v.screen(`/ "needle k▏`)
 	// A property, a phrase and a URL, which is a word since no file has a key https.
 	for search, want := range map[string]string{"[basis:user_stated]": "Batch 24 is the largest that fits", `"held the"`: "An old process held the GPU", "https://example.com/gpu": "An old process held the GPU", "[tags]": "An old process held the GPU"} {
-		send("\x1b/" + search + "\r")
-		screen("search “"+search+"” · 1 file", want)
+		v.send("\x1b/" + search + "\r")
+		v.screen("search “"+search+"” · 1 file", want)
 	}
 	// [key] is any file with the key, also one whose list is empty.
-	send("\x1b/-[tags]\r")
-	screen("search “-[tags]” · 2 files")
-	send("q")
-	select {
-	case code := <-exit:
-		// What the read could not, it says once the terminal is set back.
-		if code != 0 || !strings.HasPrefix(errs.String(), "om: skipped ") || !strings.Contains(errs.String(), "0000000e.md: line 1 is not ---") || strings.Count(errs.String(), "\n") != 1 {
-			t.Errorf("om memory view: exit %d, %q", code, errs.String())
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("om memory view did not end on q")
+	v.send("\x1b/-[tags]\r")
+	v.screen("search “-[tags]” · 2 files")
+	// What the read could not, it says once the terminal is set back.
+	if code := v.quit(); code != 0 || !strings.HasPrefix(v.errs.String(), "om: skipped ") || !strings.Contains(v.errs.String(), "0000000e.md: line 1 is not ---") || strings.Count(v.errs.String(), "\n") != 1 {
+		t.Errorf("om memory view: exit %d, %q", code, v.errs.String())
 	}
-	for deadline := time.Now().Add(10 * time.Second); !strings.HasSuffix(written(), "\x1b[?1049l") && time.Now().Before(deadline); {
+	for deadline := time.Now().Add(10 * time.Second); !strings.HasSuffix(v.written(), "\x1b[?1049l") && time.Now().Before(deadline); {
 		time.Sleep(10 * time.Millisecond)
 	}
-	s := written()
+	s := v.written()
 	if !strings.HasSuffix(s, "\x1b[?1006l\x1b[?1000l\x1b[?7h\x1b[?25h\x1b[?1049l") {
 		t.Errorf("the view did not leave the other screen and mouse reports: ends %q", s[max(0, len(s)-40):])
 	}
@@ -229,9 +166,9 @@ func TestMemoryView(t *testing.T) {
 			t.Errorf("a file's text reached the terminal: %q", injected)
 		}
 	}
-	after, err := unix.IoctlGetTermios(int(slave.Fd()), getTermios)
-	if err != nil || *after != *before {
-		t.Errorf("the terminal was not set back: %+v, %v; was %+v", after, err, before)
+	after, err := unix.IoctlGetTermios(int(v.slave.Fd()), getTermios)
+	if err != nil || *after != *v.before {
+		t.Errorf("the terminal was not set back: %+v, %v; was %+v", after, err, v.before)
 	}
 }
 
@@ -243,4 +180,211 @@ func TestMemoryViewNeedsATerminal(t *testing.T) {
 	if want := "om: view needs a terminal; an agent reads the store with om memory query and om memory get\n"; code != 1 || out != "" || errs != want {
 		t.Errorf("om memory view without a terminal: exit %d, %q, %q; want 1 and %q", code, out, errs, want)
 	}
+}
+
+// The Groups row comes first and is chosen at start; its page is the rows om memory groups
+// prints, wrapped at the page's width, and read as a file's page. A project's page names its
+// groups with their other projects; no-project's names none. A search hides the row.
+func TestMemoryViewGroups(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	for _, p := range []string{"acme-api", "acme-cloud", "acme-desktop", "acme-web", "admin-api", "admin-web", "ui-kit", "shop-api", "shop-web", "blog", "dotfiles", "voice-app"} {
+		m.conclude(p, "t")
+	}
+	m.ok("", "group", "acme", "acme-api", "acme-cloud", "acme-desktop", "acme-web")
+	m.ok("", "group", "admin", "admin-api", "admin-web", "ui-kit")
+	m.ok("", "group", "storefront", "shop-api", "shop-web", "ui-kit", "--also")
+	m.ok("", "group", "alone", "voice-app")
+	groups := []string{
+		"Groups",
+		"3 groups · to change one, tell your agent",
+		"",
+		"acme:       acme-api acme-cloud acme-desktop acme-web",
+		"admin:      admin-api admin-web ui-kit+",
+		"storefront: shop-api shop-web ui-kit+",
+		"no group:   blog dotfiles voice-app",
+		"",
+		"+ in more than one group",
+	}
+
+	// At 80 columns the list is 32 wide and the page 44, from column 34.
+	v := memView(t, m, 80, 30)
+	rows := v.screen("12 projects · 3 groups", "3 groups · to change one, tell your agent", "→← open")
+	if first := strings.Fields(memCut(rows[1], 0, 32)); !slices.Equal(first, []string{"◆", "Groups", "3"}) {
+		t.Errorf("the list's first row is %q", first)
+	}
+	page := memPage(rows, 34)
+	if want := slices.Concat(groups[:3], []string{"acme:       acme-api acme-cloud acme-desktop", "            acme-web"}, groups[4:]); !slices.Equal(page, want) {
+		t.Errorf("the Groups page at 44 columns:\n%s\nwant\n%s", strings.Join(page, "\n"), strings.Join(want, "\n"))
+	}
+	// Tab and enter read it, enter again and z show it full width, as om memory groups prints it.
+	for _, keys := range []string{"\t", "\r"} {
+		v.send(keys)
+		v.screen("← list", "◆ Groups")
+		v.send("\x1b")
+		v.screen("→← open")
+	}
+	for _, keys := range []string{"\r\r", "z"} {
+		v.send(keys)
+		if page := memPage(v.screen("!◆ Groups", "acme-desktop acme-web"), 3); !slices.Equal(page, groups) {
+			t.Errorf("the Groups page full width:\n%s", strings.Join(page, "\n"))
+		}
+		v.send("\x1b\x1b")
+		v.screen("◆ Groups", "→← open")
+	}
+	if code := v.quit(); code != 0 {
+		t.Errorf("om memory view: exit %d, %q", code, v.errs.String())
+	}
+
+	// Blog alone in a group, and a file of no project.
+	m.ok("", "group", "journal", "blog")
+	m.dir = m.home
+	m.ok(memDoc(memNote), "record", "--no-project")
+	v = memView(t, m, 140, 50)
+	v.screen("13 projects · 4 groups", "◆ Groups")
+	for name, want := range map[string][]string{
+		"acme-api":   {"group acme, with acme-cloud, acme-desktop, acme-web"},
+		"ui-kit":     {"group admin, with admin-api, admin-web", "group storefront, with shop-api, shop-web"},
+		"blog":       {"group journal"},
+		"dotfiles":   {"no group"},
+		"voice-app":  {"alone"},
+		"no-project": nil,
+	} {
+		// A click on a top folder opens it, and shows its page from column 48.
+		for y, row := range v.screen() {
+			if strings.HasPrefix(memCut(row, 1, 46), "▸ "+name+" ") {
+				v.send(fmt.Sprintf("\x1b[<0;2;%dM", y+1))
+			}
+		}
+		page := memPage(v.screen("▾ "+name+" "), 48)
+		if len(page) < 3+len(want) || page[0] != name || !regexp.MustCompile(`^[0-9]+ files?$`).MatchString(page[1]) || !slices.Equal(page[2:2+len(want)], want) || page[2+len(want)] != "" {
+			t.Errorf("%s's page:\n%s\nwant its groups %q", name, strings.Join(page, "\n"), want)
+		}
+	}
+	// A search hides the row, also once kept; ending it shows the row again.
+	v.send("/")
+	v.screen("◆ Groups", "Search options")
+	v.send("acme")
+	v.screen("!◆ Groups", "files match")
+	v.send("\r")
+	v.screen("!◆ Groups", "search “acme”")
+	v.send("\x1b")
+	v.screen("◆ Groups", "!search “acme”")
+	if code := v.quit(); code != 0 {
+		t.Errorf("om memory view: exit %d, %q", code, v.errs.String())
+	}
+}
+
+// memCut is row's cells from to to, without the spaces at its end; each character here is one cell.
+func memCut(row string, from, to int) string {
+	r := []rune(row)
+	return strings.TrimRight(string(r[min(from, len(r)):min(to, len(r))]), " ")
+}
+
+// memPage is the page's lines on rows, from column x, without the blank lines at its end.
+func memPage(rows []string, x int) []string {
+	var page []string
+	for _, row := range rows[1 : len(rows)-1] {
+		page = append(page, memCut(row, x, 1<<20))
+	}
+	for len(page) > 0 && page[len(page)-1] == "" {
+		page = page[:len(page)-1]
+	}
+	return page
+}
+
+// A viewTerm is om memory view, run on a store in a terminal of its own.
+type viewTerm struct {
+	t             *testing.T
+	master, slave *os.File
+	before        *unix.Termios // the terminal's settings before view ran
+	height        int
+	mu            sync.Mutex
+	out           strings.Builder
+	errs          strings.Builder
+	exit          chan int
+}
+
+// memView runs om memory view on m's store in a terminal cols wide and rows high.
+func memView(t *testing.T, m *mem, cols, rows int) *viewTerm {
+	t.Helper()
+	v := &viewTerm{t: t, exit: make(chan int, 1)}
+	v.master, v.slave = terminalPair(t)
+	v.resize(cols, rows)
+	var err error
+	if v.before, err = unix.IoctlGetTermios(int(v.slave.Fd()), getTermios); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		b := make([]byte, 4096)
+		for {
+			n, err := v.master.Read(b)
+			v.mu.Lock()
+			v.out.Write(b[:n])
+			v.mu.Unlock()
+			if err != nil {
+				return
+			}
+		}
+	}()
+	go func() { v.exit <- daemon.Memory(m.self, m.home, m.dir, []string{"view"}, v.slave, v.slave, &v.errs) }()
+	return v
+}
+
+func (v *viewTerm) resize(cols, rows int) {
+	v.t.Helper()
+	if err := unix.IoctlSetWinsize(int(v.master.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: uint16(rows), Col: uint16(cols)}); err != nil {
+		v.t.Fatal(err)
+	}
+	v.height = rows
+}
+
+func (v *viewTerm) written() string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.out.String()
+}
+
+// viewSequence is a control sequence the view writes.
+var viewSequence = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
+
+// screen waits until the last frame, drawn whole, shows each of wants, and none that starts
+// with !, and returns its rows as plain text.
+func (v *viewTerm) screen(wants ...string) []string {
+	v.t.Helper()
+	frame := ""
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		s := v.written()
+		if i := strings.LastIndex(s, "\x1b[H"); i >= 0 && strings.HasSuffix(s, "\x1b[0m") && strings.Count(s[i:], "\r\n") == v.height-1 {
+			frame = viewSequence.ReplaceAllString(s[i+3:], "")
+			if !slices.ContainsFunc(wants, func(want string) bool {
+				absent, negated := strings.CutPrefix(want, "!")
+				return strings.Contains(frame, absent) == negated
+			}) {
+				return strings.Split(frame, "\r\n")
+			}
+		}
+	}
+	v.t.Fatalf("the screen never showed %q; it shows:\n%s", wants, frame)
+	return nil
+}
+
+func (v *viewTerm) send(keys string) {
+	v.t.Helper()
+	if _, err := v.master.WriteString(keys); err != nil {
+		v.t.Fatal(err)
+	}
+}
+
+// quit presses q and returns how view ended.
+func (v *viewTerm) quit() int {
+	v.t.Helper()
+	v.send("q")
+	select {
+	case code := <-v.exit:
+		return code
+	case <-time.After(10 * time.Second):
+		v.t.Fatal("om memory view did not end on q")
+	}
+	return 0
 }

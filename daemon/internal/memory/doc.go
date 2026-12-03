@@ -1,9 +1,10 @@
 // Package memory is om memory: what an agent tried and learned on this computer, kept as
-// Markdown files the person owns under ~/.openmachine/memory. A record says what happened, a
+// Markdown files the person owns under ~/.openmachine/memory, in a folder for each project, or
+// for a folder in a temporary root in that folder's own store. A record says what happened, a
 // conclusion what was learned, and an event, or a conclusion that supersedes another, changes
 // how one of them stands. om creates files and never changes or deletes one: whether a file
 // still stands is worked out, at each read, from the files that name it. Nothing here opens a
-// connection or asks the daemon.
+// connection or asks the daemon: machines' names come from the file the daemon keeps.
 package memory
 
 import (

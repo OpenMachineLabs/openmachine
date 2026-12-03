@@ -18,6 +18,7 @@ type store struct {
 	docs    []*doc
 	byID    map[string]*doc
 	skipped map[string]bool // the names, less .md, of files this om could not read
+	hidden  []string        // the knowledge folders and <id>.md files in them this om could not read
 	unread  bool            // a folder could not be listed, so a file not read may still exist
 	later   int             // how many files a later om wrote
 }
@@ -29,8 +30,7 @@ func load(root string, whole func(name string) bool, warn io.Writer) *store {
 	s := &store{root: root, byID: map[string]*doc{}, skipped: map[string]bool{}}
 	// A file's name is whatever was put in the folder: it is printed on one line, its control characters escaped.
 	skip := func(path string, err error) {
-		path = printable(strings.NewReplacer("\n", `\n`, "\t", `\t`).Replace(path))
-		fmt.Fprintf(warn, "om: skipped %s: %s\n", path, reason(err))
+		fmt.Fprintf(warn, "om: skipped %s: %s; it is left as it is\n", shownPath(path), reason(err))
 	}
 	domains, err := os.ReadDir(root)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -49,6 +49,9 @@ func load(root string, whole func(name string) bool, warn io.Writer) *store {
 			files, err := os.ReadDir(dir)
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				s.unread = true
+				if folder == "knowledge" {
+					s.hidden = append(s.hidden, dir)
+				}
 				skip(dir, err)
 			}
 			for _, file := range files {
@@ -64,6 +67,9 @@ func load(root string, whole func(name string) bool, warn io.Writer) *store {
 				}
 				if err != nil {
 					s.skipped[name] = true
+					if folder == "knowledge" && idForm.MatchString(name) {
+						s.hidden = append(s.hidden, path)
+					}
 					skip(path, err)
 				}
 			}
@@ -71,6 +77,11 @@ func load(root string, whole func(name string) bool, warn io.Writer) *store {
 	}
 	s.judge()
 	return s
+}
+
+// shownPath is path as om prints it, on one line, its control characters escaped.
+func shownPath(path string) string {
+	return printable(strings.NewReplacer("\n", `\n`, "\t", `\t`).Replace(path))
 }
 
 // read returns the document in the file at path: its front matter, and the rest too when whole.
@@ -158,26 +169,31 @@ func (s *store) exists(id string) bool {
 // write creates one file of the store under a new ID of prefix, whole or not at all, and
 // never replaces one. front is its front matter after id and created, which write sets.
 // It returns the document as a reader finds it.
-func (s *store) write(domain, prefix, front, body string) (*doc, error) {
+func (s *store) write(domain, prefix, front, body string, ready func() error) (*doc, error) {
 	for {
 		id, created := newID(prefix)
-		if d, err := s.put(domain, id, created, front, body); !errors.Is(err, fs.ErrExist) {
+		if d, err := s.put(domain, id, created, front, body, ready); !errors.Is(err, fs.ErrExist) {
 			return d, err
 		}
 	}
 }
 
-// put is write under an ID its caller made, and fails when a file has that ID already.
-func (s *store) put(domain, id, created, front, body string) (*doc, error) {
+// put is write under an ID its caller made, and fails when a file has that ID already. ready
+// runs once nothing refuses the file, just before it is created.
+func (s *store) put(domain, id, created, front, body string, ready func() error) (*doc, error) {
 	folder := folders[idForm.FindStringSubmatch(id)[1]]
 	dir := filepath.Join(s.root, domain, folder)
 	text := "---\nid: " + quote(id) + "\ncreated: " + quote(created) + "\n" + front + "---\n" + body
+	d, err := parse(text)
 	if len(text) > maxDoc {
 		return nil, errors.New("the input is not a document: it is over 1 MiB")
+	} else if err != nil {
+		return nil, err
+	} else if err := ready(); err != nil {
+		return nil, errors.New(err.Error()) // never a taken ID, which write would try again
 	} else if err := create(dir, id, text); err != nil {
-		return nil, fmt.Errorf("cannot write %s: %w. If you run in a sandbox, ask the person to allow writes to ~/.openmachine", filepath.Join(dir, id+".md"), cause(err))
+		return nil, unwritable(filepath.Join(dir, id+".md"), err)
 	}
-	d, _ := parse(text)
 	d.id, d.domain, d.folder = id, domain, folder
 	s.docs, s.byID[id] = append(s.docs, d), d
 	s.judge()
@@ -207,6 +223,11 @@ func create(dir, id, text string) error {
 		return err
 	}
 	return os.Link(temporary, filepath.Join(dir, id+".md"))
+}
+
+// unwritable says that path could not be written, and how a sandbox may allow it.
+func unwritable(path string, err error) error {
+	return fmt.Errorf("cannot write %s: %w. If you run in a sandbox, ask the person to allow writes to ~/.openmachine", path, cause(err))
 }
 
 // cause is the error under err, whose text is the system's own words without the path.

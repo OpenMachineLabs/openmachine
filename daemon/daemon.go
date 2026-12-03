@@ -187,6 +187,7 @@ func run(ctx context.Context, core Core, id *Identity, st *state) error {
 	// Everything below may use the authority; it applies leases, closing
 	// revoked connections, even before the network is up.
 	d.authority = NewAuthority(id.Origin, id.DeviceID, id.Key, d, d.log, CloudClient)
+	go d.keepNames(ctx)
 	sock, err := d.listenProxy()
 	if err != nil {
 		return err
