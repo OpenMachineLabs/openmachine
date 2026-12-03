@@ -98,6 +98,8 @@ func line(d *doc) string {
 	switch {
 	case d.standing == "replaced":
 		text += " (replaced by " + d.by + ")"
+	case d.forgotten():
+		text += " (forgotten)"
 	case d.standing == "archived" && d.folder == "records":
 		text += " (archived)"
 	case d.mark != "":
@@ -195,23 +197,7 @@ func (c *command) get(id string) error {
 	if !strings.HasSuffix(d.text, "\n") {
 		fmt.Fprintln(c.stdout)
 	}
-	var links, events []string
-	for _, key := range naming {
-		for _, other := range c.docs {
-			if !slices.Contains(other.names(key), id) {
-			} else if key != "target" || other.folder != "events" {
-				links = append(links, backName[key]+" "+other.id)
-			} else if other.bare {
-				events = append(events, other.id+" (later om)")
-			} else {
-				event := other.id + " " + other.str("type")
-				if other.str("by") != "" {
-					event += " by " + other.str("by")
-				}
-				events = append(events, event+" "+other.str("author")+": "+other.str("reason"))
-			}
-		}
-	}
+	links, events := c.named(id)
 	for _, key := range naming {
 		for _, named := range d.names(key) {
 			if !c.exists(named) {
@@ -230,13 +216,35 @@ func (c *command) get(id string) error {
 			}
 		}
 	}
-	slices.Sort(events) // an event's ID starts with its instant
 	// A later om's file is kept as written, so what it names may hold anything.
 	for _, line := range append(links, events...) {
 		fmt.Fprintln(c.stdout, printable(line))
 	}
 	c.updates()
 	return nil
+}
+
+// named returns the lines that say which files name id, as get prints them: what each is to
+// it, and the events that target it, oldest first.
+func (c *command) named(id string) (links, events []string) {
+	for _, key := range naming {
+		for _, other := range c.docs {
+			if !slices.Contains(other.names(key), id) {
+			} else if key != "target" || other.folder != "events" {
+				links = append(links, backName[key]+" "+other.id)
+			} else if other.bare {
+				events = append(events, other.id+" (later om)")
+			} else {
+				event := other.id + " " + other.str("type")
+				if other.str("by") != "" {
+					event += " by " + other.str("by")
+				}
+				events = append(events, event+" "+other.str("author")+": "+other.str("reason"))
+			}
+		}
+	}
+	slices.Sort(events) // an event's ID starts with its instant
+	return links, events
 }
 
 // briefBytes bounds the conclusions brief lists: an agent reads them before every task.

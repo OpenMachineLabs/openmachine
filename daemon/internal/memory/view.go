@@ -181,7 +181,7 @@ type link struct {
 var (
 	kinds = []string{"knowledge", "records", "events"}
 	// backName says what a file is to one that names it under a key.
-	backName = map[string]string{"evidence": "evidence for", "replaces": "replaced by", "supersedes": "superseded by", "baseline": "baseline of", "target": "event", "by": "named by"}
+	backName = map[string]string{"evidence": "evidence for", "replaces": "replaced by", "supersedes": "superseded by", "baseline": "baseline of", "target": "event", "by": "named by", "archives": "undone by"}
 )
 
 func newViewer(s *store, skipped int) *viewer {

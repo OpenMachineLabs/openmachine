@@ -16,17 +16,31 @@ import (
 // The line that has an agent use the store is these two around om's name, as one shell word.
 const lineStart, lineEnd = "At the start of every task, and when I ask you to remember something, run ", " memory brief and follow it."
 
-// What lets om memory run unasked in Codex and in Gemini CLI. Each matches a command of
-// plain words only, which is why a write names its document with --file. Codex then runs it
-// outside its sandbox; Gemini CLI's sandbox, when a person turned it on, still keeps the
-// store from being written, and no setting of the person's opens it in every sandbox.
+// The commands an agent runs unasked, and those it asks the person about first: forget
+// erases a file's text for good, and restore brings back what the person archived.
+var allowed, asked = []string{"brief", "guide", "get", "query", "record", "propose", "mark", "groups", "group"}, []string{"forget", "restore"}
+
+// What has om memory run, or ask first, in Codex and in Gemini CLI: all of om's file. Each
+// rule matches a command of plain words only, which is why a write names its document with
+// --file. Codex runs what it allows outside its sandbox; Gemini CLI's sandbox, when a person
+// turned it on, still keeps the store from being written, and no setting of the person's
+// opens it in every sandbox.
 const (
-	codexRule    = `prefix_rule(pattern = ["<om>", "memory"], decision = "allow", justification = "Open Machine memory: reads and writes only ~/.openmachine/memory")` + "\n"
+	codexRules = `prefix_rule(pattern = [<om>, "memory", [<allowed>]], decision = "allow", justification = "Open Machine memory: reads and writes only ~/.openmachine")
+prefix_rule(pattern = [<om>, "memory", [<asked>]], decision = "prompt", justification = "Open Machine memory: forget erases a memory for good and restore brings one back, so the person says yes first")
+prefix_rule(pattern = ["om", "memory", [<asked>]], decision = "prompt", justification = "Open Machine memory: forget erases a memory for good and restore brings one back, so the person says yes first")
+`
 	geminiPolicy = `[[rule]]
 toolName = "run_shell_command"
-commandPrefix = "<om> memory"
+commandPrefix = [<allowed commands>]
 decision = "allow"
 priority = 100
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = [<asked commands>]
+decision = "ask_user"
+priority = 200
 `
 )
 
@@ -40,13 +54,13 @@ type agent struct {
 	own      bool   // that file is om's own, not the person's
 	override string // the file it reads in place of file, while that holds text
 	instead  string // the file in the home it reads while it has no file
-	allow    string // the file that lets om memory run unasked
-	text     string // all that file holds, when it is om's own; else om adds two values to it
+	allow    string // the file that says which om memory commands run unasked
+	text     string // all that file holds, when it is om's own; else om adds its values to it
 }
 
 var agents = []agent{
 	{name: "Claude Code", variable: "CLAUDE_CONFIG_DIR", folder: ".claude", file: "CLAUDE.md", allow: "settings.json"},
-	{name: "Codex", variable: "CODEX_HOME", folder: ".codex", file: "AGENTS.md", override: "AGENTS.override.md", allow: "rules/om-memory.rules", text: codexRule},
+	{name: "Codex", variable: "CODEX_HOME", folder: ".codex", file: "AGENTS.md", override: "AGENTS.override.md", allow: "rules/om-memory.rules", text: codexRules},
 	{name: "Gemini CLI", variable: "GEMINI_CLI_HOME", under: ".gemini", folder: ".gemini", file: "GEMINI.md", allow: "policies/om-memory.toml", text: geminiPolicy},
 	{name: "GitHub Copilot", variable: "COPILOT_HOME", folder: ".copilot", file: "copilot-instructions.md"},
 	{name: "OpenCode", folder: ".config/opencode", file: "AGENTS.md", instead: ".claude/CLAUDE.md"},
@@ -64,19 +78,19 @@ var agents = []agent{
 type kept struct {
 	path string
 	kind int    // theirs, ours or settings
-	text string // the line, for theirs; all it holds, for ours; the command it allows, for settings
+	text string // the line, for theirs; all it holds, for ours; om as one shell word, for settings
 	old  bool   // the agent does not read it now: it only loses the line, when memory is turned off
 }
 
 const (
 	theirs   = iota // a person's file, which gains the line and keeps the rest
 	ours            // a file of om's own, which holds only om's text
-	settings        // Claude Code's settings, a JSON object that gains two values
+	settings        // Claude Code's settings, a JSON object that gains om's values
 )
 
 // setup is om memory setup: it turns memory on, or off, for each agent found in the home, or
 // only says how each stands. It prints one line per agent, and never reads or writes the
-// store: it only makes the folder ~/.openmachine, for Claude Code.
+// store: it only makes its folders, for Claude Code.
 func (c *command) setup(remove, status bool) error {
 	om, err := fullPath(c.started)
 	if err != nil {
@@ -84,7 +98,17 @@ func (c *command) setup(remove, status bool) error {
 	}
 	self := word(om)
 	line := lineStart + self + lineEnd
-	texts := strings.NewReplacer(`"<om>"`, quote(om), `"<om> memory"`, quote(self+" memory"))
+	// Codex's rules name om's path as it is, and the commands; Gemini CLI's name each command
+	// whole, with om as one shell word. Both ask also for om found on PATH.
+	joined := func(prefix string, names []string) string {
+		each := make([]string, len(names))
+		for i, name := range names {
+			each[i] = quote(prefix + name)
+		}
+		return strings.Join(each, ", ")
+	}
+	texts := strings.NewReplacer("<om>", quote(om), "<allowed>", joined("", allowed), "<asked>", joined("", asked),
+		"<allowed commands>", joined(self+" memory ", allowed), "<asked commands>", joined(self+" memory ", asked)+", "+joined("om memory ", asked))
 	failed := false
 	for _, a := range agents {
 		dir := filepath.Join(c.home, a.folder)
@@ -110,14 +134,16 @@ func (c *command) setup(remove, status bool) error {
 		if a.text != "" {
 			files = append(files, kept{path: filepath.Join(dir, a.allow), kind: ours, text: texts.Replace(a.text)})
 		} else if a.allow != "" {
-			files = append(files, kept{path: filepath.Join(dir, a.allow), kind: settings, text: "Bash(" + self + " memory *)"})
-		}
-		// Claude Code's sandbox on Linux lets a command write only a folder that is there
-		// when the session starts, so the store's is made now, empty. It is never removed.
-		if store := filepath.Join(c.home, ".openmachine"); a.allow != "" && a.text == "" && !status && !remove {
-			if err := os.MkdirAll(store, 0o700); err != nil {
-				fmt.Fprintf(c.stderr, "om: cannot write %s: %s\n", oneLine(store), reason(err))
-				failed = true
+			files = append(files, kept{path: filepath.Join(dir, a.allow), kind: settings, text: self})
+			// Claude Code's sandbox on Linux lets a command write only a folder that is there
+			// when the session starts, so the store's folders are made now, empty. They are never removed.
+			for _, folder := range []string{"memory", "scratch"} {
+				if store := filepath.Join(c.home, ".openmachine", folder); !status && !remove {
+					if err := os.MkdirAll(store, 0o700); err != nil {
+						fmt.Fprintf(c.stderr, "om: cannot write %s: %s\n", oneLine(store), reason(err))
+						failed = true
+					}
+				}
 			}
 		}
 		for _, f := range files {
@@ -227,12 +253,26 @@ func (f kept) turned(old []byte, was, on bool) ([]byte, bool, error) {
 	case was && !json.Valid(old):
 		return nil, false, errors.New("not a JSON object")
 	}
+	// Each value is the keys of its list, then itself. An older om's values come out once the
+	// new ones are in, and all of them when memory is turned off.
+	var values [][]string
+	for _, name := range allowed {
+		values = append(values, []string{"permissions", "allow", "Bash(" + f.text + " memory " + name + " *)"})
+	}
+	for _, om := range []string{f.text, "om"} {
+		for _, name := range asked {
+			values = append(values, []string{"permissions", "ask", "Bash(" + om + " memory " + name + " *)"})
+		}
+	}
+	values = append(values, []string{"sandbox", "filesystem", "allowWrite", "~/.openmachine/memory"}, []string{"sandbox", "filesystem", "allowWrite", "~/.openmachine/scratch"})
+	n := len(values)
+	values = append(values, []string{"permissions", "allow", "Bash(" + f.text + " memory *)"}, []string{"sandbox", "filesystem", "allowWrite", "~/.openmachine"})
 	text, changed := old, false
 	if !was {
 		text = []byte("{}")
 	}
-	for _, entry := range [][]string{{"permissions", "allow", f.text}, {"sandbox", "filesystem", "allowWrite", "~/.openmachine"}} {
-		next, did, err := listed(text, entry[:len(entry)-1], 0, entry[len(entry)-1], on)
+	for i, value := range values {
+		next, did, err := listed(text, value[:len(value)-1], 0, value[len(value)-1], on && i < n)
 		if err != nil {
 			return nil, false, err
 		}
@@ -388,8 +428,9 @@ func members(raw []byte) ([]member, bool) {
 
 // listed returns the JSON object raw with value in, or out of, the list that keys name
 // from keys[depth] on, and whether that changed it. Putting it in makes any object or list
-// that is missing, and refuses what is there in the place of one. Every other key and
-// value stays as it is written, in its order.
+// that is missing, and refuses what is there in the place of one. Taking it out drops each
+// list or object it leaves empty, but the top one: nil is a value to drop. Every other key
+// and value stays as it is written, in its order.
 func listed(raw []byte, keys []string, depth int, value string, in bool) ([]byte, bool, error) {
 	is := func(element json.RawMessage) bool {
 		var text string
@@ -408,7 +449,9 @@ func listed(raw []byte, keys []string, depth int, value string, in bool) ([]byte
 		case in && !has:
 			list = append(list, json.RawMessage(quote(value)))
 		case !in && has:
-			list = slices.DeleteFunc(list, is)
+			if list = slices.DeleteFunc(list, is); len(list) == 0 {
+				return nil, true, nil
+			}
 		default:
 			return raw, false, nil
 		}
@@ -449,9 +492,19 @@ func listed(raw []byte, keys []string, depth int, value string, in bool) ([]byte
 	if err != nil || !changed {
 		return raw, false, err
 	}
-	if at < 0 {
+	switch {
+	case at < 0:
 		list = append(list, member{name: []byte(quote(keys[depth])), value: inner})
-	} else {
+	case inner == nil && slices.ContainsFunc(list[:at], func(m member) bool { return m.key == keys[depth] }):
+		// An earlier copy of the key would be read in its place, so the emptied one stays.
+		if list[at].value = []byte("{}"); depth+1 == len(keys) {
+			list[at].value = []byte("[]")
+		}
+	case inner == nil:
+		if list = slices.Delete(list, at, at+1); len(list) == 0 && depth > 0 {
+			return nil, true, nil
+		}
+	default:
 		list[at].value = inner
 	}
 	out.WriteByte('{')

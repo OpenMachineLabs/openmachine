@@ -19,7 +19,7 @@ import (
 const (
 	statuses = "baseline|adopted|rejected|failed|not_run|diagnostic|invalid"
 	bases    = "experiment|user_stated|inferred"
-	types    = "supersede|confirm|archive"
+	types    = "supersede|confirm|archive|restore"
 )
 
 // A field is one key of a document: whether it must be there, and what it holds: "string",
@@ -280,6 +280,8 @@ func (c *command) measured(d *doc) (string, error) {
 	}
 	base, measured := b.num("value")
 	switch {
+	case b.forgotten():
+		return "", fmt.Errorf("baseline %s is forgotten: name a baseline that stands", b.id)
 	case b.folder != "records" || b.str("kind") != "experiment" || !measured:
 		return "", fmt.Errorf("baseline %s is not a measured experiment", b.id)
 	case b.standing == "replaced":
@@ -350,6 +352,8 @@ func (c *command) propose(o options, supersede, why string, dispute bool) error 
 		e, err := c.ref(id)
 		if err != nil {
 			return err
+		} else if e.forgotten() {
+			return fmt.Errorf("%s is forgotten: its text is gone, so it is no evidence", id)
 		} else if e.folder != "records" {
 			return errors.New("evidence must be a list of record IDs")
 		} else if e.str("kind") == "experiment" && (newest == nil || e.stamp() > newest.stamp()) {

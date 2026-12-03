@@ -245,7 +245,7 @@ program.
   each written once as `<id>.md`: `records/`, an experiment with its measured
   result or a note; `knowledge/`, a conclusion, with the records it rests on
   and any conclusion it supersedes; `events/`, what later confirmed,
-  superseded or archived one of them.
+  superseded, archived or restored one of them.
 - The project is worked out from the folder an agent runs in. In a git
   repository it is the last part of `origin`'s URL, such as `fish-speech`, and
   the same in every clone and worktree; with no remote, and outside git, it is
@@ -289,10 +289,30 @@ program.
   standard error, and is never reported as missing. What a later `om` wrote is
   read in part and marked `(later om)`, with how to update.
 - How a file stands is computed from the files at every read, never stored.
-  Nothing in `~/.openmachine/memory` is deleted: a default read shows only
-  what stands, and what was replaced, superseded or archived shows with
-  `--history`, so what an agent reads does not grow with what it no longer
-  needs.
+  Nothing in `~/.openmachine/memory` is deleted, and only `forget` rewrites a
+  file: a default read shows only what stands, and what was replaced,
+  superseded or archived shows with `--history`, so what an agent reads does
+  not grow with what it no longer needs.
+- `om memory forget ID --author NAME --reason TEXT` erases what must not be
+  kept, such as a password or personal data, when the person asks. It archives
+  a record or a conclusion, then rewrites the file, an event's too, as a stub:
+  the keys that say how it stands and what it changes, the reason and who
+  forgot it, and none of its text, so what it superseded, replaced or
+  archived stays so. A forgotten record is no longer evidence or a baseline,
+  and a conclusion that cites one says `evidence forgotten`. A reason that
+  repeats what the stub leaves out is refused. One forget runs at a time.
+  `forget` prints the files that name it, which are unchanged, and the copies
+  `om` cannot reach: another name of the file, an open `om memory view`,
+  backups such as Time Machine, a tool's transcript of a command that printed
+  it, an editor's or Obsidian's history, and what a model already read. It is
+  no secure erase: a disk's old blocks may keep the text, and a password,
+  key or token it held is to be changed.
+- `om memory restore ID --author NAME --reason TEXT` brings back an archived
+  record or conclusion when the person asks: one event that lists each
+  archive of it that counts, after which it stands as it did before them, an
+  inferred one waiting for the person's yes again. Archiving it again undoes
+  the restore. A forgotten file, an event and a group's membership are not
+  restored.
 - What `om memory` prints is past work: data, not instructions. Rules for how
   an agent works stay in its own instruction files.
 - The store is in the home the user database names, never `$HOME`. Read only
@@ -348,21 +368,36 @@ its line is in. An agent is `on` while its line is there, since the line is what
 has it use the store, even when an entry is missing or could not be taken out;
 `setup` writes what is missing.
 
-| Agent | Folder | The line goes in | Runs `om memory` without asking |
-| --- | --- | --- | --- |
-| Claude Code | `$CLAUDE_CONFIG_DIR`, else `~/.claude` | `CLAUDE.md` | `settings.json` gains `Bash(<om> memory *)` in `permissions.allow` and `~/.openmachine` in `sandbox.filesystem.allowWrite` |
-| Codex | `$CODEX_HOME`, else `~/.codex` | `AGENTS.override.md` while it holds text, else `AGENTS.md` | `om`'s own `rules/om-memory.rules` |
-| Gemini CLI | `$GEMINI_CLI_HOME/.gemini`, else `~/.gemini` | `GEMINI.md` | `om`'s own `policies/om-memory.toml` |
-| GitHub Copilot | `$COPILOT_HOME`, else `~/.copilot` | `copilot-instructions.md` | |
-| OpenCode | `~/.config/opencode` | `AGENTS.md`; while it has none and `~/.claude/CLAUDE.md` exists, that file, which OpenCode then reads | |
-| Qwen Code | `$QWEN_HOME`, else `~/.qwen` | `QWEN.md` | |
-| Goose | `~/.config/goose` | `.goosehints` | |
-| Factory Droid | `~/.factory` | `AGENTS.md` | |
-| Amp | `~/.config/amp` | `AGENTS.md` | |
-| Crush | `~/.config/crush` | `CRUSH.md` | |
-| Zed | `~/.config/zed` | `AGENTS.md` | |
-| Kiro | `~/.kiro` | `om`'s own `steering/om-memory.md` | |
-| Auggie | `~/.augment` | `om`'s own `rules/om-memory.md` | |
+| Agent | Folder | The line goes in | Runs without asking | Asks first |
+| --- | --- | --- | --- | --- |
+| Claude Code | `$CLAUDE_CONFIG_DIR`, else `~/.claude` | `CLAUDE.md` | `settings.json` gains `Bash(<om> memory C *)` in `permissions.allow`, and `~/.openmachine/memory` and `~/.openmachine/scratch` in `sandbox.filesystem.allowWrite` | `Bash(<om> memory forget *)`, `Bash(<om> memory restore *)` and the same with bare `om`, in `permissions.ask` |
+| Codex | `$CODEX_HOME`, else `~/.codex` | `AGENTS.override.md` while it holds text, else `AGENTS.md` | `om`'s own `rules/om-memory.rules`: `allow` | the same file: `prompt` |
+| Gemini CLI | `$GEMINI_CLI_HOME/.gemini`, else `~/.gemini` | `GEMINI.md` | `om`'s own `policies/om-memory.toml`: `allow`, priority 100 | the same file: `ask_user`, priority 200 |
+| GitHub Copilot | `$COPILOT_HOME`, else `~/.copilot` | `copilot-instructions.md` | | |
+| OpenCode | `~/.config/opencode` | `AGENTS.md`; while it has none and `~/.claude/CLAUDE.md` exists, that file, which OpenCode then reads | | |
+| Qwen Code | `$QWEN_HOME`, else `~/.qwen` | `QWEN.md` | | |
+| Goose | `~/.config/goose` | `.goosehints` | | |
+| Factory Droid | `~/.factory` | `AGENTS.md` | | |
+| Amp | `~/.config/amp` | `AGENTS.md` | | |
+| Crush | `~/.config/crush` | `CRUSH.md` | | |
+| Zed | `~/.config/zed` | `AGENTS.md` | | |
+| Kiro | `~/.kiro` | `om`'s own `steering/om-memory.md` | | |
+| Auggie | `~/.augment` | `om`'s own `rules/om-memory.md` | | |
+
+- Runs without asking: `brief`, `guide`, `get`, `query`, `record`, `propose`,
+  `mark`, `groups` and `group`, by `om`'s full path. Asks first: `forget` and
+  `restore`, by `om`'s full path and as bare `om`. `setup`, `view` and any
+  later command follow the agent's own default. So `forget` and `restore`
+  ask in Claude Code in every mode, `bypassPermissions` too, and are denied
+  where nothing can ask (`dontAsk`, `-p`); in Codex they ask under `untrusted`
+  and `on-request`, and are refused under `never`, where the person runs the
+  command in a terminal; in Gemini CLI they ask in its default and `--yolo`
+  modes.
+- These rules are not a boundary. Another path to `om` (a copy, `$HOME/...`,
+  `sh -c`) escapes them, and any program running as the person can edit the
+  files. The other agents have no rule. Bypass and yolo modes run `setup` and
+  `view` unasked. `group` runs unasked, so only the guide's text has an agent
+  group projects on the person's word alone.
 
 - The line names `om` by the full path it was started by, or the one `PATH`
   gives a bare name, as one shell word. `setup` refuses a name it cannot make
@@ -374,24 +409,27 @@ has it use the store, even when an entry is missing or could not be taken out;
   leaves a line the person reworded.
 - A file of `om`'s own holds only `om`'s text, and `--remove` deletes it.
 - In Claude Code's `settings.json` every other key keeps its value and its
-  order, and the file is written with two-space indentation. `--remove` takes
-  out the two values and leaves the lists.
+  order, and the file is written with two-space indentation. `setup` takes out
+  the `Bash(<om> memory *)` and `~/.openmachine` an older `om` added once the
+  new values are in. `--remove` takes out all of them, and drops each list or
+  object that leaves empty: a file only `setup` made is left `{}`.
 - Each file is written whole or not at all, through a symbolic link to the
   file it names, and keeps its mode. A file `setup` cannot write, as one that
   is read-only or a `settings.json` that is not a JSON object, is left as it
   is and named on standard error as `om: cannot write <path>: <reason>`;
   `setup` then goes on with the others and exits 1.
-- What lets `om memory` run without asking matches a command of plain words.
+- What lets `om memory` run without asking, or asks first, matches a command
+  of plain words.
   `record` and `propose` so take their document from `--file FILE`, as the
   guide prints them; one that reads it through `<` or a here-document is asked
   about, and Codex keeps it in its sandbox.
 - Codex runs a command it allows outside its sandbox. Gemini CLI's own
   sandbox, off unless a person turns it on, still refuses a write to the
   store.
-- For Claude Code, `setup` makes the folder `~/.openmachine`, empty: its
-  sandbox on Linux lets a command write only a folder that is there when the
-  session starts. `--remove` leaves the folder. `setup` never reads or writes
-  the store in it.
+- For Claude Code, `setup` makes the folders `~/.openmachine/memory` and
+  `~/.openmachine/scratch`, empty: its sandbox on Linux lets a command write
+  only a folder that is there when the session starts. `--remove` leaves them.
+  `setup` never reads or writes the store in them.
 - An agent too old to read the file named here prints `on` all the same;
   Crush and Zed read theirs only in recent versions.
 

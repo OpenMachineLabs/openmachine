@@ -24,6 +24,8 @@ const usage = `usage: om memory brief                                    what ho
        om memory groups [--history]
        om memory group GROUP|alone PROJECT... [--also] [--new-name GROUP] [--author NAME] [--reason TEXT]
        om memory group --undo CHANGE [--author NAME]
+       om memory forget ID --author NAME --reason TEXT    only when the person asks: erase a file's text for good
+       om memory restore ID --author NAME --reason TEXT   only when the person asks: bring back an archived file
        om memory view                                     for a person, in a terminal
        om memory setup [--remove | --status]              for a person`
 
@@ -148,6 +150,10 @@ func (c *command) run(args []string) error {
 	case command == "mark" && len(words) > 0 && *author != "" && *why != "" &&
 		(words[0] == "supersede" && *by != "" && has(2, []string{"by", "author", "reason"}) || oneOf("confirm|archive", words[0]) && has(2, []string{"author", "reason"})):
 		return c.mark(words[0], words[1], *by, *author, *why)
+	case command == "forget" && *author != "" && *why != "" && has(1, []string{"author", "reason"}):
+		return c.forget(words[0], *author, *why)
+	case command == "restore" && *author != "" && *why != "" && has(1, []string{"author", "reason"}):
+		return c.restore(words[0], *author, *why)
 	case command == "query" && has(-1, nil, "text", "history") && oneOf("records|knowledge", words[0]):
 		var filters []filter
 		for _, word := range words[1:] {
