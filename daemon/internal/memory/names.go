@@ -300,11 +300,11 @@ func (c *command) gpus(v string, count float64, experiment bool, named func(func
 		return "none", nil
 	}
 	prints := "nvidia-smi --query-gpu=name,memory.total --format=csv,noheader (AMD, a Mac: " + c.self + " memory guide)"
-	var identities []string // the store's, each once
+	var identities []string // the store's, each once: a tool's line an older om kept, as it reads
 	for _, s := range c.stored("gpu") {
 		for _, part := range gpuParts(s) {
-			if identity.MatchString(part.text) && !slices.Contains(identities, part.text) {
-				identities = append(identities, part.text)
+			if id, _, err := gpuOf(part.text); err == nil && !slices.Contains(identities, id) {
+				identities = append(identities, id)
 			}
 		}
 	}

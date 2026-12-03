@@ -259,6 +259,26 @@ func TestMemoryGPUs(t *testing.T) {
 	}
 }
 
+// A GPU an older om kept as its tool's line is known as the identity the line makes: a write of
+// the same line, or of the identity, needs no --new-name.
+func TestMemoryOlderGPULine(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	m.strict = true
+	m.names(memHosts)
+	memPut(t, m.store, "inference", "records", "EXP-20260101T000000.000000Z-0000beef", "created: \"2026-01-01T00:00:00Z\"\n"+memExperiment+"\nproject: \"inference\"\n")
+	if got := m.stored(m.new(memDoc(memExperiment), "record"), "gpu"); got != `"`+memGPU+`"` {
+		t.Errorf("the older line again was written %s", got)
+	}
+	m = memHome(t)
+	m.strict = true
+	m.names(memHosts)
+	memPut(t, m.store, "inference", "knowledge", "K-20260101T000000.000000Z-0000beef", "topic: \"tile-size\"\nclaim: \"Tile 64.\"\nbasis: \"user_stated\"\nproject: \"inference\"\ngpu: \"NVIDIA GeForce RTX 5090, 32607 MiB\"\n")
+	if got := m.stored(m.new(memDoc(memConclusion, `gpu: "`+memGPU+`"`), "propose"), "gpu"); got != `"`+memGPU+`"` {
+		t.Errorf("the identity of the older line was written %s", got)
+	}
+}
+
 func TestMemoryQueryFolding(t *testing.T) {
 	t.Parallel()
 	m := memStrict(t, memHosts)
