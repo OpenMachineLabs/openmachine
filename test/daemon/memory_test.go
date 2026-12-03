@@ -54,6 +54,10 @@ gpu: "NVIDIA GeForce RTX 5090, 32607 MiB"`
 
 func init() {
 	daemon.MemoryBy = func() (string, string) { return "test-tool", "0.0.0" }
+	// om memory view copies as over SSH and outside tmux, with OSC 52, so that no test reaches
+	// this computer's clipboard or a tmux buffer.
+	os.Setenv("SSH_CONNECTION", "192.0.2.1 50000 192.0.2.2 22")
+	os.Unsetenv("TMUX")
 }
 
 // A mem is one test's store, in a home of its own, which om memory is run on as self, in the

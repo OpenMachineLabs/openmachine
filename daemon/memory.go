@@ -1,12 +1,16 @@
 package daemon
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"strconv"
+	"strings"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
 	"golang.org/x/sys/unix"
@@ -28,14 +32,15 @@ var MemoryBy = func() (tool, release string) {
 }
 
 // memoryTerminal is the terminal om memory view draws on, or nil when standard input or
-// output is not one.
+// output is not one. On a Mac's own screen, not over SSH, it copies with pbcopy, and else in
+// tmux with tmux, which keeps a program's own OSC 52 from the terminal but passes on its own.
 func memoryTerminal(stdin io.Reader, stdout io.Writer) *memory.Terminal {
 	in, _ := stdin.(*os.File)
 	out, _ := stdout.(*os.File)
 	if in == nil || out == nil || !terminal(in) || !terminal(out) {
 		return nil
 	}
-	return &memory.Terminal{
+	t := &memory.Terminal{
 		Raw: func() (func(), error) { return rawMode(in) },
 		Size: func() (int, int, error) {
 			size, err := unix.IoctlGetWinsize(int(out.Fd()), unix.TIOCGWINSZ)
@@ -45,6 +50,27 @@ func memoryTerminal(stdin io.Reader, stdout io.Writer) *memory.Terminal {
 			return int(size.Col), int(size.Row), nil
 		},
 	}
+	if runtime.GOOS == "darwin" && os.Getenv("SSH_CONNECTION") == "" {
+		t.Copy = func(s string) error {
+			cmd := exec.Command("/usr/bin/pbcopy")
+			// pbcopy reads text in its locale's encoding, which a terminal may leave unset.
+			cmd.Env = []string{"LC_CTYPE=UTF-8"}
+			return feed(cmd, s)
+		}
+	} else if os.Getenv("TMUX") != "" {
+		t.Copy = func(s string) error { return feed(exec.Command("tmux", "load-buffer", "-w", "-"), s) }
+	}
+	return t
+}
+
+// feed runs cmd with s on its standard input, and when it fails, says why in its own words.
+func feed(cmd *exec.Cmd, s string) error {
+	cmd.Stdin = strings.NewReader(s)
+	out, err := cmd.CombinedOutput()
+	if msg := strings.TrimSpace(string(out)); err != nil && msg != "" {
+		return errors.New(msg)
+	}
+	return err
 }
 
 // rawMode has the terminal f pass each key as it is typed, with no echo, line editing or

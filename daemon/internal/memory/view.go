@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"encoding/base64"
 	"fmt"
 	"io"
 	"os"
@@ -16,11 +17,13 @@ import (
 )
 
 // A Terminal is the person's terminal that view draws on. Its caller owns the system calls:
-// Raw has it pass each key as typed and returns what sets it back, and Size returns its
-// columns and rows.
+// Raw has it pass each key as typed and returns what sets it back, Size returns its columns
+// and rows, and Copy, when set, puts text on the clipboard; when not, view asks the terminal
+// to, with OSC 52.
 type Terminal struct {
 	Raw  func() (restore func(), err error)
 	Size func() (cols, rows int, err error)
+	Copy func(string) error
 }
 
 // view is om memory view: the store as a person reads it in a terminal, its folders on the
@@ -37,6 +40,12 @@ func (c *command) view() error {
 		c.updates()
 	}()
 	v := newViewer(c.store, strings.Count(warn.String(), "\n"))
+	if v.clip = c.tty.Copy; v.clip == nil {
+		v.clip = func(s string) error {
+			_, err := io.WriteString(c.stdout, "\x1b]52;c;"+base64.StdEncoding.EncodeToString([]byte(s))+"\a")
+			return err
+		}
+	}
 	// A signal from outside ends the view, so the terminal is set back.
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGTERM)
@@ -46,9 +55,9 @@ func (c *command) view() error {
 		return err
 	}
 	defer restore()
-	// The other screen, no cursor, no wrap at the right edge, and clicks and the wheel sent as SGR mouse reports.
-	io.WriteString(c.stdout, "\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?1000h\x1b[?1006h")
-	defer io.WriteString(c.stdout, "\x1b[?1006l\x1b[?1000l\x1b[?7h\x1b[?25h\x1b[?1049l")
+	// The other screen, no cursor, no wrap at the right edge, and clicks, drags and the wheel sent as SGR mouse reports.
+	io.WriteString(c.stdout, "\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?1000h\x1b[?1002h\x1b[?1006h")
+	defer io.WriteString(c.stdout, "\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?7h\x1b[?25h\x1b[?1049l")
 	input, done := make(chan []byte), make(chan struct{})
 	defer close(done)
 	go func() {
@@ -108,6 +117,11 @@ func (c *command) view() error {
 				}
 			}
 			held = pending != ""
+			// A drag held on the bar above or below the page goes on scrolling it.
+			if d := v.down; d != nil && (d.y < 1 || d.y > v.h-2) {
+				v.drag(*d)
+				dirty = true
+			}
 		case <-stop:
 			return nil
 		}
@@ -127,7 +141,6 @@ type viewer struct {
 	sel, top int               // the chosen row, and the first on screen
 	scroll   int               // the first line of the right pane on screen
 	shown    string            // the row the right pane was drawn for
-	to       []*doc            // the file a click on each line of the right pane opens
 	history  []*doc            // the files links were followed from
 	reading  bool              // the keys scroll the right pane, not the list
 	zoom     bool              // the right pane at full width, without the list
@@ -147,6 +160,13 @@ type viewer struct {
 	skipped  int               // files the store could not read
 	w, h     int
 	listW    int // the list's width as last drawn, 0 when hidden
+
+	pane         text               // the right pane's lines as last drawn
+	pageX, pageW int                // the column they start at, and their width
+	down         *key               // the left button's press on the right pane, then where it was dragged, until it comes up
+	mark         *[2]int            // the selection: where the drag began and where it is, each a line of pane times pageW plus a cell
+	note         span               // what the last copy says in the bar, until the next key or report
+	clip         func(string) error // what puts text on the clipboard
 
 	// The Groups page as om memory groups lists it, whether a project there is in two groups
 	// or more, each group's projects, and each top folder's project's membership.
@@ -532,6 +552,18 @@ func (v *viewer) readable() bool {
 
 // handle acts on one key, and reports whether the view goes on.
 func (v *viewer) handle(k key) bool {
+	v.note = span{}
+	switch k.name {
+	case "drag", "release":
+		// They count only after a press on the right pane, which a key or another press forgets.
+		if v.down != nil {
+			v.drag(k)
+		}
+		return true
+	case "wheelup", "wheeldown":
+	default:
+		v.mark, v.down = nil, nil
+	}
 	switch {
 	case k.name == "ctrl-c":
 		return false
@@ -662,8 +694,19 @@ func (v *viewer) key(k key) bool {
 		}
 	case "left":
 		v.left()
+	case "c":
+		if d := v.doc(); d != nil {
+			if parts := slices.DeleteFunc([]string{lead(d), strings.TrimSpace(d.body)}, func(s string) bool { return s == "" }); len(parts) > 0 {
+				v.toClipboard(strings.Join(parts, "\n\n"), "the file")
+			}
+		}
 	case "click":
-		v.click(k.x, k.y)
+		// A press on the right pane acts when the button comes up: a click, unless it drags.
+		if k.x >= v.listW && k.y >= 1 && k.y <= v.h-2 {
+			v.down = &k
+		} else {
+			v.click(k.x, k.y)
+		}
 	case "wheelup", "wheeldown":
 		n := map[string]int{"wheelup": -1, "wheeldown": 1}[k.name]
 		if k.x >= v.listW {
@@ -694,7 +737,7 @@ func (v *viewer) endSearch() {
 func (v *viewer) move(n int) { v.sel = max(0, min(len(v.rows)-1, v.sel+n)) }
 
 // scrollBy scrolls the right pane by n lines, within the lines last drawn.
-func (v *viewer) scrollBy(n int) { v.scroll = max(0, min(v.scroll+n, len(v.to)-(v.h-2))) }
+func (v *viewer) scrollBy(n int) { v.scroll = max(0, min(v.scroll+n, len(v.pane.lines)-(v.h-2))) }
 
 func (v *viewer) left() {
 	r := v.row()
@@ -723,8 +766,8 @@ func (v *viewer) click(x, y int) {
 	switch i := v.top + y - 1; {
 	case y < 1 || y > v.h-2:
 	case x >= v.listW:
-		if line := v.scroll + y - 1; line >= 0 && line < len(v.to) && v.to[line] != nil {
-			v.follow(v.to[line])
+		if line := v.scroll + y - 1; line >= 0 && line < len(v.pane.to) && v.pane.to[line] != nil {
+			v.follow(v.pane.to[line])
 		} else {
 			v.reading = v.readable()
 		}
@@ -738,6 +781,96 @@ func (v *viewer) click(x, y int) {
 			v.open[r.key] = !v.open[r.key]
 			v.build()
 		}
+	}
+}
+
+// drag moves the selection's end to where the button was dragged or let go, scrolling the
+// page a line when that is on the bar above or below it. Let go, it copies what it selected,
+// or, when it never moved, clicks where it was pressed.
+func (v *viewer) drag(k key) {
+	if v.mark == nil && (k.x != v.down.x || k.y != v.down.y) {
+		at := v.spot(v.down.x, v.down.y)
+		v.reading, v.mark = v.readable(), &[2]int{at, at}
+	}
+	if v.mark != nil {
+		switch {
+		case k.y < 1:
+			v.scrollBy(-1)
+		case k.y > v.h-2:
+			v.scrollBy(1)
+		}
+		v.mark[1], v.down = v.spot(k.x, k.y), &k
+	}
+	if k.name == "release" {
+		if v.mark == nil {
+			v.click(k.x, k.y)
+		} else if s, n := v.copied(); s != "" {
+			v.toClipboard(s, plural(n, "line"))
+		}
+		v.down = nil
+	}
+}
+
+// spot is where in pane x, y is, held inside the right pane: its line times pageW plus its
+// cell. Below the text it is just past the text's end.
+func (v *viewer) spot(x, y int) int {
+	line := v.scroll + max(0, min(v.h-3, y-1))
+	if line >= len(v.pane.lines) {
+		return len(v.pane.lines) * v.pageW
+	}
+	return line*v.pageW + max(0, min(v.pageW-1, x-v.pageX))
+}
+
+// marked are the first and last of cells, pane's line i as drawn, that the selection holds;
+// the first is after the last when it holds none. A wide character's right half holds it.
+func (v *viewer) marked(i int, cells []cell) (int, int) {
+	if v.mark == nil {
+		return 0, -1
+	}
+	from, to := max(0, min(v.mark[0], v.mark[1])-i*v.pageW), min(v.pageW-1, max(v.mark[0], v.mark[1])-i*v.pageW)
+	if from <= to && cells[from].s == "" {
+		from--
+	}
+	return from, to
+}
+
+// copied is the selected text as the screen shows it, and how many lines it spans. A line
+// that wrap broke off joins the one before it, without what was put before its mark, as one
+// paragraph; other lines keep apart.
+func (v *viewer) copied() (string, int) {
+	var b strings.Builder
+	n := 0
+	for i, line := range v.pane.lines {
+		row := newScreen(v.pageW, 1)
+		end := row.put(0, 0, v.pageW, line...)
+		from, to := v.marked(i, row.c)
+		if from > to {
+			continue
+		}
+		join, at := "\n", 0
+		for _, sp := range line {
+			if eaten, ok := strings.CutPrefix(sp.style, wrapped); ok {
+				join, from = eaten, max(from, at)
+			}
+			at += cells(sp.s)
+		}
+		if n++; n > 1 {
+			b.WriteString(join)
+		}
+		text := ""
+		for c := from; c <= to && c < end; c++ {
+			text += row.c[c].s
+		}
+		b.WriteString(strings.TrimRight(text, " "))
+	}
+	return strings.TrimRight(b.String(), " "), n
+}
+
+// toClipboard puts s on the clipboard, and says in the bar that it copied what, or why not.
+func (v *viewer) toClipboard(s, what string) {
+	v.note = span{"copied " + what, fg(114)}
+	if err := v.clip(s); err != nil {
+		v.note = span{"could not copy: " + err.Error(), fg(203)}
 	}
 }
 
@@ -858,6 +991,7 @@ func (v *viewer) draw() string {
 	s := newScreen(v.w, v.h)
 	v.hintAt = [4]int{}
 	if v.w < 30 || v.h < 8 {
+		v.pageW = 0 // so that a drag selects nothing
 		s.put(0, 0, v.w, span{"Make the window larger", ""})
 		return s.String()
 	}
@@ -944,6 +1078,8 @@ var help = [][2]string{
 	{"enter  tab", "read the file; enter again for full width"},
 	{"space  b", "page down and up"},
 	{"click a link", "open the file it names"},
+	{"drag", "select text in the file and copy it"},
+	{"c", "copy the file's text"},
 	{"l", "list the links to and from the file"},
 	{"backspace", "back to the file the link was in"},
 	{"/", "search words, key:value, [key:value], -word"},
@@ -999,13 +1135,21 @@ func (v *viewer) drawPage(s *screen, x, w int) string {
 		v.folder(&t, *r, w)
 	}
 	if r := v.row(); r != nil && r.id() != v.shown {
-		v.scroll, v.shown = 0, r.id()
+		v.scroll, v.shown, v.mark, v.down = 0, r.id(), nil, nil
 	}
-	v.to = t.to
+	// A selection is in the text as wrapped at one width.
+	if w != v.pageW {
+		v.mark, v.down = nil, nil
+	}
+	v.pane, v.pageX, v.pageW = t, x, w
 	end := max(0, len(t.lines)-h)
 	v.scroll = max(0, min(v.scroll, end))
 	for i := v.scroll; i < min(len(t.lines), v.scroll+h); i++ {
-		s.put(x, 1+i-v.scroll, w, t.lines[i]...)
+		y := 1 + i - v.scroll
+		n := s.put(x, y, w, t.lines[i]...)
+		for c, last := v.marked(i, s.c[y*s.w+x:]); c <= last && c < n; c++ {
+			s.c[y*s.w+x+c].bg = bg(24)
+		}
 	}
 	if end == 0 {
 		return ""
@@ -1176,7 +1320,7 @@ func (v *viewer) groups(t *text, w int) {
 		for i, p := range row[1:] {
 			if i > 0 && n+1+cells(p) > w {
 				t.add(nil, line)
-				line, n = []span{{strings.Repeat(" ", width), ""}}, width
+				line, n = []span{{strings.Repeat(" ", width), ""}, {"", wrapped + " "}}, width
 			} else if i > 0 {
 				line, n = append(line, span{" ", ""}), n+1
 			}
@@ -1219,7 +1363,7 @@ func (v *viewer) drawBars(s *screen, where string) {
 	case v.popup == "links":
 		hints = []string{"↑↓", "choose", "enter", "open", "esc", "close"}
 	case v.reading || v.zoom:
-		hints = []string{"↑↓", "scroll", "space", "page", "←", "list", "z", "full width", "l", "links", "p", "properties", "?", "help"}
+		hints = []string{"↑↓", "scroll", "space", "page", "←", "list", "c", "copy", "z", "full width", "l", "links", "p", "properties", "?", "help"}
 	default:
 		hints = []string{"↑↓", "move", "→←", "open", "enter", "read", "/", "search", "l", "links", "h", "old", "?", "help", "q", "quit"}
 	}
@@ -1230,8 +1374,11 @@ func (v *viewer) drawBars(s *screen, where string) {
 	for i := 0; i < len(hints); i += 2 {
 		spans = append(spans, span{hints[i], bold + fg(252)}, span{" " + hints[i+1] + "   ", fg(243)})
 	}
-	s.put(1, v.h-1, v.w-2-cells(where), spans...)
-	s.put(v.w-1-cells(where), v.h-1, cells(where), span{where, fg(243)})
+	// The last copy's note takes the place of where the page is.
+	tail := map[bool]span{true: v.note, false: {where, fg(243)}}[v.note.s != ""]
+	at := max(1, v.w-1-cells(tail.s))
+	s.put(1, v.h-1, at-1, spans...)
+	s.put(at, v.h-1, v.w-1-at, tail)
 }
 
 // box draws a framed popup in the middle at row y, and returns where its inside starts, and its width and height.
@@ -1326,6 +1473,10 @@ func inline(s, base string) []span {
 	return append(out, span{s[last:], base})
 }
 
+// A line that wrap broke off starts with an empty span, which put draws as nothing, in the
+// style wrapped and then what the break left out: a space, or nothing inside a word.
+const wrapped = "wrapped:"
+
 // wrap breaks spans into lines of at most w cells: between words, and inside a word longer than a line.
 func wrap(spans []span, w int) [][]span {
 	w = max(1, w)
@@ -1340,31 +1491,31 @@ func wrap(spans []span, w int) [][]span {
 		}
 		n += cells(t)
 	}
-	next := func() { lines, line, n = append(lines, line), nil, 0 }
+	next := func(eaten string) { lines, line, n = append(lines, line), []span{{"", wrapped + eaten}}, 0 }
 	for _, sp := range spans {
 		for _, t := range tokens(sp.s) {
 			if t[0] == ' ' {
 				if n > 0 && n+cells(t) <= w {
 					add(t, sp.style)
 				} else if n > 0 {
-					next()
+					next(" ")
 				}
 				continue
 			}
 			if n > 0 && n+cells(t) > w {
-				next()
+				next(map[bool]string{true: " "}[strings.HasSuffix(line[len(line)-1].s, " ")])
 			}
 			for cells(t) > w {
 				head := cut(t, w)
 				add(head, sp.style)
-				next()
+				next("")
 				t = t[len(head):]
 			}
 			add(t, sp.style)
 		}
 	}
-	if len(line) > 0 || len(lines) == 0 {
-		next()
+	if len(lines) == 0 || len(line) > 1 {
+		next("")
 	}
 	return lines
 }
@@ -1557,7 +1708,7 @@ func (s *screen) String() string {
 	return b.String() + "\x1b[0m"
 }
 
-// A key is one key pressed, or a click or a turn of the wheel at the cell x, y.
+// A key is one key pressed, or a press, drag or release of the button or a turn of the wheel at the cell x, y.
 type key struct {
 	name string
 	x, y int
@@ -1616,10 +1767,16 @@ func keys(s string) ([]key, string) {
 	return out, ""
 }
 
-// mouse is a press of the left button, or a turn of the wheel, at column x and row y, counted from 1.
+// mouse is a press or drag of the left button, a release, or a turn of the wheel, at column x
+// and row y, counted from 1. Any release ends a drag, whatever keys are held: the older form
+// does not say which button came up.
 func mouse(button, x, y int, press bool) []key {
-	if name := map[int]string{0: "click", 64: "wheelup", 65: "wheeldown"}[button]; name != "" && press {
-		return []key{{name, x - 1, y - 1}}
+	name := "release"
+	if press {
+		name = map[int]string{0: "click", 32: "drag", 64: "wheelup", 65: "wheeldown"}[button]
 	}
-	return nil
+	if name == "" {
+		return nil
+	}
+	return []key{{name, x - 1, y - 1}}
 }
