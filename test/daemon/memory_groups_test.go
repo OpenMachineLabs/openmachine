@@ -285,3 +285,58 @@ no group:   blog dotfiles fib-1c2d3e4f notes-site pixel-farm splitter starfall
 		t.Errorf("--history with a membership of no project printed\n%s", out)
 	}
 }
+
+// A membership a later om wrote, or changed, is one this om cannot tell: a change of its project
+// is refused while it is the project's newest, as any write naming it, and writes nothing.
+func TestMemoryGroupLaterOm(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	for _, p := range []string{"acme", "other", "blog", "dotfiles", "notes"} {
+		m.new(memDoc(memNote, `project: "`+p+`"`), "record")
+	}
+	of := func(p string) string { // a query warns of the later om's files
+		_, out, _ := m.run("", "query", "knowledge", "topic=group", "project="+p)
+		return memIDs(out)[0]
+	}
+	retract := func(id, target string) {
+		memPut(t, m.store, m.folderOf(target), "events", id, "type: \"retract\"\ntarget: \""+target+"\"\n")
+	}
+	later := func(id string) string {
+		return id + " is from a later om, or was changed by one; this om writes nothing about it. The person can update Open Machine: " + memHow()
+	}
+
+	// A later om's event names acme's membership.
+	undoRed := memChange(m.ok("", "group", "red", "acme", "other"))
+	red := of("acme")
+	retract("EV-20990101T000000.000000Z-00000001", red)
+	for _, args := range [][]string{{"group", "blue", "acme", "--also"}, {"group", "blue", "acme"}, {"group", "alone", "acme"}, {"group", "blue", "other", "acme"}} {
+		m.refused(later(red), "", args...)
+	}
+
+	// A later om wrote notes's newest membership.
+	m.ok("", "group", "red", "notes")
+	newest := "K-20990101T000000.000000Z-00000002"
+	memPut(t, m.store, m.folderOf(of("notes")), "knowledge", newest, "topic: \"group\"\nclaim: \"notes is in group blue.\"\nbasis: \"agreed\"\nproject: \"notes\"\ngroups: [\"blue\"]\n")
+	m.refused(later(newest), "", "group", "green", "notes")
+
+	// Taking back a change that archived blog's first membership, changed since by a later om.
+	first := memChange(m.ok("", "group", "green", "blog"))
+	green := of("blog")
+	undone := memChange(m.ok("", "group", "--undo", first))
+	retract("EV-20990101T000000.000000Z-00000003", green)
+	m.refused(later(green), "", "group", "--undo", undone)
+
+	// An older membership a later om changed, under a newer live one, changes nothing.
+	m.ok("", "group", "red", "dotfiles")
+	old := of("dotfiles")
+	m.ok("", "group", "blue", "dotfiles")
+	retract("EV-20990101T000000.000000Z-00000004", old)
+	if out := m.ok("", "group", "green", "dotfiles", "--also"); !strings.HasPrefix(out, "dotfiles: blue -> blue+green\n") {
+		t.Errorf("a change over an older membership a later om changed printed %q", out)
+	}
+
+	// Taking back the change of acme and other leaves acme as it is.
+	if out := m.ok("", "group", "--undo", undoRed); !strings.HasPrefix(out, "acme: changed since: left as it is\nother: red -> no group\nChanged 1 project") {
+		t.Errorf("taking back the change of acme and other printed %q", out)
+	}
+}

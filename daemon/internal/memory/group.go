@@ -343,6 +343,11 @@ func (c *command) undo(token, author string) error {
 // project changed, then how to take the change back. If a file cannot be written, it says how
 // many projects changed, and how to finish or undo.
 func (c *command) apply(changes []change, author, why string) error {
+	for _, ch := range changes {
+		if err := c.unknown(ch.project); err != nil {
+			return err
+		}
+	}
 	id, _ := newID("K")
 	token := strings.TrimPrefix(id, "K-")
 	for k, ch := range changes {
@@ -353,6 +358,24 @@ func (c *command) apply(changes []change, author, why string) error {
 	}
 	fmt.Fprintf(c.stdout, "Changed %s (change %s). To take it back: %s memory group --undo %s\n", plural(len(changes), "project"), token, c.self, token)
 	return nil
+}
+
+// unknown refuses a change of project p, as a write naming the file, while p's newest membership
+// is one a later om wrote or changed: this om cannot tell what p's groups are. An older one under
+// a newer live membership changes nothing.
+func (c *command) unknown(p string) error {
+	var newest *doc
+	for _, d := range c.docs {
+		if d.folder == "knowledge" && d.str("topic") == "group" && strings.EqualFold(d.str("project"), p) &&
+			(live(d) || d.standing == "unknown") && (newest == nil || d.stamp() > newest.stamp()) {
+			newest = d
+		}
+	}
+	if newest == nil || live(newest) {
+		return nil
+	}
+	_, err := c.ref(newest.id)
+	return err
 }
 
 // member writes one change of a project's groups: a membership that supersedes its newest live
