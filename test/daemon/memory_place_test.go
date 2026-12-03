@@ -118,6 +118,7 @@ func TestMemoryPlaceNames(t *testing.T) {
 	commented := filepath.Join(home, "r", "commented")
 	os.MkdirAll(filepath.Join(commented, ".git"), 0o700)
 	os.WriteFile(filepath.Join(commented, ".git", "config"), []byte("[remote\t\"origin\"] # where it came from\n\turl = https://h/o/repo.git\n"), 0o600)
+	os.WriteFile(filepath.Join(commented, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o600)
 	places[commented] = "repo"
 	for dir, want := range places {
 		m.dir = dir
@@ -381,6 +382,53 @@ func TestMemoryLinksAndScope(t *testing.T) {
 	same := memDoc(memConclusion, `topic: "tile-size"`, `machine: "gpu-a"`)
 	m.refused(memStands(older), same, "propose")
 	m.new(same, "propose", "--supersede", older, "--reason", "measured again")
+}
+
+// An empty .git folder, as a sandbox leaves one to mount, is no repository: the place is found
+// above it, as git finds it.
+func TestMemoryEmptyGit(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	// Two folders in a temporary root under an empty .git: each keeps its own store, and reads
+	// nothing of the other's.
+	tmp, _ := filepath.EvalSymlinks(t.TempDir())
+	os.Mkdir(filepath.Join(tmp, ".git"), 0o700)
+	cases := []string{filepath.Join(tmp, "case-1"), filepath.Join(tmp, "case-2")}
+	var notes []string
+	for _, dir := range cases {
+		os.Mkdir(dir, 0o700)
+		m.dir = dir
+		notes = append(notes, m.new(memDoc(memNote), "record"))
+		if got, want := m.project(), filepath.Base(dir)+"-"+memCode(dir); got != want {
+			t.Errorf("in %s the project is %q, want %q", dir, got, want)
+		}
+	}
+	for i, dir := range cases {
+		m.dir = dir
+		if out := m.ok("", "brief"); !strings.Contains(out, notes[i]) || strings.Contains(out, notes[1-i]) {
+			t.Errorf("in %s brief printed\n%s", dir, out)
+		}
+	}
+	var stores []string
+	places, _ := filepath.Glob(filepath.Join(m.home, ".openmachine", "scratch", "*", ".place"))
+	for _, name := range places {
+		b, _ := os.ReadFile(name)
+		var place struct{ Path string }
+		json.Unmarshal(b, &place)
+		stores = append(stores, place.Path)
+	}
+	if slices.Sort(stores); !slices.Equal(stores, cases) {
+		t.Errorf("the temporary stores are of %v, want %v", stores, cases)
+	}
+	// In a repository, an empty .git folder below its top is passed too.
+	acme := filepath.Join(m.home, "src", "acme")
+	m.repo(acme, "https://github.com/alice/acme.git")
+	m.dir = filepath.Join(acme, "vendor", "lib")
+	os.MkdirAll(filepath.Join(acme, "vendor", ".git"), 0o700)
+	os.MkdirAll(m.dir, 0o700)
+	if got := m.project(); got != "acme" {
+		t.Errorf("under an empty .git in acme the project is %q", got)
+	}
 }
 
 func TestMemoryTemporary(t *testing.T) {

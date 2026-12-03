@@ -56,7 +56,8 @@ func locate(dir, home string) *place {
 	p.top = dir
 	common := ""
 	for d := dir; ; d = filepath.Dir(d) {
-		if info, err := os.Stat(filepath.Join(d, ".git")); err == nil {
+		// A .git folder without HEAD, as a sandbox leaves one to mount, is passed, as git passes it.
+		if info, err := os.Stat(filepath.Join(d, ".git")); err == nil && (!info.IsDir() || isFile(filepath.Join(d, ".git", "HEAD"))) {
 			if c, top, legacy := repository(d, info.IsDir()); c != "" && top != home && top != "/" {
 				common, p.top, p.legacy = c, top, legacy
 			}
@@ -132,6 +133,12 @@ func repository(d string, folder bool) (common, top, legacy string) {
 		return common, filepath.Dir(common), legacy // a worktree
 	}
 	return common, common, legacy // a bare repository's worktree
+}
+
+// isFile reports whether path names a file that is not a folder.
+func isFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
 }
 
 // printed is s without its control characters, as a name is printed and compared.

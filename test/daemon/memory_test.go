@@ -90,6 +90,9 @@ func (m *mem) repo(dir, url string) {
 	if err := os.WriteFile(filepath.Join(dir, ".git", "config"), []byte(config), 0o600); err != nil {
 		m.t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o600); err != nil {
+		m.t.Fatal(err)
+	}
 }
 
 // names writes the daemon's names.json, or for "" removes its folder.
