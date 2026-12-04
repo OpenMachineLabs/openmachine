@@ -242,8 +242,8 @@ func cause(err error) error {
 func reason(err error) string { return cause(err).Error() }
 
 // stamp says when the store's folders last changed: a file written, renamed or removed in one
-// changes its time, and a new project the store's. A folder changed in the last second may
-// change again within the same tick of its clock, so its stamp matches no other.
+// changes its time, and a new project the store's. A folder whose time is within a second of
+// now may change again within the same tick of its clock, so its stamp matches no other.
 func stamp(root string) string {
 	dirs := []string{root}
 	domains, _ := os.ReadDir(root)
@@ -256,7 +256,7 @@ func stamp(root string) string {
 	for _, dir := range dirs {
 		if info, err := os.Stat(dir); err == nil {
 			fmt.Fprintln(&b, dir, info.ModTime().UnixNano())
-			if time.Since(info.ModTime()) < time.Second {
+			if time.Since(info.ModTime()).Abs() < time.Second {
 				fmt.Fprintln(&b, time.Now().UnixNano())
 			}
 		}

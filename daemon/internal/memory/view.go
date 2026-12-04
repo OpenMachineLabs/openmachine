@@ -160,7 +160,7 @@ func (c *command) view() error {
 // A shelf is one read of the store, and what view shows of it.
 type shelf struct {
 	store   *store
-	said    string // what the read said on standard error
+	said    string // what the read said on standard error, a line for each file or folder it skipped
 	domains []string
 	byID    map[string]*doc
 	folders map[string][]*doc // each domain/folder's files, newest first
@@ -169,7 +169,6 @@ type shelf struct {
 	all     []*doc            // every file shown, newest first
 	isKey   map[string]bool   // the keys a search can name
 	keyList []string          // the properties the files have, sorted
-	skipped int               // files the store could not read
 
 	// The Groups page as om memory groups lists it, whether a project there is in two groups
 	// or more, each group's projects, and each top folder's project's membership.
@@ -245,7 +244,7 @@ var (
 func newShelf(root string) shelf {
 	var warn strings.Builder
 	s := load(root, func(string) bool { return true }, &warn)
-	v := shelf{store: s, said: warn.String(), domains: s.domains, byID: s.byID, folders: map[string][]*doc{}, lower: map[*doc]string{}, back: map[string][]link{}, skipped: strings.Count(warn.String(), "\n")}
+	v := shelf{store: s, said: warn.String(), domains: s.domains, byID: s.byID, folders: map[string][]*doc{}, lower: map[*doc]string{}, back: map[string][]link{}}
 	docs := slices.DeleteFunc(slices.Clone(s.docs), func(d *doc) bool { return d.bare })
 	slices.SortFunc(docs, func(a, b *doc) int { return strings.Compare(b.stamp(), a.stamp()) })
 	v.all, v.isKey = docs, map[string]bool{"kind": true, "status": true, "folder": true, "id": true}
@@ -273,20 +272,21 @@ func newShelf(root string) shelf {
 	return v
 }
 
-// take shows sh in place of what was shown, where the person is: the chosen file, the search,
-// the folders opened and closed, and where the page is. A selection is let go, as the page's
-// lines may have changed.
+// take shows sh in place of what was shown, where the person is: the chosen file and its row
+// on screen, the search, the folders opened and closed, and where the page is. The selection
+// and the page's links are let go, as they are in the page drawn from the read before.
 func (v *viewer) take(sh shelf) {
-	v.shelf, v.mark = sh, nil
-	// Top folders start closed; in one, conclusions start open, and so does a folder of a few files.
-	for _, domain := range v.domains {
-		for _, kind := range kinds {
-			if _, known := v.open[domain+"/"+kind]; !known {
-				v.open[domain+"/"+kind] = kind == "knowledge" || len(v.folders[domain+"/"+kind]) <= 5
-			}
+	v.shelf, v.mark, v.pane.to = sh, nil, nil
+	// Top folders start closed. A folder first seen with files starts open when it holds
+	// conclusions or a few files, and then stays as the person leaves it.
+	for key, files := range v.folders {
+		if _, known := v.open[key]; !known {
+			v.open[key] = strings.HasSuffix(key, "/knowledge") || len(files) <= 5
 		}
 	}
+	sel := v.sel
 	v.build()
+	v.top += v.sel - sel
 }
 
 // styled is the search as typed: a key in blue, and a term left out in red.
@@ -1403,8 +1403,8 @@ func (v *viewer) drawBars(s *screen, where string) {
 	if v.hideOld {
 		right += " · old hidden"
 	}
-	if v.skipped > 0 {
-		right += " · " + strconv.Itoa(v.skipped) + " unreadable"
+	if n := strings.Count(v.said, "\n"); n > 0 {
+		right += " · " + strconv.Itoa(n) + " unreadable"
 	}
 	s.put(max(x+24, v.w-1-cells(right)), 0, v.w, span{right, fg(250)})
 	var hints []string
