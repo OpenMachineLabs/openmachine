@@ -413,6 +413,8 @@ func TestSkillsOffATerminal(t *testing.T) {
 	neither("two versions with no names")
 	s.refused("The source changed since version "+ids[1][2]+" was shown. Run it again without --yes.", "add", pair, "--all", "--yes", "--version", "docx@"+ids[1][2], "--version", pptx)
 	neither("a version under the other's name")
+	s.refused("This command shows no version of xlsx; give --version only for the skills it printed.", "add", pair, "--all", "--yes", "--version", docx, "--version", pptx, "--version", "xlsx@"+ids[0][2])
+	neither("a version of a skill not shown")
 	out = s.ok("", "add", pair, "--all", "--yes", "--version", docx, "--version", pptx)
 	if !strings.Contains(out, "installed docx: ") || !strings.Contains(out, "installed pptx: ") || !s.exists(".agents/skills/docx") || !s.exists(".claude/skills/pptx") {
 		t.Errorf("add with a version each printed:\n%s", out)

@@ -3,9 +3,11 @@ package skills
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -82,6 +84,13 @@ func (c *command) recover() error {
 		return lockLater
 	case lockDamaged:
 		aside := c.lockFile() + ".damaged-" + c.sys.Now().UTC().Format("20060102T150405Z")
+		for i, at := 2, aside; ; i++ {
+			// A lock damaged again within the second keeps the one set aside before it.
+			if _, err := os.Lstat(aside); errors.Is(err, fs.ErrNotExist) {
+				break
+			}
+			aside = at + "-" + strconv.Itoa(i)
+		}
 		if err := os.Rename(c.lockFile(), aside); err != nil {
 			return errUnwritable
 		}

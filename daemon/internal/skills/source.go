@@ -13,10 +13,11 @@ import (
 // A request is what a SOURCE names: a file, an archive or a folder on this machine, a Git
 // repository with what the link says of a ref and a folder, or a file to download.
 type request struct {
-	given string // the SOURCE, as it was given
-	kind  string // file, archive, dir, git or url
-	local string // a local source's absolute path
-	link  string // a download's address
+	given  string // the SOURCE, as it was given
+	kind   string // file, archive, dir, git or url
+	local  string // a local source's absolute path
+	link   string // a download's address
+	record string // that address as it is recorded: without a user or a password
 
 	repository string   // a Git repository's address
 	rest       []string // what a link holds after the repository: a ref, which may hold /, then a folder
@@ -77,6 +78,15 @@ func parse(given string) (*request, error) {
 		return nil, noSource(given)
 	} else if u.Scheme != "https" {
 		return nil, linkUnreadable(given, "only https links are fetched")
+	}
+	if u.User != nil {
+		// What om records and prints of a link never holds its user or its password.
+		bare := *u
+		bare.User = nil
+		r.given = bare.String()
+		r.record = r.given
+	} else {
+		r.record = address
 	}
 	host := strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.")
 	parts := strings.FieldsFunc(u.Path, func(r rune) bool { return r == '/' })

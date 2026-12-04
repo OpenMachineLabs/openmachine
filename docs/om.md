@@ -468,15 +468,18 @@ by.
   Gist), GitLab, Gitea, Forgejo, Codeberg, Bitbucket or Azure DevOps; a URL
   that ends `.git`, `git@host:path` or `ssh://`; and any other `https://` URL,
   read as an archive or a `SKILL.md`. A link with no branch, tag or commit
-  means the default branch, and one to a commit keeps to it. Every folder that
+  means the default branch; a name that is a branch and a tag is the branch
+  unless the link says tag; and one to a commit keeps to it. Every folder that
   holds a `SKILL.md`, up to 6 levels deep, is a skill: several are listed, and
   none is installed without `--skill NAME` or `--all`. Of a plugin only the
   skills are taken.
 - **Fetching.** Git runs with no prompt and no hooks, over `https` and `ssh`
   only, within 120 seconds, and fetches only the files of the folders it
-  checks, never a checkout; the person's own Git configuration and
-  credentials apply. On a Mac it runs only when `xcode-select -p` succeeds. A
-  download is `https` only, with at most 5 redirects, 16 MiB and 30 seconds.
+  checks, never a checkout; the person's own Git configuration, ssh command
+  and credentials apply, never those of the repository `om` is started in. On
+  a Mac it runs only when `xcode-select -p` succeeds. A download is `https`
+  only, with at most 5 redirects, 16 MiB and 30 seconds. A user and password
+  in a link are used to fetch, and never recorded or shown.
 - **A skill** is a folder with a `SKILL.md` whose YAML front matter has a
   `name`, 1-64 of `a-z`, `0-9` and `-` and its folder's name, and a
   `description` of at most 1024 characters. It holds at most 512 files and
@@ -485,8 +488,9 @@ by.
 - **Refused,** each with its sentence: a source with no `SKILL.md`; a pasted
   install command; a name Claude Code reserves (`synced`, `anthropic-skills`);
   a `SKILL.md` inside a skill; a link, a device or a path outside its archive;
-  a file name that cannot exist on every machine (a control character, text
-  that is not UTF-8, or two names equal but for case or Unicode form); a file
+  a file name that cannot exist on every machine (a control character, `.` or
+  `..` as a part of its path, text that is not UTF-8, or two names equal but
+  for case or Unicode form); a file
   named as one that holds credentials (`.env*`, `credentials.json`, `*.key`,
   anything in `.ssh` or `.aws`, and their kin); a compiled program; and more
   than 100 findings. A name already here from another source is refused until
@@ -511,7 +515,8 @@ by.
   on a terminal the answer to `[y/N]`; off one, as when an agent runs it, a
   second run with `--yes --version ID`, the 16 characters the first run
   printed, refused when the source now gives another version. Several skills
-  take a `--version NAME@ID` each, and `rollback` off a terminal takes
+  take a `--version NAME@ID` each, refused for a name the run did not show,
+  and `rollback` off a terminal takes
   `--yes --to VERSION`. A version with findings is never installed by a
   command or a flag: it is kept apart, and `add` and `list` say where it
   waits for review.
@@ -532,7 +537,8 @@ by.
   written the skill is still installed, the command exits 1, and `sync` makes
   the link once it can.
 - **Edits.** A copy whose file was changed or deleted through a link is
-  `edited`: it stays linked and no other version is put over it. `update`
+  `edited`, and so is one that is not its version once that version's kept
+  files are gone: it stays linked and no other version is put over it. `update`
   keeps the edit as a version, shown against the one it was made from, and
   `rollback --to` the version in use drops it. A file added beside a
   version's files, such as a script's output, is no edit.
@@ -540,7 +546,8 @@ by.
   version in use, its source, who approved it and with which findings, the
   versions kept and the links made. It is written whole, and a command takes
   `skills.lock.lck` only to write it, never while it fetches or waits for an
-  answer. With a lock that cannot be read, or one lost while skills are still
+  answer; one that cannot put a skill's files or links in place leaves it as
+  it was. With a lock that cannot be read, or one lost while skills are still
   linked, every command changes nothing and names `recover`, which keeps the
   damaged file beside it, shows each skill it finds and enters it again after
   a yes: at the kept version its folder holds, off when nothing links it,

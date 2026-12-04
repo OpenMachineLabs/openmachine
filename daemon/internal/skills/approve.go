@@ -38,6 +38,23 @@ func (c *command) version(name, digest string) *version {
 	return v
 }
 
+// altered reports whether the working copy of name may hold other than version digest:
+// edited here, or, with that version's kept files gone or damaged, other than its ID. A
+// copy that is not there is made again from the version, and is no edit of it.
+func (c *command) altered(name, digest string) bool {
+	if base := c.version(name, digest); base != nil {
+		return edited(c.work(name), base.files)
+	} else if !isDir(c.work(name)) {
+		return false
+	}
+	files, err := readTree(c.work(name))
+	if err != nil {
+		return true
+	}
+	v, refused := check(name, files)
+	return refused != nil || v.digest != digest
+}
+
 // still returns the skill's entry when it is as p was decided from.
 func (c *command) still(l *lock, p *proposal) (*entry, error) {
 	e := l.Skills[key(p.name)]
@@ -57,7 +74,7 @@ func (c *command) install(p *proposal) (map[string][]linked, error) {
 		}
 		if e != nil && e.Digest != nil && *e.Digest != p.v.digest && !p.inPlace {
 			// A copy edited in place is never overwritten by another version.
-			if base := c.version(p.name, *e.Digest); base != nil && edited(c.work(p.name), base.files) {
+			if c.altered(p.name, *e.Digest) {
 				return editedHere(p.name, c.self, short(*e.Digest, 7))
 			}
 		}
@@ -136,6 +153,8 @@ func versionsGiven(values []string, proposals []*proposal) (map[string]string, e
 		}
 		if !versionForm.MatchString(id) {
 			return nil, shortVersion
+		} else if both && !slices.ContainsFunc(proposals, func(p *proposal) bool { return p.name == name }) {
+			return nil, &refusal{name: name, text: "This command shows no version of " + shown(name) + "; give --version only for the skills it printed."}
 		}
 		for _, p := range proposals {
 			if name == p.name || !both && len(proposals) == 1 {

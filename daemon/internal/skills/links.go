@@ -139,8 +139,9 @@ func (c *command) reconcile(l *lock) map[string][]linked {
 			recorded := slices.Contains(e.Links, c.tilde(path))
 			at := linked{folder: folder, path: path, state: isOff}
 			switch {
-			case e.Digest == nil:
-				// A skill recover entered that waits for its first review keeps the links agents already read.
+			case e.Digest == nil && !e.Off:
+				// A skill recover entered that waits for its first review keeps the links agents
+				// already read, until the person disables it.
 				if at.state = isWaiting; recorded && c.ours(path, true) {
 					at.state = isLinked
 				}
@@ -206,8 +207,9 @@ func (c *command) lost(l *lock) bool {
 // commit is how every command writes: it takes the writers' lock, reads skills.lock again,
 // applies change if it still holds and writes the lock, which is the commit; then it puts
 // the working copies in place, reconciles the store with the lock and writes what that
-// changed. A writer fetches and checks before it calls commit, so the lock is never held for
-// the network or for the person's answer.
+// changed. When a working copy cannot be put in place the lock is put back as it was, so
+// that it never names a version the store does not hold. A writer fetches and checks before
+// it calls commit, so the lock is never held for the network or for the person's answer.
 func (c *command) commit(change func(l *lock) error) (map[string][]linked, error) {
 	if err := os.MkdirAll(c.root, 0o700); err != nil {
 		return nil, errUnwritable
@@ -221,6 +223,11 @@ func (c *command) commit(change func(l *lock) error) (map[string][]linked, error
 	if err != nil {
 		return nil, err
 	}
+	was, err := os.ReadFile(c.lockFile())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, errUnwritable
+	}
+	existed := err == nil
 	held := l.bytes()
 	save := func() error {
 		if now := l.bytes(); !bytes.Equal(held, now) {
@@ -242,7 +249,16 @@ func (c *command) commit(change func(l *lock) error) (map[string][]linked, error
 	}
 	for _, do := range c.after {
 		if err := do(); err != nil {
-			return nil, err
+			if !existed {
+				os.Remove(c.lockFile())
+			} else if writeWhole(c.lockFile(), was) != nil {
+				return nil, errUnwritable
+			}
+			var r *refusal
+			if errors.As(err, &r) {
+				return nil, err
+			}
+			return nil, errUnwritable
 		}
 	}
 	report := c.reconcile(l)
@@ -260,8 +276,13 @@ func (c *command) writable() error {
 		return errUnwritable
 	}
 	f.Close()
-	// What a commit writes: a folder in the store, and a file beside skills.lock to rename over it.
-	for _, probe := range []string{filepath.Join(c.root, "."+random()+".tmp"), c.lockFile() + "." + random() + ".tmp"} {
+	// What a commit writes: a folder in the store and among its skills, and a file beside
+	// skills.lock to rename over it.
+	probes := []string{filepath.Join(c.root, "."+random()+".tmp"), c.lockFile() + "." + random() + ".tmp"}
+	if isDir(c.scoped()) {
+		probes = append(probes, filepath.Join(c.scoped(), "."+random()+".tmp"))
+	}
+	for _, probe := range probes {
 		if err := os.Mkdir(probe, 0o700); err != nil {
 			return errUnwritable
 		}

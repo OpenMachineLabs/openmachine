@@ -25,13 +25,15 @@ type object struct {
 	mode, id, path string
 }
 
-// git runs Git in dir with input on its standard input, and returns what it printed. It runs
-// with the person's own configuration and credentials, so a private repository they can read
-// works, but with nothing that asks them anything, no hooks, and https and ssh only.
+// git runs Git in dir, a repository of om's own, with input on its standard input, and
+// returns what it printed. It runs with the person's own configuration and credentials, so a
+// private repository they can read works, but with nothing that asks them anything, no
+// hooks, and https and ssh only. It never runs in the folder the command was started in,
+// whose repository, anyone's, would add its own configuration.
 func (c *command) git(ctx context.Context, dir string, input []byte, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, c.sys.Git, append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.askPass="}, args...)...)
 	cmd.Dir = dir
-	cmd.Env = gitEnvironment()
+	cmd.Env = gitEnvironment(c.ssh)
 	cmd.Stdin = bytes.NewReader(input)
 	var out, said bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &said
@@ -41,13 +43,35 @@ func (c *command) git(ctx context.Context, dir string, input []byte, args ...str
 	return out.Bytes(), nil
 }
 
-// gitEnvironment is this process's environment without what would let Git ask the person.
-func gitEnvironment() []string {
+// gitLocal are the variables that point Git at the repository of the place om was started
+// from, its objects or its index: those git rev-parse --local-env-vars lists, but for the
+// person's configuration.
+var gitLocal = []string{"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE",
+	"GIT_GRAFT_FILE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_INTERNAL_SUPER_PREFIX",
+	"GIT_SHALLOW_FILE", "GIT_COMMON_DIR"}
+
+// gitEnvironment is this process's environment without what would let Git ask the person or
+// send it to another repository, and with ssh, the person's own ssh command, told to ask
+// nothing.
+func gitEnvironment(ssh string) []string {
 	env := slices.DeleteFunc(os.Environ(), func(pair string) bool {
 		name, _, _ := strings.Cut(pair, "=")
-		return name == "GIT_ASKPASS" || name == "SSH_ASKPASS" || name == "GIT_DIR" || name == "GIT_WORK_TREE"
+		return name == "GIT_ASKPASS" || name == "SSH_ASKPASS" || name == "GIT_SSH_COMMAND" || slices.Contains(gitLocal, name)
 	})
-	return append(env, "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -o BatchMode=yes", "GIT_ALLOW_PROTOCOL=https:ssh", "LC_ALL=C")
+	return append(env, "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND="+cmp.Or(ssh, "ssh")+" -o BatchMode=yes", "GIT_ALLOW_PROTOCOL=https:ssh", "LC_ALL=C")
+}
+
+// sshCommand is the ssh command the person set for Git, as Git itself chooses it: the
+// variable GIT_SSH_COMMAND, their core.sshCommand, the program GIT_SSH names, or ssh.
+func (c *command) sshCommand(ctx context.Context, dir string) string {
+	if set := os.Getenv("GIT_SSH_COMMAND"); set != "" {
+		return set
+	} else if out, err := c.git(ctx, dir, nil, "config", "--get", "core.sshCommand"); err == nil && strings.TrimSpace(string(out)) != "" {
+		return strings.TrimSpace(string(out))
+	} else if program := os.Getenv("GIT_SSH"); program != "" {
+		return "'" + strings.ReplaceAll(program, "'", `'\''`) + "'"
+	}
+	return "ssh"
 }
 
 // A gitError is a Git command that failed, with what it said.
@@ -90,9 +114,19 @@ func (c *command) repository(r *request, wanted func(dir string) bool) (*haul, e
 	unreadable := func(err error) error { return linkUnreadable(r.given, reason(ctx, err)) }
 	src := source{Type: "git", URL: r.repository}
 
+	dir, err := os.MkdirTemp("", "om-skills-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	if _, err := c.git(ctx, dir, nil, "init", "-q", "--bare", "."); err != nil {
+		return nil, unreadable(err)
+	}
+	c.ssh = c.sshCommand(ctx, dir)
+
 	head, heads, tags := "HEAD", map[string]bool{}, map[string]bool{}
 	if r.commit == "" {
-		out, err := c.git(ctx, "", nil, "ls-remote", "--symref", "--", r.repository, "HEAD", "refs/heads/*", "refs/tags/*")
+		out, err := c.git(ctx, dir, nil, "ls-remote", "--symref", "--", r.repository, "HEAD", "refs/heads/*", "refs/tags/*")
 		if err != nil {
 			return nil, unreadable(err)
 		}
@@ -122,18 +156,15 @@ func (c *command) repository(r *request, wanted func(dir string) bool) (*haul, e
 	if cleaned, ok := clean(folder); folder != "" && (!ok || cleaned != folder) {
 		return nil, noSkill
 	}
-	// A link to a commit keeps to it: its ref is that commit, which update reads again.
+	// A link that says its ref is a tag keeps to the tag, whatever branch has its name; one
+	// to a commit keeps to it: its ref is that commit. update reads the ref again.
+	if r.tag && full != "" {
+		ref = full
+	}
 	src.Ref = cmp.Or(ref, commit)
 
-	dir, err := os.MkdirTemp("", "om-skills-")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(dir)
 	target := cmp.Or(commit, full, head)
-	if _, err := c.git(ctx, dir, nil, "init", "-q", "--bare", "."); err != nil {
-		return nil, unreadable(err)
-	} else if _, err := c.git(ctx, dir, nil, "remote", "add", "origin", r.repository); err != nil {
+	if _, err := c.git(ctx, dir, nil, "remote", "add", "origin", r.repository); err != nil {
 		return nil, unreadable(err)
 	} else if _, err := c.git(ctx, dir, nil, "fetch", "-q", "--no-tags", "--depth=1", "--filter=blob:none", "origin", target); err != nil {
 		if commit != "" && ctx.Err() == nil && strings.Contains(reason(ctx, err), "not our ref") {
@@ -246,7 +277,7 @@ func (c *command) repository(r *request, wanted func(dir string) bool) (*haul, e
 // as over a file's limit and left unread.
 func (c *command) blobs(ctx context.Context, dir string, input []byte) (map[string]file, error) {
 	cmd := exec.CommandContext(ctx, c.sys.Git, "cat-file", "--batch")
-	cmd.Dir, cmd.Env, cmd.Stdin = dir, append(gitEnvironment(), "GIT_NO_LAZY_FETCH=1"), bytes.NewReader(input)
+	cmd.Dir, cmd.Env, cmd.Stdin = dir, append(gitEnvironment(c.ssh), "GIT_NO_LAZY_FETCH=1"), bytes.NewReader(input)
 	var said bytes.Buffer
 	cmd.Stderr = &said
 	out, err := cmd.StdoutPipe()

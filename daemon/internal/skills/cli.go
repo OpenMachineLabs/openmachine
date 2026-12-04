@@ -50,6 +50,7 @@ type command struct {
 	stdin          *bufio.Reader
 	stdout, stderr io.Writer
 	after          []func() error // what a commit does once the lock is written: the working copies it puts in place
+	ssh            string         // the person's own ssh command for Git, read once a repository is fetched
 }
 
 // Main runs om skills on the store in home, and returns its exit status: 0; 1 with one line

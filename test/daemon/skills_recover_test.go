@@ -342,6 +342,35 @@ func TestSkillsRecover(t *testing.T) {
 	if !s.exists(store + ".staged/" + strings.TrimPrefix(s.lock().Skills["personal/tools"].Review.Digest, "sha256:") + "/tools") {
 		t.Error("the lock pruned a version it holds for review")
 	}
+
+	// The person can take the links of one held for review off; enable puts none back
+	// before its review.
+	s.ok("", "disable", "tools")
+	if e := s.lock().Skills["personal/tools"]; !e.Off || len(e.Links) != 0 || e.Review == nil || s.exists(".agents/skills/tools") || s.exists(".claude/skills/tools") {
+		t.Errorf("after disable the lock holds:\n%s\nand the links are %v", s.read(".openmachine/skills.lock"), s.links())
+	}
+	s.ok("", "enable", "tools")
+	if e := s.lock().Skills["personal/tools"]; e.Off || len(e.Links) != 0 || e.Review == nil || s.exists(".agents/skills/tools") || s.exists(".claude/skills/tools") {
+		t.Errorf("after enable the lock holds:\n%s\nand the links are %v", s.read(".openmachine/skills.lock"), s.links())
+	}
+}
+
+// A skill folder with no file left is no skill: recover leaves it as it is, and update does
+// not keep it as an edit.
+func TestSkillsEmptyFolder(t *testing.T) {
+	s := skHome(t)
+	s.install(s.skill("src/pdf"))
+	if err := os.Remove(s.path(".agents/skills/pdf/SKILL.md")); err != nil {
+		t.Fatal(err)
+	}
+	s.refused("No SKILL.md here; this may not be a skill.", "update", "pdf")
+	if err := os.Mkdir(s.path(".openmachine/skills/personal/empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.terminal = true
+	if out := s.ok("", "recover"); out != "empty: No SKILL.md here; this may not be a skill. It is left as it is.\nNothing to recover: skills.lock holds every skill here.\n" {
+		t.Errorf("recover printed:\n%s", out)
+	}
 }
 
 // With the store gone recover enters nothing, leaves the links, and still ends with a lock
@@ -367,6 +396,14 @@ func TestSkillsRecoverWithTheStoreGone(t *testing.T) {
 	}
 	if out := s.ok("", "list"); out != "No skills on this machine. Add one: /x/bin/om skills add SOURCE\n" {
 		t.Errorf("list printed:\n%s", out)
+	}
+	// Damaged again within the second, it is kept beside the first.
+	s.write(".openmachine/skills.lock", "{again")
+	if out := s.ok("", "recover"); !strings.HasSuffix(out, "\nThe skills.lock that could not be read is kept as ~/.openmachine/skills.lock.damaged-20261202T081500Z-2.\n") {
+		t.Errorf("recover again printed:\n%s", out)
+	}
+	if s.read(".openmachine/skills.lock.damaged-20261202T081500Z") != "{not a lock" || s.read(".openmachine/skills.lock.damaged-20261202T081500Z-2") != "{again" {
+		t.Error("the second damaged lock is not kept beside the first")
 	}
 }
 
@@ -417,6 +454,7 @@ func TestSkillsStoreNotWritable(t *testing.T) {
 			}
 		}
 	}
+	closed(".openmachine/skills/personal")
 	closed(".openmachine/skills")
 	closed(".openmachine")
 	// With no store yet, and none to make.

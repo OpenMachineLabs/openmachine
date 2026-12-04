@@ -71,10 +71,17 @@ func ignored(name string) bool {
 }
 
 // portable returns name as a version holds it, NFC, and whether every machine can keep a
-// file of that name: it is valid UTF-8 of at most 255 characters with no control character.
+// file of that name: it is valid UTF-8 of at most 255 characters with no control character,
+// and each part of it names a file or a folder, so it stays inside the skill. A Git tree can
+// hold an entry named .., which no archive or folder gives.
 func portable(name string) (string, bool) {
 	if !utf8.ValidString(name) || strings.ContainsFunc(name, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 		return name, false
+	}
+	for _, part := range strings.Split(name, "/") {
+		if part == "" || part == "." || part == ".." {
+			return name, false
+		}
 	}
 	name = norm.NFC.String(name)
 	return name, utf8.RuneCountInString(name) <= maxPath

@@ -126,6 +126,10 @@ func writeTree(dir string, files []file) error {
 	}
 	defer os.RemoveAll(temporary)
 	for _, f := range files {
+		if !filepath.IsLocal(filepath.FromSlash(f.path)) {
+			// The check refuses such a path; nothing is ever written outside the folder.
+			return errors.New("a file's path leaves its folder")
+		}
 		path := filepath.Join(temporary, filepath.FromSlash(f.path))
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return err

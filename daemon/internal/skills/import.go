@@ -260,7 +260,15 @@ func unpack(data []byte) ([]file, *refusal) {
 		switch {
 		case !ok || slices.Contains(strings.Split(name, "/"), ".."):
 			return archiveEntry(name)
-		case dir || ignored(cleaned):
+		case dir:
+			return nil
+		}
+		// An entry every skill leaves out is counted too: a tar is read through it.
+		if total += min(max(size, 0), maxSourceBytes+1); total > maxSourceBytes {
+			return skillTooLarge
+		}
+		switch {
+		case ignored(cleaned):
 			return nil
 		case !regular:
 			return archiveEntry(name)
@@ -268,9 +276,6 @@ func unpack(data []byte) ([]file, *refusal) {
 			return tooManyFiles
 		}
 		f := file{path: cleaned, exec: exec, over: size < 0 || size > maxFile}
-		if total += min(max(size, 0), maxSourceBytes+1); total > maxSourceBytes {
-			return skillTooLarge
-		}
 		if !f.over {
 			held, err := io.ReadAll(io.LimitReader(content, maxFile+1))
 			if err != nil {
@@ -317,6 +322,10 @@ func unpack(data []byte) ([]file, *refusal) {
 			return append([]file{}, files...), nil
 		} else if err != nil {
 			return nil, nil
+		}
+		if header.Typeflag == tar.TypeXGlobalHeader {
+			// What git archive writes first, as a host's tarball of a repository has it: no entry.
+			continue
 		}
 		regular := header.Typeflag == tar.TypeReg || header.Typeflag == tar.TypeRegA
 		if refused := take(header.Name, regular, header.Typeflag == tar.TypeDir, header.Mode&0o111 != 0, header.Size, reader); refused != nil {
@@ -369,7 +378,7 @@ func (c *command) download(r *request) (*haul, error) {
 	case len(data) > maxDownload:
 		return nil, skillTooLarge
 	}
-	from := source{Type: "url", URL: r.link}
+	from := source{Type: "url", URL: r.record}
 	switch files, refused := unpack(data); {
 	case refused != nil:
 		return nil, refused

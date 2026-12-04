@@ -91,7 +91,7 @@ func (c *command) states(l *lock, name string, e *entry) []string {
 		states[0] = "failed: its files are gone"
 	case !isDir(c.work(name)):
 		states[0] = "failed: its folder is missing; " + c.self + " skills sync makes it again"
-	case base == nil || edited(c.work(name), base.files):
+	case c.altered(name, *e.Digest):
 		states = append(states, "edited")
 	}
 	if e.Review != nil {
@@ -256,7 +256,7 @@ func (c *command) remove(name string, yes bool) error {
 			for _, folder := range c.agents() {
 				if path := filepath.Join(folder, name); c.ours(path, slices.Contains(recorded, c.tilde(path))) {
 					if err := os.Remove(path); err != nil {
-						return err
+						return &refusal{name: name, text: "Its link " + shown(c.tilde(path)) + " cannot be deleted: " + cause(err) + "."}
 					}
 				}
 			}

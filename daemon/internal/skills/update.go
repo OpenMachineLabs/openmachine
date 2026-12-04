@@ -85,7 +85,7 @@ func (c *command) proposeUpdate(l *lock, name string) (*proposal, error) {
 			}
 		}
 	}
-	if p.base != nil && edited(c.work(name), p.base.files) {
+	if e.Digest != nil && c.altered(name, *e.Digest) {
 		files, err := readTree(c.work(name))
 		var odd *irregular
 		if errors.As(err, &odd) && odd.link {
@@ -145,7 +145,7 @@ func (c *command) reread(name string, from source) (*version, error) {
 			r.ref, r.commit = "", from.Ref
 		}
 	case "url":
-		r = &request{given: from.URL, kind: "url", link: from.URL}
+		r = &request{given: from.URL, kind: "url", link: from.URL, record: from.URL}
 	case "dir", "file", "archive":
 		if info, err := os.Stat(from.Path); err != nil || info.IsDir() != (from.Type == "dir") {
 			return nil, none
@@ -230,8 +230,7 @@ func (c *command) rollback(name, to string, yes bool) error {
 		}
 	}
 	inUse := target.Digest == *e.Digest
-	base := c.version(name, *e.Digest)
-	changed := base != nil && edited(c.work(name), base.files)
+	changed := c.altered(name, *e.Digest)
 	if changed && !inUse {
 		return editedHere(name, c.self, short(*e.Digest, 7))
 	}

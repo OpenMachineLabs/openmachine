@@ -27,9 +27,9 @@ func check(folder string, files []file) (*version, *refusal) {
 		files[i].path, names[i] = name, name
 	}
 	slices.Sort(names)
-	for i, name := range names[1:] {
-		if name == names[i] {
-			return nil, badPath(name)
+	for i := 1; i < len(names); i++ {
+		if names[i] == names[i-1] {
+			return nil, badPath(names[i])
 		}
 	}
 	if name := collision(names); name != "" {

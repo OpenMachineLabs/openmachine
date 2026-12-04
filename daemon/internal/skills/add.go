@@ -147,10 +147,10 @@ func (c *command) proposeAdd(l *lock, v *version) (*proposal, error) {
 		return p, nil
 	}
 	// The same skill from the same source at another version: shown and installed as update would.
-	if p.base = c.version(v.name, *e.Digest); p.base != nil {
-		if edited(c.work(v.name), p.base.files) {
-			return nil, editedHere(v.name, c.self, short(*e.Digest, 7))
-		} else if !v.fits(p.base) {
+	if c.altered(v.name, *e.Digest) {
+		return nil, editedHere(v.name, c.self, short(*e.Digest, 7))
+	} else if p.base = c.version(v.name, *e.Digest); p.base != nil {
+		if !v.fits(p.base) {
 			return nil, recordTooLarge
 		}
 		p.before = []finding{}

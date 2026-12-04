@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"archive/tar"
+	"bytes"
 	"fmt"
 	"os"
 	"strings"
@@ -139,8 +141,33 @@ func TestSkillsDownloads(t *testing.T) {
 	s.refused(v.URL+"/files/page.html is not a skill archive or a SKILL.md.", "add", v.URL+"/files/page.html")
 	s.refused("Could not fetch "+v.URL+"/files/none: the server answered 404 Not Found.", "add", v.URL+"/files/none")
 	s.refused("Could not fetch http://example.com/SKILL.md: only https links are fetched.", "add", "http://example.com/SKILL.md")
-	// The lock and the links are as the two installs left them.
-	if l := s.lock(); len(l.Skills) != 2 {
+	// A link's user and password are used to fetch, and never recorded or shown: only the
+	// command to run again repeats the link as it was given.
+	secret := strings.Replace(v.URL, "https://", "https://someone:secret@", 1)
+	v.files["private.md"] = []byte(skMD("private", "# private\n"))
+	out := s.ok("", "add", secret+"/files/private.md")
+	if !strings.HasPrefix(out, "private from "+v.URL+"/files/private.md\n") || strings.Count(out, "secret") != 1 || !strings.Contains(out, "\n  /x/bin/om skills add "+secret+"/files/private.md --yes ") {
+		t.Errorf("add of a link with a password printed:\n%s", out)
+	}
+	s.ok("", "add", secret+"/files/private.md", "--yes", "--version", s.version(out))
+	if l := s.lock(); l.Skills["personal/private"].Source["url"] != v.URL+"/files/private.md" || strings.Contains(s.read(".openmachine/skills.lock"), "secret") {
+		t.Errorf("the lock holds:\n%s", s.read(".openmachine/skills.lock"))
+	}
+	s.refused("Could not fetch "+v.URL+"/files/none: the server answered 404 Not Found.", "add", secret+"/files/none")
+	// A host's tarball of a repository, as git archive writes it.
+	tree := s.path("tree")
+	s.write("tree/archived/SKILL.md", skMD("archived", "# archived\n"))
+	s.gitIn(tree, "init", "-q", ".")
+	s.gitIn(tree, "add", "-A")
+	s.gitIn(tree, "commit", "-q", "-m", "archived")
+	s.gitIn(tree, "archive", "--format=tar.gz", "--prefix=repo-main/", "-o", s.path("repo.tar.gz"), "HEAD")
+	v.files["repo.tar.gz"] = []byte(s.read("repo.tar.gz"))
+	s.install(v.URL + "/files/repo.tar.gz")
+	if s.read(".agents/skills/archived/SKILL.md") != skMD("archived", "# archived\n") {
+		t.Error("the tarball git archive wrote is not installed")
+	}
+	// The lock and the links are as the installs left them.
+	if l := s.lock(); len(l.Skills) != 4 {
 		t.Errorf("the lock holds %d skills", len(l.Skills))
 	}
 }
@@ -170,6 +197,13 @@ func TestSkillsRefused(t *testing.T) {
 	s.skill("src/two/pdf", "more.md", "more\n")
 	s.install(s.path("src/one/pdf"))
 	before := s.read(".openmachine/skills.lock")
+	// A tar is read through an entry every skill leaves out, so its size counts: here one
+	// that says it holds 400 MB, and stops.
+	var ignored bytes.Buffer
+	w := tar.NewWriter(&ignored)
+	w.WriteHeader(&tar.Header{Name: md.name, Mode: 0o644, Size: int64(len(md.text))})
+	w.Write([]byte(md.text))
+	w.WriteHeader(&tar.Header{Name: "skill/.git/pack", Mode: 0o644, Size: 400 << 20})
 
 	for _, c := range []struct {
 		source, want string
@@ -219,6 +253,7 @@ func TestSkillsRefused(t *testing.T) {
 		// Each limit, counted while reading.
 		{archive("big-file", skEntry{name: "skill/big.bin", text: strings.Repeat("0", 1<<20+1)}), "skill/big.bin is over 1 MB."},
 		{archive("big-skill", skMany(17, func(i int) string { return fmt.Sprintf("skill/part-%02d.txt", i) }, strings.Repeat("0", 1<<20))...), "This skill is over 16 MB."},
+		{s.write("src/ignored.tar", ignored.String()), "This skill is over 16 MB."},
 		{archive("many-files", skMany(512, func(i int) string { return fmt.Sprintf("skill/f/%03d.txt", i) }, "x")...), "This skill has more than 512 files."},
 		{archive("long-names", skMany(511, func(i int) string {
 			if i < 100 {

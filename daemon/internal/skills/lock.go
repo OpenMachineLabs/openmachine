@@ -172,14 +172,17 @@ func (l *lock) bytes() []byte {
 }
 
 // writeLock writes l to path whole: a reader finds the old lock or the new one.
-func writeLock(path string, l *lock) error {
+func writeLock(path string, l *lock) error { return writeWhole(path, l.bytes()) }
+
+// writeWhole writes data to path whole, readable by its owner only.
+func writeWhole(path string, data []byte) error {
 	temporary := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+"."+random()+".tmp")
 	f, err := os.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
 	defer os.Remove(temporary)
-	_, err = f.Write(l.bytes())
+	_, err = f.Write(data)
 	if err == nil {
 		err = f.Sync()
 	}

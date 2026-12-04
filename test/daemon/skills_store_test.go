@@ -564,3 +564,75 @@ func TestSkillsEdited(t *testing.T) {
 		t.Errorf("after the edit is dropped the lock holds:\n%s", s.read(".openmachine/skills.lock"))
 	}
 }
+
+// With the kept files of the version in use gone, its copy is taken as edited unless it is
+// that version still: no other version is put over it, and update keeps it.
+func TestSkillsEditedWithItsVersionGone(t *testing.T) {
+	s := skHome(t)
+	dir := s.skill("src/notes", "ref.md", "one\n")
+	first := s.install(dir)
+	s.write("src/notes/ref.md", "two\n")
+	second := s.version(s.ok("", "update", "notes"))
+	s.ok("", "update", "notes", "--yes", "--version", second)
+	gone := func() {
+		t.Helper()
+		kept := ".openmachine/skills/personal/.versions/notes/" + strings.TrimPrefix(*s.lock().Skills["personal/notes"].Digest, "sha256:")
+		if err := os.RemoveAll(s.path(kept)); err != nil || !s.exists(".openmachine/skills/personal/notes/SKILL.md") {
+			t.Fatalf("%s is not removed, or the copy is missing: %v", kept, err)
+		}
+	}
+	gone()
+	// The copy as its version has it: an earlier version is put over it.
+	if out := s.ok("", "list"); !strings.HasPrefix(out, "notes  active  version "+second[:7]+"  ") {
+		t.Errorf("list printed:\n%s", out)
+	}
+	s.ok("", "rollback", "notes", "--yes", "--to", first[:7])
+	gone()
+	// An edit: neither rollback nor add puts another version over it.
+	s.write(".agents/skills/notes/ref.md", "edited\n")
+	edited := "notes was edited here. Keep the edit with /x/bin/om skills update notes, or drop it with /x/bin/om skills rollback notes --to " + first[:7] + "."
+	s.refused(edited, "rollback", "notes", "--yes", "--to", second[:7])
+	s.write("src/notes/ref.md", "three\n")
+	s.refused(edited, "add", dir)
+	if s.read(".agents/skills/notes/ref.md") != "edited\n" {
+		t.Fatal("the edited copy was overwritten")
+	}
+	out := s.ok("", "update", "notes")
+	if !strings.HasPrefix(out, "notes from the copy edited on this machine\n") {
+		t.Fatalf("update printed:\n%s", out)
+	}
+	s.ok("", "update", "notes", "--yes", "--version", s.version(out))
+	if out := s.ok("", "list"); !strings.HasPrefix(out, "notes  active  version ") || strings.Contains(out, "edited") || s.read(".agents/skills/notes/ref.md") != "edited\n" {
+		t.Errorf("after the edit is kept list printed:\n%s", out)
+	}
+}
+
+// A link that cannot be deleted leaves the skill in the lock, and nothing is said to be
+// removed.
+func TestSkillsRemoveLinkNotDeleted(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes any folder")
+	}
+	s := skHome(t)
+	s.install(s.skill("src/pdf"))
+	before := s.read(".openmachine/skills.lock")
+	if err := os.Chmod(s.path(".claude/skills"), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs := s.run("", "remove", "pdf", "--yes")
+	if code != 1 || strings.Contains(out, "removed") || errs != "om: Its link ~/.claude/skills/pdf cannot be deleted: permission denied.\n" {
+		t.Errorf("remove: exit %d\n%s%s", code, out, errs)
+	}
+	if s.read(".openmachine/skills.lock") != before || !s.exists(".openmachine/skills/personal/pdf/SKILL.md") {
+		t.Errorf("a remove that failed changed the lock:\n%s", s.read(".openmachine/skills.lock"))
+	}
+	if err := os.Chmod(s.path(".claude/skills"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out := s.ok("", "sync"); out != "pdf\n  ~/.agents/skills  linked\n  ~/.claude/skills  linked\n" {
+		t.Errorf("sync printed:\n%s", out)
+	}
+	if out := s.ok("", "remove", "pdf", "--yes"); !strings.HasSuffix(out, "removed pdf from this machine\n") || len(s.links()) != 0 {
+		t.Errorf("remove printed:\n%s", out)
+	}
+}

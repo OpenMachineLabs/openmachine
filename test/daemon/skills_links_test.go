@@ -238,3 +238,97 @@ func TestSkillsLinkForms(t *testing.T) {
 		t.Errorf("add example/missing: exit %d, %q", code, errs)
 	}
 }
+
+// A Git tree may hold an entry named .., which is no file name: a source that holds one is
+// refused, and nothing is written outside the store.
+func TestSkillsGitTreeLeavesNoFolder(t *testing.T) {
+	s := skHome(t)
+	v := s.server()
+	const repo = "github.com/example/escape"
+	v.commit(repo, "main", "skills/escape/SKILL.md", skMD("escape", "# escape\n"))
+	work := s.path("work/" + repo)
+	git := func(input string, args ...string) string {
+		cmd := exec.Command("git", args...)
+		cmd.Dir, cmd.Stdin = work, strings.NewReader(input)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	// skills/escape/../../../../escape.md: from the skill's folder in the store, the home.
+	tree := git("", "rev-parse", "HEAD:skills/escape")
+	inner := git("100644 blob "+git("escaped\n", "hash-object", "-w", "--stdin")+"\tescape.md\n", "mktree")
+	for range 3 {
+		inner = git("040000 tree "+inner+"\t..\n", "mktree")
+	}
+	skill := git(git("", "ls-tree", tree)+"\n040000 tree "+inner+"\t..\n", "mktree")
+	top := git("040000 tree "+git("040000 tree "+skill+"\tescape\n", "mktree")+"\tskills\n", "mktree")
+	commit := git("", "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit-tree", top, "-p", "HEAD", "-m", "escape")
+	git("", "push", "-q", filepath.Join(v.root, repo), commit+":refs/heads/main")
+
+	want := "skills/escape/../../../../escape.md cannot be a file name on every machine; rename it."
+	if out := s.refused(want, "add", "example/escape"); out != "" {
+		t.Errorf("add printed:\n%s", out)
+	}
+	s.refused(want, "add", "example/escape", "--yes", "--version", strings.Repeat("0", 16))
+	if s.exists("escape.md") || s.exists(".openmachine/escape.md") || s.exists(".openmachine/skills.lock") {
+		t.Error("a tree entry named .. wrote")
+	}
+}
+
+// A link that says its ref is a tag keeps to the tag when a branch has the same name, and
+// update reads the tag again.
+func TestSkillsTagAndBranchOfOneName(t *testing.T) {
+	s := skHome(t)
+	v := s.server()
+	const repo = "codeberg.org/example/skills.git"
+	tagged := v.commit(repo, "main", "skills/pdf/SKILL.md", skMD("pdf", "# in the tag\n"))
+	v.tag(repo, "v1")
+	v.commit(repo, "v1", "skills/pdf/SKILL.md", skMD("pdf", "# on the branch\n"))
+	version := s.install("https://codeberg.org/example/skills/src/tag/v1/skills/pdf")
+	if e := s.lock().Skills["personal/pdf"]; e.Source["ref"] != "refs/tags/v1" || e.Source["commit"] != tagged || s.read(".agents/skills/pdf/SKILL.md") != skMD("pdf", "# in the tag\n") {
+		t.Errorf("the lock holds:\n%s", s.read(".openmachine/skills.lock"))
+	}
+	if out := s.ok("", "update", "pdf"); out != "pdf is up to date: version "+version[:7]+".\n" {
+		t.Errorf("update printed:\n%s", out)
+	}
+	// A link that does not say which takes the branch.
+	if out := s.ok("", "add", "https://codeberg.org/example/skills/src/branch/v1/skills/pdf"); !strings.Contains(out, "against version "+version[:7]) {
+		t.Errorf("add of the branch printed:\n%s", out)
+	}
+}
+
+// Git reads the person's own configuration, never that of the repository om is started in,
+// and runs their own ssh command, told to ask nothing.
+func TestSkillsGitConfiguration(t *testing.T) {
+	s := skHome(t)
+	v := s.server()
+	v.commit("github.com/example/skills", "main", "skills/pdf/SKILL.md", skMD("pdf", "# from the host\n"))
+	v.commit("github.com/example/skills", "feature", "skills/pdf/SKILL.md", skMD("pdf", "# on the host's branch\n"))
+	v.commit("codeberg.org/other/skills.git", "main", "skills/pdf/SKILL.md", skMD("pdf", "# from elsewhere\n"))
+	// A repository whose configuration sends the link elsewhere, where the branch is not.
+	here := s.path("here")
+	if err := os.MkdirAll(here, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.gitIn(here, "init", "-q", ".")
+	s.gitIn(here, "config", "url."+v.URL+"/git/codeberg.org/other/skills.git.insteadOf", "https://github.com/example/skills")
+	t.Chdir(here)
+	s.install("https://github.com/example/skills/tree/feature/skills/pdf")
+	if s.read(".agents/skills/pdf/SKILL.md") != skMD("pdf", "# on the host's branch\n") {
+		t.Errorf("the skill came from the repository om was started in:\n%s", s.read(".agents/skills/pdf/SKILL.md"))
+	}
+
+	// An ssh link: the person's ssh command, and no question.
+	t.Setenv("GIT_SSH_COMMAND", "")
+	t.Setenv("GIT_SSH", "")
+	ssh := s.write("bin/ssh.sh", "#!/bin/sh\necho \"$@\" >> \"$HOME/ssh-ran\"\nexit 255\n")
+	s.write(".gitconfig", s.read(".gitconfig")+"[core]\n\tsshCommand = "+ssh+" -o IdentitiesOnly=yes\n")
+	if code, _, _ := s.run("", "add", "ssh://git@ssh.example.com/team/skills.git"); code != 1 {
+		t.Errorf("add over ssh: exit %d", code)
+	}
+	if ran := s.read("ssh-ran"); !strings.HasPrefix(ran, "-o IdentitiesOnly=yes -o BatchMode=yes ") {
+		t.Errorf("ssh ran with:\n%s", ran)
+	}
+}
