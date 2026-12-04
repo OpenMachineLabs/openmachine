@@ -211,8 +211,9 @@ func TestMemoryForgetResume(t *testing.T) {
 	// skips nothing.
 	many := m.new(strings.Replace(memDoc(memNote), "The body.", "starbeam-9876", 1), "record")
 	var wg sync.WaitGroup
-	done := make(chan bool)
+	done, stopped := make(chan bool), make(chan bool)
 	go func() {
+		defer close(stopped)
 		for {
 			select {
 			case <-done:
@@ -238,6 +239,8 @@ func TestMemoryForgetResume(t *testing.T) {
 	}
 	wg.Wait()
 	close(done)
+	// The last read ends before the test's folder goes, or it would find files missing.
+	<-stopped
 	n := 0
 	forgot.Range(func(any, any) bool { n++; return true })
 	left, _ := filepath.Glob(filepath.Join(filepath.Dir(m.path(many)), ".*"))
