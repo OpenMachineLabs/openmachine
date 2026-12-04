@@ -3,7 +3,7 @@ module github.com/OpenMachineLabs/openmachine
 go 1.27.4
 
 require (
-	github.com/OpenMachineLabs/openmachine/connector v0.2.29
+	github.com/OpenMachineLabs/openmachine/connector v0.3.9
 	github.com/coder/websocket v1.8.15
 	golang.org/x/crypto v0.59.0
 	golang.org/x/sys v0.50.0

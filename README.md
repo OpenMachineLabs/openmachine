@@ -122,8 +122,14 @@ build.
 ## Versions
 
 The repository has one version, in [`access/openmachine_access/__init__.py`](access/openmachine_access/__init__.py).
-A release tags one commit with both `vX.Y.Z` and `connector/vX.Y.Z`; tags are
-never moved. Before 1.0, the Go packages make no API stability promise.
+A release tags its commit `vX.Y.Z`. `om` builds the network library at the
+version `go.mod` requires ([CONTRIBUTING.md](CONTRIBUTING.md#test-your-change)).
+When the library's code has changed since that version, tag the code on `main`
+`connector/vX.Y.Z`, with the version about to be released, and require it in
+the release's change. Until `om` builds the code and module versions in
+`connector/`, the `device` check fails a release and any change to `go.mod` or
+`go.sum`. Tags are never moved. Before 1.0, the Go packages make no API
+stability promise.
 
 ## Contributors
 
