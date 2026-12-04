@@ -127,9 +127,10 @@ version `go.mod` requires ([CONTRIBUTING.md](CONTRIBUTING.md#test-your-change)).
 When the library's code has changed since that version, tag the code on `main`
 `connector/vX.Y.Z`, with the version about to be released, and require it in
 the release's change. Until `om` builds the code and module versions in
-`connector/`, the `device` check fails a release and any change to `go.mod` or
-`go.sum`. Tags are never moved. Before 1.0, the Go packages make no API
-stability promise.
+`connector/`, the `device` check fails wherever it runs the connector pin: a
+release, a change to `go.mod`, `go.sum` or that workflow, a path the workflow
+does not list, and a manual run. Tags are never moved. Before 1.0, the Go
+packages make no API stability promise.
 
 ## Contributors
 
