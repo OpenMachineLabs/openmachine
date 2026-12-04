@@ -77,6 +77,22 @@ class FolderRuleTests(unittest.TestCase):
         self.control = (Path(str(self.code).swapcase()),)
         self.refused("folder_conflict", 0, self.code)
 
+    def test_no_folder_lies_in_oms_folder_or_holds_it(self):
+        """Restricted work reads the account's skills there and writes none; a folder would grant them."""
+        store, moved = self.home / ".openmachine", self.root / "moved"
+        (store / "skills/personal/pdf").mkdir(parents=True)
+        for path in (store, store / "skills", store / "skills/personal/pdf", Path(str(store).upper())):
+            with self.subTest(path=path):
+                self.refused("folder_protected", 1, self.notes, path)
+        # Behind a link it is refused where it physically is, and so is the folder that holds it there.
+        moved.mkdir()
+        store.rename(moved / "om")
+        store.symlink_to(moved / "om", target_is_directory=True)
+        for path in (moved, moved / "om", moved / "om/skills", store):
+            with self.subTest(path=path):
+                self.refused("folder_protected", 1, self.notes, path)
+        self.assertEqual(self.check(self.notes, self.code), [self.notes, self.code])
+
     def test_a_folder_may_not_repeat_or_lie_inside_another(self):
         (self.code / "docs").mkdir()
         self.refused("folder_overlap", 1, self.code, self.code)

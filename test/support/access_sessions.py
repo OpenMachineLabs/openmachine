@@ -170,6 +170,65 @@ class SessionFixture(object):
         for lifetime, key in ((running, "a" * 32), (self.lifetime(), "b" * 32)):
             self.assertEqual(self.session(lifetime, command="echo ok", home=key)[1:3], (0, "ok\n"))
 
+    def skills(self, account, *names):
+        """The account's active skills as om keeps them: each one's working copy and its link in .linked."""
+        store = account / ".openmachine/skills"
+        (store / ".linked").mkdir(parents=True)
+        for name in names:
+            (store / "personal" / name).mkdir(parents=True)
+            (store / "personal" / name / "SKILL.md").write_text(f"SKILL-{name}\n")
+            (store / ".linked" / name).symlink_to(store / "personal" / name)
+        return store / ".linked"
+
+    def forget(self, home, *names):
+        """Remove what a test leaves in a sandbox home that later tests share."""
+        for path in (home / name for name in names):
+            self.addCleanup(lambda path=path: path.unlink() if path.is_symlink() else shutil.rmtree(path, ignore_errors=True))
+
+    def skills_are_read_and_not_changed(self, account, home, denied):
+        """Read only and Workspace sessions of the default home read the account's active skills through both
+        agents' folders and change nothing of them; no folder grants them, and a home of a key links none."""
+        self.forget(home, ".agents", ".claude")
+        linked = self.skills(account, "pdf")
+        project = self.root / "project"
+        project.mkdir()
+        for policy, extra in (("read_only", {}), ("workspace", {"folders": [str(project)]})):
+            with self.subTest(policy=policy):
+                reply, code, out, err = self.session(self.lifetime(), policy, (
+                    "cat $HOME/.agents/skills/pdf/SKILL.md $HOME/.claude/skills/pdf/SKILL.md; "
+                    "echo x >> $HOME/.claude/skills/pdf/SKILL.md; rm $HOME/.claude/skills/pdf/SKILL.md; "
+                    "mkdir $HOME/.agents/skills/new; ln -s /dev/null $HOME/.agents/skills/pdf/new; true"), **extra)
+                self.assertEqual((reply["status"], code, out), ("admitted", 0, "SKILL-pdf\n" * 2), err)
+                self.assertGreaterEqual(err.count(denied), 4, err)
+        self.assertEqual(sorted(os.path.relpath(os.path.join(directory, name), linked.parent)
+                                for directory, folders, files in os.walk(linked.parent) for name in (*folders, *files)),
+                         [".linked", ".linked/pdf", "personal", "personal/pdf", "personal/pdf/SKILL.md"])
+        self.assertEqual((linked / "pdf/SKILL.md").read_text(), "SKILL-pdf\n")
+        for agent in (".agents", ".claude"):
+            self.assertEqual(os.readlink(home / agent / "skills"), str(linked))
+        reply = self.session(self.lifetime(), "workspace", folders=[str(linked.parent)])[0]
+        self.assertEqual((reply["status"], reply["error"]["code"]), ("denied", "folder_protected"), reply)
+        reply, code, out, err = self.session(self.lifetime(), command="ls -A $HOME", home="e" * 32)
+        self.assertEqual((reply["status"], code), ("admitted", 0), err)
+        self.assertFalse({".agents", ".claude"} & set(out.split()), out)
+
+    def a_home_keeps_its_own_skills(self, account, home):
+        """A home that keeps a real skills folder gains a link for each active skill absent there, and
+        nothing is made through an agent's folder that is a link."""
+        self.forget(home, ".agents", ".claude", "elsewhere")
+        reply, code, _, err = self.session(self.lifetime(), command=(
+            "mkdir -p $HOME/.claude/skills/pdf $HOME/elsewhere && echo OWN > $HOME/.claude/skills/pdf/SKILL.md "
+            "&& ln -s $HOME/elsewhere $HOME/.agents"))
+        self.assertEqual((reply["status"], code), ("admitted", 0), err)
+        linked = self.skills(account, "pdf", "notes")
+        reply, code, out, err = self.session(self.lifetime(), command=(
+            "cat $HOME/.claude/skills/pdf/SKILL.md $HOME/.claude/skills/notes/SKILL.md; ls -A $HOME/elsewhere"))
+        self.assertEqual((reply["status"], code, out), ("admitted", 0, "OWN\nSKILL-notes\n"), err)
+        self.assertEqual(sorted(os.listdir(home / ".claude/skills")), ["notes", "pdf"])
+        self.assertEqual(os.readlink(home / ".claude/skills/notes"), str(linked / "notes"))
+        self.assertFalse((home / ".claude/skills/pdf").is_symlink())
+        self.assertEqual((os.readlink(home / ".agents"), os.listdir(home / "elsewhere")), (str(home / "elsewhere"), []))
+
     def a_changed_home_is_refused(self, default):
         """A lifetime keeps the home it started with, the default one or the one of a key, and a request
         that names another makes none."""

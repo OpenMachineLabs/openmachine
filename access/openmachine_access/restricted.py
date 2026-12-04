@@ -1,6 +1,7 @@
 """What the restricted backends share: the persistent homes' layout, Core's copy of the om client,
 process identity, and an instance's spawner with its launch frames, relay and exit report."""
 
+import contextlib
 import errno
 import fcntl
 import hashlib
@@ -34,6 +35,7 @@ SPAWN_SECONDS = 5
 # Each launcher step up to the spawner's acknowledgment; longer than one stalled launch the spawner waits out.
 ACKNOWLEDGE_SECONDS = 2 * SPAWN_SECONDS
 KEPT_ENVIRONMENT = ("PATH", "USER", "LOGNAME", "SHELL", "LANG", "TERM", "SSH_CONNECTION", "SSH_CLIENT")
+SKILL_FOLDERS = (".agents", ".claude")  # Each holds the skills folder that agents read, in their home.
 
 
 def digest(text: str) -> str:
@@ -58,12 +60,14 @@ def persistent_home(default: Path, key: str | None) -> tuple[Path, list[Path]]:
     may run what an earlier one left there, such as shell startup files or cached packages, but only
     inside its own sandbox, which reads and writes no other home. The others exist before any sandbox
     starts, so that a mount can hide them; what the default home's sessions made of it refuses no session
-    of a key.
+    of a key. Only the default home links to the account's skills.
     """
     keyed = sessions.keyed_homes(default)
     _owner_only(keyed)
     if key is None:
-        return private_home(default), [keyed]
+        home = private_home(default)
+        link_skills(home)
+        return home, [keyed]
     try:
         default.mkdir(mode=0o700)
     except FileExistsError:
@@ -98,6 +102,50 @@ def private_home(home: Path) -> Path:
             with os.fdopen(fd, "w") as config:
                 config.write("[user]\n" + "".join(f"\t{key} = {value}\n" for key, value in identity.items()))
     return home
+
+
+def link_skills(home: Path) -> None:
+    """Let the agents of a sandbox home read the account's skills. om keeps one link to each active skill
+    in the account's .linked folder, which restricted work reads and cannot write.
+
+    Each agent's skills folder that the home lacks becomes a link to .linked, so it shows what om
+    activates later. One that the home keeps as a real folder gains a link for each active skill whose
+    name is free there. Restricted work writes this home, so every folder on the way is opened from its
+    parent without following a link: nothing is made where one is a link or not a folder, and nothing
+    that exists is replaced. Without .linked nothing is made, and a failure here refuses no session.
+    """
+    linked = rules.account_store() / "skills/.linked"
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    with contextlib.ExitStack() as opened:
+        def folder(name: str | Path, parent: int | None = None) -> int:
+            fd = os.open(name, flags, dir_fd=parent)
+            opened.callback(os.close, fd)
+            return fd
+
+        try:
+            names = sorted(name for name in os.listdir(linked) if not name.startswith("."))
+            top = folder("home", folder(home))
+        except OSError:
+            return
+        for agent in SKILL_FOLDERS:
+            try:
+                try:
+                    os.mkdir(agent, 0o700, dir_fd=top)
+                except FileExistsError:
+                    pass
+                parent = folder(agent, top)
+                try:
+                    os.symlink(linked, "skills", dir_fd=parent)
+                    continue
+                except FileExistsError:
+                    kept = folder("skills", parent)
+            except OSError:
+                continue
+            for name in names:
+                try:
+                    os.symlink(linked / name, name, dir_fd=kept)
+                except OSError:
+                    pass  # A name the home already has stays its own.
 
 
 def _git_identity() -> dict[str, str]:
