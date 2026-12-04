@@ -34,12 +34,15 @@ import (
 // hardwareID, set only by test builds (-ldflags -X main.hardwareID=...), replaces this machine's hardware ID.
 var hardwareID string
 
+// accountHome, set only by test builds (-ldflags -X main.accountHome=...), replaces the home the user database names.
+var accountHome string
+
 func main() {
 	if hardwareID != "" {
 		daemon.HardwareID = func(string) (string, error) { return hardwareID, nil }
 	}
 	home, _ := os.UserHomeDir()
-	if runtime.GOOS == "linux" && (len(os.Args) < 2 || !slices.Contains([]string{"daemon", "proxy", "git-credential", "github", "memory"}, os.Args[1])) {
+	if runtime.GOOS == "linux" && (len(os.Args) < 2 || !slices.Contains([]string{"daemon", "proxy", "git-credential", "github", "memory", "skills"}, os.Args[1])) {
 		os.Exit(linux.Main(os.Args[1:], os.Stdout, os.Stderr))
 	}
 	if len(os.Args) < 2 {
@@ -82,17 +85,23 @@ func main() {
 		os.Exit(daemon.GitCredential(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	case "github":
 		os.Exit(daemon.GitHub(os.Args[2:], os.Stdout, os.Stderr))
-	case "memory":
-		// The commands om memory prints start with the name om was started by, so an agent
-		// that copies one runs this om, whatever PATH holds.
+	case "memory", "skills":
+		// The commands om memory and om skills print start with the name om was started by, so
+		// an agent that copies one runs this om, whatever PATH holds.
 		self := os.Args[0]
 		if abs, err := filepath.Abs(self); err == nil && strings.Contains(self, "/") {
 			self = abs
 		}
 		account, err := daemon.AccountHome()
+		if accountHome != "" {
+			account, err = accountHome, nil
+		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "om: %v\n", err)
 			os.Exit(1)
+		}
+		if os.Args[1] == "skills" {
+			os.Exit(daemon.Skills(self, account, os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 		}
 		// The folder it runs in decides the project, as getcwd names it: $PWD may be stale.
 		dir, _ := syscall.Getwd()
@@ -105,6 +114,7 @@ func main() {
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: om daemon -core-python PATH [-core-state DIR] [-core-config FILE]\n       om proxy [-state DIR] HOST\n"+
 		"       om git-credential get|store|erase\n       om github pr create|view|list ... | ci [REF]\n"+
-		"       om memory brief|guide|record|propose|mark|get|query|groups|group|forget|restore|view|setup ...")
+		"       om memory brief|guide|record|propose|mark|get|query|groups|group|forget|restore|view|setup ...\n"+
+		"       om skills add|list|show|update|rollback|remove|disable|enable|sync|recover ...")
 	os.Exit(2)
 }

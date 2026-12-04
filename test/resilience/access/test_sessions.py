@@ -513,6 +513,28 @@ class RestrictedSessionTests(SessionFixture, unittest.TestCase):
         with self.assertRaises(BlockingIOError):
             listener.accept()
 
+    @unittest.skipUnless(shutil.which("go"), "builds om with Go")
+    def test_om_skills_cannot_write_its_store_in_a_read_only_session(self):
+        """om skills writes the skills every agent reads, so a Read only session's om says it cannot, and writes nothing."""
+        account, om, skill = self.root / "account", self.root / "om", self.root / "pdf"
+        (account / ".openmachine").mkdir(parents=True)
+        skill.mkdir()
+        (skill / "SKILL.md").write_text("---\nname: pdf\ndescription: Use when testing.\n---\n# pdf\n")
+        # This om takes the test's folder for the account's home.
+        subprocess.run(["go", "build", "-o", str(om), "-ldflags", f"-X main.accountHome={account}", "./cmd/om"],
+                       cwd=Path(__file__).resolve().parents[3], check=True, capture_output=True, timeout=600)
+        reply, code, out, err = self.session(self.lifetime(), command=(
+            f"{om} skills add {skill}; echo add=$?; {om} skills sync; echo sync=$?; {om} skills list"))
+        self.assertEqual((reply["status"], code), ("admitted", 0), err)
+        self.assertEqual(err, "om: cannot write ~/.openmachine/skills here: run this command outside the sandbox\n" * 2)
+        self.assertEqual(out, f"add=1\nsync=1\nNo skills on this machine. Add one: {om} skills add SOURCE\n")
+        self.assertEqual(list((account / ".openmachine").iterdir()), [])
+        # Outside the session the same command reads the skill and makes the store.
+        shown = subprocess.run([str(om), "skills", "add", str(skill)], capture_output=True, text=True, timeout=60)
+        self.assertEqual((shown.returncode, shown.stderr), (0, ""), shown.stdout)
+        self.assertTrue(shown.stdout.startswith("pdf from a folder on this machine\n"), shown.stdout)
+        self.assertTrue((account / ".openmachine/skills").is_dir())
+
     def test_restricted_sessions_cannot_create_move_or_replace_git_entries(self):
         """Unsandboxed Git later trusts any .git entry, so none is placed in any writable path of an instance."""
         full, plain, remote = self.root / "full", self.root / "plain", self.root / "plain/remote.git"

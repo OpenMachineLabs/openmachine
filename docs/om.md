@@ -442,6 +442,92 @@ has it use the store, even when an entry is missing or could not be taken out;
 - An agent too old to read the file named here prints `on` all the same;
   Crush and Zed read theirs only in recent versions.
 
+## Skills
+
+`om skills` keeps [Agent Skills](https://agentskills.io) on this computer: a
+skill is added once, checked, kept by version and linked into the folders
+coding agents read. It changes this computer only and never asks the daemon.
+
+| Command | Does |
+| --- | --- |
+| `om skills add SOURCE [--skill NAME]... [--all] [--yes [--version [NAME@]ID]...]` | Reads, checks and shows the skills `SOURCE` holds; installs one after a yes |
+| `om skills list` | One line a skill: state, version, source, approval |
+| `om skills show NAME[@VERSION] [FILE]` | What is recorded of a skill, then its `SKILL.md` or `FILE` |
+| `om skills update [NAME] [--yes [--version [NAME@]ID]...]` | Reads each source again, or keeps an edit made here as a version |
+| `om skills rollback NAME [--to VERSION] [--yes]` | Puts a kept version back, the one before by default |
+| `om skills remove NAME [--yes]` | Deletes its links, files and versions |
+| `om skills disable NAME`, `enable NAME` | Takes its links off, or makes them again |
+| `om skills sync` | Makes the store and the links what `skills.lock` says |
+| `om skills recover` | Enters skills again after `skills.lock` was damaged or lost |
+
+A command exits 0; 1 after `om: <sentence>`; or 2 with the usage.
+
+- **Sources:** a `SKILL.md`, a folder, an archive (`.zip`, `.skill`, `.tar`,
+  `.tar.gz`, `.tgz`), `owner/repo` on GitHub, a page of a Git host (GitHub, GitLab,
+  Gitea, Forgejo, Codeberg, Bitbucket, Azure DevOps), a `.git`,
+  `git@host:path` or `ssh://` link, or another `https://` link to an archive
+  or a `SKILL.md`. A source with several skills lists them; `--skill` or
+  `--all` chooses. Of a plugin only its skills are taken.
+- **Fetching:** Git runs with the person's own configuration and
+  credentials, with no prompt and no hooks, over `https` and `ssh` only, for
+  120 seconds at most, and fetches only the folders it checks; on a Mac only
+  when `xcode-select -p` succeeds. A download is `https` only: 5 redirects,
+  16 MiB and 30 seconds at most. A link's user and password are dropped
+  before either sees it and never recorded; of an `ssh` link only the
+  password. A private repository works through the person's Git credentials.
+- **Refused,** with one sentence: no `SKILL.md`; a pasted install command; a
+  `name` that is not 1-64 of `a-z`, `0-9` and `-` and its folder's, or that
+  Claude Code reserves; a `SKILL.md` inside a skill; a link, a device or a
+  path outside the skill; a file name not every machine can hold; a
+  credentials file (`.env*`, `*.key`, `.ssh/`...); a compiled program; over
+  512 files, 16 MiB, or 1 MiB a file; over 100 findings; a name already here
+  from another source. `.git/`, `__MACOSX/`, `.DS_Store`, `__pycache__/` and
+  `*.pyc`, in any case, are left out.
+- **Checks** read the files and run nothing; they catch obvious problems only:
+
+  | Rule | Finds |
+  | --- | --- |
+  | `script` | a file with an execute bit, a `#!` line or a script's extension |
+  | `run-on-load` | a command Claude Code runs as it loads `SKILL.md` |
+  | `permissions` | `allowed-tools` or `hooks` in the front matter |
+  | `pipe-to-shell` | a download piped into a shell or an interpreter |
+  | `decode-run` | base64 or hex decoded into a shell, or `eval` of a download |
+  | `secrets` | a command that reads keys, tokens, `.env` or the whole environment |
+  | `send-out` | a file or the environment uploaded |
+  | `override` | text that tells an agent to ignore what it was told |
+  | `hidden` | zero-width and bidirectional control characters |
+  | `secret` | a private key, an access token or a password in a URL |
+
+- **A yes:** a version with no finding installs on the answer `y` at a
+  terminal, or with `--yes --version ID`, the ID the first run printed
+  (`--version NAME@ID` for each of several; `rollback --yes --to VERSION`).
+  `--yes` alone installs nothing, on a terminal too, so an agent relays the
+  person's yes for the version they saw. A version with findings that no
+  approval recorded is never installed by a command: it waits for review in
+  the Console.
+- **The store** is `~/.openmachine/skills/personal/`: `<name>/`, the copy
+  agents read; `.versions/<name>/<id>/`, the 10 versions last used and the
+  one in use; `.staged/<id>/<name>/`, a version waiting for review. An ID is
+  a SHA-256 of the files' paths, modes and content; `rollback --to` and
+  `show NAME@VERSION` take its first 7 characters or more.
+- **Links:** each skill in use is linked at `~/.agents/skills/<name>`, and at
+  `~/.claude/skills/<name>` while `~/.claude` exists. A name another program
+  holds there is left and shown. A deleted link is made again; `disable`
+  keeps a skill from agents. A link that cannot be written leaves the skill
+  installed, exits 1, and `sync` makes it later.
+- **Edits** made through a link are kept and shown as `edited`; no version is
+  put over them. `update` keeps the edit as a version, `rollback --to` the
+  version in use drops it. Files added beside a version's are no edit.
+- **`~/.openmachine/skills.lock`** records each skill's version, source,
+  approval, kept versions and links. A command locks it only to write. With
+  a lock that cannot be read, or lost while skills are linked, every command
+  changes nothing and names `recover`, which keeps the damaged file aside and
+  enters each skill it finds after a yes; it changes no link. A lock a newer
+  `om` wrote is left: update `om`.
+- **Sandboxes:** Claude Code's sandbox after `om memory setup`, and a Read
+  only session, cannot write the store; `om skills` says
+  `cannot write ~/.openmachine/skills here: run this command outside the sandbox`.
+
 ## Linux
 
 On Linux `om` is the product, as the app is on a Mac. Its commands are
