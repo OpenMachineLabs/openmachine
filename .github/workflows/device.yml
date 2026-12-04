@@ -1,11 +1,11 @@
 name: device
 
 # om, device identity and the log verifier build and test on GitHub-hosted
-# Linux and macOS, with the license check. `changes` runs on every pull
-# request and push to main and selects only the jobs the changed paths need; a
-# manual run, or a range it cannot read, runs them all. `device`, the required
-# check, always reports and passes only when `changes` succeeded and every
-# selected job passed.
+# Linux and macOS, with the license check and the connector pin. `changes` runs
+# on every pull request and push to main and selects only the jobs the changed
+# paths need; a manual run, or a range it cannot read, runs them all. `device`,
+# the required check, always reports and passes only when `changes` succeeded
+# and every selected job passed.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -30,6 +30,7 @@ jobs:
       python: ${{ steps.select.outputs.python }}
       licenses: ${{ steps.select.outputs.licenses }}
       verifier: ${{ steps.select.outputs.verifier }}
+      pin: ${{ steps.select.outputs.pin }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,11 +53,13 @@ jobs:
           if [ -z "$range" ] || ! changed=$(git -c core.quotePath=false diff --name-only --no-renames $range); then
             changed="(unknown range)"
           fi
-          go=false python=false licenses=false verifier=false
+          go=false python=false licenses=false verifier=false pin=false
           while IFS= read -r path; do
             case "$path" in
               "") ;;
-              go.mod|go.sum|cmd/*|daemon/*|linux/*)
+              go.mod|go.sum)
+                go=true licenses=true pin=true ;;
+              cmd/*|daemon/*|linux/*)
                 go=true licenses=true ;;  # licenses: the build graph of ./cmd/om
               device/requirements.lock)
                 python=true licenses=true ;;
@@ -68,8 +71,10 @@ jobs:
                 go=true python=true verifier=true ;;
               scripts/verify-logs.mjs|test/verifier/*)
                 verifier=true ;;
-              scripts/build_bundle.py|access/openmachine_access/__init__.py)
-                python=true ;;  # test/device reads the bundle builder and Core's release version
+              scripts/build_bundle.py)
+                python=true ;;  # test/device reads the bundle builder
+              access/openmachine_access/__init__.py)
+                python=true pin=true ;;  # the release version, which test/device reads
               requirements.lock|scripts/runtime-inputs.json|scripts/check_licenses.py|THIRD_PARTY_LICENSES.md)
                 licenses=true ;;
               # Core (the quality workflow), the connector and repository files.
@@ -80,17 +85,17 @@ jobs:
               scripts/check_repository.py|scripts/check_dco.py|scripts/build_runtime_payload.py)
                 ;;
               .github/workflows/device.yml)
-                go=true python=true licenses=true verifier=true ;;
+                go=true python=true licenses=true verifier=true pin=true ;;
               .github/*|assets/*|docs/*|*.md|LICENSE|NOTICE|.gitignore)
                 ;;
               *)
-                go=true python=true licenses=true verifier=true ;;
+                go=true python=true licenses=true verifier=true pin=true ;;
             esac
           done <<EOF
           $changed
           EOF
           printf '%s\n' "$changed"
-          printf 'go=%s\npython=%s\nlicenses=%s\nverifier=%s\n' "$go" "$python" "$licenses" "$verifier" | tee -a "$GITHUB_OUTPUT"
+          printf 'go=%s\npython=%s\nlicenses=%s\nverifier=%s\npin=%s\n' "$go" "$python" "$licenses" "$verifier" "$pin" | tee -a "$GITHUB_OUTPUT"
 
   go:
     name: go (${{ matrix.os }})
@@ -181,10 +186,58 @@ jobs:
           python -m pip install -r device/requirements.lock -r requirements.lock
           python scripts/check_licenses.py
 
+  # om builds the connector at the version go.mod requires, not ./connector.
+  # A release, or a go.mod change, needs the two to hold the same code, and om
+  # to select the module versions the connector's own tests use.
+  pin:
+    name: connector pin
+    needs: changes
+    if: needs.changes.outputs.pin == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: om builds the connector code and module versions in ./connector
+        env:
+          GOWORK: "off"  # as the bundle build
+          GOFLAGS: -mod=readonly
+        run: |
+          mod=github.com/OpenMachineLabs/openmachine/connector
+          go mod download "$mod"
+          pinned=$(go list -m -f '{{.Dir}}' "$mod")
+          test -d "$pinned"
+          # Its code is every Go file outside test/, and the Go version that compiles them.
+          code() ( cd "$1" && find . -name '*.go' -not -path './test/*' -exec sha256sum {} + | LC_ALL=C sort -k2 && go mod edit -json | jq -r '"go " + .Go' )
+          code "$pinned" > "$RUNNER_TEMP/pinned"
+          code connector > "$RUNNER_TEMP/here"
+          test -s "$RUNNER_TEMP/here"
+          diff "$RUNNER_TEMP/pinned" "$RUNNER_TEMP/here" || {
+            echo "::error::go.mod requires $mod $(go list -m -f '{{.Version}}' "$mod"), whose code differs from ./connector. Tag connector/vX.Y.Z on this code and require it (README.md, Versions)."
+            exit 1
+          }
+          # Its tests use the versions connector/go.mod requires, with no replacement.
+          (cd connector && go mod edit -json | jq -e '.Replace == null' > /dev/null) || {
+            echo "::error::connector/go.mod replaces a module, which om's build ignores. Remove the replacement."
+            exit 1
+          }
+          (cd connector && go mod edit -json | jq -r '.Require[] | "\(.Path) \(.Version)"') | LC_ALL=C sort > "$RUNNER_TEMP/tested"
+          test -s "$RUNNER_TEMP/tested"
+          cut -d' ' -f1 "$RUNNER_TEMP/tested" | xargs go list -m -f '{{.Path}} {{.Version}}{{with .Replace}} => {{.Path}} {{.Version}}{{end}}' | LC_ALL=C sort > "$RUNNER_TEMP/built"
+          diff "$RUNNER_TEMP/tested" "$RUNNER_TEMP/built" || {
+            echo "::error::om selects other versions of these modules than connector/go.mod requires. Require the same versions in both."
+            exit 1
+          }
+
   device:
     name: device
     if: always()
-    needs: [changes, go, python, verifier, licenses]
+    needs: [changes, go, python, verifier, licenses, pin]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -197,6 +250,7 @@ jobs:
             ${{ needs.changes.outputs.python }}:${{ needs.python.result }}
             ${{ needs.changes.outputs.verifier }}:${{ needs.verifier.result }}
             ${{ needs.changes.outputs.licenses }}:${{ needs.licenses.result }}
+            ${{ needs.changes.outputs.pin }}:${{ needs.pin.result }}
         run: |
           test "$CHANGES" = success
           printf '%s\n' $JOBS

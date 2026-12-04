@@ -19,7 +19,7 @@ SPEC.loader.exec_module(rules)
 RUNNER_SPEC = importlib.util.spec_from_file_location("run_tests", ROOT / "scripts/run_tests.py")
 runner = importlib.util.module_from_spec(RUNNER_SPEC)
 RUNNER_SPEC.loader.exec_module(runner)
-DEVICE_JOBS = ("go", "python", "licenses", "verifier")
+DEVICE_JOBS = ("go", "python", "licenses", "verifier", "pin")
 
 
 def select_device_jobs(event: str, *paths: str) -> dict:
@@ -210,7 +210,7 @@ class RepositoryChecks(unittest.TestCase):
 
     def test_all_workflows_use_explicit_github_hosted_runners(self):
         expected_jobs = {"quality.yml": 2, "connector.yml": 1, "metadata.yml": 1, "labels.yml": 1, "dco.yml": 1,
-                         "device.yml": 6}
+                         "device.yml": 7}
         workflows = {path.name: path.read_text()
                      for path in (ROOT / ".github/workflows").glob("*.yml")}
         self.assertEqual(set(workflows), set(expected_jobs))
@@ -222,10 +222,11 @@ class RepositoryChecks(unittest.TestCase):
                 self.assertNotIn("pull_request_target:", workflow)
                 if name == "device.yml":
                     # Two jobs per hosted runner, named literally in their matrix; the selection, the
-                    # verifier, the license check and `device`, which can be required because it always runs.
+                    # verifier, the license check, the connector pin and `device`, which can be required
+                    # because it always runs.
                     self.assertEqual(workflow.count("    runs-on: " + chr(36) + "{{ matrix.os }}"), 2)
                     self.assertEqual(workflow.count("        os: [ubuntu-24.04, macos-15]"), 2)
-                    self.assertEqual(workflow.count("    runs-on: ubuntu-24.04"), 4)
+                    self.assertEqual(workflow.count("    runs-on: ubuntu-24.04"), 5)
                     self.assertNotIn(": write", workflow)
                     self.assertNotIn("paths:", workflow)
                 else:
@@ -238,11 +239,14 @@ class RepositoryChecks(unittest.TestCase):
             (("README.md", "docs/om.md", "docs/\u4e2d\u6587 notes.md", ".github/AGENTS.md", "assets/x.png"), set()),
             (("test/README.md",), set()),
             (("access/openmachine_access/cli.py", "test/unit/access/test_x.py", "connector/go.mod"), set()),
+            (("connector/node.go",), set()),  # its release, not its change, checks the pin
             (("daemon/local.go",), {"go", "licenses"}),
+            (("go.mod",), {"go", "licenses", "pin"}),
+            (("go.sum",), {"go", "licenses", "pin"}),
             (("test/daemon/x_test.go",), {"go"}),
             (("device/openmachine_device/store.py",), {"python"}),
             (("scripts/install.sh",), {"python"}),
-            (("access/openmachine_access/__init__.py",), {"python"}),
+            (("access/openmachine_access/__init__.py",), {"python", "pin"}),
             (("device/requirements.lock",), {"python", "licenses"}),
             (("requirements.lock", "THIRD_PARTY_LICENSES.md"), {"licenses"}),
             (("scripts/verify-logs.mjs",), {"verifier"}),
@@ -260,7 +264,7 @@ class RepositoryChecks(unittest.TestCase):
         self.assertEqual(select_device_jobs("workflow_dispatch", "README.md"), everything)
         self.assertEqual(select_device_jobs("push", "README.md"), everything)  # no readable range
         workflow = (ROOT / ".github/workflows/device.yml").read_text()
-        self.assertIn("    if: always()\n    needs: [changes, go, python, verifier, licenses]\n", workflow)
+        self.assertIn("    if: always()\n    needs: [changes, go, python, verifier, licenses, pin]\n", workflow)
         self.assertIn('test "$CHANGES" = success', workflow)
         for job in DEVICE_JOBS:
             self.assertIn("${{ needs.changes.outputs.%s }}:${{ needs.%s.result }}" % (job, job), workflow)
