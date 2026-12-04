@@ -479,7 +479,8 @@ by.
   and credentials apply, never those of the repository `om` is started in. On
   a Mac it runs only when `xcode-select -p` succeeds. A download is `https`
   only, with at most 5 redirects, 16 MiB and 30 seconds. A user and password
-  in a link are used to fetch, and never recorded or shown.
+  in a link are kept in `skills.lock`, so that `update` fetches it again, and
+  never shown.
 - **A skill** is a folder with a `SKILL.md` whose YAML front matter has a
   `name`, 1-64 of `a-z`, `0-9` and `-` and its folder's name, and a
   `description` of at most 1024 characters. It holds at most 512 files and

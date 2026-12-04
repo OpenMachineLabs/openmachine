@@ -65,6 +65,18 @@ func (s *sk) server() *skServer {
 		}
 		w.Write(data)
 	})
+	// /locked/NAME answers /files/NAME to the user someone with the password secret only.
+	mux.HandleFunc("/locked/", func(w http.ResponseWriter, r *http.Request) {
+		data, ok := v.files[strings.TrimPrefix(r.URL.Path, "/locked/")]
+		if user, password, given := r.BasicAuth(); !given || user != "someone" || password != "secret" {
+			http.Error(w, "", http.StatusUnauthorized)
+			return
+		} else if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write(data)
+	})
 	// /hops/N/NAME redirects N times before it answers /files/NAME.
 	mux.HandleFunc("/hops/", func(w http.ResponseWriter, r *http.Request) {
 		count, name, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/hops/"), "/")

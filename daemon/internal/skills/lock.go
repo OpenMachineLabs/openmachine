@@ -62,10 +62,10 @@ func (s source) public() source {
 	return s
 }
 
-// same reports whether s and other name one place: for Git and a URL, by address and
-// folder; else by local path.
+// same reports whether s and other name one place: for Git and a URL, by address, whatever
+// user and password it holds, and folder; else by local path.
 func (s source) same(other source) bool {
-	return s.Type == other.Type && s.URL == other.URL && s.Path == other.Path && (s.URL != "" || s.Path != "")
+	return s.Type == other.Type && withoutUser(s.URL) == withoutUser(other.URL) && s.Path == other.Path && (s.URL != "" || s.Path != "")
 }
 
 // An approval is who said yes to the version in use, where, when and with which findings.

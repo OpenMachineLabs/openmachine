@@ -17,7 +17,7 @@ type request struct {
 	kind   string // file, archive, dir, git or url
 	local  string // a local source's absolute path
 	link   string // a download's address
-	record string // that address as it is recorded: without a user or a password
+	record string // that address as it is recorded, with its user and password
 
 	repository string   // a Git repository's address
 	rest       []string // what a link holds after the repository: a ref, which may hold /, then a folder
@@ -76,17 +76,15 @@ func parse(given string) (*request, error) {
 	u, err := url.Parse(address)
 	if err != nil || u.Host == "" {
 		return nil, noSource(given)
-	} else if u.Scheme != "https" {
-		return nil, linkUnreadable(given, "only https links are fetched")
 	}
+	// A link's user and password are recorded, so that update can fetch it again, and
+	// never shown.
+	r.record = address
 	if u.User != nil {
-		// What om records and prints of a link never holds its user or its password.
-		bare := *u
-		bare.User = nil
-		r.given = bare.String()
-		r.record = r.given
-	} else {
-		r.record = address
+		r.given = withoutUser(address)
+	}
+	if u.Scheme != "https" {
+		return nil, linkUnreadable(r.given, "only https links are fetched")
 	}
 	host := strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.")
 	parts := strings.FieldsFunc(u.Path, func(r rune) bool { return r == '/' })
@@ -225,7 +223,7 @@ func (s source) label() string {
 		}
 		return strings.TrimSuffix(strings.TrimPrefix(s.URL, "https://"), ".git")
 	case "url":
-		return s.URL
+		return withoutUser(s.URL)
 	case "dir":
 		return "a folder on this machine"
 	case "file":
@@ -236,6 +234,16 @@ func (s source) label() string {
 		return "this machine's memory"
 	}
 	return "an unknown source"
+}
+
+// withoutUser is link as om shows it: without the user and the password it may hold.
+func withoutUser(link string) string {
+	u, err := url.Parse(link)
+	if err != nil || u.User == nil {
+		return link
+	}
+	u.User = nil
+	return u.String()
 }
 
 // from is label with the commit and the folder a Git source names.

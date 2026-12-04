@@ -145,7 +145,7 @@ func (c *command) reread(name string, from source) (*version, error) {
 			r.ref, r.commit = "", from.Ref
 		}
 	case "url":
-		r = &request{given: from.URL, kind: "url", link: from.URL, record: from.URL}
+		r = &request{given: withoutUser(from.URL), kind: "url", link: from.URL, record: from.URL}
 	case "dir", "file", "archive":
 		if info, err := os.Stat(from.Path); err != nil || info.IsDir() != (from.Type == "dir") {
 			return nil, none
