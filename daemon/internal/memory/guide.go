@@ -16,13 +16,13 @@ var (
 	experimentText string
 )
 
-// guide is om memory guide: the text, or the measuring page, each command under the name om
-// was started by. It reads nothing.
+// guide is om memory guide: the text, or the measuring page, each command of om memory and
+// om skills under the name om was started by. It reads nothing.
 func (c *command) guide(experiment bool) error {
 	text := guideText
 	if experiment {
 		text = experimentText
 	}
-	fmt.Fprint(c.stdout, strings.ReplaceAll(text, "om memory ", c.self+" memory "))
+	fmt.Fprint(c.stdout, strings.NewReplacer("om memory ", c.self+" memory ", "om skills ", c.self+" skills ").Replace(text))
 	return nil
 }

@@ -1,0 +1,62 @@
+package daemon
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/OpenMachineLabs/openmachine/daemon"
+)
+
+// The guide ends with how an agent adds a skill the person gives it, the command by the
+// name om was started by.
+func TestSkillsGuide(t *testing.T) {
+	m := memHome(t)
+	var out, errs strings.Builder
+	code := daemon.Memory("/x/bin/om", m.home, m.dir, []string{"guide"}, strings.NewReader(""), &out, &errs)
+	want := "\nSKILLS\n" +
+		"A skill is how to do a kind of task that comes back, and where it goes wrong;\n" +
+		"every agent on this computer reads it when a task matches its description.\n" +
+		"- the person gives you a skill to add (a link or a file): /x/bin/om skills add SOURCE\n" +
+		"  and show them what it prints; after their yes, run the command its last\n" +
+		"  lines give. If it says the skill waits for review, they review it in the\n" +
+		"  Console; you cannot.\n"
+	if code != 0 || errs.Len() != 0 || !strings.HasSuffix(out.String(), want) {
+		t.Errorf("guide: exit %d, %q\n%s", code, errs.String(), out.String())
+	}
+}
+
+// setup lets Claude Code's sandbox write memory and scratch, never the skills every agent
+// reads: there om skills fails until the person lets it run outside the sandbox.
+func TestSkillsSandboxCannotWrite(t *testing.T) {
+	for _, held := range []string{"", `{"sandbox": {"filesystem": {"allowWrite": ["~/.openmachine"]}}}`} {
+		m := memSetup(t, "Claude Code")
+		if held != "" {
+			// What an earlier om gave is taken back.
+			m.put(".claude/settings.json", held)
+		}
+		m.all("on", nil)
+		var settings struct {
+			Sandbox struct {
+				Filesystem struct {
+					AllowWrite []string `json:"allowWrite"`
+				} `json:"filesystem"`
+			} `json:"sandbox"`
+		}
+		if err := json.Unmarshal([]byte(m.get(".claude/settings.json")), &settings); err != nil {
+			t.Fatal(err)
+		}
+		write := settings.Sandbox.Filesystem.AllowWrite
+		if !slices.Equal(write, []string{"~/.openmachine/memory", "~/.openmachine/scratch"}) {
+			t.Errorf("setup lets the sandbox write %v", write)
+		}
+		for _, folder := range write {
+			for _, kept := range []string{"~/.openmachine/skills", "~/.openmachine/skills.lock", "~/.openmachine/skills.lock.lck"} {
+				if kept == folder || strings.HasPrefix(kept, strings.TrimSuffix(folder, "/")+"/") {
+					t.Errorf("setup lets the sandbox write %s, which holds %s", folder, kept)
+				}
+			}
+		}
+	}
+}

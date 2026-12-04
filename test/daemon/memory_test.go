@@ -1106,6 +1106,14 @@ only on the person's word, and tell them what om printed:
   om memory group --undo CHANGE        take back one change
 Another project's conclusion is not a duplicate of yours: archive only what
 no longer holds.
+
+SKILLS
+A skill is how to do a kind of task that comes back, and where it goes wrong;
+every agent on this computer reads it when a task matches its description.
+- the person gives you a skill to add (a link or a file): om skills add SOURCE
+  and show them what it prints; after their yes, run the command its last
+  lines give. If it says the skill waits for review, they review it in the
+  Console; you cannot.
 `
 	memExperimentGuide = `RECORDING RUNS
 Record a run when a later task could reuse its result or should not repeat
@@ -1202,7 +1210,9 @@ func TestMemoryGuide(t *testing.T) {
 			if code := daemon.Memory(self, m.home, m.dir, strings.Fields(args), strings.NewReader(""), &out, &errs); code != 0 || errs.Len() != 0 {
 				t.Fatalf("%s: exit %d, %q", args, code, errs.String())
 			}
-			if strings.Count(out.String(), word+" memory ") != strings.Count(want, "om memory ") || strings.ReplaceAll(out.String(), word+" memory ", "om memory ") != want {
+			// So does om skills add, which the guide's last section names.
+			as := strings.NewReplacer(word+" memory ", "om memory ", word+" skills ", "om skills ").Replace(out.String())
+			if strings.Count(out.String(), word+" memory ") != strings.Count(want, "om memory ") || strings.Count(out.String(), word+" skills ") != strings.Count(want, "om skills ") || as != want {
 				t.Errorf("as %s, %s printed\n%s", self, args, out.String())
 			}
 		}

@@ -115,3 +115,11 @@ only on the person's word, and tell them what om printed:
   om memory group --undo CHANGE        take back one change
 Another project's conclusion is not a duplicate of yours: archive only what
 no longer holds.
+
+SKILLS
+A skill is how to do a kind of task that comes back, and where it goes wrong;
+every agent on this computer reads it when a task matches its description.
+- the person gives you a skill to add (a link or a file): om skills add SOURCE
+  and show them what it prints; after their yes, run the command its last
+  lines give. If it says the skill waits for review, they review it in the
+  Console; you cannot.
