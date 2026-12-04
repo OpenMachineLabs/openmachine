@@ -26,6 +26,8 @@ type proposal struct {
 	inPlace bool      // the working copy already holds it: an edit kept
 	review  bool      // it has findings no approval covers: held, never installed by a command
 	fresh   bool      // it was read from the skill's source, where a version not taken is still newer
+	via     string    // how it was approved, when not on this machine's command line: draft
+	by      *string   // and by whom
 }
 
 // version reads the version of name kept under digest, nil when it is not kept whole.
@@ -105,6 +107,9 @@ func (c *command) install(p *proposal) (map[string][]linked, error) {
 			e.Source = *p.source
 		}
 		e.Approved = &approval{Via: "local", By: c.by(), At: now, Flags: flags}
+		if p.via != "" {
+			e.Approved.Via, e.Approved.By = p.via, p.by
+		}
 		// A version held for review is no longer the next: the person chose this one.
 		e.Review = nil
 		e.Versions = slices.DeleteFunc(e.Versions, func(k kept) bool { return k.Digest == digest })

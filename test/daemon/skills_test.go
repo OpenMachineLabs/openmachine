@@ -20,10 +20,10 @@ import (
 
 // A sk is one test's home, a short path under /tmp, which om skills is run on as /x/bin/om:
 // off a terminal unless terminal is set, at the time now, with the Git on PATH and no
-// xcode-select.
+// xcode-select, in the folder dir, by default none.
 type sk struct {
 	t                *testing.T
-	home             string
+	home, dir        string
 	now              time.Time
 	terminal         bool
 	transport        http.RoundTripper
@@ -110,7 +110,7 @@ func (s *sk) link(name string) string {
 // run runs om skills with stdin, and returns its exit status and what it printed.
 func (s *sk) run(stdin string, args ...string) (code int, out, errs string) {
 	var stdout, stderr bytes.Buffer
-	code = daemon.Skills("/x/bin/om", s.home, args, strings.NewReader(stdin), &stdout, &stderr)
+	code = daemon.Skills("/x/bin/om", s.home, s.dir, args, strings.NewReader(stdin), &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 

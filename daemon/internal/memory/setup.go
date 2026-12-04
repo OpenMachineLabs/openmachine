@@ -20,6 +20,10 @@ const lineStart, lineEnd = "At the start of every task, and when I ask you to re
 // erases a file's text for good, and restore brings back what the person archived.
 var allowed, asked = []string{"brief", "guide", "get", "query", "record", "propose", "mark", "groups", "group"}, []string{"forget", "restore"}
 
+// The commands of om skills an agent runs unasked: those that read skills, and those that
+// write only drafts. Every other falls to the agent's own default: approve installs a skill.
+var drafting = []string{"draft", "list", "show", "reject"}
+
 // What has om memory run, or ask first, in Codex and in Gemini CLI: all of om's file. Each
 // rule matches a command of plain words only, which is why a write names its document with
 // --file. Codex runs what it allows outside its sandbox; Gemini CLI's sandbox, when a person
@@ -27,6 +31,7 @@ var allowed, asked = []string{"brief", "guide", "get", "query", "record", "propo
 // opens it in every sandbox.
 const (
 	codexRules = `prefix_rule(pattern = [<om>, "memory", [<allowed>]], decision = "allow", justification = "Open Machine memory: reads and writes only ~/.openmachine")
+prefix_rule(pattern = [<om>, "skills", [<drafting>]], decision = "allow", justification = "Open Machine skills: reads skills and writes only drafts in ~/.openmachine/drafts")
 prefix_rule(pattern = [<om>, "memory", [<asked>]], decision = "prompt", justification = "Open Machine memory: forget erases a memory for good and restore brings one back, so the person says yes first")
 prefix_rule(pattern = ["om", "memory", [<asked>]], decision = "prompt", justification = "Open Machine memory: forget erases a memory for good and restore brings one back, so the person says yes first")
 `
@@ -107,8 +112,8 @@ func (c *command) setup(remove, status bool) error {
 		}
 		return strings.Join(each, ", ")
 	}
-	texts := strings.NewReplacer("<om>", quote(om), "<allowed>", joined("", allowed), "<asked>", joined("", asked),
-		"<allowed commands>", joined(self+" memory ", allowed), "<asked commands>", joined(self+" memory ", asked)+", "+joined("om memory ", asked))
+	texts := strings.NewReplacer("<om>", quote(om), "<allowed>", joined("", allowed), "<asked>", joined("", asked), "<drafting>", joined("", drafting),
+		"<allowed commands>", joined(self+" memory ", allowed)+", "+joined(self+" skills ", drafting), "<asked commands>", joined(self+" memory ", asked)+", "+joined("om memory ", asked))
 	failed := false
 	for _, a := range agents {
 		dir := filepath.Join(c.home, a.folder)
@@ -137,7 +142,7 @@ func (c *command) setup(remove, status bool) error {
 			files = append(files, kept{path: filepath.Join(dir, a.allow), kind: settings, text: self})
 			// Claude Code's sandbox on Linux lets a command write only a folder that is there
 			// when the session starts, so the store's folders are made now, empty. They are never removed.
-			for _, folder := range []string{"memory", "scratch"} {
+			for _, folder := range []string{"memory", "scratch", "drafts"} {
 				if store := filepath.Join(c.home, ".openmachine", folder); !status && !remove {
 					if err := os.MkdirAll(store, 0o700); err != nil {
 						fmt.Fprintf(c.stderr, "om: cannot write %s: %s\n", oneLine(store), reason(err))
@@ -259,12 +264,17 @@ func (f kept) turned(old []byte, was, on bool) ([]byte, bool, error) {
 	for _, name := range allowed {
 		values = append(values, []string{"permissions", "allow", "Bash(" + f.text + " memory " + name + " *)"})
 	}
+	for _, name := range drafting {
+		values = append(values, []string{"permissions", "allow", "Bash(" + f.text + " skills " + name + " *)"})
+	}
 	for _, om := range []string{f.text, "om"} {
 		for _, name := range asked {
 			values = append(values, []string{"permissions", "ask", "Bash(" + om + " memory " + name + " *)"})
 		}
 	}
-	values = append(values, []string{"sandbox", "filesystem", "allowWrite", "~/.openmachine/memory"}, []string{"sandbox", "filesystem", "allowWrite", "~/.openmachine/scratch"})
+	for _, folder := range []string{"memory", "scratch", "drafts"} {
+		values = append(values, []string{"sandbox", "filesystem", "allowWrite", "~/.openmachine/" + folder})
+	}
 	n := len(values)
 	values = append(values, []string{"permissions", "allow", "Bash(" + f.text + " memory *)"}, []string{"sandbox", "filesystem", "allowWrite", "~/.openmachine"})
 	text, changed := old, false

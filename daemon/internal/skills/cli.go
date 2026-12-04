@@ -26,7 +26,13 @@ const usage = `usage: om skills add SOURCE [--skill NAME]... [--all] [--yes [--v
        om skills disable NAME                   take its links off; its files stay
        om skills enable NAME
        om skills sync                           make the links as skills.lock says
-       om skills recover                        enter skills again after skills.lock was lost`
+       om skills recover                        enter skills again after skills.lock was lost
+       om skills draft --file FILE [--workload W[,W...] | --update NAME [--reason TEXT]] [--asked [--from ID,ID...]] [--answers FILE]
+                                                for an agent: save a skill written from memory
+       om skills draft --again NAME             for an agent: bring a saved draft up once more
+       om skills approve NAME --version ID --author A
+                                                after the person's yes: install a draft
+       om skills reject (NAME | --workload W) --author A [--reason R]`
 
 // errUsage is a command line om skills does not have; errSaid, a failure it already printed.
 var errUsage, errSaid = errors.New("usage"), errors.New("said")
@@ -46,6 +52,7 @@ type System struct {
 type command struct {
 	*store
 	self           string // how om was started, as one shell word
+	dir            string // the folder om runs in: a draft is never made in a temporary one
 	sys            System
 	stdin          *bufio.Reader
 	stdout, stderr io.Writer
@@ -56,12 +63,13 @@ type command struct {
 // Main runs om skills on the store in home, and returns its exit status: 0; 1 with one line
 // on stderr and nothing written, or after a skill is installed whose link could not be made;
 // 2 with the usage for a command line it does not have. self is the name om was started by,
-// which the commands it prints start with.
-func Main(self, home string, args []string, sys System, stdin io.Reader, stdout, stderr io.Writer) int {
+// which the commands it prints start with, and dir the folder it runs in.
+func Main(self, home, dir string, args []string, sys System, stdin io.Reader, stdout, stderr io.Writer) int {
 	if real, err := filepath.EvalSymlinks(home); err == nil {
 		home = real
 	}
-	c := &command{store: newStore(home), self: word(self), sys: sys, stdin: bufio.NewReader(stdin), stdout: stdout, stderr: stderr}
+	c := &command{store: newStore(home), self: word(self), dir: dir, sys: sys, stdin: bufio.NewReader(stdin), stdout: stdout, stderr: stderr}
+	c.expire()
 	switch err := c.run(args); {
 	case err == nil:
 		return 0
@@ -86,6 +94,9 @@ func (c *command) run(args []string) error {
 	flags.Func("skill", "", func(v string) error { names = append(names, v); return nil })
 	flags.Func("version", "", func(v string) error { versions = append(versions, v); return nil })
 	all, yes, to := flags.Bool("all", false, ""), flags.Bool("yes", false, ""), flags.String("to", "", "")
+	path, workload, update, why := flags.String("file", "", ""), flags.String("workload", "", ""), flags.String("update", "", ""), flags.String("reason", "", "")
+	asked, from, answers := flags.Bool("asked", false, ""), flags.String("from", "", ""), flags.String("answers", "", "")
+	again, author := flags.String("again", "", ""), flags.String("author", "", "")
 	// Flags and words may come in any order.
 	var words []string
 	for rest := args[1:]; ; {
@@ -111,6 +122,16 @@ func (c *command) run(args []string) error {
 		return ""
 	}
 	switch command := args[0]; {
+	case command == "draft" && has(0, 0, "again") && *again != "":
+		return c.again(*again)
+	case command == "draft" && has(0, 0, "file", "workload", "update", "reason", "asked", "from", "answers") && *path != "" &&
+		!(given["workload"] && given["update"]) && (!given["reason"] || given["update"]) && (!given["from"] || *asked) && (!given["answers"] || *answers != "") &&
+		(*workload != "" || *update != "" || *asked && *from != ""):
+		return c.draft(*path, listed(*workload), *update, *why, *asked, listed(*from), *answers)
+	case command == "approve" && has(1, 1, "version", "author") && len(versions) == 1 && *author != "":
+		return c.approve(words[0], versions[0], *author)
+	case command == "reject" && has(0, 1, "workload", "author", "reason") && (len(words) == 1) != (*workload != "") && *author != "":
+		return c.reject(word(0), *workload, *author, *why)
 	case given["version"] && !*yes, given["all"] && given["skill"]:
 		return errUsage
 	case command == "add" && has(1, 1, "skill", "all", "yes", "version"):
