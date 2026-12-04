@@ -286,7 +286,7 @@ func (v *viewer) take(sh shelf) {
 	}
 	sel := v.sel
 	v.build()
-	v.top += v.sel - sel
+	v.top = max(0, v.top+v.sel-sel)
 }
 
 // styled is the search as typed: a key in blue, and a term left out in red.
