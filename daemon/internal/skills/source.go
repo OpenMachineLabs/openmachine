@@ -13,11 +13,10 @@ import (
 // A request is what a SOURCE names: a file, an archive or a folder on this machine, a Git
 // repository with what the link says of a ref and a folder, or a file to download.
 type request struct {
-	given  string // the SOURCE, as it was given
-	kind   string // file, archive, dir, git or url
-	local  string // a local source's absolute path
-	link   string // a download's address
-	record string // that address as it is recorded, with its user and password
+	given string // the SOURCE, as it was given but for what signs in to a link's host (bare)
+	kind  string // file, archive, dir, git or url
+	local string // a local source's absolute path
+	link  string // a download's address
 
 	repository string   // a Git repository's address
 	rest       []string // what a link holds after the repository: a ref, which may hold /, then a folder
@@ -31,7 +30,7 @@ var (
 	installForm = regexp.MustCompile(`^\s*((npx|bunx|pnpx)\s|(pnpm|yarn)\s+dlx\s|(npm|pnpm|yarn|bun)\s+(exec|x|i|install|add)\s|gh\s+skill\s|skills\s+add\s|claude\s+plugin\s)`)
 	ownerRepo   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)
 	hostFirst   = regexp.MustCompile(`^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(:[0-9]+)?/`)
-	scpForm     = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9.-]*:[^/].*$`)
+	scpForm     = regexp.MustCompile(`^([A-Za-z0-9_][A-Za-z0-9._-]*)(:[^@/]*)?@([A-Za-z0-9_][A-Za-z0-9._-]*:(?:[^/]|/[^/]).*)$`)
 	commitForm  = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 	archiveEnds = []string{".zip", ".skill", ".tar", ".tar.gz", ".tgz"}
 )
@@ -42,8 +41,8 @@ var forges = []string{"github.com", "gitlab.com", "codeberg.org", "bitbucket.org
 // parse decides what source is. A path that exists on this machine is that file or folder;
 // anything else is read as a link.
 func parse(given string) (*request, error) {
-	r := &request{given: given}
 	if info, err := os.Stat(given); err == nil {
+		r := &request{given: given}
 		r.local, _ = filepath.Abs(given)
 		switch lower := strings.ToLower(given); {
 		case info.IsDir():
@@ -57,6 +56,8 @@ func parse(given string) (*request, error) {
 		}
 		return r, nil
 	}
+	given = bare(given)
+	r := &request{given: given}
 	switch {
 	case installForm.MatchString(given):
 		return nil, installCommand
@@ -75,16 +76,9 @@ func parse(given string) (*request, error) {
 	}
 	u, err := url.Parse(address)
 	if err != nil || u.Host == "" {
-		return nil, noSource(given)
-	}
-	// A link's user and password are recorded, so that update can fetch it again, and
-	// never shown.
-	r.record = address
-	if u.User != nil {
-		r.given = withoutUser(address)
-	}
-	if u.Scheme != "https" {
-		return nil, linkUnreadable(r.given, "only https links are fetched")
+		return nil, noSource(hidden(given))
+	} else if u.Scheme != "https" {
+		return nil, linkUnreadable(given, "only https links are fetched")
 	}
 	host := strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.")
 	parts := strings.FieldsFunc(u.Path, func(r rune) bool { return r == '/' })
@@ -223,7 +217,7 @@ func (s source) label() string {
 		}
 		return strings.TrimSuffix(strings.TrimPrefix(s.URL, "https://"), ".git")
 	case "url":
-		return withoutUser(s.URL)
+		return s.URL
 	case "dir":
 		return "a folder on this machine"
 	case "file":
@@ -236,14 +230,53 @@ func (s source) label() string {
 	return "an unknown source"
 }
 
-// withoutUser is link as om shows it: without the user and the password it may hold.
-func withoutUser(link string) string {
-	u, err := url.Parse(link)
-	if err != nil || u.User == nil {
-		return link
+// bare is a link without what signs in to its host: the user and password that end in @
+// ahead of the host, or of an ssh link only the password, since its user is the account it
+// signs in as. om drops them before Git or a download sees the link, so that they are never
+// recorded or shown; a public repository's link still works, a private one takes the
+// person's own Git credentials.
+func bare(link string) string {
+	if m := scpForm.FindStringSubmatch(link); m != nil {
+		return m[1] + "@" + m[3]
 	}
-	u.User = nil
-	return u.String()
+	scheme, rest, linked := strings.Cut(link, "://")
+	if !linked {
+		rest = link
+	}
+	end := strings.IndexAny(rest, "/?#")
+	if end < 0 {
+		end = len(rest)
+	}
+	at := strings.LastIndex(rest[:end], "@")
+	switch {
+	case at < 0:
+		return link
+	case !linked && hostFirst.MatchString(rest[at+1:]):
+		return rest[at+1:]
+	case !linked:
+		return link
+	case strings.EqualFold(scheme, "ssh"):
+		user, _, _ := strings.Cut(rest[:at], ":")
+		return scheme + "://" + user + rest[at:]
+	}
+	return scheme + "://" + rest[at+1:]
+}
+
+// hidden is a source om could not read as a refusal shows it: without what ends in @ ahead
+// of its first /, which may be a password bare could not tell apart.
+func hidden(given string) string {
+	start := 0
+	if i := strings.Index(given, "://"); i >= 0 {
+		start = i + 3
+	}
+	end := strings.IndexByte(given[start:], '/')
+	if end < 0 {
+		end = len(given) - start
+	}
+	if at := strings.LastIndex(given[start:start+end], "@"); at >= 0 {
+		return given[:start] + given[start+at+1:]
+	}
+	return given
 }
 
 // from is label with the commit and the folder a Git source names.

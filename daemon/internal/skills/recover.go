@@ -20,9 +20,9 @@ type candidate struct {
 
 // recover is om skills recover: it enters again, one yes each, the skills whose folders and
 // links a damaged or lost skills.lock left. It deletes no file and changes no link; a damaged
-// lock is renamed aside, and the new one is written once, after the last answer, so recover
-// always ends with a lock that can be read. With a lock that can be read it only asks about
-// the folders the lock does not hold.
+// lock is kept aside, and the new one takes its place once, after the last answer, so recover
+// ends with a lock that can be read, or, where it cannot write, with skills.lock as it was.
+// With a lock that can be read it only asks about the folders the lock does not hold.
 func (c *command) recover() error {
 	if err := c.writable(); err != nil {
 		return err
@@ -78,32 +78,22 @@ func (c *command) recover() error {
 	}
 	defer release()
 	l, state = readLock(c.lockFile())
-	remade := false
+	damaged := false
 	switch state {
 	case lockNewer:
 		return lockLater
 	case lockDamaged:
-		aside := c.lockFile() + ".damaged-" + c.sys.Now().UTC().Format("20060102T150405Z")
-		for i, at := 2, aside; ; i++ {
-			// A lock damaged again within the second keeps the one set aside before it.
-			if _, err := os.Lstat(aside); errors.Is(err, fs.ErrNotExist) {
-				break
-			}
-			aside = at + "-" + strconv.Itoa(i)
-		}
-		if err := os.Rename(c.lockFile(), aside); err != nil {
-			return errUnwritable
-		}
-		fmt.Fprintf(c.stdout, "The skills.lock that could not be read is kept as %s.\n", c.tilde(aside))
-		l, remade = &lock{Format: format, Skills: map[string]*entry{}}, true
-	default:
-		remade = c.lost(l)
+		l, damaged = &lock{Format: format, Skills: map[string]*entry{}}, true
 	}
+	remade := damaged || c.lost(l)
 	if remade {
 		// The new lock no longer knows what the account keeps, so for 7 days it prunes nothing.
 		now := stamp(c.sys.Now())
 		l.Recovered = &now
 	}
+	// What is entered is said once the lock that holds it is written: until then a failure
+	// leaves skills.lock as it was, damaged too, for recover to be run again.
+	var said []func()
 	for _, each := range chosen {
 		if l.Skills[key(each.v.name)] != nil {
 			continue
@@ -113,17 +103,41 @@ func (c *command) recover() error {
 			return err
 		}
 		l.Skills[key(each.v.name)] = e
+		v := each.v
 		if e.Digest == nil {
-			fmt.Fprintf(c.stdout, "entered %s: version %s is held for review\n", each.v.name, short(each.v.digest, 7))
-			c.waits(l)
+			said = append(said, func() {
+				fmt.Fprintf(c.stdout, "entered %s: version %s is held for review\n", v.name, short(v.digest, 7))
+				c.waits(l)
+			})
 		} else {
-			fmt.Fprintf(c.stdout, "entered %s at version %s\n", each.v.name, short(each.v.digest, 7))
+			said = append(said, func() { fmt.Fprintf(c.stdout, "entered %s at version %s\n", v.name, short(v.digest, 7)) })
 		}
 	}
 	if remade || len(chosen) > 0 {
+		if damaged {
+			// The damaged lock is kept beside the new one, which then takes its place whole.
+			aside := c.lockFile() + ".damaged-" + c.sys.Now().UTC().Format("20060102T150405Z")
+			for i, at := 2, aside; ; i++ {
+				// A lock damaged again within the second keeps the one set aside before it.
+				if _, err := os.Lstat(aside); errors.Is(err, fs.ErrNotExist) {
+					break
+				}
+				aside = at + "-" + strconv.Itoa(i)
+			}
+			// A lock that is no file, such as a folder, has no link: it is moved aside.
+			if os.Link(c.lockFile(), aside) != nil && os.Rename(c.lockFile(), aside) != nil {
+				return errUnwritable
+			}
+			said = slices.Insert(said, 0, func() {
+				fmt.Fprintf(c.stdout, "The skills.lock that could not be read is kept as %s.\n", c.tilde(aside))
+			})
+		}
 		if err := writeLock(c.lockFile(), l); err != nil {
 			return errUnwritable
 		}
+	}
+	for _, say := range said {
+		say()
 	}
 	if len(found) == 0 && !remade {
 		fmt.Fprintln(c.stdout, "Nothing to recover: skills.lock holds every skill here.")

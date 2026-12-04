@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // gitTime is how long a repository may take to give a skill.
@@ -82,7 +83,10 @@ type gitError struct {
 
 func (e *gitError) Error() string { return e.err.Error() }
 
-// reason is why a fetch failed, in Git's own words: the last line it said.
+// reason is why a fetch failed, in Git's own words: the first line it said, which names the
+// cause (ssh's, the host's or Git's own) where the lines after it repeat it, as "Could not
+// read from remote repository." does, and a blank line starts Git's advice. Warnings, hints
+// and a host's empty or ruled lines are passed by.
 func reason(ctx context.Context, err error) string {
 	if ctx.Err() != nil {
 		return "it took over 120 seconds"
@@ -91,15 +95,21 @@ func reason(ctx context.Context, err error) string {
 	if !errors.As(err, &failed) {
 		return err.Error()
 	}
-	lines := strings.Split(strings.TrimSpace(failed.said), "\n")
-	last := strings.TrimSpace(lines[len(lines)-1])
-	for _, prefix := range []string{"fatal: ", "error: ", "remote: "} {
-		last = strings.TrimPrefix(last, prefix)
+	for _, line := range strings.Split(strings.TrimSpace(failed.said), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			break
+		} else if lower := strings.ToLower(line); strings.HasPrefix(lower, "warning:") || strings.HasPrefix(lower, "hint:") || strings.HasPrefix(line, "**") {
+			continue
+		}
+		for _, prefix := range []string{"fatal:", "error:", "remote:"} {
+			line = strings.TrimSpace(strings.TrimPrefix(line, prefix))
+		}
+		if strings.ContainsFunc(line, unicode.IsLetter) {
+			return line
+		}
 	}
-	if last == "" {
-		return failed.err.Error()
-	}
-	return last
+	return failed.err.Error()
 }
 
 // repository reads the skills a Git link names: only the folders it will check, as a
@@ -167,7 +177,8 @@ func (c *command) repository(r *request, wanted func(dir string) bool) (*haul, e
 	if _, err := c.git(ctx, dir, nil, "remote", "add", "origin", r.repository); err != nil {
 		return nil, unreadable(err)
 	} else if _, err := c.git(ctx, dir, nil, "fetch", "-q", "--no-tags", "--depth=1", "--filter=blob:none", "origin", target); err != nil {
-		if commit != "" && ctx.Err() == nil && strings.Contains(reason(ctx, err), "not our ref") {
+		var failed *gitError
+		if commit != "" && ctx.Err() == nil && errors.As(err, &failed) && strings.Contains(failed.said, "not our ref") {
 			return nil, noRef(commit, src.label())
 		}
 		return nil, unreadable(err)

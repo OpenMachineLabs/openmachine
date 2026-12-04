@@ -52,11 +52,24 @@ func (s *sk) server() *skServer {
 		s.t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	mux.Handle("/git/", &cgi.Handler{Path: backend, Root: "/git", Dir: v.root, Stderr: io.Discard, Env: []string{
-		"GIT_PROJECT_ROOT=" + v.root, "GIT_HTTP_EXPORT_ALL=1", "HOME=" + s.home, "GIT_CONFIG_NOSYSTEM=1",
-		// A host lets a client leave files out of a fetch and ask for them by ID.
-		"GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=uploadpack.allowFilter", "GIT_CONFIG_VALUE_0=true",
-		"GIT_CONFIG_KEY_1=uploadpack.allowAnySHA1InWant", "GIT_CONFIG_VALUE_1=true"}})
+	backendAt := func(root string) http.Handler {
+		return &cgi.Handler{Path: backend, Root: root, Dir: v.root, Stderr: io.Discard, Env: []string{
+			"GIT_PROJECT_ROOT=" + v.root, "GIT_HTTP_EXPORT_ALL=1", "HOME=" + s.home, "GIT_CONFIG_NOSYSTEM=1",
+			// A host lets a client leave files out of a fetch and ask for them by ID.
+			"GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=uploadpack.allowFilter", "GIT_CONFIG_VALUE_0=true",
+			"GIT_CONFIG_KEY_1=uploadpack.allowAnySHA1InWant", "GIT_CONFIG_VALUE_1=true"}}
+	}
+	mux.Handle("/git/", backendAt("/git"))
+	// /private/ serves the same repositories to the user someone with the password secret only.
+	private := backendAt("/private")
+	mux.HandleFunc("/private/", func(w http.ResponseWriter, r *http.Request) {
+		if user, password, given := r.BasicAuth(); !given || user != "someone" || password != "secret" {
+			w.Header().Set("WWW-Authenticate", `Basic realm="private"`)
+			http.Error(w, "", http.StatusUnauthorized)
+			return
+		}
+		private.ServeHTTP(w, r)
+	})
 	mux.HandleFunc("/files/", func(w http.ResponseWriter, r *http.Request) {
 		data, ok := v.files[strings.TrimPrefix(r.URL.Path, "/files/")]
 		if !ok {
@@ -335,12 +348,57 @@ func TestSkillsGitConfiguration(t *testing.T) {
 	// An ssh link: the person's ssh command, and no question.
 	t.Setenv("GIT_SSH_COMMAND", "")
 	t.Setenv("GIT_SSH", "")
-	ssh := s.write("bin/ssh.sh", "#!/bin/sh\necho \"$@\" >> \"$HOME/ssh-ran\"\nexit 255\n")
+	ssh := s.write("bin/ssh.sh", "#!/bin/sh\necho \"$@\" >> \"$HOME/ssh-ran\"\nprintf '** WARNING: connection is not using a post-quantum key exchange algorithm.\\nremote: \\nremote: ====\\nssh: connect to host ssh.example.com: \\033[1mrefused\\n' >&2\nexit 255\n")
 	s.write(".gitconfig", s.read(".gitconfig")+"[core]\n\tsshCommand = "+ssh+" -o IdentitiesOnly=yes\n")
-	if code, _, _ := s.run("", "add", "ssh://git@ssh.example.com/team/skills.git"); code != 1 {
-		t.Errorf("add over ssh: exit %d", code)
-	}
+	// What failed is the first thing said, past warnings and a host's empty or ruled lines,
+	// before Git's "Could not read from remote repository." and its advice, with what moves
+	// the terminal escaped.
+	s.refused(`Could not fetch ssh://git@ssh.example.com/team/skills.git: ssh: connect to host ssh.example.com: \x1b[1mrefused.`, "add", "ssh://git@ssh.example.com/team/skills.git")
 	if ran := s.read("ssh-ran"); !strings.HasPrefix(ran, "-o IdentitiesOnly=yes -o BatchMode=yes ") {
 		t.Errorf("ssh ran with:\n%s", ran)
+	}
+}
+
+// A link's user and password are dropped before Git sees it and kept nowhere, and of an ssh
+// link only the password: a public repository's link that holds them works, and a private
+// one through the person's own credentials.
+func TestSkillsLinkCredentials(t *testing.T) {
+	s := skHome(t)
+	v := s.server()
+	v.commit("github.com/example/skills", "main", "skills/pdf/SKILL.md", skMD("pdf", "# pdf\n"))
+	v.commit("git.example.com/team/skills.git", "main", "docx/SKILL.md", skMD("docx", "# docx\n"))
+	v.commit("git.example.com/team/more.git", "main", "pptx/SKILL.md", skMD("pptx", "# pptx\n"))
+	v.commit("git.example.com/team/private.git", "main", "xlsx/SKILL.md", skMD("xlsx", "# xlsx\n"))
+	for _, each := range []struct{ link, name, recorded, secret string }{
+		{"https://someone:s3cret@github.com/example/skills/tree/main/skills/pdf", "pdf", "https://github.com/example/skills", "s3cret"},
+		{"tok3n@github.com/example/skills/tree/main/skills/pdf", "pdf", "https://github.com/example/skills", "tok3n"},
+		{"ssh://git:pw55@git.example.com/team/skills.git", "docx", "ssh://git@git.example.com/team/skills.git", "pw55"},
+		{"git:pw66@git.example.com:team/more.git", "pptx", "git@git.example.com:team/more.git", "pw66"},
+	} {
+		out := s.ok("", "add", each.link)
+		if id := skVersion.FindStringSubmatch(out); id != nil {
+			out += s.ok("", "add", each.link, "--yes", "--version", id[1])
+		}
+		lock := s.read(".openmachine/skills.lock")
+		if strings.Contains(out, each.secret) || strings.Contains(lock, each.secret) || s.lock().Skills["personal/"+each.name].Source["url"] != each.recorded {
+			t.Errorf("add %s printed:\n%s\nand the lock holds:\n%s", each.link, out, lock)
+		}
+	}
+	// A link om cannot read is refused without what may be a password in it.
+	for _, given := range []string{"user:pw77@localhost/x.git", "https://u:pw#77@example.com/x"} {
+		if code, out, errs := s.run("", "add", given); code != 1 || strings.Contains(out+errs, "pw") {
+			t.Errorf("add %s: exit %d\n%s%s", given, code, out, errs)
+		}
+	}
+	// The password given in a private repository's link is not used; the person's own
+	// credential helper is.
+	link := strings.Replace(v.URL, "https://", "https://someone:secret@", 1) + "/private/git.example.com/team/private.git"
+	if code, out, errs := s.run("", "add", link); code != 1 || !strings.HasPrefix(errs, "om: Could not fetch "+v.URL+"/private/git.example.com/team/private.git: ") || strings.Contains(out+errs, "secret") {
+		t.Errorf("add of a private link without a credential helper: exit %d\n%s%s", code, out, errs)
+	}
+	s.write(".gitconfig", s.read(".gitconfig")+"[credential]\n\thelper = \"!f() { echo username=someone; echo password=secret; }; f\"\n")
+	s.install(link)
+	if l := s.lock(); l.Skills["personal/xlsx"].Source["url"] != v.URL+"/private/git.example.com/team/private.git" {
+		t.Errorf("the lock holds:\n%s", s.read(".openmachine/skills.lock"))
 	}
 }

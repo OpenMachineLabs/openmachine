@@ -58,16 +58,17 @@ type version struct {
 }
 
 // ignored reports whether name is left out of every skill: it is in no version ID, is not
-// installed and is never sent.
+// installed and is never sent. Names compare as a Mac's file system compares them, so that a
+// folder .GIT, which Git on a Mac opens as .git, is left out as .git is.
 func ignored(name string) bool {
-	parts := strings.Split(name, "/")
+	parts := strings.Split(fold(name), "/")
 	for _, part := range parts {
-		if part == ".git" || part == "__MACOSX" || part == "__pycache__" {
+		if part == fold(".git") || part == fold("__MACOSX") || part == fold("__pycache__") {
 			return true
 		}
 	}
 	base := parts[len(parts)-1]
-	return base == ".DS_Store" || strings.HasSuffix(base, ".pyc")
+	return base == fold(".DS_Store") || strings.HasSuffix(base, fold(".pyc"))
 }
 
 // portable returns name as a version holds it, NFC, and whether every machine can keep a

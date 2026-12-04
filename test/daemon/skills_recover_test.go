@@ -76,7 +76,7 @@ func TestSkillsTwoAtOnce(t *testing.T) {
 	s.terminal = true
 	first, second := s.skill("src/first"), s.skill("src/second")
 	answer := s.asking("add", first)
-	if out := s.ok("", "add", second, "--yes"); !strings.HasSuffix(out, "installed second: "+skBoth+"\n") {
+	if out := s.ok("y\n", "add", second); !strings.HasSuffix(out, "installed second: "+skBoth+"\n") {
 		t.Fatalf("the second add printed:\n%s", out)
 	}
 	if l := s.lock(); l.Skills["personal/second"] == nil || l.Skills["personal/first"] != nil {
@@ -92,7 +92,7 @@ func TestSkillsTwoAtOnce(t *testing.T) {
 	// The same skill changed meanwhile: the one that waited changes nothing.
 	third := s.skill("src/third")
 	answer = s.asking("add", third)
-	s.ok("", "add", third, "--yes")
+	s.ok("y\n", "add", third)
 	s.ok("", "disable", "third")
 	before := s.read(".openmachine/skills.lock")
 	if code, _, errs := answer("y\n"); code != 1 || errs != "om: third changed while this command ran. Run it again.\n" {
@@ -100,6 +100,23 @@ func TestSkillsTwoAtOnce(t *testing.T) {
 	}
 	if s.read(".openmachine/skills.lock") != before || s.exists(".agents/skills/third") {
 		t.Error("an add of a skill that changed meanwhile wrote")
+	}
+
+	// What one commit changes for every skill, its links, changes no other's decision: an
+	// update of all with a ~/.claude made meanwhile installs the newer version it shows.
+	s = skHome(t)
+	if err := os.RemoveAll(s.path(".claude")); err != nil {
+		t.Fatal(err)
+	}
+	s.install(s.skill("src/a"))
+	s.install(s.skill("src/b"))
+	if err := os.Mkdir(s.path(".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.write("src/b/more.md", "more\n")
+	s.terminal = true
+	if out := s.ok("y\n", "update"); !strings.HasSuffix(out, "installed b: "+skBoth+"\n") {
+		t.Errorf("update printed:\n%s", out)
 	}
 }
 
@@ -457,6 +474,21 @@ func TestSkillsStoreNotWritable(t *testing.T) {
 	closed(".openmachine/skills/personal")
 	closed(".openmachine/skills")
 	closed(".openmachine")
+	// recover that cannot write what it enters leaves the damaged lock where it was, for
+	// recover to be run again: here a skill with findings it cannot stage.
+	s.skill(".openmachine/skills/personal/tools", "run.sh", "#!/bin/sh\necho hi\n")
+	if err := os.Mkdir(s.path(".openmachine/skills/personal/.staged"), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(s.path(".openmachine/skills/personal/.staged"), 0o700) })
+	s.write(".openmachine/skills.lock", "{damaged")
+	s.terminal = true
+	if code, _, errs := s.run("y\ny\n", "recover"); code != 1 || errs != "om: "+want+"\n" || s.read(".openmachine/skills.lock") != "{damaged" {
+		t.Errorf("recover that cannot write: exit %d, %q, and the lock holds %q", code, errs, s.read(".openmachine/skills.lock"))
+	}
+	if aside, _ := filepath.Glob(s.path(".openmachine/skills.lock.damaged-*")); len(aside) != 0 {
+		t.Errorf("recover that wrote nothing kept %v aside", aside)
+	}
 	// With no store yet, and none to make.
 	s2 := skHome(t)
 	if err := os.Mkdir(s2.path(".openmachine"), 0o500); err != nil {

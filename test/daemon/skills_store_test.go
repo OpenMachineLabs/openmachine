@@ -333,7 +333,11 @@ func TestSkillsSameVersion(t *testing.T) {
 		md,
 		skEntry{name: "skill/__pycache__/tool.cpython-312.pyc", text: "\x00"},
 		skEntry{name: "skill/docs/.DS_Store", text: "\x00"},
-		skEntry{name: "__MACOSX/skill/._SKILL.md", text: "\x00"})))
+		skEntry{name: "__MACOSX/skill/._SKILL.md", text: "\x00"},
+		// Git on a Mac opens .GIT as .git, so it is left out as .git is: its configuration
+		// could make any git command run in the skill's folder run a program.
+		skEntry{name: "skill/.GIT/config", text: "[core]\n\tfsmonitor = touch ran\n"},
+		skEntry{name: "skill/.Git/HEAD", text: "ref: refs/heads/main\n"})))
 	tarred := s.write("src/c.tar.gz", string(skTar(t, true, skEntry{name: "skill/cafe\u0301.md", text: "x\n"}, md)))
 	folder := s.skill("src/d/skill", "caf\u00e9.md", "x\n", ".DS_Store", "\x00")
 	s.write("src/d/skill/SKILL.md", md.text)
@@ -604,6 +608,38 @@ func TestSkillsEditedWithItsVersionGone(t *testing.T) {
 	s.ok("", "update", "notes", "--yes", "--version", s.version(out))
 	if out := s.ok("", "list"); !strings.HasPrefix(out, "notes  active  version ") || strings.Contains(out, "edited") || s.read(".agents/skills/notes/ref.md") != "edited\n" {
 		t.Errorf("after the edit is kept list printed:\n%s", out)
+	}
+}
+
+// A working copy that is gone is made again from its version, and is no edit: update,
+// rollback and remove go on as with the copy there.
+func TestSkillsCopyGone(t *testing.T) {
+	s := skHome(t)
+	dir := s.skill("src/pdf")
+	first := s.install(dir)
+	s.write("src/pdf/more.md", "two\n")
+	s.install(dir)
+	gone := func() {
+		t.Helper()
+		if err := os.RemoveAll(s.path(".openmachine/skills/personal/pdf")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gone()
+	s.write("src/pdf/more.md", "three\n")
+	out := s.ok("", "update", "pdf")
+	gone()
+	s.ok("", "update", "pdf", "--yes", "--version", s.version(out))
+	if s.read(".agents/skills/pdf/more.md") != "three\n" {
+		t.Errorf("update over a copy that is gone left:\n%s", s.read(".agents/skills/pdf/more.md"))
+	}
+	gone()
+	if out := s.ok("", "rollback", "pdf", "--yes", "--to", first[:7]); !strings.HasSuffix(out, "rolled back pdf: "+skBoth+"\n") || s.exists(".agents/skills/pdf/more.md") {
+		t.Errorf("rollback over a copy that is gone printed:\n%s", out)
+	}
+	gone()
+	if out := s.ok("", "remove", "pdf"); strings.Contains(out, "edit") {
+		t.Errorf("remove of a copy that is gone printed:\n%s", out)
 	}
 }
 

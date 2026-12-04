@@ -70,7 +70,9 @@ func TestSkillsSeveral(t *testing.T) {
 	s.write("src/many/.claude-plugin/plugin.json", "{}")
 	dir := s.path("src/many")
 	out := s.ok("", "add", dir)
-	want := "2 skills in a folder on this machine. None installed; name the ones to add:\n" +
+	// A plugin's other parts are not taken, and it says so before it lists its skills.
+	want := "This is a plugin: only its skills are taken, not its hooks, commands or MCP servers.\n" +
+		"2 skills in a folder on this machine. None installed; name the ones to add:\n" +
 		"  alpha  beta\n" +
 		"  cannot be added: old-tools: old-tools/extra holds another SKILL.md; a skill cannot hold a skill.\n" +
 		"  /x/bin/om skills add " + dir + " --skill alpha --skill beta      or --all\n"
@@ -86,7 +88,7 @@ func TestSkillsSeveral(t *testing.T) {
 		t.Errorf("--skill with --all: exit %d", code)
 	}
 	// --all takes every skill that can be chosen: one with no finding waits for the yes, and
-	// one with a finding is held for review. A plugin's other parts are not taken, and it says so.
+	// one with a finding is held for review.
 	out = s.ok("", "add", dir, "--all")
 	alpha := s.version(out)
 	for _, want := range []string{
@@ -141,32 +143,19 @@ func TestSkillsDownloads(t *testing.T) {
 	s.refused(v.URL+"/files/page.html is not a skill archive or a SKILL.md.", "add", v.URL+"/files/page.html")
 	s.refused("Could not fetch "+v.URL+"/files/none: the server answered 404 Not Found.", "add", v.URL+"/files/none")
 	s.refused("Could not fetch http://example.com/SKILL.md: only https links are fetched.", "add", "http://example.com/SKILL.md")
-	// A link's user and password are recorded, so that update fetches it again, and never
-	// shown: only the command to run again repeats the link as it was given.
+	// A link's user and password are dropped before the download and kept nowhere: a public
+	// link that holds them is fetched without them, and a private one fails as any does.
 	secret := strings.Replace(v.URL, "https://", "https://someone:secret@", 1)
 	v.files["private.md"] = []byte(skMD("private", "# private\n"))
-	s.refused("Could not fetch "+v.URL+"/locked/private.md: the server answered 401 Unauthorized.", "add", v.URL+"/locked/private.md")
-	s.refused("Could not fetch "+v.URL+"/locked/none: the server answered 404 Not Found.", "add", secret+"/locked/none")
-	out := s.ok("", "add", secret+"/locked/private.md")
-	if !strings.HasPrefix(out, "private from "+v.URL+"/locked/private.md\n") || strings.Count(out, "secret") != 1 || !strings.Contains(out, "\n  /x/bin/om skills add "+secret+"/locked/private.md --yes ") {
+	s.refused("Could not fetch "+v.URL+"/locked/private.md: the server answered 401 Unauthorized.", "add", secret+"/locked/private.md")
+	v.files["public.md"] = []byte(skMD("public", "# public\n"))
+	out := s.ok("", "add", secret+"/files/public.md")
+	if !strings.HasPrefix(out, "public from "+v.URL+"/files/public.md\n") || strings.Contains(out, "secret") || !strings.Contains(out, "\n  /x/bin/om skills add "+v.URL+"/files/public.md --yes ") {
 		t.Errorf("add of a link with a password printed:\n%s", out)
 	}
-	s.ok("", "add", secret+"/locked/private.md", "--yes", "--version", s.version(out))
-	if l := s.lock(); l.Skills["personal/private"].Source["url"] != secret+"/locked/private.md" {
+	s.ok("", "add", secret+"/files/public.md", "--yes", "--version", s.version(out))
+	if l := s.lock(); l.Skills["personal/public"].Source["url"] != v.URL+"/files/public.md" || strings.Contains(s.read(".openmachine/skills.lock"), "secret") {
 		t.Errorf("the lock holds:\n%s", s.read(".openmachine/skills.lock"))
-	}
-	v.files["private.md"] = []byte(skMD("private", "# private, changed\n"))
-	for _, args := range [][]string{{"list"}, {"show", "private"}, {"update", "private"}} {
-		if out := s.ok("", args...); strings.Contains(out, "secret") || args[0] == "update" && !strings.Contains(out, "against version ") {
-			t.Errorf("%v printed:\n%s", args, out)
-		}
-	}
-	// Another user or password for the same link is the same source.
-	v.files["rotated.md"] = []byte(skMD("rotated", "# rotated\n"))
-	s.install(strings.Replace(v.URL, "https://", "https://someone:old@", 1) + "/files/rotated.md")
-	v.files["rotated.md"] = []byte(skMD("rotated", "# rotated, changed\n"))
-	if out := s.ok("", "add", strings.Replace(v.URL, "https://", "https://other:new@", 1)+"/files/rotated.md"); !strings.Contains(out, "against version ") {
-		t.Errorf("add with a new password printed:\n%s", out)
 	}
 	// A host's tarball of a repository, as git archive writes it.
 	tree := s.path("tree")
@@ -181,7 +170,7 @@ func TestSkillsDownloads(t *testing.T) {
 		t.Error("the tarball git archive wrote is not installed")
 	}
 	// The lock and the links are as the installs left them.
-	if l := s.lock(); len(l.Skills) != 5 {
+	if l := s.lock(); len(l.Skills) != 4 {
 		t.Errorf("the lock holds %d skills", len(l.Skills))
 	}
 }

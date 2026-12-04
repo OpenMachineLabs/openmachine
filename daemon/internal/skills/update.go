@@ -76,7 +76,7 @@ func (c *command) known(l *lock, name string) error {
 // the version its source now gives, or nil when that is the one in use.
 func (c *command) proposeUpdate(l *lock, name string) (*proposal, error) {
 	e := l.Skills[key(name)]
-	p := &proposal{name: name, was: encoded(e), flags: []finding{}}
+	p := &proposal{name: name, was: decided(e), flags: []finding{}}
 	if e.Digest != nil {
 		if p.base = c.version(name, *e.Digest); p.base != nil {
 			p.before = []finding{}
@@ -145,7 +145,7 @@ func (c *command) reread(name string, from source) (*version, error) {
 			r.ref, r.commit = "", from.Ref
 		}
 	case "url":
-		r = &request{given: withoutUser(from.URL), kind: "url", link: from.URL, record: from.URL}
+		r = &request{given: from.URL, kind: "url", link: from.URL}
 	case "dir", "file", "archive":
 		if info, err := os.Stat(from.Path); err != nil || info.IsDir() != (from.Type == "dir") {
 			return nil, none
@@ -257,10 +257,11 @@ func (c *command) rollback(name, to string, yes bool) error {
 		if !c.agreed(yes && to != "", "Put "+name+" back as version "+short(v.digest, 7)+" has it?", "Not rolled back", again) {
 			return nil
 		}
+		was := decided(e)
 		report, err := c.commit(func(l *lock) error {
-			now := l.Skills[key(name)]
-			if now == nil || now.Digest == nil || *now.Digest != v.digest {
-				return &refusal{name: name, text: name + " changed while this command ran. Run it again."}
+			now, err := c.still(l, &proposal{name: name, was: was})
+			if err != nil {
+				return err
 			}
 			now.Review = nil
 			c.after = append(c.after, func() error { return replaceTree(c.work(name), v.files) })
@@ -278,7 +279,7 @@ func (c *command) rollback(name, to string, yes bool) error {
 		recorded = *target.Flags
 	}
 	from := v.source
-	p := &proposal{name: name, v: v, was: encoded(e), source: &from, commit: target.Commit, flags: recorded, review: !covers(recorded, v.findings)}
+	p := &proposal{name: name, v: v, was: decided(e), source: &from, commit: target.Commit, flags: recorded, review: !covers(recorded, v.findings)}
 	c.describe(v, from.from(), recorded)
 	if p.review {
 		if err := c.hold(p); err != nil {

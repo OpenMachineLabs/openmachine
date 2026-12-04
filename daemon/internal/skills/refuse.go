@@ -93,7 +93,7 @@ func nameTaken(name, from string) *refusal {
 }
 
 func linkUnreadable(link, why string) *refusal {
-	return &refusal{code: "link_unreadable", text: "Could not fetch " + shown(link) + ": " + strings.TrimSuffix(why, ".") + "."}
+	return &refusal{code: "link_unreadable", text: "Could not fetch " + shown(link) + ": " + shown(strings.TrimSuffix(why, ".")) + "."}
 }
 
 func noRef(ref, repository string) *refusal {

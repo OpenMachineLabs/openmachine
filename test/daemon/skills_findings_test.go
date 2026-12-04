@@ -253,6 +253,26 @@ func TestSkillsFindingsAreHeld(t *testing.T) {
 	}
 }
 
+// A version held for review is no longer waiting once the person installs another.
+func TestSkillsReviewDroppedByAnInstall(t *testing.T) {
+	s := skHome(t)
+	dir := s.skill("src/pdf", "run.sh", "#!/bin/sh\necho hi\n")
+	s.ok("", "add", dir)
+	if e := s.lock().Skills["personal/pdf"]; e == nil || e.Review == nil {
+		t.Fatalf("the lock holds:\n%s", s.read(".openmachine/skills.lock"))
+	}
+	if err := os.Remove(s.path("src/pdf/run.sh")); err != nil {
+		t.Fatal(err)
+	}
+	s.install(dir)
+	if e := s.lock().Skills["personal/pdf"]; e.Digest == nil || e.Review != nil {
+		t.Errorf("the lock holds:\n%s", s.read(".openmachine/skills.lock"))
+	}
+	if out := s.ok("", "list"); strings.Contains(out, "review") || !strings.HasPrefix(out, "pdf  active  ") {
+		t.Errorf("list printed:\n%s", out)
+	}
+}
+
 // A rollback to a version whose recorded findings cover those found now installs, and to
 // one with findings no approval recorded is held.
 func TestSkillsRollbackWithFindings(t *testing.T) {
@@ -366,6 +386,14 @@ func TestSkillsOffATerminal(t *testing.T) {
 		t.Errorf("add --yes: exit %d\n%s%s", code, out, errs)
 	}
 	not("--yes alone")
+	// On a terminal too: --yes is a yes only for the version named, as when an agent's shell
+	// is a terminal, and it asks nothing.
+	s.terminal = true
+	if code, out, errs := s.run("y\n", "add", dir, "--yes"); code != 1 || !strings.HasSuffix(out, again) || strings.Contains(out, "[y/N]") || errs != "om: --yes installs a skill only with its --version, as printed above\n" {
+		t.Errorf("add --yes on a terminal: exit %d\n%s%s", code, out, errs)
+	}
+	not("--yes alone on a terminal")
+	s.terminal = false
 	if out := s.refused("The source changed since version "+other+" was shown. Run it again without --yes.", "add", dir, "--yes", "--version", other); out != "" {
 		t.Errorf("another version's ID printed:\n%s", out)
 	}

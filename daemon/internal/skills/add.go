@@ -25,12 +25,12 @@ func (c *command) add(given string, names []string, all, yes bool, versions []st
 	if err != nil {
 		return err
 	}
-	chosen, err := c.choose(h, given, names, all)
-	if err != nil || chosen == nil {
-		return err
-	}
 	if h.plugin {
 		fmt.Fprintln(c.stdout, "This is a plugin: only its skills are taken, not its hooks, commands or MCP servers.")
+	}
+	chosen, err := c.choose(h, r.given, names, all)
+	if err != nil || chosen == nil {
+		return err
 	}
 	var proposals []*proposal
 	for _, v := range chosen {
@@ -43,7 +43,7 @@ func (c *command) add(given string, names []string, all, yes bool, versions []st
 		}
 		proposals = append(proposals, p)
 	}
-	again := c.self + " skills add " + word(given)
+	again := c.self + " skills add " + word(r.given)
 	for _, name := range names {
 		again += " --skill " + word(name)
 	}
@@ -130,7 +130,7 @@ func cmpName(f found) string {
 func (c *command) proposeAdd(l *lock, v *version) (*proposal, error) {
 	e := l.Skills[key(v.name)]
 	from := v.source
-	p := &proposal{name: v.name, v: v, was: encoded(e), source: &from, flags: []finding{}, heading: v.source.from(), review: len(v.findings) > 0, fresh: true}
+	p := &proposal{name: v.name, v: v, was: decided(e), source: &from, flags: []finding{}, heading: v.source.from(), review: len(v.findings) > 0, fresh: true}
 	if from.Commit != "" {
 		p.commit = &from.Commit
 	}

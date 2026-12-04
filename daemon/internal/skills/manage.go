@@ -234,7 +234,7 @@ func (c *command) remove(name string, yes bool) error {
 	case e.Digest == nil:
 		fmt.Fprintf(c.stdout, "%s waits for its first review: it goes from this machine.\n", name)
 	default:
-		if base := c.version(name, *e.Digest); base != nil && edited(c.work(name), base.files) {
+		if c.altered(name, *e.Digest) {
 			fmt.Fprintf(c.stdout, "%s was edited here: the edit goes too.\n", name)
 		}
 		fmt.Fprintf(c.stdout, "%s version %s from %s: its links, its files and its versions go from this machine.\n", name, short(*e.Digest, 7), e.Source.from())
@@ -242,9 +242,10 @@ func (c *command) remove(name string, yes bool) error {
 	if !c.agreed(yes, "Remove it?", "Not removed", c.self+" skills remove "+name+" --yes") {
 		return nil
 	}
-	was := encoded(e)
+	was := decided(e)
 	report, err := c.commit(func(l *lock) error {
-		if _, err := c.still(l, &proposal{name: name, was: was}); err != nil {
+		e, err := c.still(l, &proposal{name: name, was: was})
+		if err != nil {
 			return err
 		}
 		recorded := []string{}

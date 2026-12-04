@@ -378,7 +378,7 @@ func (c *command) download(r *request) (*haul, error) {
 	case len(data) > maxDownload:
 		return nil, skillTooLarge
 	}
-	from := source{Type: "url", URL: r.record}
+	from := source{Type: "url", URL: r.link}
 	switch files, refused := unpack(data); {
 	case refused != nil:
 		return nil, refused

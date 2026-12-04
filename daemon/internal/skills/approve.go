@@ -2,7 +2,10 @@ package skills
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -15,7 +18,7 @@ type proposal struct {
 	v       *version  // the version, with the findings found now
 	base    *version  // the version in use, which it is shown against; nil for a first
 	before  []finding // the findings approved with the version in use; nil for a first
-	was     []byte    // the skill's entry in the lock when this was decided
+	was     []byte    // the skill's entry in the lock when this was decided, as decided gives it
 	source  *source   // the entry's source once this is in use; nil leaves it
 	commit  *string   // the commit this version came from
 	flags   []finding // the findings its approval records
@@ -42,10 +45,10 @@ func (c *command) version(name, digest string) *version {
 // edited here, or, with that version's kept files gone or damaged, other than its ID. A
 // copy that is not there is made again from the version, and is no edit of it.
 func (c *command) altered(name, digest string) bool {
-	if base := c.version(name, digest); base != nil {
-		return edited(c.work(name), base.files)
-	} else if !isDir(c.work(name)) {
+	if _, err := os.Lstat(c.work(name)); errors.Is(err, fs.ErrNotExist) {
 		return false
+	} else if base := c.version(name, digest); base != nil {
+		return edited(c.work(name), base.files)
 	}
 	files, err := readTree(c.work(name))
 	if err != nil {
@@ -55,10 +58,21 @@ func (c *command) altered(name, digest string) bool {
 	return refused != nil || v.digest != digest
 }
 
+// decided is what of the entry e a command decides from: all of it but its links and the
+// last check of its source, which any command's commit may change for every skill.
+func decided(e *entry) []byte {
+	if e == nil {
+		return encoded(e)
+	}
+	rest := *e
+	rest.Links, rest.Upstream = nil, nil
+	return encoded(&rest)
+}
+
 // still returns the skill's entry when it is as p was decided from.
 func (c *command) still(l *lock, p *proposal) (*entry, error) {
 	e := l.Skills[key(p.name)]
-	if !bytes.Equal(encoded(e), p.was) {
+	if !bytes.Equal(decided(e), p.was) {
 		return nil, &refusal{name: p.name, text: p.name + " changed while this command ran. Run it again."}
 	}
 	return e, nil
@@ -91,6 +105,8 @@ func (c *command) install(p *proposal) (map[string][]linked, error) {
 			e.Source = *p.source
 		}
 		e.Approved = &approval{Via: "local", By: c.by(), At: now, Flags: flags}
+		// A version held for review is no longer the next: the person chose this one.
+		e.Review = nil
 		e.Versions = slices.DeleteFunc(e.Versions, func(k kept) bool { return k.Digest == digest })
 		e.Versions = slices.Insert(e.Versions, 0, kept{Digest: digest, At: now, Commit: p.commit, Flags: &flags})
 		if p.fresh {
@@ -131,7 +147,7 @@ func (c *command) hold(p *proposal) error {
 // noteNewer records that the skill's source has a version this machine did not take.
 func (c *command) noteNewer(p *proposal) error {
 	_, err := c.commit(func(l *lock) error {
-		if e := l.Skills[key(p.name)]; e != nil && e.Digest != nil && *e.Digest != p.v.digest {
+		if e, err := c.still(l, p); err == nil && e != nil && e.Digest != nil && *e.Digest != p.v.digest {
 			e.Upstream = &upstream{CheckedAt: stamp(c.sys.Now()), Newer: &newer{Commit: p.commit, Digest: p.v.digest}}
 		}
 		return nil
@@ -170,20 +186,17 @@ func versionsGiven(values []string, proposals []*proposal) (map[string]string, e
 
 // decide puts the proposals in use as far as the person approved them. A version with
 // findings is held for review, whatever the flags. One with none takes a yes: on a terminal
-// the answer to a question; off one, --yes with the ID an earlier run printed for every
-// skill, so that the yes an agent relays is for the version the person was shown. again is
-// the command line of that later run, up to its --yes; named, whether it names each version
-// with its skill.
+// the answer to a question; or, on a terminal as off one, --yes with the ID an earlier run
+// printed for every skill, so that the yes an agent relays is for the version the person was
+// shown, whether or not the agent's shell is a terminal. again is the command line of that
+// later run, up to its --yes; named, whether it names each version with its skill.
 func (c *command) decide(l *lock, proposals []*proposal, yes bool, versions []string, again string, named bool) error {
 	given, err := versionsGiven(versions, proposals)
 	if err != nil {
 		return err
 	}
-	// Off a terminal every skill to install needs its version named, or none is installed.
-	bound := c.sys.Terminal
-	if !c.sys.Terminal && yes {
-		bound = !slices.ContainsFunc(proposals, func(p *proposal) bool { return !p.review && given[p.name] == "" })
-	}
+	// --yes installs only when every skill to install has its version named, or none.
+	bound := yes && !slices.ContainsFunc(proposals, func(p *proposal) bool { return !p.review && given[p.name] == "" })
 	var waiting []*proposal
 	failed := false
 	for _, p := range proposals {
@@ -196,9 +209,9 @@ func (c *command) decide(l *lock, proposals []*proposal, yes bool, versions []st
 			}
 			c.waits(l)
 			continue
-		case !bound:
+		case !bound && (yes || !c.sys.Terminal):
 			waiting = append(waiting, p)
-		case c.sys.Terminal && !yes && !c.ask("Install it for the agents on this machine?"):
+		case !bound && !c.ask("Install it for the agents on this machine?"):
 			fmt.Fprintln(c.stdout, "Not installed.")
 		default:
 			report, err := c.install(p)
