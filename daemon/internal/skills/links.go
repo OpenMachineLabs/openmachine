@@ -1,0 +1,271 @@
+package skills
+
+import (
+	"bytes"
+	"errors"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"time"
+)
+
+// A linked is how one skill stands in one of the agents' folders.
+type linked struct {
+	folder string // the agents' folder
+	path   string // the skill's name there
+	state  string // linked; conflict, another program has the name; none, the folder is not made; off; gone; failed
+	err    error  // why a link could not be made
+}
+
+// The states of a skill in an agents' folder.
+const (
+	isLinked   = "linked"
+	isConflict = "conflict"
+	isNone     = "none"
+	isOff      = "off" // disabled here
+	isWaiting  = "waiting for review"
+	isGone     = "gone"   // its files are gone
+	isFailed   = "failed" // the link could not be written
+)
+
+// target is where the link at path points, as an absolute path, or "" when path is no link.
+func target(path string) string {
+	to, err := os.Readlink(path)
+	if err != nil {
+		return ""
+	} else if !filepath.IsAbs(to) {
+		to = filepath.Join(filepath.Dir(path), to)
+	}
+	return filepath.Clean(to)
+}
+
+// ours reports whether the link at path is om's: it points into the store, or the lock
+// records it and what it pointed at is gone. Anything else at a skill's name is another
+// program's, and is never replaced or removed.
+func (s *store) ours(path string, recorded bool) bool {
+	to := target(path)
+	if to == "" {
+		return false
+	} else if s.within(to) {
+		return true
+	}
+	_, err := os.Stat(to)
+	return recorded && errors.Is(err, fs.ErrNotExist)
+}
+
+// link makes path a link to work, the skill's working copy.
+func (s *store) link(path, work string, recorded bool) (string, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return isFailed, err
+	}
+	if _, err := os.Lstat(path); err == nil {
+		if target(path) == work {
+			return isLinked, nil
+		} else if !s.ours(path, recorded) {
+			return isConflict, nil
+		} else if err := os.Remove(path); err != nil {
+			return isFailed, err
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return isFailed, err
+	}
+	if err := os.Symlink(work, path); err != nil {
+		return isFailed, err
+	}
+	return isLinked, nil
+}
+
+// cause is why a file operation failed, without the paths its error names.
+func cause(err error) string {
+	for inner := errors.Unwrap(err); inner != nil; inner = errors.Unwrap(err) {
+		err = inner
+	}
+	return err.Error()
+}
+
+// A stray is a link of om's in an agents' folder for a name the lock does not hold.
+type stray struct {
+	path, name string
+	folder     string // the store's folder it points at
+	there      bool   // whether that folder still exists
+}
+
+// strays lists om's links for names l does not hold.
+func (s *store) strays(l *lock) []stray {
+	var found []stray
+	for _, folder := range s.agents() {
+		entries, _ := os.ReadDir(folder)
+		for _, e := range entries {
+			path := filepath.Join(folder, e.Name())
+			to := target(path)
+			if to == "" || !s.within(to) || l.Skills[key(e.Name())] != nil {
+				continue
+			}
+			found = append(found, stray{path: path, name: e.Name(), folder: to, there: isDir(to)})
+		}
+	}
+	return found
+}
+
+// reconcile makes the store and the agents' folders what l says: a missing working copy is
+// made again from its kept version, each active installed skill is linked, the links of the
+// others come off, and what is no longer kept is pruned. Running it again changes nothing.
+// It returns how each skill stands in each folder.
+func (c *command) reconcile(l *lock) map[string][]linked {
+	report := map[string][]linked{}
+	_, claude := os.Stat(filepath.Join(c.home, ".claude"))
+	for _, k := range slices.Sorted(maps.Keys(l.Skills)) {
+		name, _ := keyed(k)
+		e := l.Skills[k]
+		if e.Review != nil && !isDir(c.staged(name, e.Review.Digest)) {
+			e.Review = nil
+		}
+		if e.Digest == nil && e.Review == nil {
+			delete(l.Skills, k)
+			continue
+		}
+		work := c.work(name)
+		if e.Digest != nil && !isDir(work) {
+			if files, ok := load(c.kept(name, *e.Digest), *e.Digest); ok {
+				writeTree(work, files)
+			}
+		}
+		wanted := e.Digest != nil && !e.Off && isDir(work)
+		links := []string{}
+		for i, folder := range c.agents() {
+			path := filepath.Join(folder, name)
+			recorded := slices.Contains(e.Links, c.tilde(path))
+			at := linked{folder: folder, path: path, state: isOff}
+			switch {
+			case e.Digest == nil:
+				// A skill recover entered that waits for its first review keeps the links agents already read.
+				if at.state = isWaiting; recorded && c.ours(path, true) {
+					at.state = isLinked
+				}
+			case !wanted:
+				if c.ours(path, recorded) {
+					os.Remove(path)
+				}
+				if !e.Off {
+					at.state = isGone
+				}
+			case i == 1 && claude != nil:
+				at.state = isNone
+			default:
+				at.state, at.err = c.link(path, work, recorded)
+			}
+			if at.state == isLinked {
+				links = append(links, c.tilde(path))
+			}
+			report[name] = append(report[name], at)
+		}
+		e.Links = links
+	}
+	for _, stray := range c.strays(l) {
+		if !stray.there {
+			os.Remove(stray.path)
+		}
+	}
+	now := c.sys.Now()
+	if l.Recovered != nil {
+		// A lock recover made prunes nothing for 7 days: it no longer knows what the account keeps.
+		if at, err := time.Parse(time.RFC3339, *l.Recovered); err != nil || now.Sub(at) >= 7*24*time.Hour {
+			l.Recovered = nil
+		}
+	}
+	if l.Recovered == nil {
+		c.prune(l, now)
+	}
+	return report
+}
+
+// current reads the lock for a command, and refuses one this om cannot read, one of a later
+// format, and a lost one: missing while a link of om's names a folder the store still has.
+func (c *command) current() (*lock, error) {
+	l, state := readLock(c.lockFile())
+	switch {
+	case state == lockNewer:
+		return nil, lockLater
+	case state == lockDamaged || c.lost(l):
+		return nil, lockUnreadable(c.self)
+	}
+	return l, nil
+}
+
+// lost reports whether the lock's file is missing while a link of om's names a folder the
+// store still has.
+func (c *command) lost(l *lock) bool {
+	if _, err := os.Lstat(c.lockFile()); !errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	return slices.ContainsFunc(c.strays(l), func(s stray) bool { return s.there })
+}
+
+// commit is how every command writes: it takes the writers' lock, reads skills.lock again,
+// applies change if it still holds and writes the lock, which is the commit; then it puts
+// the working copies in place, reconciles the store with the lock and writes what that
+// changed. A writer fetches and checks before it calls commit, so the lock is never held for
+// the network or for the person's answer.
+func (c *command) commit(change func(l *lock) error) (map[string][]linked, error) {
+	if err := os.MkdirAll(c.root, 0o700); err != nil {
+		return nil, errUnwritable
+	}
+	release, err := exclusive(c.lockFile() + ".lck")
+	if err != nil {
+		return nil, errUnwritable
+	}
+	defer release()
+	l, err := c.current()
+	if err != nil {
+		return nil, err
+	}
+	held := l.bytes()
+	save := func() error {
+		if now := l.bytes(); !bytes.Equal(held, now) {
+			if err := writeLock(c.lockFile(), l); err != nil {
+				return errUnwritable
+			}
+			held = now
+		}
+		return nil
+	}
+	c.after = nil
+	if change != nil {
+		if err := change(l); err != nil {
+			return nil, err
+		}
+	}
+	if err := save(); err != nil {
+		return nil, err
+	}
+	for _, do := range c.after {
+		if err := do(); err != nil {
+			return nil, err
+		}
+	}
+	report := c.reconcile(l)
+	return report, save()
+}
+
+// writable checks, before a command fetches anything or asks the person, that it can write
+// the store here: in an agent's sandbox or a Read only session it cannot.
+func (c *command) writable() error {
+	if err := os.MkdirAll(c.root, 0o700); err != nil {
+		return errUnwritable
+	}
+	f, err := os.OpenFile(c.lockFile()+".lck", os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return errUnwritable
+	}
+	f.Close()
+	// What a commit writes: a folder in the store, and a file beside skills.lock to rename over it.
+	for _, probe := range []string{filepath.Join(c.root, "."+random()+".tmp"), c.lockFile() + "." + random() + ".tmp"} {
+		if err := os.Mkdir(probe, 0o700); err != nil {
+			return errUnwritable
+		}
+		os.Remove(probe)
+	}
+	return nil
+}

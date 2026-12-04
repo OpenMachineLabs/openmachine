@@ -1,0 +1,306 @@
+package skills
+
+import (
+	"bytes"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// A proposal is a version a command would put in use for a skill, decided from the lock as
+// it was read with no lock held.
+type proposal struct {
+	name    string
+	v       *version  // the version, with the findings found now
+	base    *version  // the version in use, which it is shown against; nil for a first
+	before  []finding // the findings approved with the version in use; nil for a first
+	was     []byte    // the skill's entry in the lock when this was decided
+	source  *source   // the entry's source once this is in use; nil leaves it
+	commit  *string   // the commit this version came from
+	flags   []finding // the findings its approval records
+	heading string    // where it is from, as shown
+	inPlace bool      // the working copy already holds it: an edit kept
+	review  bool      // it has findings no approval covers: held, never installed by a command
+	fresh   bool      // it was read from the skill's source, where a version not taken is still newer
+}
+
+// version reads the version of name kept under digest, nil when it is not kept whole.
+func (c *command) version(name, digest string) *version {
+	files, ok := load(c.kept(name, digest), digest)
+	if !ok {
+		return nil
+	}
+	v := &version{name: name, files: files, digest: digest}
+	for _, f := range files {
+		v.size += int64(len(f.data))
+	}
+	return v
+}
+
+// still returns the skill's entry when it is as p was decided from.
+func (c *command) still(l *lock, p *proposal) (*entry, error) {
+	e := l.Skills[key(p.name)]
+	if !bytes.Equal(encoded(e), p.was) {
+		return nil, &refusal{name: p.name, text: p.name + " changed while this command ran. Run it again."}
+	}
+	return e, nil
+}
+
+// install puts p's version in use: kept under its ID, entered in the lock as approved on
+// this machine, then put in place as the working copy and linked.
+func (c *command) install(p *proposal) (map[string][]linked, error) {
+	return c.commit(func(l *lock) error {
+		e, err := c.still(l, p)
+		if err != nil {
+			return err
+		}
+		if e != nil && e.Digest != nil && *e.Digest != p.v.digest && !p.inPlace {
+			// A copy edited in place is never overwritten by another version.
+			if base := c.version(p.name, *e.Digest); base != nil && edited(c.work(p.name), base.files) {
+				return editedHere(p.name, c.self, short(*e.Digest, 7))
+			}
+		}
+		if err := c.keep(p.name, p.v.digest, p.v.files); err != nil {
+			return errUnwritable
+		}
+		if e == nil {
+			e = &entry{Versions: []kept{}, Links: []string{}}
+			l.Skills[key(p.name)] = e
+		}
+		now, digest, flags := stamp(c.sys.Now()), p.v.digest, append([]finding{}, p.flags...)
+		e.Digest = &digest
+		if p.source != nil {
+			e.Source = *p.source
+		}
+		e.Approved = &approval{Via: "local", By: c.by(), At: now, Flags: flags}
+		e.Versions = slices.DeleteFunc(e.Versions, func(k kept) bool { return k.Digest == digest })
+		e.Versions = slices.Insert(e.Versions, 0, kept{Digest: digest, At: now, Commit: p.commit, Flags: &flags})
+		if p.fresh {
+			e.Upstream = &upstream{CheckedAt: now}
+		} else if e.Upstream != nil && e.Upstream.Newer != nil && e.Upstream.Newer.Digest == digest {
+			e.Upstream.Newer = nil
+		}
+		if !p.inPlace {
+			c.after = append(c.after, func() error { return replaceTree(c.work(p.name), p.v.files) })
+		}
+		return nil
+	})
+}
+
+// hold keeps p's version for review: staged, with review in the lock, and not installed.
+func (c *command) hold(p *proposal) error {
+	_, err := c.commit(func(l *lock) error {
+		e, err := c.still(l, p)
+		if err != nil {
+			return err
+		}
+		if err := c.stage(p.name, p.v.digest, p.v.files); err != nil {
+			return errUnwritable
+		}
+		if e == nil {
+			e = &entry{Source: *p.source, Versions: []kept{}, Links: []string{}}
+			l.Skills[key(p.name)] = e
+		}
+		e.Review = &review{Digest: p.v.digest, Flags: p.v.findings, At: stamp(c.sys.Now())}
+		if p.commit != nil {
+			e.Review.Commit = *p.commit
+		}
+		return nil
+	})
+	return err
+}
+
+// noteNewer records that the skill's source has a version this machine did not take.
+func (c *command) noteNewer(p *proposal) error {
+	_, err := c.commit(func(l *lock) error {
+		if e := l.Skills[key(p.name)]; e != nil && e.Digest != nil && *e.Digest != p.v.digest {
+			e.Upstream = &upstream{CheckedAt: stamp(c.sys.Now()), Newer: &newer{Commit: p.commit, Digest: p.v.digest}}
+		}
+		return nil
+	})
+	return err
+}
+
+var versionForm = regexp.MustCompile(`^[0-9a-f]{16,64}$`)
+
+// versionsGiven reads the --version values of a command line as the ID given for each proposal: a
+// bare ID is the one proposal's, and NAME@ID that skill's. An ID is as an earlier run
+// printed it: 16 hex characters or more, every one matching the version found now.
+func versionsGiven(values []string, proposals []*proposal) (map[string]string, error) {
+	given := map[string]string{}
+	for _, value := range values {
+		name, id, both := strings.Cut(value, "@")
+		if !both {
+			name, id = "", value
+		}
+		if !versionForm.MatchString(id) {
+			return nil, shortVersion
+		}
+		for _, p := range proposals {
+			if name == p.name || !both && len(proposals) == 1 {
+				if !strings.HasPrefix(p.v.digest, "sha256:"+id) {
+					return nil, sourceChanged(id)
+				}
+				given[p.name] = id
+			}
+		}
+	}
+	return given, nil
+}
+
+// decide puts the proposals in use as far as the person approved them. A version with
+// findings is held for review, whatever the flags. One with none takes a yes: on a terminal
+// the answer to a question; off one, --yes with the ID an earlier run printed for every
+// skill, so that the yes an agent relays is for the version the person was shown. again is
+// the command line of that later run, up to its --yes; named, whether it names each version
+// with its skill.
+func (c *command) decide(l *lock, proposals []*proposal, yes bool, versions []string, again string, named bool) error {
+	given, err := versionsGiven(versions, proposals)
+	if err != nil {
+		return err
+	}
+	// Off a terminal every skill to install needs its version named, or none is installed.
+	bound := c.sys.Terminal
+	if !c.sys.Terminal && yes {
+		bound = !slices.ContainsFunc(proposals, func(p *proposal) bool { return !p.review && given[p.name] == "" })
+	}
+	var waiting []*proposal
+	failed := false
+	for _, p := range proposals {
+		c.describe(p.v, p.heading, p.before)
+		c.changes(p)
+		switch {
+		case p.review:
+			if err := c.hold(p); err != nil {
+				return err
+			}
+			c.waits(l)
+			continue
+		case !bound:
+			waiting = append(waiting, p)
+		case c.sys.Terminal && !yes && !c.ask("Install it for the agents on this machine?"):
+			fmt.Fprintln(c.stdout, "Not installed.")
+		default:
+			report, err := c.install(p)
+			if err != nil {
+				return err
+			}
+			c.outcome("installed", p.name, report)
+			failed = c.complain(report) || failed
+			continue
+		}
+		if p.fresh && p.base != nil {
+			if err := c.noteNewer(p); err != nil {
+				return err
+			}
+		}
+	}
+	if len(waiting) > 0 {
+		fmt.Fprintf(c.stdout, "Not installed. Show the person the lines above; after their yes:\n  %s --yes", again)
+		for _, p := range waiting {
+			if named || len(proposals) > 1 {
+				fmt.Fprintf(c.stdout, " --version %s@%s", p.name, short(p.v.digest, 16))
+			} else {
+				fmt.Fprintf(c.stdout, " --version %s", short(p.v.digest, 16))
+			}
+		}
+		fmt.Fprintln(c.stdout)
+		if yes {
+			fmt.Fprintln(c.stderr, "om: --yes installs a skill only with its --version, as printed above")
+			failed = true
+		}
+	}
+	if failed {
+		return errSaid
+	}
+	return nil
+}
+
+// changes prints what p's version changes against the one in use: the files added, removed
+// and changed, and how SKILL.md differs.
+func (c *command) changes(p *proposal) {
+	if p.base == nil {
+		return
+	}
+	added, removed, changed := p.v.against(p.base)
+	fmt.Fprintf(c.stdout, "  against version %s, in use:\n", short(p.base.digest, 7))
+	for _, group := range []struct {
+		what  string
+		paths []string
+	}{{"added", added}, {"removed", removed}, {"changed", changed}} {
+		for _, name := range group.paths {
+			fmt.Fprintf(c.stdout, "    %-7s  %s\n", group.what, shown(name))
+		}
+	}
+	old, now := p.base.file(skillFile), p.v.file(skillFile)
+	if old == nil || now == nil || bytes.Equal(old.data, now.data) {
+		return
+	}
+	fmt.Fprintln(c.stdout, "  SKILL.md:")
+	before, after := strings.Split(string(old.data), "\n"), strings.Split(string(now.data), "\n")
+	if before[len(before)-1] == "" && after[len(after)-1] == "" {
+		// Both end with a line end, which is no line of its own.
+		before, after = before[:len(before)-1], after[:len(after)-1]
+	}
+	lines := diff(before, after)
+	for i, line := range lines {
+		if i == maxDiff {
+			fmt.Fprintf(c.stdout, "    ... and %s\n", plural(len(lines)-i, "more line"))
+			break
+		}
+		fmt.Fprintf(c.stdout, "    %s\n", shown(line))
+	}
+}
+
+// maxDiff is how many lines of a SKILL.md's diff are printed.
+const maxDiff = 200
+
+// diff returns the lines of old that now lacks, each after "-", and those now adds, each
+// after "+", in the order of the file.
+func diff(old, now []string) []string {
+	for len(old) > 0 && len(now) > 0 && old[0] == now[0] {
+		old, now = old[1:], now[1:]
+	}
+	for len(old) > 0 && len(now) > 0 && old[len(old)-1] == now[len(now)-1] {
+		old, now = old[:len(old)-1], now[:len(now)-1]
+	}
+	var lines []string
+	if len(old)*len(now) > 4<<20 {
+		// Too long to align: all of the one, then all of the other.
+		for _, line := range old {
+			lines = append(lines, "-"+line)
+		}
+		for _, line := range now {
+			lines = append(lines, "+"+line)
+		}
+		return lines
+	}
+	// common[i][j] is how many lines old[i:] and now[j:] share, in order.
+	common := make([][]int32, len(old)+1)
+	for i := range common {
+		common[i] = make([]int32, len(now)+1)
+	}
+	for i := len(old) - 1; i >= 0; i-- {
+		for j := len(now) - 1; j >= 0; j-- {
+			if old[i] == now[j] {
+				common[i][j] = common[i+1][j+1] + 1
+			} else {
+				common[i][j] = max(common[i+1][j], common[i][j+1])
+			}
+		}
+	}
+	for i, j := 0, 0; i < len(old) || j < len(now); {
+		switch {
+		case i < len(old) && j < len(now) && old[i] == now[j]:
+			i, j = i+1, j+1
+		case j == len(now) || i < len(old) && common[i+1][j] >= common[i][j+1]:
+			lines = append(lines, "-"+old[i])
+			i++
+		default:
+			lines = append(lines, "+"+now[j])
+			j++
+		}
+	}
+	return lines
+}
