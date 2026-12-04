@@ -109,20 +109,35 @@ func (s *store) strays(l *lock) []stray {
 	return found
 }
 
+// stopped reports whether the account stops e's skill on every machine: disabled there, or
+// paused until the person reviews a new finding. Its links come off, offline too.
+func (e *entry) stopped() bool {
+	return e.Cloud != nil && e.Cloud.Device != "" && (e.Cloud.Status == "disabled" || e.Cloud.Status == "paused")
+}
+
+// linkedDir holds one link per active installed skill, to its working copy: what a Read only
+// or Workspace session's own agents' folders are linked to.
+func (s *store) linkedDir() string { return filepath.Join(s.root, ".linked") }
+
 // reconcile makes the store and the agents' folders what l says: a missing working copy is
 // made again from its kept version, each active installed skill is linked, the links of the
 // others come off, and what is no longer kept is pruned. Running it again changes nothing.
 // It returns how each skill stands in each folder.
 func (c *command) reconcile(l *lock) map[string][]linked {
 	report := map[string][]linked{}
+	active := map[string]bool{}
 	_, claude := os.Stat(filepath.Join(c.home, ".claude"))
 	for _, k := range slices.Sorted(maps.Keys(l.Skills)) {
 		name, _ := keyed(k)
 		e := l.Skills[k]
 		if e.Review != nil && !isDir(c.staged(name, e.Review.Digest)) {
 			e.Review = nil
+			l.withdraw("version", k)
 		}
-		if e.Digest == nil && e.Review == nil {
+		if e.Found != nil && !isDir(c.staged(name, e.Found.Digest)) {
+			e.Found = nil
+		}
+		if e.Digest == nil && e.Review == nil && e.Cloud == nil {
 			delete(l.Skills, k)
 			continue
 		}
@@ -130,15 +145,26 @@ func (c *command) reconcile(l *lock) map[string][]linked {
 		if e.Digest != nil && !isDir(work) {
 			if files, ok := load(c.kept(name, *e.Digest), *e.Digest); ok {
 				writeTree(work, files)
+			} else if l.confirmed(e) {
+				// Its files are gone: with no version in use, the account names the machines that have them.
+				gone := *e.Digest
+				e.Digest, e.Pin, e.Approved = nil, nil, nil
+				e.Versions = slices.DeleteFunc(e.Versions, func(k kept) bool { return k.Digest == gone })
+				e.Cloud.Failed, e.Cloud.Waiting = &failure{Code: "files_gone"}, ""
+				l.withdraw("version", k)
 			}
 		}
-		wanted := e.Digest != nil && !e.Off && isDir(work)
+		wanted := e.Digest != nil && !e.Off && !e.stopped() && isDir(work)
+		active[name] = wanted
 		links := []string{}
 		for i, folder := range c.agents() {
 			path := filepath.Join(folder, name)
 			recorded := slices.Contains(e.Links, c.tilde(path))
 			at := linked{folder: folder, path: path, state: isOff}
 			switch {
+			case e.Digest == nil && e.Review == nil:
+				// The account's version has not arrived yet.
+				at.state = isGone
 			case e.Digest == nil && !e.Off:
 				// A skill recover entered that waits for its first review keeps the links agents
 				// already read, until the person disables it.
@@ -149,7 +175,7 @@ func (c *command) reconcile(l *lock) map[string][]linked {
 				if c.ours(path, recorded) {
 					os.Remove(path)
 				}
-				if !e.Off {
+				if !e.Off && !e.stopped() {
 					at.state = isGone
 				}
 			case i == 1 && claude != nil:
@@ -169,6 +195,7 @@ func (c *command) reconcile(l *lock) map[string][]linked {
 			os.Remove(stray.path)
 		}
 	}
+	c.relink(active)
 	now := c.sys.Now()
 	if l.Recovered != nil {
 		// A lock recover made prunes nothing for 7 days: it no longer knows what the account keeps.
@@ -180,6 +207,23 @@ func (c *command) reconcile(l *lock) map[string][]linked {
 		c.prune(l, now)
 	}
 	return report
+}
+
+// relink makes .linked hold one link per active installed skill, to its working copy, and
+// nothing else. It is om's own folder: whatever else is there goes.
+func (c *command) relink(active map[string]bool) {
+	dir := c.linkedDir()
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if path := filepath.Join(dir, e.Name()); !active[e.Name()] || target(path) != c.work(e.Name()) {
+			os.RemoveAll(path)
+		}
+	}
+	for name, wanted := range active {
+		if path := filepath.Join(dir, name); wanted && target(path) == "" && os.MkdirAll(dir, 0o755) == nil {
+			os.Symlink(c.work(name), path)
+		}
+	}
 }
 
 // current reads the lock for a command, and refuses one this om cannot read, one of a later

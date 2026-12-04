@@ -100,6 +100,7 @@ func (c *command) install(p *proposal) (map[string][]linked, error) {
 			l.Skills[key(p.name)] = e
 		}
 		now, digest, flags := stamp(c.sys.Now()), p.v.digest, append([]finding{}, p.flags...)
+		c.own(l, e, p.name, digest)
 		e.Digest = &digest
 		if p.source != nil {
 			e.Source = *p.source
@@ -121,6 +122,44 @@ func (c *command) install(p *proposal) (map[string][]linked, error) {
 	})
 }
 
+// own records what putting digest in use means on a machine that syncs. On an entry the
+// account confirmed for this device, a version other than the account's is this machine's
+// own: pinned against the account's change, its base the account version this machine last
+// followed, kept through further versions of its own, and proposed for the account's review.
+// The account's own version clears the pin and proposes nothing. An entry not yet confirmed
+// sets no pin: it is offered as it is, and the answer decides.
+func (c *command) own(l *lock, e *entry, name, digest string) {
+	k := key(name)
+	// The person chose to have this skill here: an ask to take this machine off it goes.
+	l.withdraw("remove", k)
+	if e.Cloud != nil && e.Cloud.Device == "" {
+		// A copy the account left out, or an offer it refused, is offered again once a command changes it.
+		e.Cloud = nil
+	}
+	if !l.confirmed(e) {
+		return
+	}
+	// Why the account's version was not here no longer matters: the person chose this one.
+	e.Cloud.Failed, e.Cloud.Waiting, e.Cloud.Holder = nil, "", ""
+	l.withdraw("version", k)
+	if e.Cloud.Version != nil && *e.Cloud.Version == digest {
+		e.Pin = nil
+		return
+	}
+	base := e.Digest
+	if e.Pin != nil {
+		base = e.Pin.Base
+	}
+	if base != nil {
+		copied := *base
+		base = &copied
+	}
+	if e.Cloud.Version != nil {
+		e.Pin = &pin{Digest: digest, Base: base, Against: e.Cloud.Change}
+	}
+	l.propose("version", k, digest, c.sys.Now())
+}
+
 // hold keeps p's version for review: staged, with review in the lock, and not installed.
 func (c *command) hold(p *proposal) error {
 	_, err := c.commit(func(l *lock) error {
@@ -138,6 +177,15 @@ func (c *command) hold(p *proposal) error {
 		e.Review = &review{Digest: p.v.digest, Flags: p.v.findings, At: stamp(c.sys.Now())}
 		if p.commit != nil {
 			e.Review.Commit = *p.commit
+		}
+		// A version held for review is offered or proposed, never this machine's own: the
+		// account's review installs it.
+		l.withdraw("remove", key(p.name))
+		if e.Cloud != nil && e.Cloud.Device == "" {
+			e.Cloud = nil
+		}
+		if l.confirmed(e) {
+			l.propose("version", key(p.name), p.v.digest, c.sys.Now())
 		}
 		return nil
 	})

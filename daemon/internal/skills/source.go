@@ -56,7 +56,11 @@ func parse(given string) (*request, error) {
 		}
 		return r, nil
 	}
-	given = bare(given)
+	return link(bare(given))
+}
+
+// link reads given as a link, without what signs in to its host.
+func link(given string) (*request, error) {
 	r := &request{given: given}
 	switch {
 	case installForm.MatchString(given):

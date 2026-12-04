@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/OpenMachineLabs/openmachine/connector"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/skills"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/sys/unix"
 )
@@ -39,6 +40,8 @@ var (
 	termName = regexp.MustCompile(`^[A-Za-z0-9._+-]{1,64}$`)
 	envName  = regexp.MustCompile(`^(LANG|LC_[A-Z]{1,32})$`)
 	envValue = regexp.MustCompile(`^[A-Za-z0-9._@-]{0,128}$`)
+	// skillExport is the one command that fetches a skill's version from this machine.
+	skillExport = regexp.MustCompile(`^om skills export (([a-z0-9]+(?:-[a-z0-9]+)*)@sha256:[0-9a-f]{64})$`)
 	// signals are those a client may send, the ones Core's launcher forwards to the command.
 	signals = map[string]syscall.Signal{"ABRT": syscall.SIGABRT, "ALRM": syscall.SIGALRM, "HUP": syscall.SIGHUP,
 		"INT": syscall.SIGINT, "QUIT": syscall.SIGQUIT, "TERM": syscall.SIGTERM, "USR1": syscall.SIGUSR1, "USR2": syscall.SIGUSR2}
@@ -572,10 +575,22 @@ func (s *session) hold() ([]byte, error) {
 	return script, nil
 }
 
+// ExportedSkill names the skill version a session of kind exports with command,
+// as NAME@sha256:HEX: an exec of exactly om skills export NAME@sha256:HEX, on
+// a machine that syncs skills, whose home is home. Any other session's is "".
+func ExportedSkill(kind, command, home string) string {
+	m := skillExport.FindStringSubmatch(command)
+	if kind != "exec" || m == nil || len(m[2]) > 64 || !skills.Syncs(home) {
+		return ""
+	}
+	return m[1]
+}
+
 // launch starts the session's command through Core and records it: a
 // refusal, a block, or its start, on disk before Core runs it, and then its
 // end if it did not start. Where the account records
-// commands, the session is told so first, and the records hold its text. A
+// commands, the session is told so first, and the records hold its text; its
+// start or block names the skill version it exports either way. A
 // terminal's shell is told with the card of the lease's machine, where it has
 // one, recorded or not.
 func (s *session) launch(kind, command string) (err error) {
@@ -603,7 +618,7 @@ func (s *session) launch(kind, command string) (err error) {
 	}
 	io.WriteString(s.ch.Stderr(), line)
 	script, err := s.check(adm, kind, command)
-	r := Record{Type: "start", Session: s.id, Kind: kind}
+	r := Record{Type: "start", Session: s.id, Kind: kind, Skill: ExportedSkill(kind, command, d.core.Home)}
 	if notice != "" {
 		r.Command, r.Script = command, string(script)
 	}

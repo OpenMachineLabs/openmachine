@@ -528,6 +528,7 @@ type enforcer struct {
 	applied atomic.Pointer[daemon.Lease] // the lease it was last given
 	updates atomic.Bool                  // its update, or its move, starts
 	changes atomic.Int32                 // changed frames it was told
+	skills  func(daemon.SkillsFrame)     // what it does with a frame's word on skills, if anything
 	log     *daemon.Log                  // the device's log
 }
 
@@ -542,6 +543,12 @@ func (e *enforcer) Move(secret string) bool {
 }
 
 func (e *enforcer) Changed() { e.changes.Add(1) }
+
+func (e *enforcer) Skills(f daemon.SkillsFrame) {
+	if e.skills != nil {
+		e.skills(f)
+	}
+}
 
 func (e *enforcer) Folders(daemon.Lease) *daemon.Refusal {
 	if e.folders == nil {

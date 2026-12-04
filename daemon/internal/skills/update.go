@@ -76,6 +76,9 @@ func (c *command) known(l *lock, name string) error {
 // the version its source now gives, or nil when that is the one in use.
 func (c *command) proposeUpdate(l *lock, name string) (*proposal, error) {
 	e := l.Skills[key(name)]
+	if e.Digest == nil && e.Review == nil {
+		return nil, notHereYet(name)
+	}
 	p := &proposal{name: name, was: decided(e), flags: []finding{}}
 	if e.Digest != nil {
 		if p.base = c.version(name, *e.Digest); p.base != nil {
@@ -205,7 +208,9 @@ func (c *command) rollback(name, to string, yes bool) error {
 	}
 	e := l.Skills[key(name)]
 	none := &refusal{name: name, text: name + " has no earlier version on this machine."}
-	if e.Digest == nil {
+	if e.Digest == nil && e.Review == nil {
+		return notHereYet(name)
+	} else if e.Digest == nil {
 		return none
 	}
 	var target *kept
@@ -262,6 +267,11 @@ func (c *command) rollback(name, to string, yes bool) error {
 			now, err := c.still(l, &proposal{name: name, was: was})
 			if err != nil {
 				return err
+			}
+			if now.Review != nil {
+				// The version that waited is dropped: nothing asks the account to review it.
+				dropped := now.Review.Digest
+				l.Proposals = slices.DeleteFunc(l.Proposals, func(p pending) bool { return p.Key == key(name) && p.Digest == dropped })
 			}
 			now.Review = nil
 			c.after = append(c.after, func() error { return replaceTree(c.work(name), v.files) })

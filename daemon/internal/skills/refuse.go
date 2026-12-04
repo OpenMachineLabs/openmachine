@@ -128,6 +128,10 @@ func lockUnreadable(self string) *refusal {
 	return &refusal{text: "skills.lock cannot be read. Nothing was changed. Run " + self + " skills recover."}
 }
 
+func notHereYet(name string) *refusal {
+	return &refusal{name: name, text: name + " is in your account and not on this machine yet; it is fetched from a machine that has it."}
+}
+
 func notEntered(name, self string) *refusal {
 	return &refusal{name: name, text: "A skill named " + name + " is here but not in skills.lock. Run " + self + " skills recover, or " + self + " skills remove " + name + "."}
 }

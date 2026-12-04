@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -34,6 +35,9 @@ type SkillsSystem struct {
 	Transport   http.RoundTripper                            // how a link is downloaded; nil is the default
 	Now         func() time.Time                             // the time
 	Terminal    func(stdin io.Reader, stdout io.Writer) bool // whether a person reads the output and answers
+	// Public and Resolve replace, in tests, the daemon's rule for a public address and its resolver.
+	Public  func(netip.Addr) bool
+	Resolve func(host string) ([]netip.Addr, error)
 }
 
 // SkillsHost is this computer for om skills. Tests replace it.

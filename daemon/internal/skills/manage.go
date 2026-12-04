@@ -78,12 +78,49 @@ func (c *command) states(l *lock, name string, e *entry) []string {
 	default:
 		waiting += ": this machine does not sync skills with your account yet"
 	}
-	if e.Digest == nil {
-		return []string{waiting}
+	// What the account and this machine's place in it say of the skill.
+	var said []string
+	switch cloud := e.Cloud; {
+	case cloud != nil && cloud.Removed:
+		said = append(said, "edited, not in your account")
+	case cloud != nil && cloud.Device == "" && cloud.Refused == "skill_limit":
+		said = append(said, "here only: your account has 100 skills")
+	case cloud != nil && cloud.Device == "" && cloud.Refused != "" && cloud.Status != "":
+		said = append(said, "conflict: a skill named "+name+" from "+shown(e.Source.label())+" is already here; remove it first")
+	case cloud != nil && cloud.Device == "" && cloud.Refused != "":
+		said = append(said, "here only: your account has another skill named "+name)
+	case l.Account == nil, e.Digest == nil && e.Review != nil:
+		// A first version that waits for review says where it stands itself.
+	case l.Account.Code != nil && *l.Account.Code == "skills_person_required":
+		said = append(said, "not synced: a team's machine syncs no personal skill")
+	case l.Account.Code != nil:
+		said = append(said, "not synced: this machine is signed out")
+	case !l.Account.Active:
+		said = append(said, "this machine is deactivated")
+	case !l.reported(key(name)):
+		said = append(said, "not synced: over 100 skills on this machine")
+	case !l.confirmed(e):
+		said = append(said, "not synced yet")
+	case cloud.Status == "disabled":
+		said = append(said, "disabled in your account")
+	case cloud.Status == "paused":
+		said = append(said, "paused until you review it in the Console")
+	}
+	arriving := l.confirmed(e) && e.Pin == nil && e.Found == nil && e.Cloud.Version != nil && (e.Digest == nil || *e.Digest != *e.Cloud.Version)
+	if e.Digest == nil && e.Review != nil {
+		return append([]string{waiting}, said...)
+	} else if e.Digest == nil {
+		return append([]string{e.Cloud.sentence()}, said...)
 	}
 	states := []string{"active"}
 	if e.Off {
 		states[0] = "off"
+	}
+	if e.Pin != nil {
+		said = append([]string{"own version"}, said...)
+	}
+	if e.Found != nil {
+		said = append(said, "its new version waits for review in the Console")
 	}
 	base := c.version(name, *e.Digest)
 	switch {
@@ -93,6 +130,10 @@ func (c *command) states(l *lock, name string, e *entry) []string {
 		states[0] = "failed: its folder is missing; " + c.self + " skills sync makes it again"
 	case c.altered(name, *e.Digest):
 		states = append(states, "edited")
+		arriving = false
+	}
+	if arriving {
+		said = append(said, "new version: "+e.Cloud.sentence())
 	}
 	if e.Review != nil {
 		states = append(states, waiting)
@@ -109,7 +150,7 @@ func (c *command) states(l *lock, name string, e *entry) []string {
 	if e.Upstream != nil && e.Upstream.Newer != nil && e.Upstream.Newer.Digest != *e.Digest {
 		states = append(states, "newer version available")
 	}
-	return states
+	return append(states, said...)
 }
 
 // show is om skills show: what the lock holds of a skill, and the text of its SKILL.md or
@@ -228,16 +269,25 @@ func (c *command) remove(name string, yes bool) error {
 	if _, err := os.Lstat(c.work(name)); e == nil && (!named(name) || err != nil) {
 		return &refusal{name: name, text: "No skill named " + shown(name) + " is on this machine."}
 	}
+	asks := e != nil && l.standing() != unsynced && l.standing() != teamMachine && (e.Cloud == nil || e.Cloud.Refused == "" && !e.Cloud.Removed)
 	switch {
 	case e == nil:
 		fmt.Fprintf(c.stdout, "%s is a folder skills.lock does not hold: the folder and om's links to it go from this machine.\n", name)
+	case e.Digest == nil && e.Review == nil:
+		fmt.Fprintf(c.stdout, "%s is in your account and not on this machine yet: it will not be fetched here.\n", name)
 	case e.Digest == nil:
 		fmt.Fprintf(c.stdout, "%s waits for its first review: it goes from this machine.\n", name)
+		if asks {
+			fmt.Fprintln(c.stdout, "If it is on no other machine, it leaves your account too.")
+		}
 	default:
 		if c.altered(name, *e.Digest) {
 			fmt.Fprintf(c.stdout, "%s was edited here: the edit goes too.\n", name)
 		}
 		fmt.Fprintf(c.stdout, "%s version %s from %s: its links, its files and its versions go from this machine.\n", name, short(*e.Digest, 7), e.Source.from())
+	}
+	if asks && (e.Digest != nil || e.Review == nil) {
+		fmt.Fprintln(c.stdout, "It stays in your account and on your other machines; if no other machine holds its files, none will have them.\nThe Console removes it everywhere.")
 	}
 	if !c.agreed(yes, "Remove it?", "Not removed", c.self+" skills remove "+name+" --yes") {
 		return nil
@@ -253,6 +303,11 @@ func (c *command) remove(name string, yes bool) error {
 			recorded = e.Links
 		}
 		delete(l.Skills, key(name))
+		l.withdraw("", key(name))
+		if asks {
+			// The account takes this machine off the skill, and keeps the skill.
+			l.propose("remove", key(name), "", c.sys.Now())
+		}
 		c.after = append(c.after, func() error {
 			for _, folder := range c.agents() {
 				if path := filepath.Join(folder, name); c.ours(path, slices.Contains(recorded, c.tilde(path))) {
@@ -287,7 +342,12 @@ func (c *command) turn(name string, off bool) error {
 		if err := c.known(l, name); err != nil {
 			return err
 		}
-		l.Skills[key(name)].Off = off
+		e := l.Skills[key(name)]
+		e.Off = off
+		if !off && e.Cloud != nil && e.Cloud.Removed {
+			// A copy the account left out is offered again once the person enables it.
+			e.Cloud = nil
+		}
 		return nil
 	})
 	if err != nil {

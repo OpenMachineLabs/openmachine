@@ -58,6 +58,7 @@ type daemon struct {
 	signer    ssh.Signer
 	log       *Log
 	authority *Authority
+	skills    *SkillsSync // keeps this machine's skills with the account
 	node      atomic.Pointer[connector.Node]
 	netlog    *netLog                         // the network node's, over every start
 	allowed   atomic.Pointer[map[string]bool] // node keys of the sources and hosts applied last
@@ -187,6 +188,8 @@ func run(ctx context.Context, core Core, id *Identity, st *state) error {
 	// Everything below may use the authority; it applies leases, closing
 	// revoked connections, even before the network is up.
 	d.authority = NewAuthority(id.Origin, id.DeviceID, id.Key, d, d.log, CloudClient)
+	d.skills = NewSkillsSync(core.Home, id.DeviceID, skillsMachine{d}, SkillsTimes{})
+	go d.skills.Run(ctx)
 	go d.keepNames(ctx)
 	sock, err := d.listenProxy()
 	if err != nil {
@@ -372,7 +375,10 @@ func (d *daemon) Approval() *Approval { return d.authority.Approval() }
 // Dial opens an OM SSH stream to a machine for its pages, as serveProxy does
 // for ssh: named for the Browser and held in d.streams, so that going offline
 // closes it.
-func (d *daemon) Dial(alias string) (net.Conn, error) {
+func (d *daemon) Dial(alias string) (net.Conn, error) { return d.dialAs(alias, "Browser") }
+
+// dialAs is Dial for the app name the machine's Activity records the connection from.
+func (d *daemon) dialAs(alias, app string) (net.Conn, error) {
 	host, err := d.host(alias + ".om")
 	if err != nil {
 		return nil, err
@@ -390,7 +396,7 @@ func (d *daemon) Dial(alias string) (net.Conn, error) {
 		held.Close()
 		return nil, disconnected("this computer")
 	}
-	if _, err := io.WriteString(target, "OM-APP Browser\r\n"); err != nil {
+	if _, err := io.WriteString(target, "OM-APP "+app+"\r\n"); err != nil {
 		held.Close()
 		return nil, err
 	}

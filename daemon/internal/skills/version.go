@@ -148,19 +148,20 @@ func short(digest string, n int) string { return id(digest)[:min(n, len(id(diges
 // it appears. om keeps none; it measures one, since a version whose record is over 150 KiB
 // cannot be listed for review.
 type record struct {
-	Digest      string    `json:"digest"`
-	Description string    `json:"description"`
-	Source      source    `json:"source"`
-	Count       int       `json:"count"`
-	Size        int64     `json:"size"`
-	Files       [][2]any  `json:"files"`
-	Flags       []finding `json:"flags"`
-	Changes     *changes  `json:"changes"`
+	Digest      string         `json:"digest"`
+	Description string         `json:"description"`
+	Source      map[string]any `json:"source"`
+	Count       int            `json:"count"`
+	Size        int64          `json:"size"`
+	Files       [][2]any       `json:"files"`
+	Flags       []finding      `json:"flags"`
+	Changes     *changes       `json:"changes"`
 }
 
-// changes are a version's files against the version base names, each list every path.
+// changes are a version's files against the version base names, each list every path, and a
+// link to the two compared at their source's host, where it has such a page.
 type changes struct {
-	Base    string   `json:"base"`
+	Base    *string  `json:"base"`
 	Added   []string `json:"added"`
 	Removed []string `json:"removed"`
 	Changed []string `json:"changed"`
@@ -170,14 +171,14 @@ type changes struct {
 // record returns v's version record against base, which may be nil. A source's local path
 // stays on this machine.
 func (v *version) record(base *version) record {
-	r := record{Digest: v.digest, Description: v.description, Source: v.source.public(), Count: len(v.files), Size: v.size,
+	r := record{Digest: v.digest, Description: v.description, Source: v.source.wire(), Count: len(v.files), Size: v.size,
 		Files: [][2]any{}, Flags: append([]finding{}, v.findings...)}
 	for _, f := range v.files {
 		r.Files = append(r.Files, [2]any{f.path, len(f.data)})
 	}
 	if base != nil {
 		added, removed, changed := v.against(base)
-		r.Changes = &changes{Base: base.digest, Added: added, Removed: removed, Changed: changed}
+		r.Changes = &changes{Base: &base.digest, Added: added, Removed: removed, Changed: changed}
 	}
 	return r
 }
