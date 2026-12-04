@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // A store is what one command read of the folder: <domain>/records, knowledge and events.
@@ -239,3 +240,26 @@ func cause(err error) error {
 }
 
 func reason(err error) string { return cause(err).Error() }
+
+// stamp says when the store's folders last changed: a file written, renamed or removed in one
+// changes its time, and a new project the store's. A folder changed in the last second may
+// change again within the same tick of its clock, so its stamp matches no other.
+func stamp(root string) string {
+	dirs := []string{root}
+	domains, _ := os.ReadDir(root)
+	for _, domain := range domains {
+		for _, folder := range []string{"records", "knowledge", "events"} {
+			dirs = append(dirs, filepath.Join(root, domain.Name(), folder))
+		}
+	}
+	var b strings.Builder
+	for _, dir := range dirs {
+		if info, err := os.Stat(dir); err == nil {
+			fmt.Fprintln(&b, dir, info.ModTime().UnixNano())
+			if time.Since(info.ModTime()) < time.Second {
+				fmt.Fprintln(&b, time.Now().UnixNano())
+			}
+		}
+	}
+	return b.String()
+}

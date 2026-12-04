@@ -469,3 +469,21 @@ func (v *viewTerm) quit() int {
 	}
 	return 0
 }
+
+// A view left open reads the store again when a file is written or forgotten, and keeps the
+// file the person reads.
+func TestMemoryViewReadsAgain(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	note := m.new(memDoc(memNote), "record")
+	v := memView(t, m, 110, 30)
+	v.send("\x1b[C\x1b[B\x1b[B\r")
+	v.screen("Training would not start", "1 file ·", "c copy", "The body.")
+	m.new(memDoc(memConclusion, `evidence: ["`+note+`"]`), "propose")
+	v.screen("2 files ·", "c copy", note, "evidence for  ● asr-batch-size")
+	m.ok("", "forget", note, "--author", "person", "--reason", "it named a private host")
+	v.screen("c copy", note, "!The body.")
+	if code := v.quit(); code != 0 {
+		t.Errorf("om memory view: exit %d, %q", code, v.errs.String())
+	}
+}

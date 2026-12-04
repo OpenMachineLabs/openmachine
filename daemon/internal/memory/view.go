@@ -32,14 +32,16 @@ func (c *command) view() error {
 	if c.tty == nil {
 		return fmt.Errorf("view needs a terminal; an agent reads the store with %s memory query and %s memory get", c.self, c.self)
 	}
-	var warn strings.Builder
-	c.load(func(string) bool { return true }, &warn)
-	// What a read says on standard error is said once the terminal is set back.
+	// The stamp is taken before the read, so a file written during it is read again.
+	last := stamp(c.root)
+	v := &viewer{open: map[string]bool{}, props: true}
+	v.take(newShelf(c.root))
+	// What the last read says on standard error is said once the terminal is set back.
 	defer func() {
-		io.WriteString(c.stderr, warn.String())
+		io.WriteString(c.stderr, v.said)
+		c.store = v.store
 		c.updates()
 	}()
-	v := newViewer(c.store, strings.Count(warn.String(), "\n"))
 	if v.clip = c.tty.Copy; v.clip == nil {
 		v.clip = func(s string) error {
 			_, err := io.WriteString(c.stdout, "\x1b]52;c;"+base64.StdEncoding.EncodeToString([]byte(s))+"\a")
@@ -77,6 +79,25 @@ func (c *command) view() error {
 			}
 		}
 	}()
+	// Once a second the store is read again, away from the keys, when its stamp has changed.
+	fresh := make(chan shelf)
+	go func() {
+		for {
+			select {
+			case <-done:
+				return
+			case <-time.After(time.Second):
+			}
+			if now := stamp(c.root); now != last {
+				last = now
+				select {
+				case fresh <- newShelf(c.root):
+				case <-done:
+					return
+				}
+			}
+		}
+	}()
 	// The size is read again at each tick, so a resized window is drawn again.
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
@@ -94,7 +115,15 @@ func (c *command) view() error {
 			}
 		}
 		dirty = false
+		// A new read waits while the button is held or a popup is open: they hold what was read before.
+		ready := fresh
+		if v.down != nil || v.popup != "" {
+			ready = nil
+		}
 		select {
+		case sh := <-ready:
+			v.take(sh)
+			dirty = true
 		case b, open := <-input:
 			if !open {
 				return nil
@@ -128,36 +157,50 @@ func (c *command) view() error {
 	}
 }
 
+// A shelf is one read of the store, and what view shows of it.
+type shelf struct {
+	store   *store
+	said    string // what the read said on standard error
+	domains []string
+	byID    map[string]*doc
+	folders map[string][]*doc // each domain/folder's files, newest first
+	lower   map[*doc]string   // each file's text in lower case, for search
+	back    map[string][]link // the files that name each file
+	all     []*doc            // every file shown, newest first
+	isKey   map[string]bool   // the keys a search can name
+	keyList []string          // the properties the files have, sorted
+	skipped int               // files the store could not read
+
+	// The Groups page as om memory groups lists it, whether a project there is in two groups
+	// or more, each group's projects, and each top folder's project's membership.
+	table  [][]string
+	many   bool
+	in     map[string][]string
+	member map[string]*doc
+}
+
 // A viewer is what view shows and where the person is in it.
 type viewer struct {
-	domains  []string
-	byID     map[string]*doc
-	folders  map[string][]*doc // each domain/folder's files, newest first
-	lower    map[*doc]string   // each file's text in lower case, for search
-	back     map[string][]link // the files that name each file
-	open     map[string]bool   // the folders open, by domain or domain/folder
-	rows     []row             // the list on the left
-	count    int               // the files in it
-	sel, top int               // the chosen row, and the first on screen
-	scroll   int               // the first line of the right pane on screen
-	shown    string            // the row the right pane was drawn for
-	history  []*doc            // the files links were followed from
-	reading  bool              // the keys scroll the right pane, not the list
-	zoom     bool              // the right pane at full width, without the list
-	props    bool              // properties shown
-	hideOld  bool              // replaced, superseded and archived files left out
-	query    string            // the search: words, "a phrase", key:value or [key:value], each after - to leave out
-	all      []*doc            // every file shown, newest first
-	isKey    map[string]bool   // the keys a search can name
-	keyList  []string          // the properties the files have, sorted
-	hintAt   [4]int            // the search hints as drawn: from and to column, first row, how many
-	typing   bool              // keys go to the search
-	popup    string            // "help" or "links"
-	links    []link            // the links popup's
-	pick     int               // the chosen link
-	pickTop  int               // the first link the popup shows
-	pickBox  [3]int            // the popup's columns as drawn, from and to, and how many links it shows
-	skipped  int               // files the store could not read
+	shelf
+	open     map[string]bool // the folders open, by domain or domain/folder
+	rows     []row           // the list on the left
+	count    int             // the files in it
+	sel, top int             // the chosen row, and the first on screen
+	scroll   int             // the first line of the right pane on screen
+	shown    string          // the row the right pane was drawn for
+	history  []string        // the files links were followed from, by ID
+	reading  bool            // the keys scroll the right pane, not the list
+	zoom     bool            // the right pane at full width, without the list
+	props    bool            // properties shown
+	hideOld  bool            // replaced, superseded and archived files left out
+	query    string          // the search: words, "a phrase", key:value or [key:value], each after - to leave out
+	hintAt   [4]int          // the search hints as drawn: from and to column, first row, how many
+	typing   bool            // keys go to the search
+	popup    string          // "help" or "links"
+	links    []link          // the links popup's
+	pick     int             // the chosen link
+	pickTop  int             // the first link the popup shows
+	pickBox  [3]int          // the popup's columns as drawn, from and to, and how many links it shows
 	w, h     int
 	listW    int // the list's width as last drawn, 0 when hidden
 
@@ -168,13 +211,6 @@ type viewer struct {
 	mark         *[2]int            // the selection: where the drag began and where it is, each a line of pane times pageW plus a cell
 	note         span               // what the last copy says in the bar, until the next key or report
 	clip         func(string) error // what puts text on the clipboard
-
-	// The Groups page as om memory groups lists it, whether a project there is in two groups
-	// or more, each group's projects, and each top folder's project's membership.
-	table  [][]string
-	many   bool
-	in     map[string][]string
-	member map[string]*doc
 }
 
 // groupsKey is the Groups row's, which no folder's name can be.
@@ -205,8 +241,11 @@ var (
 	backName = map[string]string{"evidence": "evidence for", "replaces": "replaced by", "supersedes": "superseded by", "baseline": "baseline of", "target": "event", "by": "named by", "archives": "undone by"}
 )
 
-func newViewer(s *store, skipped int) *viewer {
-	v := &viewer{domains: s.domains, byID: s.byID, folders: map[string][]*doc{}, lower: map[*doc]string{}, back: map[string][]link{}, open: map[string]bool{}, props: true, skipped: skipped}
+// newShelf reads the store under root, and works out what view shows of it.
+func newShelf(root string) shelf {
+	var warn strings.Builder
+	s := load(root, func(string) bool { return true }, &warn)
+	v := shelf{store: s, said: warn.String(), domains: s.domains, byID: s.byID, folders: map[string][]*doc{}, lower: map[*doc]string{}, back: map[string][]link{}, skipped: strings.Count(warn.String(), "\n")}
 	docs := slices.DeleteFunc(slices.Clone(s.docs), func(d *doc) bool { return d.bare })
 	slices.SortFunc(docs, func(a, b *doc) int { return strings.Compare(b.stamp(), a.stamp()) })
 	v.all, v.isKey = docs, map[string]bool{"kind": true, "status": true, "folder": true, "id": true}
@@ -225,20 +264,29 @@ func newViewer(s *store, skipped int) *viewer {
 			}
 		}
 	}
-	// Top folders start closed; in one, conclusions start open, and so does a folder of a few files.
-	for _, domain := range v.domains {
-		for _, kind := range kinds {
-			v.open[domain+"/"+kind] = kind == "knowledge" || len(v.folders[domain+"/"+kind]) <= 5
-		}
-	}
 	v.table, v.many = s.table()
 	v.in, v.member = s.grouped(), map[string]*doc{}
 	for _, m := range s.memberships() {
 		v.member[m.domain] = m
 	}
 	slices.Sort(v.keyList)
-	v.build()
 	return v
+}
+
+// take shows sh in place of what was shown, where the person is: the chosen file, the search,
+// the folders opened and closed, and where the page is. A selection is let go, as the page's
+// lines may have changed.
+func (v *viewer) take(sh shelf) {
+	v.shelf, v.mark = sh, nil
+	// Top folders start closed; in one, conclusions start open, and so does a folder of a few files.
+	for _, domain := range v.domains {
+		for _, kind := range kinds {
+			if _, known := v.open[domain+"/"+kind]; !known {
+				v.open[domain+"/"+kind] = kind == "knowledge" || len(v.folders[domain+"/"+kind]) <= 5
+			}
+		}
+	}
+	v.build()
 }
 
 // styled is the search as typed: a key in blue, and a term left out in red.
@@ -660,9 +708,11 @@ func (v *viewer) key(k key) bool {
 		}
 	case "backspace":
 		if n := len(v.history); n > 0 {
-			d := v.history[n-1]
+			d := v.byID[v.history[n-1]]
 			v.history = v.history[:n-1]
-			v.jump(d)
+			if d != nil {
+				v.jump(d)
+			}
 		}
 	case "up", "k", "down", "j":
 		n := map[string]int{"up": -1, "k": -1, "down": 1, "j": 1}[k.name]
@@ -878,7 +928,7 @@ func (v *viewer) toClipboard(s, what string) {
 // follow opens d from a link, so that backspace returns to the file it was followed from.
 func (v *viewer) follow(d *doc) {
 	if from := v.doc(); from != nil && from != d {
-		v.history = append(v.history, from)
+		v.history = append(v.history, from.id)
 	}
 	v.jump(d)
 }

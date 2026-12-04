@@ -281,7 +281,10 @@ program.
   Terminal.app lacks and iTerm2 allows only once its settings let apps use the
   clipboard. A drag with Option or Shift held still selects as the terminal
   does. It only reads, and needs a terminal; an agent reads with `query` and
-  `get`.
+  `get`. While it is open, it reads the store again within about a second of a
+  file being added, renamed or removed there, and keeps the chosen file, the
+  search and where the page is. A file edited in place, as in Obsidian, shows
+  its change once its folder changes again or the view is opened again.
 - Its search, `/`, matches every word in a file's text, `"a phrase"` as typed,
   and `key:value` or `[key:value]` in a property, where `key:"value"` is that
   value exactly and `[key]` any file with it; `-` before any of them leaves out
