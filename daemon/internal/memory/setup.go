@@ -142,7 +142,7 @@ func (c *command) setup(remove, status bool) error {
 	texts := strings.NewReplacer("<om>", quote(om), "<allowed>", joined("", allowed), "<asked>", joined("", asked), "<drafting>", joined("", drafting),
 		"<allowed commands>", joined(self+" memory ", allowed)+", "+joined(self+" skills ", drafting), "<asked commands>", joined(self+" memory ", asked)+", "+joined("om memory ", asked),
 		"<start>", quote(hookCommand(self, "start")), "<prompt>", quote(hookCommand(self, "prompt")))
-	failed := false
+	failed := map[string]bool{} // the files that could not be written, each said once
 	for _, a := range agents {
 		dir := filepath.Join(c.home, a.folder)
 		if moved := os.Getenv(a.variable); moved != "" {
@@ -174,7 +174,7 @@ func (c *command) setup(remove, status bool) error {
 				if store := filepath.Join(c.home, ".openmachine", folder); !status && !remove {
 					if err := os.MkdirAll(store, 0o700); err != nil {
 						fmt.Fprintf(c.stderr, "om: cannot write %s: %s\n", oneLine(store), reason(err))
-						failed = true
+						failed[store] = true
 					}
 				}
 			}
@@ -186,9 +186,9 @@ func (c *command) setup(remove, status bool) error {
 		}
 		for _, f := range files {
 			if !status && (remove || !f.old) {
-				if _, err := f.turn(!remove, true); err != nil {
+				if err := f.turn(!remove); err != nil && !failed[f.path] {
 					fmt.Fprintf(c.stderr, "om: cannot write %s: %s\n", oneLine(f.path), reason(err))
-					failed = true
+					failed[f.path] = true
 				}
 			}
 		}
@@ -202,7 +202,7 @@ func (c *command) setup(remove, status bool) error {
 		}
 		fmt.Fprintf(c.stdout, "%s\t%s\t%s\n", a.name, state, oneLine(files[0].path))
 	}
-	if failed {
+	if len(failed) > 0 {
 		return errSaid
 	}
 	return nil
@@ -256,25 +256,23 @@ func contents(path string) ([]byte, bool, error) {
 	return data, err == nil, err
 }
 
-// turn makes the file what memory on, or off, needs of it, and reports whether it was so
-// already. Without write it only reports.
-func (f kept) turn(on, write bool) (bool, error) {
+// turn makes the file what memory on, or off, needs of it, and writes nothing when it is so
+// already.
+func (f kept) turn(on bool) error {
 	old, was, err := contents(f.path)
 	if err != nil {
-		return false, err
+		return err
 	}
 	text, stays, err := f.turned(old, was, on)
 	switch {
 	case err != nil:
-		return false, err
+		return err
 	case stays == was && bytes.Equal(text, old):
-		return true, nil
-	case !write:
-		return false, nil
+		return nil
 	case !stays:
-		return false, os.Remove(f.path)
+		return os.Remove(f.path)
 	}
-	return false, replace(f.path, text)
+	return replace(f.path, text)
 }
 
 // turned returns what the file holds once memory is on, or off, in it, given what it holds

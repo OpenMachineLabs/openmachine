@@ -258,7 +258,7 @@ func (c *command) briefed() (here []Candidate, skills []Skill) {
 		return nil, nil
 	}
 	g := c.grown()
-	if g.Unread || g.Draft != "" {
+	if g.Draft != "" {
 		return nil, nil
 	}
 	for _, n := range c.candidates(g) {
@@ -301,10 +301,10 @@ func (c *command) grownLines(w io.Writer) {
 // candidate says, once the record d is written, the first candidate brief lists here that d
 // concerns, by its workload or by the skill it names: a new version of that skill or of
 // the skill for that workload, else a new skill for the workload. It is said at the end of
-// a task of that kind, while the person can still answer.
+// a task of that kind, while the person can still answer, and never of a store read in part.
 func (c *command) candidate(d *doc) {
 	workload, skill := d.str("workload"), d.str("skill")
-	if workload == "" && skill == "" {
+	if c.unread || workload == "" && skill == "" {
 		return
 	}
 	// A workload is the one d names when it is spelled so, or near it, as an experiment's is counted.

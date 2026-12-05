@@ -432,7 +432,7 @@ type hint struct {
 }
 
 var searchHints = []hint{
-	{"kind:", "note, experiment, conclusion, event", false, 0},
+	{"kind:", "note, task, experiment, conclusion, event", false, 0},
 	{"status:", "adopted, rejected, current, replaced…", false, 0},
 	{"folder:", "the top folder it is in", false, 0},
 	{"author:", "who wrote it", false, 0},

@@ -1565,6 +1565,13 @@ func TestMemoryBrief(t *testing.T) {
 	if out := plain.ok("", "brief"); out != "om memory: project inference, this computer mac-1.\n"+memDecided+plain.ok("", "query", "knowledge", "id="+stated)+memLast {
 		t.Errorf("with one decision brief printed\n%s", out)
 	}
+	// One too long to list is counted under the second head.
+	long := plain.new(memDoc(memConclusion, `topic: "vast"`, `task: "`+strings.Repeat("flood ", 3000)+`"`), "propose")
+	if out := plain.ok("", "brief"); out != "om memory: project inference, this computer mac-1.\n"+memDecided+plain.ok("", "query", "knowledge", "id="+stated)+
+		memFound+"(1 more here: om memory query knowledge project=inference --text WORDS, when your task may rely on one)\n"+memLast {
+		t.Errorf("with a decision too long to list brief printed\n%s", out)
+	}
+	plain.ok("", "mark", "archive", long, "--author", "a", "--reason", "r")
 	concluded := plain.new(memDoc(memConclusion, `topic: "y"`, `basis: "inferred"`), "propose")
 	plain.ok("", "mark", "confirm", concluded, "--author", "a", "--reason", "r")
 	disputed := []string{plain.new(memDoc(memConclusion, `topic: "z"`), "propose"), plain.new(memDoc(memConclusion, `topic: "z"`), "propose", "--dispute")}
@@ -1750,16 +1757,47 @@ func TestMemoryBriefBound(t *testing.T) {
 	more := func(n int) string {
 		return fmt.Sprintf("(%d more here: om memory query knowledge project=%s --text WORDS, when your task may rely on one)\n", n, with)
 	}
-	// With few decisions they are all listed, and om's own lines fill the rest: the last note
-	// that fits is cut inside its title, and the group's 20 are counted.
-	rest, listed := brief(10)
-	if !strings.Contains(rest, "\tUse tabs.\n"+memFound+more(20)+"facts about other machines: "+machines[2:]+" (") || listed != 10 || !strings.HasSuffix(rest, "\U0001D11E\n") || strings.Count(rest, "NOTE-") < 2 {
-		t.Errorf("with 10 decisions brief printed\n%s", rest)
+	// With few decisions they are all listed, and om's own lines fill the rest: the fifth note
+	// is cut inside its title, and the group's 20 are counted.
+	rest, listed := brief(12)
+	notes := strings.SplitAfter(rest[strings.Index(rest, "NOTE-"):], "\n")
+	if !strings.Contains(rest, "\tUse tabs.\n"+memFound+more(20)+"facts about other machines: "+machines[2:]+" (") || listed != 12 ||
+		len(notes) != 6 || len(notes[4]) >= len(notes[3]) || !strings.HasSuffix(notes[4], "\U0001D11E\n") {
+		t.Errorf("with 12 decisions brief printed\n%s", rest)
 	}
 	// With more than fit, those that fit are listed first and the rest counted, in a whole line.
 	rest, listed = brief(500)
 	if !strings.HasPrefix(rest, "K-20260105T000000.000499Z-00000000\t") || listed < 20 || !strings.HasSuffix(rest, "\n"+more(520-listed)) || strings.Contains(rest, "NOTE-") {
 		t.Errorf("with 500 decisions brief listed %d and printed\n%s", listed, rest)
+	}
+
+	// A project with one decision, of each length up to one that no longer fits, and a note:
+	// while the decision is listed no count is needed, and its room leaves the second head
+	// whole, with the note under it.
+	m = memHome(t)
+	put("records", "NOTE-20260103T000000.000000Z-00000000", "kind: \"note\"\ntitle: \"A note.\"\nproject: \"inference\"\n")
+	for pad := range 400 {
+		put("knowledge", "K-20260105T000000.000000Z-00000000", "topic: \"t\"\nclaim: \""+strings.Repeat("x", 7200+pad)+"\"\nbasis: \"user_stated\"\nproject: \"inference\"\n")
+		out := m.ok("", "brief")
+		if _, under, _ := strings.Cut(out, memFound); len(out) > 8192 || !strings.HasSuffix(out, "\n"+memLast) || !strings.HasPrefix(under, "NOTE-") && !strings.HasPrefix(under, "(1 more here: ") {
+			t.Fatalf("with a decision of %d bytes brief printed %d bytes:\n%s", 7200+pad, len(out), out)
+		}
+	}
+	if out := m.ok("", "brief"); !strings.Contains(out, memFound+"(1 more here: ") {
+		t.Errorf("with a decision too long to list brief printed\n%s", out)
+	}
+	// However long the first line is, as in many groups, the last two lines are whole.
+	for g := range 17 {
+		group := []string{"group", fmt.Sprintf("g%02d", g), "inference", "--also"}
+		for p := range 8 {
+			name := fmt.Sprintf("a-project-with-a-long-name-of-its-own-%02d-%02d", g, p)
+			put("knowledge", fmt.Sprintf("K-20260106T0000%02d.%06dZ-00000000", g, p), "topic: \"t\"\nclaim: \"Theirs.\"\nbasis: \"inferred\"\nproject: \""+name+"\"\n")
+			group = append(group, name)
+		}
+		m.ok("", group...)
+	}
+	if out := m.ok("", "brief"); len(out) != 8192 || !utf8.ValidString(out) || !strings.HasSuffix(out, "\n"+memLast) {
+		t.Errorf("in 17 groups brief printed %d bytes:\n%s", len(out), out)
 	}
 }
 

@@ -290,6 +290,23 @@ func TestSkillsGrowRecord(t *testing.T) {
 			t.Errorf("with the skill installed record %d printed %q after its line, want %q", i, got, c.want)
 		}
 	}
+	// With another workload a candidate too: nothing from a store read only in part; then a
+	// record that concerns both candidates is told of the first alone, and one of the
+	// workload of that workload's.
+	also := `workload: "android-play-upload"`
+	g.note(ago(60), "android-play-upload", "failed")
+	g.note(ago(30), "android-play-upload", "verified")
+	memPut(t, g.m.store, "elsewhere", "records", "NOTE-20260101T000000.000000Z-00000000", "kind: \"note\"\ntitle: \"Another project's\"\nproject: \"elsewhere\"\n")
+	locked := filepath.Join(g.m.store, "elsewhere", "records")
+	os.Chmod(locked, 0)
+	_, out, _ := g.m.run(note(also), "record")
+	os.Chmod(locked, 0o700)
+	if strings.Count(out, "\n") != 2 {
+		t.Errorf("with a folder of the store it cannot read record printed %q", out)
+	}
+	if got, want := said(note(also, `skill: "ios-release"`))+said(note(also)), fix+strings.Replace(draft(5, 4), w, "android-play-upload", 1); got != want {
+		t.Errorf("with two candidates the records printed %q after their lines, want %q", got, want)
+	}
 
 	// After the person turned the workload down, nothing until three more records.
 	g = growHome(t)

@@ -253,7 +253,7 @@ func (c *command) named(id string) (links, events []string) {
 }
 
 // briefBytes bounds all that brief prints: an agent's program puts it into the agent's
-// context at every start, and each of them takes this much.
+// context at every start.
 const briefBytes = 8192
 
 // brief is om memory brief: what holds here, for an agent that starts a task. The person's
@@ -354,12 +354,12 @@ func (c *command) brief() error {
 		}
 		return line[:n] + "\n"
 	}
-	// The bytes are taken in this order: the first line, the last two and room for the count
-	// of conclusions not listed; the person's decisions; om's other lines, from the top; then
-	// the other conclusions.
-	first = fit(first)
+	// The bytes are taken in this order: the last two lines, which are always there, the
+	// first and room for the count of conclusions not listed; the person's decisions; om's
+	// other lines, from the top; then the other conclusions.
 	last := fit("Before you end a turn, keep what the person decided or prefers beyond this task or asked you to remember, and what your work found or did: "+c.self+" memory guide says how.") +
 		fit("To find more, search in your own words: "+c.self+" memory query knowledge --text WORDS, or query records for notes, runs and task notes; fewer words find more. "+c.self+" memory get ID shows one file whole.")
+	first = fit(first)
 	values := arg
 	for _, q := range members {
 		values += "," + word(q)
@@ -401,6 +401,10 @@ func (c *command) brief() error {
 		left += len(decisions)
 	} else {
 		follow = decisions + follow
+	}
+	// With every conclusion listed there is no count, and its room is free.
+	if more == 0 && len(found) == 0 {
+		left, room = left+room, 0
 	}
 	data := ""
 	if len(found)+more+len(others)+len(runs) > 0 {

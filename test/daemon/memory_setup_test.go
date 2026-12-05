@@ -724,9 +724,9 @@ func TestMemorySetupCannotWrite(t *testing.T) {
 			m.put(".claude/CLAUDE.md", "Mine.\n")
 			os.Chmod(filepath.Join(m.home, ".claude/CLAUDE.md"), 0o444)
 		}, nil, ".claude/CLAUDE.md: permission denied", "off"},
-		// Antigravity CLI's line is in Gemini CLI's file: each is told it cannot be written.
-		{"Gemini CLI", func(m *mem) { m.put(".gemini/GEMINI.md", "Mine.\n"); os.Chmod(filepath.Join(m.home, ".gemini"), 0o555) }, nil, ".gemini/GEMINI.md: permission denied\n.gemini/policies/om-memory.toml: permission denied\n.gemini/GEMINI.md: permission denied", "off"},
-		{"Gemini CLI", func(m *mem) { m.all("on", nil); os.Chmod(filepath.Join(m.home, ".gemini"), 0o555) }, []string{"--remove"}, ".gemini/GEMINI.md: permission denied\n.gemini/GEMINI.md: permission denied", "on"},
+		// Antigravity CLI's line is in Gemini CLI's file, which is named once.
+		{"Gemini CLI", func(m *mem) { m.put(".gemini/GEMINI.md", "Mine.\n"); os.Chmod(filepath.Join(m.home, ".gemini"), 0o555) }, nil, ".gemini/GEMINI.md: permission denied\n.gemini/policies/om-memory.toml: permission denied", "off"},
+		{"Gemini CLI", func(m *mem) { m.all("on", nil); os.Chmod(filepath.Join(m.home, ".gemini"), 0o555) }, []string{"--remove"}, ".gemini/GEMINI.md: permission denied", "on"},
 		{"Kiro", func(m *mem) { m.all("on", nil); os.Chmod(filepath.Join(m.home, ".kiro/steering"), 0o555) }, []string{"--remove"}, ".kiro/steering/om-memory.md: permission denied", "on"},
 		// A file where the store's folder goes: Claude Code is on all the same, and the file stays.
 		{"Claude Code", func(m *mem) { m.put(".openmachine/memory", "mine") }, nil, ".openmachine/memory: not a directory", "on"},
