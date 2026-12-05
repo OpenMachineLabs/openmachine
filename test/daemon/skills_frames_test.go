@@ -1,0 +1,138 @@
+package daemon
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/OpenMachineLabs/openmachine/daemon"
+	"github.com/coder/websocket/wsjson"
+)
+
+// What Cloud's frames say of the account's skills reaches the device: the tag of a lease and
+// of a renewal, a changed that asks for reads, and another machine's presence.
+func TestSkillsFrames(t *testing.T) {
+	c, e, _ := start(t)
+	frames := make(chan daemon.SkillsFrame, 16)
+	e.skills = func(f daemon.SkillsFrame) { frames <- f }
+	next := func(what string) daemon.SkillsFrame {
+		t.Helper()
+		select {
+		case f := <-frames:
+			return f
+		case <-time.After(5 * time.Second):
+			t.Fatalf("the device was not told of %s", what)
+			return daemon.SkillsFrame{}
+		}
+	}
+	tagged := func(f daemon.SkillsFrame, tag string, first bool) bool {
+		return f.Lease && f.Tag != nil && *f.Tag == tag && f.First == first && !f.Reads && f.Presence == ""
+	}
+	p := c.presence()
+
+	// A connection's first lease, with the account's tag.
+	lease := frame(p.renewal(), "r1", 60000, granted())
+	lease["skills"] = "tag-1"
+	p.write(lease)
+	e.want(t, "apply r1")
+	p.applied(t, "r1")
+	if f := next("the first lease"); !tagged(f, "tag-1", true) {
+		t.Fatalf("the first lease told the device %+v", f)
+	}
+
+	// The renewal a changed brings carries the tag: a tag Cloud changed is acted on then, and
+	// without the changed at the next renewal, which the daemon sends every 20 seconds.
+	p.changed()
+	p.write(map[string]any{"type": "renewed", "seq": p.renewal(), "ttl_ms": 60000, "skills": "tag-2"})
+	if f := next("a renewal"); !tagged(f, "tag-2", false) {
+		t.Fatalf("a renewal told the device %+v", f)
+	}
+	// Before any tag it is "", and a frame without skills, as a team's presence's, is null.
+	p.changed()
+	p.write(map[string]any{"type": "renewed", "seq": p.renewal(), "ttl_ms": 60000, "skills": ""})
+	if f := next("a renewal"); !tagged(f, "", false) {
+		t.Fatalf("a renewal before any tag told the device %+v", f)
+	}
+	p.changed()
+	p.write(map[string]any{"type": "renewed", "seq": p.renewal(), "ttl_ms": 60000})
+	if f := next("a renewal"); !f.Lease || f.Tag != nil || f.First {
+		t.Fatalf("a renewal without skills told the device %+v", f)
+	}
+	p.changed()
+	p.write(map[string]any{"type": "renewed", "seq": p.renewal(), "ttl_ms": 60000, "skills": nil})
+	if f := next("a renewal"); !f.Lease || f.Tag != nil {
+		t.Fatalf("a renewal whose skills is null told the device %+v", f)
+	}
+
+	// The same lease again, with another tag, is not a connection's first.
+	p.changed()
+	lease = frame(p.renewal(), "r1", 60000, granted())
+	lease["skills"] = "tag-3"
+	p.write(lease)
+	if f := next("a lease"); !tagged(f, "tag-3", false) {
+		t.Fatalf("a later lease told the device %+v", f)
+	}
+
+	// A changed with reads asks for the reads alone: nothing else changed.
+	changes := e.changes.Load()
+	p.write(map[string]any{"type": "changed", "reads": true})
+	if f := next("a changed with reads"); !f.Reads || f.Lease || f.Tag != nil || f.Presence != "" {
+		t.Fatalf("a changed with reads told the device %+v", f)
+	}
+	if e.changes.Load() != changes {
+		t.Fatal("a changed with reads was told as a change")
+	}
+	// Another machine's presence.
+	p.write(map[string]any{"type": "presence", "device_id": "dev_9", "name": "linux-9", "online": true})
+	if f := next("a presence"); f.Presence != "dev_9" || f.Lease || f.Reads {
+		t.Fatalf("a presence told the device %+v", f)
+	}
+	select {
+	case f := <-frames:
+		t.Fatalf("the device was told %+v", f)
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// A tag Cloud changed whose changed never arrived is acted on within 25 seconds: the daemon
+// renews every 20 seconds, and that renewal's reply carries the tag.
+func TestSkillsTagWithoutAChanged(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits for the daemon's own renewal")
+	}
+	t.Parallel()
+	c, e, _ := start(t)
+	frames := make(chan daemon.SkillsFrame, 16)
+	e.skills = func(f daemon.SkillsFrame) { frames <- f }
+	p := c.presence()
+	lease := frame(p.renewal(), "r1", 60000, granted())
+	lease["skills"] = "tag-1"
+	p.write(lease)
+	e.want(t, "apply r1")
+	p.applied(t, "r1")
+	if f := <-frames; !f.Lease || f.Tag == nil || *f.Tag != "tag-1" {
+		t.Fatalf("the first lease told the device %+v", f)
+	}
+
+	changed := time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	for {
+		var m map[string]any
+		if err := wsjson.Read(ctx, p.conn, &m); err != nil {
+			t.Fatalf("no renewal within 25 seconds: %v", err)
+		}
+		if m["type"] == "renew" {
+			p.write(map[string]any{"type": "renewed", "seq": m["seq"], "ttl_ms": 60000, "skills": "tag-2"})
+			break
+		}
+	}
+	select {
+	case f := <-frames:
+		if !f.Lease || f.Tag == nil || *f.Tag != "tag-2" || f.First {
+			t.Fatalf("the renewal told the device %+v", f)
+		}
+	case <-time.After(25*time.Second - time.Since(changed)):
+		t.Fatal("the device was not told of the tag within 25 seconds")
+	}
+}

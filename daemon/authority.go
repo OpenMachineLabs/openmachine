@@ -141,6 +141,19 @@ type Device interface {
 	Move(secret string) bool
 	// Changed is told each change Cloud announces, before the lease that follows.
 	Changed()
+	// Skills is told what a frame says of the account's skills. It never waits.
+	Skills(f SkillsFrame)
+}
+
+// SkillsFrame is what one of Cloud's frames says of the account's skills: a lease or a
+// renewal with the account's tag, nil from a team's presence or a Cloud without skills; a
+// change that asks this machine to read files for the Console; or another machine's presence.
+type SkillsFrame struct {
+	Lease    bool    // a lease or a renewal, with Tag
+	Tag      *string // the account's skills tag
+	First    bool    // the first lease of a Code connection
+	Reads    bool    // the Console asks this machine to read files
+	Presence string  // the device a presence frame is of
 }
 
 // Refusal is a machine's refusal of the Workspace folder at Index of its
@@ -427,6 +440,33 @@ func (a *Authority) Person() bool {
 	return json.Unmarshal(a.account, &account) == nil && account.Provider != "" && account.Provider != "team"
 }
 
+// Held returns the lease held now while it runs, its Target nil for a device with no Code
+// authority; nil without one. Skills sync reads it: a pass reports only under a lease with
+// a target, and says signed out under one without.
+func (a *Authority) Held() *Lease {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := time.Now()
+	if a.lease == nil || now.Sub(a.start) >= a.ttl || now.Round(0).Sub(a.start.Round(0)) >= a.ttl {
+		return nil
+	}
+	l := *a.lease
+	return &l
+}
+
+// Principal identifies the account of the last lease, "" before any.
+func (a *Authority) Principal() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var account struct {
+		ID string `json:"principal_id"`
+	}
+	if json.Unmarshal(a.account, &account) != nil || account.ID == "" {
+		return string(a.account)
+	}
+	return account.ID
+}
+
 // Devices returns the machines of the last lease's view.
 func (a *Authority) Devices() []ViewDevice {
 	a.mu.Lock()
@@ -486,6 +526,8 @@ type message struct {
 	Account    json.RawMessage   `json:"account"`
 	Devices    []ViewDevice      `json:"devices"`
 	Approval   *Approval         `json:"approval"`
+	Skills     *string           `json:"skills"` // the account's skills tag, on a lease and a renewal
+	Reads      bool              `json:"reads"`  // a changed that asks this machine to read files
 	ViewDevice                   // of a presence frame
 }
 
@@ -711,10 +753,16 @@ func (a *Authority) read(ctx context.Context, conn *websocket.Conn, mu *sync.Mut
 		a.mu.Unlock()
 		switch m.Type {
 		case "changed":
+			if m.Reads {
+				// Sent to this machine alone, for files the person opens in the Console: nothing else changed.
+				a.device.Skills(SkillsFrame{Reads: true})
+				continue
+			}
 			a.ask()
 			a.device.Changed()
 			continue
 		case "presence":
+			a.device.Skills(SkillsFrame{Presence: m.DeviceID})
 			continue
 		case "logged":
 			a.log.Logged(m.Queue, m.Through)
@@ -753,6 +801,7 @@ func (a *Authority) read(ctx context.Context, conn *websocket.Conn, mu *sync.Mut
 			a.mu.Lock()
 			a.set(true, a.lease, start, ttl)
 			a.mu.Unlock()
+			a.device.Skills(SkillsFrame{Lease: true, Tag: m.Skills})
 			continue
 		}
 		l, err := m.lease()
@@ -765,6 +814,7 @@ func (a *Authority) read(ctx context.Context, conn *websocket.Conn, mu *sync.Mut
 		if !leased { // a session's first lease: changes made while none was open went unannounced
 			a.device.Changed()
 		}
+		a.device.Skills(SkillsFrame{Lease: true, Tag: m.Skills, First: !leased})
 	}
 }
 

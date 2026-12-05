@@ -565,6 +565,12 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
         reply = self.session(self.lifetime(), "workspace", folders=[str(sandbox.home(self.account) / "home")], home="a" * 32)[0]
         self.assertEqual((reply["status"], reply["error"]["code"]), ("denied", "folder_protected"), reply)
 
+    def test_sessions_read_the_accounts_skills_and_cannot_change_them(self):
+        self.skills_are_read_and_not_changed(self.account, self.home, READ_ONLY)
+
+    def test_a_home_keeps_its_own_skills_and_gains_none_through_a_link(self):
+        self.a_home_keeps_its_own_skills(self.account, self.home)
+
     def test_workspace_writes_only_its_folders_and_starts_in_the_first(self):
         code, notes, outside = self.root / "code", self.root / "notes", self.root / "outside"
         for path in (notes, outside):

@@ -4,6 +4,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cgi"
 	"net/http/httptest"
@@ -98,6 +99,14 @@ func (s *sk) server() *skServer {
 		} else {
 			http.Redirect(w, r, "/files/"+name, http.StatusFound)
 		}
+	})
+	// /moved/HOST/PATH redirects to PATH at HOST, on this server's port.
+	mux.HandleFunc("/moved/", func(w http.ResponseWriter, r *http.Request) {
+		host, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/moved/"), "/")
+		_, port, _ := net.SplitHostPort(r.Host)
+		to := *r.URL
+		to.Scheme, to.Host, to.Path = "https", net.JoinHostPort(host, port), "/"+rest
+		http.Redirect(w, r, to.String(), http.StatusMovedPermanently)
 	})
 	v.Server = httptest.NewTLSServer(mux)
 	s.t.Cleanup(v.Close)

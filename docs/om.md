@@ -141,6 +141,9 @@ deletes the queue's oldest file, and Cloud records the gap as lost records.
   reads or writes are never recorded. A terminal whose lease has `machine` gets
   a card instead, with that machine, the session's permission and whether
   commands are recorded.
+- A command that is exactly `om skills export NAME@sha256:ID`, on a machine
+  that syncs skills, has that `NAME@sha256:ID` as `skill` in its start or
+  block, whether or not commands are recorded.
 - [`test/vectors/logs.json`](../test/vectors/logs.json) is the record format
   both sides test against. `node scripts/verify-logs.mjs <export>` checks the
   chain and signatures of an account's log export on your own computer.
@@ -460,7 +463,9 @@ has it use the store, even when an entry is missing or could not be taken out;
 
 `om skills` keeps [Agent Skills](https://agentskills.io) on this computer: a
 skill is added once, checked, kept by version and linked into the folders
-coding agents read. It changes this computer only and never asks the daemon.
+coding agents read. A command changes this computer only and never asks the
+daemon; the daemon then carries what it recorded to the person's account and
+their other machines.
 
 | Command | Does |
 | --- | --- |
@@ -473,11 +478,13 @@ coding agents read. It changes this computer only and never asks the daemon.
 | `om skills disable NAME`, `enable NAME` | Takes its links off, or makes them again |
 | `om skills sync` | Makes the store and the links what `skills.lock` says |
 | `om skills recover` | Enters skills again after `skills.lock` was damaged or lost |
+| `om skills export NAME@sha256:ID` | Prints a version's files as a tar, for the person's other machines |
 | `om skills draft --file FILE [--workload W[,W...] \| --update NAME [--reason TEXT]] [--asked [--from ID,ID...]]` | For an agent: checks a skill it wrote from memory and saves it as a draft |
 | `om skills approve NAME --version ID --author PERSON` | After the person's yes: installs the draft |
 | `om skills reject (NAME \| --workload W) --author PERSON [--reason R]` | After the person's no: deletes the draft and records the answer |
 
-A command exits 0; 1 after `om: <sentence>`; or 2 with the usage.
+A command exits 0; 1 after `om: <sentence>`; or 2 with the usage. `export`
+exits 3, printing nothing, for a version this machine does not hold.
 
 - **Sources:** a `SKILL.md`, a folder, an archive (`.zip`, `.skill`, `.tar`,
   `.tar.gz`, `.tgz`), `owner/repo` on GitHub, a page of a Git host (GitHub, GitLab,
@@ -568,13 +575,62 @@ A command exits 0; 1 after `om: <sentence>`; or 2 with the usage.
   account and no network. `--version` is the ID `draft` printed: a draft
   changed since is not installed. `reject` deletes the draft and records the
   no in `~/.openmachine/drafts/rejected.json`; a draft unanswered for 14
-  days, and `remove` of a skill from memory, count as a no too. What was
-  turned down is a candidate again only after 3 more records of the
-  workload, or 2 more that went wrong. An imported skill never updates from
-  memory: it updates from its source.
+  days, and `remove` of a skill from memory, or the Console taking it off
+  this machine, count as a no too. What was turned down is a candidate
+  again only after 3 more records of the workload, or 2 more that went
+  wrong. An imported skill never updates from memory: it updates from its
+  source.
 - **Sandboxes:** Claude Code's sandbox after `om memory setup`, and a Read
-  only session, cannot write the store; `om skills` says
+  only or Workspace session, cannot write the store; `om skills` says
   `cannot write ~/.openmachine/skills here: run this command outside the sandbox`.
+  `~/.openmachine/skills/.linked/` holds one link per skill in use. Core
+  links it as `.agents/skills` and `.claude/skills` in the sandbox home of a
+  person's own machine, or, where a session keeps a real folder there, links
+  each skill whose name is free in it; what the session keeps is never
+  changed. A team's machine's sandbox home gets no link. On a Mac, as on
+  Linux, a Workspace folder inside or holding `~/.openmachine` is refused.
+
+### Across machines
+
+A signed-in machine of a person syncs its skills with their account; the
+daemon does it, and `om skills list` shows where each skill stands.
+
+- **When:** as the lease says the account's skills changed; within 15
+  seconds of a command that changed `skills.lock`; every 15 minutes, which
+  also restores a link or a store that was lost; and once a day. A failed
+  report is sent again after 30 seconds, doubling up to 15 minutes. A
+  machine with nothing new sends one report a day.
+- **The report** holds each skill's name, version ID, state, source without
+  its user and password, approval and findings, and of a version to review
+  its description, its file names and sizes, and which files changed. A
+  file's content goes to Cloud only when the Console reads that file, from
+  a machine that holds the version.
+- **The reply** says which version of each skill the account uses, whether
+  it is disabled or paused, which machines hold it, and which versions this
+  machine keeps for the others. A disabled or paused skill loses its links
+  here, offline too once the machine has heard it.
+- **Fetching:** a machine that lacks a wanted version runs
+  `om skills export NAME@sha256:ID` on a machine that holds it, over OM SSH
+  as the app `Skills`, so Connections and that machine's rules decide, and
+  its Activity shows the connection. What arrives is hashed and checked
+  again, and installed only when its ID is the one the account names. While
+  no holder is reachable the skill waits, and `list` says for which machine.
+- **A version made here** by `add`, `update` or `rollback` stays this
+  machine's own and is proposed to the account; the machine follows the
+  account again once the account's version changes. An edited copy is never
+  replaced or deleted: `list` shows it, and `update` or `rollback --to`
+  settles it.
+- **From the Console** a machine imports a link, an upload or a source's
+  newer version into `.staged`, checks it and reports it; nothing staged is
+  installed before the account names it. For these, and the daily check of a
+  source, the daemon's Git and downloads use `https` only, with no Git
+  configuration, credentials or prompt, and connect only to public
+  addresses, checked at each connection and redirect; Git needs 2.29 or
+  later. A private repository is added with `om skills add` instead.
+- **Not synced:** a signed-out machine; a deactivated one, whose skills stay
+  as they are; and a team's machine, which syncs no personal skill. `list`
+  says which. Past 100 skills on a machine, or in the account, the rest stay
+  on that machine only.
 
 ## Linux
 

@@ -283,8 +283,9 @@ func (s *store) folders() []string {
 }
 
 // prune removes what the store no longer keeps: of each skill, the versions past the ten
-// last used, but never the one in use or one waiting for review; staged versions the lock
-// does not hold, a day after they were written; and what an interrupted write left.
+// last used, but never the one in use, this machine's own, the account's or one waiting for
+// review; staged versions the lock does not hold, a day after they were written; and what
+// an interrupted write left.
 func (s *store) prune(l *lock, now time.Time) {
 	stale := func(path string) bool {
 		info, err := os.Lstat(path)
@@ -293,15 +294,22 @@ func (s *store) prune(l *lock, now time.Time) {
 	waiting := map[string]bool{}
 	for key, e := range l.Skills {
 		name, _ := keyed(key)
+		exempt := func(digest string) bool {
+			return e.Digest != nil && digest == *e.Digest || e.Review != nil && digest == e.Review.Digest || e.Pin != nil && digest == e.Pin.Digest ||
+				e.Cloud != nil && e.Cloud.Version != nil && digest == *e.Cloud.Version
+		}
 		var held []kept
 		for i, k := range e.Versions {
-			if i < 10 || e.Digest != nil && k.Digest == *e.Digest || e.Review != nil && k.Digest == e.Review.Digest {
+			if i < 10 || exempt(k.Digest) {
 				held = append(held, k)
 			}
 		}
 		e.Versions = held
 		if e.Review != nil {
-			waiting[id(e.Review.Digest)+"/"+name] = true
+			waiting[id(e.Review.Digest)] = true
+		}
+		if e.Found != nil {
+			waiting[id(e.Found.Digest)] = true
 		}
 		dir := filepath.Join(s.scoped(), ".versions", name)
 		entries, _ := os.ReadDir(dir)
@@ -311,11 +319,13 @@ func (s *store) prune(l *lock, now time.Time) {
 			}
 		}
 	}
+	for _, digest := range l.Keep {
+		waiting[id(digest)] = true
+	}
 	staged := filepath.Join(s.scoped(), ".staged")
 	versions, _ := os.ReadDir(staged)
 	for _, version := range versions {
-		names, _ := os.ReadDir(filepath.Join(staged, version.Name()))
-		if !slices.ContainsFunc(names, func(d fs.DirEntry) bool { return waiting[version.Name()+"/"+d.Name()] }) && stale(filepath.Join(staged, version.Name())) {
+		if !waiting[version.Name()] && stale(filepath.Join(staged, version.Name())) {
 			os.RemoveAll(filepath.Join(staged, version.Name()))
 		}
 	}

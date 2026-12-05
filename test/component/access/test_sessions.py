@@ -30,8 +30,10 @@ class PersistentHomeTests(unittest.TestCase):
         self.homes = sessions.keyed_homes(self.home)
         for path in (self.home, self.homes):
             self.addCleanup(shutil.rmtree, path, True)
-        for target, value in (("SHARED", STICKY_ROOT), ("HOME_NAME", name)):
-            patcher = patch.object(sessions, target, value)
+        # No om folder is there, so these homes link no skills, and the account's own is never read.
+        for owner, target, value in ((sessions, "SHARED", STICKY_ROOT), (sessions, "HOME_NAME", name),
+                                     (rules, "account_store", lambda: self.home / "none")):
+            patcher = patch.object(owner, target, value)
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -100,6 +102,142 @@ class PersistentHomeTests(unittest.TestCase):
             self.unsafe()
         with patch.object(sessions, "SHARED", STICKY_ROOT / "missing-om-root"):
             self.unsafe()
+
+
+class SkillLinkTests(unittest.TestCase):
+    """The default sandbox home links to the account's active skills and loses nothing of its own."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="om-skills-", dir="/tmp")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.default, self.linked = self.root / "sandbox", self.root / "account/.openmachine/skills/.linked"
+        self.home = self.default / "home"
+        for patcher in (patch.object(rules, "account_store", return_value=self.root / "account/.openmachine"),
+                        patch.object(restricted, "_git_identity", return_value={})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def activate(self, *names):
+        """What om keeps: each active skill's working copy and its link in .linked."""
+        self.linked.mkdir(parents=True, exist_ok=True)
+        for name in names:
+            copy = self.linked.parent / "personal" / name
+            copy.mkdir(parents=True)
+            (copy / "SKILL.md").write_text(f"SKILL-{name}\n")
+            (self.linked / name).symlink_to(copy)
+
+    def start(self, key=None):
+        """What Core does to the homes when it starts a session; returns the session's own."""
+        return restricted.persistent_home(self.default, key)[0] / "home"
+
+    def tree(self, path):
+        """Every entry below path by name, with a link's target; no link is followed."""
+        return {str(item.relative_to(path)): os.readlink(item) if item.is_symlink() else None
+                for directory, folders, files in os.walk(path) for item in (Path(directory, name) for name in (*folders, *files))}
+
+    def test_a_home_without_skills_folders_links_each_to_the_active_skills(self):
+        self.activate("pdf")
+        self.assertEqual(self.start(), self.home)
+        for agent in (".agents", ".claude"):
+            self.assertEqual(os.readlink(self.home / agent / "skills"), str(self.linked))
+            self.assertEqual((self.home / agent).stat().st_mode & 0o777, 0o700)
+            self.assertEqual((self.home / agent / "skills/pdf/SKILL.md").read_text(), "SKILL-pdf\n")
+        # A skill om activates later shows through the same link, which a later session leaves as it is.
+        self.activate("notes")
+        self.start()
+        self.assertEqual((self.home / ".claude/skills/notes/SKILL.md").read_text(), "SKILL-notes\n")
+        self.assertEqual(self.tree(self.home), {".agents": None, ".agents/skills": str(self.linked),
+                                                ".claude": None, ".claude/skills": str(self.linked)})
+
+    def test_an_agents_folder_without_skills_gains_the_link_and_keeps_what_it_holds(self):
+        self.activate("pdf")
+        self.start()
+        (self.home / ".agents/skills").unlink()
+        (self.home / ".agents/settings.json").write_text("{}\n")
+        self.start()
+        self.assertEqual(self.tree(self.home / ".agents"), {"settings.json": None, "skills": str(self.linked)})
+        self.assertEqual((self.home / ".agents/settings.json").read_text(), "{}\n")
+
+    def test_a_real_skills_folder_gains_only_the_active_skills_whose_names_are_free(self):
+        self.start()  # No om folder yet: the home is made and nothing is linked.
+        self.assertEqual(self.tree(self.home), {})
+        own = self.home / ".claude/skills"
+        (own / "pdf").mkdir(parents=True)
+        (own / "pdf/SKILL.md").write_text("OWN\n")
+        (own / "notes").write_text("a file of the home\n")
+        (own / "draft").symlink_to(self.root / "missing")
+        self.activate("pdf", "notes", "draft", "sheets", ".hidden")
+        (self.linked / ".lock").write_text("")
+        self.start()
+        self.assertEqual(self.tree(own), {"draft": str(self.root / "missing"), "notes": None, "pdf": None,
+                                          "pdf/SKILL.md": None, "sheets": str(self.linked / "sheets")})
+        self.assertEqual(((own / "pdf/SKILL.md").read_text(), (own / "notes").read_text()), ("OWN\n", "a file of the home\n"))
+        # A name that starts with a dot is no skill; the other agent's folder is one link to them all.
+        self.assertEqual(self.tree(self.home / ".agents"), {"skills": str(self.linked)})
+
+    def test_nothing_is_made_through_a_link_or_where_a_folder_is_a_file(self):
+        self.start()
+        elsewhere = self.root / "elsewhere"
+        (elsewhere / "skills").mkdir(parents=True)
+        (self.home / ".claude").symlink_to(elsewhere)
+        (self.home / ".agents").mkdir()
+        (self.home / ".agents/skills").write_text("a file of the home\n")
+        self.activate("pdf")
+        self.start()
+        self.assertEqual(self.tree(elsewhere), {"skills": None})
+        self.assertEqual(self.tree(self.home), {".agents": None, ".agents/skills": None, ".claude": str(elsewhere)})
+        self.assertEqual((self.home / ".agents/skills").read_text(), "a file of the home\n")
+        # Nor through a skills folder that is a link, or an agent's folder that is a file.
+        for path in (self.home / ".claude", self.home / ".agents/skills", self.home / ".agents"):
+            path.unlink() if not path.is_dir() or path.is_symlink() else path.rmdir()
+        (self.home / ".claude").mkdir()
+        (self.home / ".claude/skills").symlink_to(elsewhere / "skills")
+        (self.home / ".agents").write_text("a file of the home\n")
+        self.start()
+        self.assertEqual(self.tree(elsewhere), {"skills": None})
+        self.assertEqual(self.tree(self.home), {".agents": None, ".claude": None, ".claude/skills": str(elsewhere / "skills")})
+
+    def test_a_home_whose_own_folder_is_a_link_gains_nothing(self):
+        self.start()
+        moved = self.root / "moved"
+        self.home.rename(moved)
+        self.home.symlink_to(moved)
+        self.activate("pdf")
+        with self.assertRaises(Fault):  # Core refuses the home itself; the link-making alone makes nothing either.
+            self.start()
+        restricted.link_skills(self.default)
+        self.assertEqual(self.tree(moved), {})
+
+    def test_without_the_folder_of_active_skills_nothing_is_made(self):
+        (self.linked.parent / "personal/pdf").mkdir(parents=True)
+        self.start()
+        self.assertEqual(self.tree(self.home), {})
+        # With it and no active skill, the links are made and hold nothing yet.
+        self.activate()
+        self.start()
+        self.assertEqual(sorted(os.listdir(self.home / ".claude/skills")), [])
+        self.assertEqual(os.readlink(self.home / ".agents/skills"), str(self.linked))
+
+    def test_a_home_of_a_key_gains_nothing(self):
+        self.activate("pdf")
+        key = "0123456789abcdef" * 2
+        home = self.start(key)
+        self.assertEqual(home, sessions.keyed_homes(self.default) / key / "home")
+        self.assertEqual(self.tree(home), {})
+        self.assertEqual(sorted(os.listdir(self.default)), [])  # The default home, made to be hidden, is still empty.
+
+    def test_a_link_that_cannot_be_made_refuses_no_session(self):
+        self.activate("pdf")
+        self.start()
+        (self.home / ".claude/skills").unlink()
+        (self.home / ".claude").chmod(0o500)
+        self.addCleanup((self.home / ".claude").chmod, 0o700)
+        (self.home / ".agents/skills").unlink()
+        self.assertEqual(self.start(), self.home)
+        if os.getuid():  # Root writes the folder whatever its mode.
+            self.assertEqual(self.tree(self.home / ".claude"), {})
+        self.assertEqual(os.readlink(self.home / ".agents/skills"), str(self.linked))
 
 
 class GitHubClientTests(unittest.TestCase):

@@ -1,0 +1,600 @@
+package skills
+
+import (
+	"bufio"
+	"crypto/sha256"
+	"errors"
+	"io"
+	"io/fs"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// What a report may hold.
+const (
+	maxReport  = 480 << 10 // a report stops before this
+	maxEntry   = 3 << 10   // an entry's bytes, as encoded, before its detail's path is left out
+	maxHeld    = 16        // the kept versions an entry names
+	maxStaged  = 300       // the staged versions a report names
+	maxFlagged = 4         // the entries whose findings one report carries
+	maxFound   = 20        // the skills one import may find
+)
+
+// A Machine is what a pass takes from the daemon that runs it: this device, the machines
+// its lease lets it reach, and Cloud's upload route.
+type Machine struct {
+	Device string // this machine's device ID
+	// Reach reports whether the lease lists holder among the machines this one may connect to.
+	Reach func(holder string) bool
+	// Export runs om skills export SPEC on holder over OM SSH, and returns what it printed and
+	// its exit status; an error for a holder that could not be reached or did not answer.
+	Export func(holder, spec string) (out []byte, exit int, err error)
+	// Name is a holder's name as list shows it.
+	Name func(holder string) string
+	// Upload reads an uploaded file's bytes and its name from Cloud, once. gone reports an
+	// upload Cloud no longer holds.
+	Upload func(id string) (data []byte, name string, gone bool, err error)
+	// Public and Resolve replace, in tests, the rule for a public address and the resolver.
+	Public  func(netip.Addr) bool
+	Resolve func(host string) ([]netip.Addr, error)
+}
+
+// A Sync is the skills of one home as the daemon keeps them with the person's account. Its
+// passes run one at a time. It holds in memory what waits between passes: import results
+// not yet reported, the imports run, and the holders that answered with a failure.
+type Sync struct {
+	store *store
+	sys   System
+	m     Machine
+
+	seen    []byte                   // the lock's bytes as last read or written
+	ran     map[string]bool          // the imports run, by ID
+	results []map[string]any         // import results waiting for a report to carry them
+	sent    map[string]int64         // when an entry's findings were last sent, by key and versions
+	clock   int64                    // counts answered reports
+	asked   map[string]holderFailure // holders that answered with a failure, by holder and version
+	heads   map[string]string        // within one check: a repository and ref's head
+}
+
+// A holderFailure is a holder's answer that is not asked again for a day.
+type holderFailure struct {
+	at     time.Time
+	failed *failure
+}
+
+// NewSync returns the skills of home for the daemon of machine m.
+func NewSync(home string, sys System, m Machine) *Sync {
+	if real, err := filepath.EvalSymlinks(home); err == nil {
+		home = real
+	}
+	sys.Device = m.Device
+	return &Sync{store: newStore(home), sys: sys, m: m, ran: map[string]bool{}, sent: map[string]int64{}, asked: map[string]holderFailure{}}
+}
+
+// command is a writer on this home that prints nothing and asks nobody.
+func (s *Sync) command() *command {
+	return &command{store: s.store, self: "om", sys: s.sys, stdin: bufio.NewReader(strings.NewReader("")), stdout: io.Discard, stderr: io.Discard}
+}
+
+// mine reports whether the account confirmed e for this device.
+func (s *Sync) mine(e *entry) bool {
+	return e != nil && e.Cloud != nil && e.Cloud.Device != "" && e.Cloud.Device == s.m.Device
+}
+
+// Home is the home whose skills these are.
+func (s *Sync) Home() string { return s.store.home }
+
+// LastAnswer is when the account last answered a report of this machine's, as the lock's
+// account holds it; the zero time when it holds none, or says why this machine does not sync.
+func (s *Sync) LastAnswer() time.Time {
+	l, state := readLock(s.store.lockFile())
+	if state != lockFine || l.Account == nil || l.Account.Device != s.m.Device || l.Account.Code != nil {
+		return time.Time{}
+	}
+	at, _ := time.Parse(time.RFC3339, l.Account.At)
+	return at
+}
+
+// Changed reports whether skills.lock's bytes are other than those the daemon last read or
+// wrote: a command changed it, and a pass is due.
+func (s *Sync) Changed() bool {
+	data, err := os.ReadFile(s.store.lockFile())
+	if err != nil {
+		data = nil
+	}
+	return string(data) != string(s.seen)
+}
+
+// read reads the lock as it is now, and remembers its bytes.
+func (s *Sync) read() (*lock, []byte, error) {
+	raw, err := os.ReadFile(s.store.lockFile())
+	if errors.Is(err, fs.ErrNotExist) {
+		raw = nil
+	} else if err != nil {
+		return nil, nil, err
+	}
+	// Remembered even when it cannot be read: a pass runs again only once its bytes change.
+	s.seen = raw
+	l, state := parseLock(raw)
+	if state != lockFine {
+		return nil, nil, lockUnreadable("om")
+	}
+	return l, raw, nil
+}
+
+// Waiting lists the machines a skill here waits for.
+func (s *Sync) Waiting() []string {
+	l, state := readLock(s.store.lockFile())
+	if state != lockFine {
+		return nil
+	}
+	var holders []string
+	for _, e := range l.Skills {
+		if s.mine(e) && e.Cloud.Waiting != "" && e.Cloud.Waiting != "connections" {
+			holders = append(holders, e.Cloud.Waiting)
+		}
+	}
+	return holders
+}
+
+// Note writes to the lock's account why this machine does not sync: skills_person_required
+// on a team's machine, or signed_out for a lease with no target.
+func (s *Sync) Note(code string) error {
+	c := s.command()
+	_, err := c.commit(func(l *lock) error {
+		s.tidy(l)
+		active := l.Account == nil || l.Account.Active
+		if l.Account != nil && l.Account.Code != nil && *l.Account.Code == code {
+			return nil
+		}
+		l.Account = &account{Device: s.m.Device, At: stamp(c.sys.Now()), Active: active, Code: &code}
+		return nil
+	})
+	if err == nil {
+		_, _, err = s.read()
+	}
+	return err
+}
+
+// tidy drops, under the lock, what another device's account left: an account that is not
+// this device's, with what was asked of it, since its answers were not to this device; and
+// an ask to review a version of an entry this device's account has not confirmed, which is
+// offered instead.
+func (s *Sync) tidy(l *lock) {
+	if l.Account != nil && l.Account.Device != s.m.Device {
+		l.Account, l.Proposals = nil, []pending{}
+	}
+	for k, e := range l.Skills {
+		if e.Cloud != nil && e.Cloud.Device != "" && !s.mine(e) && e.Digest == nil && e.Review == nil {
+			delete(l.Skills, k)
+			continue
+		}
+		// A newer version is no longer newer once it is in use here, or is the account's.
+		if up := e.Upstream; up != nil && up.Newer != nil && (e.Digest != nil && up.Newer.Digest == *e.Digest ||
+			s.mine(e) && e.Cloud.Version != nil && up.Newer.Digest == *e.Cloud.Version) {
+			up.Newer = nil
+		}
+	}
+	l.Proposals = slices.DeleteFunc(l.Proposals, func(p pending) bool { return p.Kind == "version" && !s.mine(l.Skills[p.Key]) })
+}
+
+// A Report is one report to the account, and the lock it was made from.
+type Report struct {
+	Body []byte   // the request's JSON
+	Sum  [32]byte // its SHA-256
+	Cut  bool     // something did not fit, and waits for a later report
+
+	lock    *lock
+	offered map[string]*string // the keys offered, each with its offer's changes.base
+	flagged []string           // the entries whose findings it carries
+	results []string           // the import results it carries, by ID
+}
+
+type wireEntry struct {
+	Key    string      `json:"key"`
+	Digest *string     `json:"digest"`
+	Own    bool        `json:"own"`
+	Off    bool        `json:"off"`
+	State  string      `json:"state"`
+	Detail any         `json:"detail"`
+	Held   []string    `json:"held"`
+	Review *wireReview `json:"review"`
+	Found  *wireFound  `json:"found"`
+	Newer  *newer      `json:"newer"`
+	Offer  *wireOffer  `json:"offer,omitempty"`
+}
+
+type wireReview struct {
+	Digest string     `json:"digest"`
+	Flags  *[]finding `json:"flags"`
+}
+
+type wireFound struct {
+	Digest  string     `json:"digest"`
+	Flags   *[]finding `json:"flags"`
+	Version *record    `json:"version"`
+}
+
+type wireOffer struct {
+	Via     string  `json:"via"`
+	By      *string `json:"by"`
+	At      *string `json:"at"`
+	Version record  `json:"version"`
+}
+
+type wireFailure struct {
+	Code   string  `json:"code"`
+	Path   *string `json:"path"`
+	Holder *string `json:"holder"`
+	Name   *string `json:"name"`
+}
+
+type wireReport struct {
+	V         int              `json:"v"`
+	Git       bool             `json:"git"`
+	Skills    []wireEntry      `json:"skills"`
+	Staged    []string         `json:"staged"`
+	Proposals []map[string]any `json:"proposals"`
+	Imports   []map[string]any `json:"imports"`
+}
+
+// Prepare begins a pass: it reconciles the store with the lock, under the lock, and makes
+// the report of what this machine has. daily is the day's pass, which offers again what the
+// account refused. A lock no command may write gives no report.
+func (s *Sync) Prepare(daily bool) (*Report, error) {
+	c := s.command()
+	links, err := c.commit(func(l *lock) error {
+		s.tidy(l)
+		return nil
+	})
+	if err != nil {
+		s.read()
+		return nil, err
+	}
+	l, _, err := s.read()
+	if err != nil {
+		return nil, err
+	}
+	r := &Report{lock: l, offered: map[string]*string{}}
+	body := wireReport{V: 1, Git: gitFine(s.sys), Skills: []wireEntry{}, Staged: c.stagedVersions(), Proposals: []map[string]any{}, Imports: []map[string]any{}}
+	keys := l.order()
+	keys = keys[:min(len(keys), reportLimit)]
+	for _, k := range keys {
+		name, _ := keyed(k)
+		e := l.Skills[k]
+		w := wireEntry{Key: k, Digest: e.Digest, Own: s.mine(e) && e.Pin != nil, Off: e.Off, Held: heldVersions(e)}
+		w.State, w.Detail = s.state(c, l, name, e, links[name])
+		if e.Review != nil {
+			w.Review = &wireReview{Digest: e.Review.Digest}
+		}
+		if e.Found != nil {
+			w.Found = &wireFound{Digest: e.Found.Digest}
+		}
+		if e.Upstream != nil {
+			w.Newer = e.Upstream.Newer
+		}
+		if len(encoded(w)) > maxEntry {
+			// Past an entry's size its detail's path waits: the state is told without it.
+			if failed, ok := w.Detail.(*wireFailure); ok {
+				failed.Path = nil
+			} else if w.State == "conflict" {
+				w.Detail = nil
+			}
+		}
+		body.Skills = append(body.Skills, w)
+	}
+	// Then, while they fit: offers, what this machine asks, and import results, one at a time.
+	size := len(encoded(body))
+	fits := func(piece any) bool {
+		if n := len(encoded(piece)) + 16; size+n < maxReport {
+			size += n
+			return true
+		}
+		r.Cut = true
+		return false
+	}
+	for i := range body.Skills {
+		w := &body.Skills[i]
+		name, _ := keyed(w.Key)
+		if offer, base := s.offer(c, l, name, l.Skills[w.Key], daily); offer != nil && fits(offer) {
+			w.Offer, r.offered[w.Key] = offer, base
+		}
+	}
+	for _, p := range l.Proposals {
+		if !slices.Contains(keys, p.Key) && l.Skills[p.Key] != nil {
+			continue
+		}
+		if w := s.proposal(c, l, p); w != nil && fits(w) {
+			body.Proposals = append(body.Proposals, w)
+		}
+	}
+	for _, result := range s.results {
+		if fits(result) {
+			body.Imports = append(body.Imports, result)
+			r.results = append(r.results, result["id"].(string))
+		}
+	}
+	// Last, the findings of at most four entries, and the account's version as this machine
+	// found it: those not sent longest first, and by key once each was sent.
+	var waiting []int
+	for i, w := range body.Skills {
+		if w.Review != nil || w.Found != nil {
+			waiting = append(waiting, i)
+		}
+	}
+	mark := func(i int) string {
+		e := l.Skills[body.Skills[i].Key]
+		mark := body.Skills[i].Key
+		if e.Review != nil {
+			mark += " " + e.Review.Digest
+		}
+		if e.Found != nil {
+			mark += " " + e.Found.Digest
+		}
+		return mark
+	}
+	if slices.ContainsFunc(waiting, func(i int) bool { return s.sent[mark(i)] == 0 }) {
+		slices.SortStableFunc(waiting, func(a, b int) int { return int(s.sent[mark(a)] - s.sent[mark(b)]) })
+	}
+	for n, i := range waiting {
+		w := &body.Skills[i]
+		name, _ := keyed(w.Key)
+		e := l.Skills[w.Key]
+		var review, found *[]finding
+		var version *record
+		if e.Review != nil {
+			review = &e.Review.Flags
+		}
+		if e.Found != nil {
+			found = &e.Found.Flags
+			if v := c.described(name, e.Found.Digest, e.Source); v != nil {
+				rec := v.record(nil)
+				version = &rec
+			}
+		}
+		if n >= maxFlagged || !fits([]any{review, found, version}) {
+			r.Cut = r.Cut || s.sent[mark(i)] == 0
+			continue
+		}
+		if w.Review != nil {
+			w.Review.Flags = review
+		}
+		if w.Found != nil {
+			w.Found.Flags, w.Found.Version = found, version
+		}
+		r.flagged = append(r.flagged, mark(i))
+	}
+	r.Body = encoded(body)
+	r.Sum = sha256.Sum256(r.Body)
+	return r, nil
+}
+
+// Answered records that the account answered r: what it carried is sent.
+func (s *Sync) Answered(r *Report) {
+	s.clock++
+	for _, mark := range r.flagged {
+		s.sent[mark] = s.clock
+	}
+	s.results = slices.DeleteFunc(s.results, func(result map[string]any) bool { return slices.Contains(r.results, result["id"].(string)) })
+}
+
+// heldVersions are the versions of e kept here that a report names, last used first.
+func heldVersions(e *entry) []string {
+	held := []string{}
+	for _, k := range e.Versions[:min(len(e.Versions), maxHeld)] {
+		held = append(held, k.Digest)
+	}
+	return held
+}
+
+// stagedVersions are the versions in .staged, which this machine can serve too.
+func (s *store) stagedVersions() []string {
+	entries, _ := os.ReadDir(filepath.Join(s.scoped(), ".staged"))
+	staged := []string{}
+	for _, e := range entries {
+		if digest := "sha256:" + e.Name(); digestForm.MatchString(digest) && len(staged) < maxStaged {
+			if inside, _ := os.ReadDir(filepath.Join(s.scoped(), ".staged", e.Name())); len(inside) > 0 {
+				staged = append(staged, digest)
+			}
+		}
+	}
+	return staged
+}
+
+// described reads the version of name this machine holds under digest, kept or staged, with
+// its description and the findings its checks find now; nil when it is not held whole.
+func (c *command) described(name, digest string, from source) *version {
+	files, ok := c.held(name, digest)
+	if !ok {
+		return nil
+	}
+	v, refused := check(name, files)
+	if refused != nil || v.digest != digest {
+		return nil
+	}
+	v.source = from
+	return v
+}
+
+// state is the first of a report's states that applies to e, and its detail: for failed,
+// the code of the case and what its sentence names; for a link's conflict, the path another
+// program has; for waiting, the holder waited for, or connections.
+func (s *Sync) state(c *command, l *lock, name string, e *entry, links []linked) (string, any) {
+	failed := func(f *failure) (string, any) {
+		w := &wireFailure{Code: f.Code}
+		if f.Path != nil && *f.Path != "" && utf8.RuneCountInString(*f.Path) <= maxPath {
+			w.Path = f.Path
+		}
+		if f.Holder != nil && deviceForm.MatchString(*f.Holder) {
+			w.Holder = f.Holder
+		}
+		if f.Name != nil && named(*f.Name) {
+			w.Name = f.Name
+		}
+		return "failed", w
+	}
+	arrived := e.Digest != nil && e.Cloud != nil && e.Cloud.Version != nil && *e.Digest == *e.Cloud.Version
+	switch {
+	case s.mine(e) && e.Cloud.Failed != nil && !arrived && e.Pin == nil:
+		return failed(e.Cloud.Failed)
+	case e.Digest != nil && !isDir(c.work(name)):
+		return failed(&failure{Code: "files_gone"})
+	case slices.ContainsFunc(links, func(at linked) bool { return at.state == isFailed }):
+		return failed(&failure{Code: "other"})
+	}
+	if i := slices.IndexFunc(links, func(at linked) bool { return at.state == isConflict }); i >= 0 {
+		if path := links[i].path; len(path) <= 1024 {
+			return "conflict", path
+		}
+		return "conflict", nil
+	}
+	switch {
+	case e.Cloud != nil && e.Cloud.Device == "" && e.Cloud.Refused != "" && e.Cloud.Status != "":
+		// The account has a skill of this name for this machine, from another source.
+		return "conflict", nil
+	case e.Review != nil || e.Found != nil:
+		return "review", nil
+	case s.mine(e) && e.Cloud.Waiting != "" && !arrived && e.Pin == nil:
+		return "waiting", e.Cloud.Waiting
+	case e.Digest == nil:
+		return failed(&failure{Code: "other"})
+	case c.altered(name, *e.Digest):
+		return "edited", nil
+	case e.Off:
+		return "off", nil
+	}
+	return "installed", nil
+}
+
+// offer is what an entry the account has not confirmed for this device offers it: its
+// version in use, or the one held for review when none is. An entry the account removed
+// offers nothing until a command changes it or the account has its key again, and one the
+// account refused offers again once it changes, or with the day's pass. It returns the
+// offer and its changes' base.
+func (s *Sync) offer(c *command, l *lock, name string, e *entry, daily bool) (*wireOffer, *string) {
+	switch {
+	case s.mine(e):
+		return nil, nil
+	case e.Cloud != nil && e.Cloud.Removed && e.Cloud.Status == "":
+		return nil, nil
+	case e.Cloud != nil && e.Cloud.Device == "" && e.Cloud.Refused != "" && !daily:
+		return nil, nil
+	}
+	offer := &wireOffer{Via: "local"}
+	digest := ""
+	if e.Digest != nil {
+		digest = *e.Digest
+	} else if e.Review != nil {
+		digest = e.Review.Digest
+	}
+	v := c.described(name, digest, e.Source)
+	if digest == "" || v == nil {
+		return nil, nil
+	}
+	// An own version of an earlier device's keeps the account version it followed as its base.
+	var base *version
+	if e.Pin != nil && e.Pin.Base != nil && e.Digest != nil && e.Pin.Digest == *e.Digest && *e.Pin.Base != digest {
+		base = c.version(name, *e.Pin.Base)
+	}
+	offer.Version = v.record(base)
+	if e.Digest != nil && e.Approved != nil {
+		if e.Approved.Via == "draft" {
+			offer.Via, offer.By = "draft", e.Approved.By
+			if offer.By != nil && utf8.RuneCountInString(*offer.By) > 256 {
+				cut := string([]rune(*offer.By)[:256])
+				offer.By = &cut
+			}
+		}
+		// When it was approved here; with findings no machine's approval counts.
+		if at := e.Approved.At; len(v.findings) == 0 && timeForm.MatchString(at) {
+			offer.At = &at
+		}
+	}
+	if offer.Version.Changes != nil {
+		return offer, offer.Version.Changes.Base
+	}
+	return offer, nil
+}
+
+// proposal is what this machine asks of the account as a report carries it: its version of
+// a skill to review, with its changes against the account version it last followed, or to
+// be taken off a skill.
+func (s *Sync) proposal(c *command, l *lock, p pending) map[string]any {
+	if p.Kind == "remove" {
+		return map[string]any{"id": p.ID, "kind": "remove", "key": p.Key}
+	}
+	name, _ := keyed(p.Key)
+	e := l.Skills[p.Key]
+	if e == nil || p.Kind != "version" {
+		return nil
+	}
+	v := c.described(name, p.Digest, e.Source)
+	if v == nil {
+		return nil
+	}
+	rec := v.record(nil)
+	if base, commit := c.basis(name, e, p.Digest); base != nil {
+		rec = v.record(base)
+		rec.Changes.Compare = compare(e.Source, commit, commitOf(e, p.Digest))
+	}
+	return map[string]any{"id": p.ID, "kind": "version", "key": p.Key, "version": rec}
+}
+
+// basis is the version a version of this machine's own is shown against: the account
+// version it last followed, else the account's, else the one in use; nil when none of them
+// is another version kept here. It returns that version's commit too.
+func (c *command) basis(name string, e *entry, digest string) (*version, string) {
+	var candidates []*string
+	if e.Pin != nil {
+		candidates = append(candidates, e.Pin.Base)
+	}
+	if e.Cloud != nil {
+		candidates = append(candidates, e.Cloud.Version)
+	}
+	candidates = append(candidates, e.Digest)
+	for _, candidate := range candidates {
+		if candidate != nil && *candidate != digest {
+			if base := c.version(name, *candidate); base != nil {
+				return base, commitOf(e, *candidate)
+			}
+		}
+	}
+	return nil, ""
+}
+
+// commitOf is the commit the lock records for a version of e, "" when it has none.
+func commitOf(e *entry, digest string) string {
+	for _, k := range e.Versions {
+		if k.Digest == digest && k.Commit != nil {
+			return *k.Commit
+		}
+	}
+	if e.Review != nil && e.Review.Digest == digest {
+		return e.Review.Commit
+	}
+	return ""
+}
+
+// compare is the page of a Git host that shows two commits of a repository side by side:
+// GitHub's, GitLab's and Gitea's; nil for any other host, or without both commits.
+func compare(from source, old, now string) *string {
+	if from.Type != "git" || old == "" || now == "" || old == now {
+		return nil
+	}
+	repository := strings.TrimSuffix(from.URL, ".git")
+	page := ""
+	switch {
+	case strings.HasPrefix(repository, "https://github.com/"), strings.HasPrefix(repository, "https://gitea.com/"):
+		page = repository + "/compare/" + old + "..." + now
+	case strings.HasPrefix(repository, "https://gitlab.com/"):
+		page = repository + "/-/compare/" + old + "..." + now
+	default:
+		return nil
+	}
+	return &page
+}

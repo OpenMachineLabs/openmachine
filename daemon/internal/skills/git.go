@@ -32,16 +32,34 @@ type object struct {
 // hooks, and https and ssh only. It never runs in the folder the command was started in,
 // whose repository, anyone's, would add its own configuration.
 func (c *command) git(ctx context.Context, dir string, input []byte, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, c.sys.Git, append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.askPass="}, args...)...)
+	cmd := exec.CommandContext(ctx, c.sys.Git, append(c.settings(), args...)...)
 	cmd.Dir = dir
-	cmd.Env = gitEnvironment(c.ssh)
+	cmd.Env = c.environment()
 	cmd.Stdin = bytes.NewReader(input)
 	var out, said bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &said
+	if c.private != nil {
+		c.private.failure()
+	}
 	if err := cmd.Run(); err != nil {
+		if c.private != nil {
+			// A connection the daemon's proxy would not or could not make says why better than Git.
+			if failed := c.private.failure(); failed != nil {
+				return nil, failed
+			}
+		}
 		return nil, &gitError{said: said.String(), err: err}
 	}
 	return out.Bytes(), nil
+}
+
+// settings are what every Git command starts with: no hook and nothing that asks, and for
+// the daemon's own Git its rules for what it fetches.
+func (c *command) settings() []string {
+	if c.private != nil {
+		return c.private.arguments()
+	}
+	return []string{"-c", "core.hooksPath=/dev/null", "-c", "core.askPass="}
 }
 
 // gitLocal are the variables that point Git at the repository of the place om was started
@@ -60,6 +78,14 @@ func gitEnvironment(ssh string) []string {
 		return name == "GIT_ASKPASS" || name == "SSH_ASKPASS" || name == "GIT_SSH_COMMAND" || slices.Contains(gitLocal, name)
 	})
 	return append(env, "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND="+cmp.Or(ssh, "ssh")+" -o BatchMode=yes", "GIT_ALLOW_PROTOCOL=https:ssh", "LC_ALL=C")
+}
+
+// environment is what Git runs with: the person's own, or the daemon's.
+func (c *command) environment() []string {
+	if c.private != nil {
+		return c.private.environment()
+	}
+	return gitEnvironment(c.ssh)
 }
 
 // sshCommand is the ssh command the person set for Git, as Git itself chooses it: the
@@ -119,9 +145,18 @@ func (c *command) repository(r *request, wanted func(dir string) bool) (*haul, e
 		// Without the developer tools macOS answers /usr/bin/git with a window that offers to install them.
 		return nil, noGit
 	}
+	if c.private != nil && !gitFine(c.sys) {
+		return nil, oldGit
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), gitTime)
 	defer cancel()
-	unreadable := func(err error) error { return linkUnreadable(r.given, reason(ctx, err)) }
+	unreadable := func(err error) error {
+		var refused *refusal
+		if errors.As(err, &refused) {
+			return refused
+		}
+		return linkUnreadable(r.given, reason(ctx, err))
+	}
 	src := source{Type: "git", URL: r.repository}
 
 	dir, err := os.MkdirTemp("", "om-skills-")
@@ -132,7 +167,9 @@ func (c *command) repository(r *request, wanted func(dir string) bool) (*haul, e
 	if _, err := c.git(ctx, dir, nil, "init", "-q", "--bare", "."); err != nil {
 		return nil, unreadable(err)
 	}
-	c.ssh = c.sshCommand(ctx, dir)
+	if c.private == nil {
+		c.ssh = c.sshCommand(ctx, dir)
+	}
 
 	head, heads, tags := "HEAD", map[string]bool{}, map[string]bool{}
 	if r.commit == "" {
@@ -287,8 +324,10 @@ func (c *command) repository(r *request, wanted func(dir string) bool) (*haul, e
 // blobs reads the files Git holds under the IDs in input, one a line: each whole, or marked
 // as over a file's limit and left unread.
 func (c *command) blobs(ctx context.Context, dir string, input []byte) (map[string]file, error) {
-	cmd := exec.CommandContext(ctx, c.sys.Git, "cat-file", "--batch")
-	cmd.Dir, cmd.Env, cmd.Stdin = dir, append(gitEnvironment(c.ssh), "GIT_NO_LAZY_FETCH=1"), bytes.NewReader(input)
+	// With the same settings as a fetch: a Git before 2.45 does not know GIT_NO_LAZY_FETCH, and
+	// fetches a file the repository left out.
+	cmd := exec.CommandContext(ctx, c.sys.Git, append(c.settings(), "cat-file", "--batch")...)
+	cmd.Dir, cmd.Env, cmd.Stdin = dir, append(c.environment(), "GIT_NO_LAZY_FETCH=1"), bytes.NewReader(input)
 	var said bytes.Buffer
 	cmd.Stderr = &said
 	out, err := cmd.StdoutPipe()

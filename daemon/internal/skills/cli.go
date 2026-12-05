@@ -26,6 +26,7 @@ const usage = `usage: om skills add SOURCE [--skill NAME]... [--all] [--yes [--v
        om skills disable NAME                   take its links off; its files stay
        om skills enable NAME
        om skills sync                           make the links as skills.lock says
+       om skills export NAME@sha256:ID          a version's files as a tar, for your other machines
        om skills recover                        enter skills again after skills.lock was lost
        om skills draft --file FILE [--workload W[,W...] | --update NAME [--reason TEXT]] [--asked [--from ID,ID...]]
                                                 for an agent: save a skill written from memory
@@ -57,11 +58,13 @@ type command struct {
 	stdout, stderr io.Writer
 	after          []func() error // what a commit does once the lock is written: the working copies it puts in place
 	ssh            string         // the person's own ssh command for Git, read once a repository is fetched
+	private        *private       // set where the daemon fetches, for the account and not for a person at a command line
 }
 
 // Main runs om skills on the store in home, and returns its exit status: 0; 1 with one line
 // on stderr and nothing written, or after a skill is installed whose link could not be made;
-// 2 with the usage for a command line it does not have. self is the name om was started by,
+// 2 with the usage for a command line it does not have; 3, with nothing printed, for an
+// export of a version this machine does not hold. self is the name om was started by,
 // which the commands it prints start with, and dir the folder it runs in.
 func Main(self, home, dir string, args []string, sys System, stdin io.Reader, stdout, stderr io.Writer) int {
 	if real, err := filepath.EvalSymlinks(home); err == nil {
@@ -74,6 +77,8 @@ func Main(self, home, dir string, args []string, sys System, stdin io.Reader, st
 		return 0
 	case err == errSaid:
 		return 1
+	case err == errNotHeld:
+		return 3
 	case err == errUsage:
 		fmt.Fprintln(stderr, usage)
 		return 2
@@ -146,6 +151,8 @@ func (c *command) run(args []string) error {
 		return c.turn(words[0], command == "disable")
 	case command == "sync" && has(0, 0):
 		return c.sync()
+	case command == "export" && has(1, 1):
+		return c.export(words[0])
 	case command == "recover" && has(0, 0):
 		return c.recover()
 	}

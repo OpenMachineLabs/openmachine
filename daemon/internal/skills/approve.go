@@ -94,36 +94,86 @@ func (c *command) install(p *proposal) (map[string][]linked, error) {
 				return editedHere(p.name, c.self, short(*e.Digest, 7))
 			}
 		}
-		if err := c.keep(p.name, p.v.digest, p.v.files); err != nil {
-			return errUnwritable
-		}
 		if e == nil {
 			e = &entry{Versions: []kept{}, Links: []string{}}
 			l.Skills[key(p.name)] = e
 		}
-		now, digest, flags := stamp(c.sys.Now()), p.v.digest, append([]finding{}, p.flags...)
-		e.Digest = &digest
+		now := stamp(c.sys.Now())
+		c.own(l, e, p.name, p.v.digest)
+		approved := approval{Via: "local", By: c.by(), At: now, Flags: append([]finding{}, p.flags...)}
+		if p.via != "" {
+			approved.Via, approved.By = p.via, p.by
+		}
+		if err := c.use(e, p.name, p.v, approved, p.commit, p.inPlace); err != nil {
+			return err
+		}
 		if p.source != nil {
 			e.Source = *p.source
 		}
-		e.Approved = &approval{Via: "local", By: c.by(), At: now, Flags: flags}
-		if p.via != "" {
-			e.Approved.Via, e.Approved.By = p.via, p.by
-		}
 		// A version held for review is no longer the next: the person chose this one.
 		e.Review = nil
-		e.Versions = slices.DeleteFunc(e.Versions, func(k kept) bool { return k.Digest == digest })
-		e.Versions = slices.Insert(e.Versions, 0, kept{Digest: digest, At: now, Commit: p.commit, Flags: &flags})
 		if p.fresh {
 			e.Upstream = &upstream{CheckedAt: now}
-		} else if e.Upstream != nil && e.Upstream.Newer != nil && e.Upstream.Newer.Digest == digest {
-			e.Upstream.Newer = nil
-		}
-		if !p.inPlace {
-			c.after = append(c.after, func() error { return replaceTree(c.work(p.name), p.v.files) })
 		}
 		return nil
 	})
+}
+
+// use puts v in use for e, approved as given: kept under its ID, first among the versions
+// kept, and put in place as the working copy unless it is there already.
+func (c *command) use(e *entry, name string, v *version, approved approval, commit *string, inPlace bool) error {
+	digest := v.digest
+	if err := c.keep(name, digest, v.files); err != nil {
+		return errUnwritable
+	}
+	e.Digest, e.Approved = &digest, &approved
+	e.Versions = slices.DeleteFunc(e.Versions, func(k kept) bool { return k.Digest == digest })
+	e.Versions = slices.Insert(e.Versions, 0, kept{Digest: digest, At: stamp(c.sys.Now()), Commit: commit, Flags: &approved.Flags})
+	if e.Upstream != nil && e.Upstream.Newer != nil && e.Upstream.Newer.Digest == digest {
+		e.Upstream.Newer = nil
+	}
+	if !inPlace {
+		c.after = append(c.after, func() error { return replaceTree(c.work(name), v.files) })
+	}
+	return nil
+}
+
+// own records what putting digest in use means on a machine that syncs. On an entry the
+// account confirmed for this device, a version other than the account's is this machine's
+// own: pinned against the account's change, its base the account version this machine last
+// followed, kept through further versions of its own, and proposed for the account's review.
+// The account's own version clears the pin and proposes nothing. An entry not yet confirmed
+// sets no pin: it is offered as it is, and the answer decides.
+func (c *command) own(l *lock, e *entry, name, digest string) {
+	k := key(name)
+	// The person chose to have this skill here: an ask to take this machine off it goes.
+	l.withdraw("remove", k)
+	if e.Cloud != nil && e.Cloud.Device == "" {
+		// A copy the account left out, or an offer it refused, is offered again once a command changes it.
+		e.Cloud = nil
+	}
+	if !l.confirmed(e) {
+		return
+	}
+	// Why the account's version was not here no longer matters: the person chose this one.
+	e.Cloud.Failed, e.Cloud.Waiting, e.Cloud.Holder = nil, "", ""
+	l.withdraw("version", k)
+	if e.Cloud.Version != nil && *e.Cloud.Version == digest {
+		e.Pin = nil
+		return
+	}
+	base := e.Digest
+	if e.Pin != nil {
+		base = e.Pin.Base
+	}
+	if base != nil {
+		copied := *base
+		base = &copied
+	}
+	if e.Cloud.Version != nil {
+		e.Pin = &pin{Digest: digest, Base: base, Against: e.Cloud.Change}
+	}
+	l.propose("version", k, digest, c.sys.Now())
 }
 
 // hold keeps p's version for review: staged, with review in the lock, and not installed.
@@ -143,6 +193,15 @@ func (c *command) hold(p *proposal) error {
 		e.Review = &review{Digest: p.v.digest, Flags: p.v.findings, At: stamp(c.sys.Now())}
 		if p.commit != nil {
 			e.Review.Commit = *p.commit
+		}
+		// A version held for review is offered or proposed, never this machine's own: the
+		// account's review installs it.
+		l.withdraw("remove", key(p.name))
+		if e.Cloud != nil && e.Cloud.Device == "" {
+			e.Cloud = nil
+		}
+		if l.confirmed(e) {
+			l.propose("version", key(p.name), p.v.digest, c.sys.Now())
 		}
 		return nil
 	})

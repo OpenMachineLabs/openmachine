@@ -141,6 +141,11 @@ func (c *command) proposeAdd(l *lock, v *version) (*proposal, error) {
 		return p, nil
 	case e.Digest != nil && *e.Digest == v.digest:
 		return nil, nil
+	case e.Digest == nil && e.Review == nil && e.Cloud != nil && e.Cloud.Version != nil && *e.Cloud.Version == v.digest:
+		// The account's version, not here yet, given from a folder or a file: it installs as
+		// that entry, whose source stays the account's.
+		p.source = nil
+		return p, nil
 	case !e.Source.same(v.source):
 		return nil, nameTaken(v.name, shown(e.Source.label()))
 	case e.Digest == nil:

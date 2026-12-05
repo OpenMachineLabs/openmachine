@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -26,38 +28,164 @@ const scope = "personal"
 type lock struct {
 	Format int               `json:"format"`
 	Skills map[string]*entry `json:"skills"`
+	// Proposals are what this machine asks of the account and has no answer to yet, in the
+	// order made.
+	Proposals []pending `json:"proposals"`
+	// Keep are the staged versions the account last said to keep past their day; the daemon
+	// writes it, so that a command's prune keeps them too.
+	Keep []string `json:"keep"`
 	// Account is the daemon's: the device and time of its last answered report, whether the
-	// device is active, and a code. It is absent until this machine syncs skills. Commands
-	// read it and write it back as it was.
-	Account   json.RawMessage `json:"account,omitempty"`
-	Recovered *string         `json:"recovered"` // when recover made this lock; while set, nothing is pruned
+	// device is active, and a code. It is absent until this machine syncs skills.
+	Account   *account `json:"account,omitempty"`
+	Recovered *string  `json:"recovered"` // when recover made this lock; while set, nothing is pruned
+}
+
+// A pending is one thing this machine asks of the account: to review a version of its own,
+// or to take this machine off a skill.
+type pending struct {
+	ID     string `json:"id"`
+	Kind   string `json:"kind"` // version or remove
+	Key    string `json:"key"`
+	Digest string `json:"digest,omitempty"` // of a version
+	At     string `json:"at"`
 }
 
 // An entry is one skill on this machine.
 type entry struct {
-	Digest   *string   `json:"digest"`           // the version in use; null while its first waits for review
+	Digest   *string   `json:"digest"`           // the version in use; null while its first waits for review, or to arrive
 	Off      bool      `json:"off,omitempty"`    // disabled here: no links, files kept
 	Review   *review   `json:"review,omitempty"` // a version of this machine's held until it is reviewed
+	Found    *lacked   `json:"found,omitempty"`  // the account's version, staged here, with findings its approval lacks
 	Source   source    `json:"source"`
 	Approved *approval `json:"approved,omitempty"` // of the version in use
 	Versions []kept    `json:"versions"`           // the versions kept, last used first
 	Links    []string  `json:"links"`              // the links om made, by path
+	Cloud    *cloud    `json:"cloud,omitempty"`    // what the account last said of this entry
+	Pin      *pin      `json:"pin,omitempty"`      // the version in use is this machine's own
 	Upstream *upstream `json:"upstream,omitempty"`
+}
+
+// A lacked is the account's version as this machine's checks see it: staged here and not
+// installed, with the findings the account's approval lacks.
+type lacked struct {
+	Digest string    `json:"digest"`
+	Flags  []finding `json:"flags"`
+}
+
+// A cloud is what the account last said of an entry. Confirmed for a device, it holds the
+// account's version, the number raised each time that version is set, and its status there.
+// Refused is the code of an offer the account did not take, and Status beside it says the
+// account has a skill of that name for this machine. Removed marks a copy edited here that
+// the account left out. Failed and Waiting are why the account's version is not here yet.
+type cloud struct {
+	Device  string   `json:"device,omitempty"`
+	Version *string  `json:"version,omitempty"`
+	Change  int64    `json:"change,omitempty"`
+	Status  string   `json:"status,omitempty"` // active, disabled or paused
+	Refused string   `json:"refused,omitempty"`
+	Removed bool     `json:"removed,omitempty"`
+	Failed  *failure `json:"failed,omitempty"`
+	Waiting string   `json:"waiting,omitempty"` // the holder waited for, or connections
+	Holder  string   `json:"holder,omitempty"`  // the name of the machine Failed or Waiting names
+}
+
+// A failure is why a machine could not install a version: a code, and what its sentence
+// names of a path, a holder and a name. Reason is the cause of one that has no code of its own.
+type failure struct {
+	Code   string  `json:"code"`
+	Path   *string `json:"path"`
+	Holder *string `json:"holder"`
+	Name   *string `json:"name"`
+	Reason string  `json:"reason,omitempty"`
+}
+
+// sentence is why the account's version is not here, as list says it.
+func (c *cloud) sentence() string {
+	holder := shown(c.Holder)
+	if c.Failed == nil {
+		switch c.Waiting {
+		case "":
+			return "waiting for a machine that has it"
+		case "connections":
+			return "waiting: Connections does not let this machine reach one that has it."
+		}
+		return "waiting for " + holder
+	}
+	switch c.Failed.Code {
+	case "holder_blocked":
+		return "failed: A rule on " + holder + " stopped it."
+	case "holder_old":
+		return "failed: Open Machine on " + holder + " can't share skills yet."
+	case "wrong_version":
+		return "failed: " + holder + " sent something else."
+	case "no_holder":
+		return "failed: No machine has this skill's files."
+	case "files_gone":
+		return "failed: Its files are gone; it is fetched again."
+	}
+	return "failed: " + shown(c.Failed.Reason)
+}
+
+// A pin says the version in use is this machine's own: Base is the account version it last
+// followed, null when it followed none, and Against the account's change when it was set.
+// The machine follows the account again once that change moves.
+type pin struct {
+	Digest  string  `json:"digest"`
+	Base    *string `json:"base"`
+	Against int64   `json:"against"`
 }
 
 // A source is where a skill's content came from. A local path stays on this machine.
 type source struct {
-	Type   string `json:"type"` // dir, file, archive, git, url or promoted
+	Type   string `json:"type"` // dir, file, archive, git, url, upload or promoted
 	URL    string `json:"url,omitempty"`
 	Ref    string `json:"ref,omitempty"`
 	Commit string `json:"commit,omitempty"`
 	Path   string `json:"path,omitempty"` // a Git source's folder in its repository; else a local path
 }
 
-// public is s without what stays on this machine.
-func (s source) public() source {
-	if s.Type != "git" {
-		s.Path = ""
+// wire is s as a version record carries it: a Git source's address, ref, commit and folder,
+// a download's address, and of any other only its type. A local path stays on this machine,
+// and so does what signs in to a link's host.
+func (s source) wire() map[string]any {
+	null := func(value string) any {
+		if value == "" {
+			return nil
+		}
+		return value
+	}
+	switch s.Type {
+	case "git":
+		return map[string]any{"type": "git", "url": bare(s.URL), "ref": null(s.Ref), "commit": null(s.Commit), "path": s.Path}
+	case "url":
+		return map[string]any{"type": "url", "url": bare(s.URL)}
+	}
+	return map[string]any{"type": s.Type}
+}
+
+// A wireSource is a source as the account sends it.
+type wireSource struct {
+	Type   string  `json:"type"`
+	URL    string  `json:"url"`
+	Ref    *string `json:"ref"`
+	Commit *string `json:"commit"`
+	Path   string  `json:"path"`
+}
+
+// source is w as the lock holds a source.
+func (w *wireSource) source() source {
+	s := source{Type: w.Type}
+	switch w.Type {
+	case "git":
+		s.URL, s.Path = bare(w.URL), w.Path
+		if w.Ref != nil {
+			s.Ref = *w.Ref
+		}
+		if w.Commit != nil {
+			s.Commit = *w.Commit
+		}
+	case "url":
+		s.URL = bare(w.URL)
 	}
 	return s
 }
@@ -131,9 +259,17 @@ const (
 func readLock(path string) (*lock, int) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return &lock{Format: format, Skills: map[string]*entry{}}, lockFine
+		return parseLock(nil)
 	} else if err != nil {
 		return nil, lockDamaged
+	}
+	return parseLock(data)
+}
+
+// parseLock reads a lock from its file's bytes, nil for a file that is not there.
+func parseLock(data []byte) (*lock, int) {
+	if data == nil {
+		return &lock{Format: format, Skills: map[string]*entry{}, Proposals: []pending{}, Keep: []string{}}, lockFine
 	}
 	var head struct {
 		Format int `json:"format"`
@@ -148,7 +284,7 @@ func readLock(path string) (*lock, int) {
 		return nil, lockDamaged
 	}
 	for key, e := range l.Skills {
-		if _, ok := keyed(key); !ok || e == nil || e.Digest == nil && e.Review == nil ||
+		if _, ok := keyed(key); !ok || e == nil || e.Digest == nil && e.Review == nil && e.Cloud == nil ||
 			e.Digest != nil && !digestForm.MatchString(*e.Digest) || e.Review != nil && !digestForm.MatchString(e.Review.Digest) {
 			return nil, lockDamaged
 		}
@@ -157,6 +293,12 @@ func readLock(path string) (*lock, int) {
 				return nil, lockDamaged
 			}
 		}
+	}
+	if l.Proposals == nil {
+		l.Proposals = []pending{}
+	}
+	if l.Keep == nil {
+		l.Keep = []string{}
 	}
 	return l, lockFine
 }
@@ -221,9 +363,12 @@ func exclusive(path string) (func(), error) {
 }
 
 // An account is what the daemon last learned of this machine's place in the person's
-// account, as far as a command reads it.
+// account: the device and the time of its last answered report, whether the device is
+// active, and a code: null, skills_person_required on a team's machine, or signed_out.
 type account struct {
-	Active *bool   `json:"active"`
+	Device string  `json:"device"`
+	At     string  `json:"at"`
+	Active bool    `json:"active"`
 	Code   *string `json:"code"`
 }
 
@@ -237,17 +382,59 @@ const (
 
 // standing reads where this machine stands from the lock's account.
 func (l *lock) standing() int {
-	var a account
-	if len(l.Account) == 0 || json.Unmarshal(l.Account, &a) != nil {
-		return unsynced
-	}
+	a := l.Account
 	switch {
+	case a == nil:
+		return unsynced
 	case a.Code != nil && *a.Code == "skills_person_required":
 		return teamMachine
-	case a.Code != nil && *a.Code == "signed_out":
+	case a.Code != nil:
 		return unsynced
-	case a.Active != nil && !*a.Active:
+	case !a.Active:
 		return deactivated
 	}
 	return synced
+}
+
+// confirmed reports whether the account took e as this device's: the daemon's last answered
+// report was this device's, and the account confirmed the entry for it.
+func (l *lock) confirmed(e *entry) bool {
+	return e != nil && e.Cloud != nil && e.Cloud.Device != "" && l.Account != nil && e.Cloud.Device == l.Account.Device
+}
+
+// propose adds what this machine asks of the account for key, in place of an earlier ask of
+// the same kind for it.
+func (l *lock) propose(kind, key, digest string, now time.Time) {
+	l.Proposals = slices.DeleteFunc(l.Proposals, func(p pending) bool { return p.Key == key && p.Kind == kind })
+	l.Proposals = append(l.Proposals, pending{ID: "p_" + random() + random(), Kind: kind, Key: key, Digest: digest, At: stamp(now)})
+}
+
+// withdraw drops what this machine asked of the account for key, of kind or of any when kind is "".
+func (l *lock) withdraw(kind, key string) {
+	l.Proposals = slices.DeleteFunc(l.Proposals, func(p pending) bool { return p.Key == key && (kind == "" || p.Kind == kind) })
+}
+
+// reportLimit is how many skills one report carries.
+const reportLimit = 100
+
+// order is the lock's keys as a report takes them: the skills this machine's account has
+// confirmed first, then the rest, each by name.
+func (l *lock) order() []string {
+	keys := slices.Sorted(maps.Keys(l.Skills))
+	slices.SortStableFunc(keys, func(a, b string) int {
+		switch x, y := l.confirmed(l.Skills[a]), l.confirmed(l.Skills[b]); {
+		case x && !y:
+			return -1
+		case y && !x:
+			return 1
+		}
+		return 0
+	})
+	return keys
+}
+
+// reported is whether a report has room for the skill.
+func (l *lock) reported(key string) bool {
+	i := slices.Index(l.order(), key)
+	return i >= 0 && i < reportLimit
 }

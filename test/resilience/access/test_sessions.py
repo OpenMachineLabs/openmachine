@@ -49,6 +49,9 @@ class RestrictedSessionTests(SessionFixture, unittest.TestCase):
         self.prelude = (f"from openmachine_access import rules as _r; _r.GITHUB_ROUTING = _r.Path({str(self.routes)!r}); "
                         f"_r.HUGGINGFACE_ROUTING = _r.Path({str(self.bundles)!r}); _r.HUGGINGFACE_PROOFS = _r.Path({str(self.proofs)!r}); "
                         "_r.ROUTES = {'github': _r.GITHUB_ROUTING, 'huggingface': _r.HUGGINGFACE_ROUTING}; ")
+        # om's folder as every launcher of this test sees it, never the account's own.
+        self.account = self.root / "account"
+        self.prelude += f"_r.account_store = lambda: _r.Path({str(self.account / '.openmachine')!r}); "
 
     def test_commands_are_confined_and_report_their_exit(self):
         outside = self.root / "outside"
@@ -534,6 +537,12 @@ class RestrictedSessionTests(SessionFixture, unittest.TestCase):
         self.assertEqual((shown.returncode, shown.stderr), (0, ""), shown.stdout)
         self.assertTrue(shown.stdout.startswith("pdf from a folder on this machine\n"), shown.stdout)
         self.assertTrue((account / ".openmachine/skills").is_dir())
+
+    def test_sessions_read_the_accounts_skills_and_cannot_change_them(self):
+        self.skills_are_read_and_not_changed(self.account, HOME, DENIED)
+
+    def test_a_home_keeps_its_own_skills_and_gains_none_through_a_link(self):
+        self.a_home_keeps_its_own_skills(self.account, HOME)
 
     def test_restricted_sessions_cannot_create_move_or_replace_git_entries(self):
         """Unsandboxed Git later trusts any .git entry, so none is placed in any writable path of an instance."""

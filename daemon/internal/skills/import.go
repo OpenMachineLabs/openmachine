@@ -347,6 +347,9 @@ func (c *command) download(r *request) (*haul, error) {
 		}
 		return nil
 	}}
+	if c.private != nil {
+		client.Transport = c.private.transport(c.sys.Transport)
+	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, r.link, nil)
 	if err != nil {
 		return nil, linkUnreadable(r.given, "it is not a link")

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -28,6 +29,9 @@ type sk struct {
 	terminal         bool
 	transport        http.RoundTripper
 	git, xcodeSelect string
+	// What a daemon's own fetches take, when its sync starts, for a public address and for a host's addresses.
+	public  func(netip.Addr) bool
+	resolve func(host string) ([]netip.Addr, error)
 }
 
 // skHome gives the test an empty home with ~/.claude in it, and points HOME at it, so that
@@ -62,7 +66,7 @@ func skHome(t *testing.T) *sk {
 	was := daemon.SkillsHost
 	daemon.SkillsHost = func() daemon.SkillsSystem {
 		return daemon.SkillsSystem{Git: s.git, XcodeSelect: s.xcodeSelect, Transport: s.transport, Now: func() time.Time { return s.now },
-			Terminal: func(io.Reader, io.Writer) bool { return s.terminal }}
+			Terminal: func(io.Reader, io.Writer) bool { return s.terminal }, Public: s.public, Resolve: s.resolve}
 	}
 	t.Cleanup(func() { daemon.SkillsHost = was })
 	return s
@@ -217,8 +221,53 @@ func skTar(t *testing.T, zipped bool, entries ...skEntry) []byte {
 type skLock struct {
 	Format    int                 `json:"format"`
 	Skills    map[string]*skSkill `json:"skills"`
-	Account   json.RawMessage     `json:"account"`
+	Proposals []skProposal        `json:"proposals"`
+	Keep      []string            `json:"keep"`
+	Account   *skAccount          `json:"account"`
 	Recovered *string             `json:"recovered"`
+}
+
+// skProposal is what a machine asks of the account and has no answer to yet.
+type skProposal struct {
+	ID     string `json:"id"`
+	Kind   string `json:"kind"`
+	Key    string `json:"key"`
+	Digest string `json:"digest"`
+	At     string `json:"at"`
+}
+
+// skAccount is the daemon's note of this machine's place in the account.
+type skAccount struct {
+	Device string  `json:"device"`
+	At     string  `json:"at"`
+	Active bool    `json:"active"`
+	Code   *string `json:"code"`
+}
+
+// skCloud is what the account last said of a skill here.
+type skCloud struct {
+	Device  string  `json:"device"`
+	Version *string `json:"version"`
+	Change  int64   `json:"change"`
+	Status  string  `json:"status"`
+	Refused string  `json:"refused"`
+	Removed bool    `json:"removed"`
+	Failed  *struct {
+		Code   string  `json:"code"`
+		Path   *string `json:"path"`
+		Holder *string `json:"holder"`
+		Name   *string `json:"name"`
+		Reason string  `json:"reason"`
+	} `json:"failed"`
+	Waiting string `json:"waiting"`
+	Holder  string `json:"holder"`
+}
+
+// skPin is a version of this machine's own.
+type skPin struct {
+	Digest  string  `json:"digest"`
+	Base    *string `json:"base"`
+	Against int64   `json:"against"`
 }
 
 type skSkill struct {
@@ -238,7 +287,13 @@ type skSkill struct {
 		Commit *string      `json:"commit"`
 		Flags  *[]skFinding `json:"flags"`
 	} `json:"versions"`
-	Links    []string `json:"links"`
+	Links []string `json:"links"`
+	Found *struct {
+		Digest string      `json:"digest"`
+		Flags  []skFinding `json:"flags"`
+	} `json:"found"`
+	Cloud    *skCloud `json:"cloud"`
+	Pin      *skPin   `json:"pin"`
 	Upstream *struct {
 		CheckedAt string `json:"checked_at"`
 		Newer     *struct {

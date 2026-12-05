@@ -77,6 +77,22 @@ class FolderRuleTests(unittest.TestCase):
         self.control = (Path(str(self.code).swapcase()),)
         self.refused("folder_conflict", 0, self.code)
 
+    def test_no_folder_lies_in_oms_folder_or_holds_it(self):
+        """Restricted work reads the account's skills there and writes none; a folder would grant them."""
+        store, moved = self.home / ".openmachine", self.root / "moved"
+        (store / "skills/personal/pdf").mkdir(parents=True)
+        for path in (store, store / "skills", store / "skills/personal/pdf", Path(str(store).upper())):
+            with self.subTest(path=path):
+                self.refused("folder_protected", 1, self.notes, path)
+        # Behind a link it is refused where it physically is, and so is the folder that holds it there.
+        moved.mkdir()
+        store.rename(moved / "om")
+        store.symlink_to(moved / "om", target_is_directory=True)
+        for path in (moved, moved / "om", moved / "om/skills", store):
+            with self.subTest(path=path):
+                self.refused("folder_protected", 1, self.notes, path)
+        self.assertEqual(self.check(self.notes, self.code), [self.notes, self.code])
+
     def test_a_folder_may_not_repeat_or_lie_inside_another(self):
         (self.code / "docs").mkdir()
         self.refused("folder_overlap", 1, self.code, self.code)
@@ -178,6 +194,16 @@ class LinuxFolderRuleTests(unittest.TestCase):
         with patch.object(rules.sandbox, "SYSTEM", ("/tmp", "/lib*")):
             self.refused("folder_protected", 0, self.root / "data")
             self.refused("folder_protected", 0, Path("/lib"))
+
+    def test_no_folder_lies_in_oms_folder_where_a_link_leads(self):
+        """A hidden entry of the home is refused already; om's folder behind a link is refused where it is."""
+        store, moved = self.home / ".openmachine", self.root / "data/om"
+        (moved / "skills/personal/pdf").mkdir(parents=True)
+        store.symlink_to(moved, target_is_directory=True)
+        for path in (store, moved, moved / "skills", moved / "skills/personal/pdf", self.root / "data"):
+            with self.subTest(path=path):
+                self.refused("folder_protected", 1, self.notes, path)
+        self.assertEqual(self.check(self.notes, self.code), [self.notes, self.code])
 
     def test_a_folder_may_not_repeat_or_lie_inside_another(self):
         (self.code / "docs").mkdir()

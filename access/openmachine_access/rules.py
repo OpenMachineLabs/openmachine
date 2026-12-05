@@ -95,6 +95,12 @@ def account_home() -> Path:
     return Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
 
 
+def account_store() -> Path:
+    """om's folder in the account home, which holds the account's skills: restricted work reads it and
+    writes none of it."""
+    return account_home() / ".openmachine"
+
+
 def _inside(path: Path, other: Path) -> bool:
     if sys.platform == "darwin":  # macOS volumes match names in any case; refuse every spelling.
         path, other = Path(str(path).casefold()), Path(str(other).casefold())
@@ -103,11 +109,12 @@ def _inside(path: Path, other: Path) -> bool:
 
 def _areas() -> tuple[Path, list[Path]]:
     """The account home, and everything the sandbox denies before a folder's grant, which would re-open it:
-    the denied areas, devices and Core's runtime trees, and on Linux the system directories."""
-    home = account_home()
+    the denied areas, devices and Core's runtime trees, and on Linux the system directories. Also om's folder
+    where it physically is, which a grant would make writable, though a link in the home leads elsewhere."""
+    home, store = account_home(), Path(os.path.realpath(account_store()))
     if sys.platform == "linux":
-        return home, [*sandbox.read_denials(home), *sandbox.system_directories()]
-    return home, [*seatbelt.read_denials(home)[0], Path("/dev"), seatbelt.user_temp() / "omc"]
+        return home, [*sandbox.read_denials(home), *sandbox.system_directories(), store]
+    return home, [*seatbelt.read_denials(home)[0], Path("/dev"), seatbelt.user_temp() / "omc", store]
 
 
 def _refusal(path: Path, home: Path, denied: list[Path], control: tuple[Path, ...]) -> str | None:
