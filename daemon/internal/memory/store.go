@@ -143,7 +143,7 @@ func (s *store) admit(d *doc, name string) error {
 	switch kind := d.str("kind"); d.folder {
 	case "records":
 		needs = kind != "" && (kind != "experiment" || d.str("status") != "")
-		known = !needs || kind == "note" || kind == "experiment" && oneOf(statuses, d.str("status"))
+		known = !needs || oneOf("note|task", kind) || kind == "experiment" && oneOf(statuses, d.str("status"))
 	case "knowledge":
 		needs = d.str("topic") != "" && d.str("basis") != ""
 		known = !needs || oneOf(bases, d.str("basis"))
