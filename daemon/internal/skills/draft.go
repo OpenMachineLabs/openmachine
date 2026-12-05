@@ -63,11 +63,11 @@ type draft struct {
 func (s *store) saved(name string) *draft {
 	dir := filepath.Join(s.drafts(), name)
 	data, err := os.ReadFile(filepath.Join(dir, "draft.json"))
-	if !named(name) || !isDir(dir) || err != nil {
+	if !named(name) || !isDir(dir) || errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	d := &draft{name: name}
-	if json.Unmarshal(data, &d.waiting) != nil {
+	if err != nil || json.Unmarshal(data, &d.waiting) != nil {
 		d.broken = "its draft.json cannot be read"
 	} else if _, err := time.Parse(time.RFC3339, d.At); err != nil {
 		d.broken = "its draft.json says no time it was saved"
@@ -290,7 +290,7 @@ var (
 	// A date, and the words of a story of what happened: a skill says how, not when. A date in
 	// code, a fenced block or a code span, is a value the task needs, such as an API version.
 	dated    = regexp.MustCompile(`\b(19|20)\d{2}[-/]\d{1,2}[-/]\d{1,2}\b|(19|20)\d{2}\s*年\s*\d{1,2}\s*月`)
-	narrated = regexp.MustCompile(`(?i)\bthis time\b|\bI tried\b|\bwe tried\b|这次|我试了`)
+	narrated = regexp.MustCompile(`(?i)(\bthis time|\bI tried|\bwe tried)([^-\w]|$)|(这次|我试了)`)
 	fence    = regexp.MustCompile("^[ \t]*(`{3,}|~{3,})")
 	span     = regexp.MustCompile("``.*?``|`[^`]*`")
 	// Steps written in a description.
@@ -401,8 +401,8 @@ func (c *command) examine(d *draft, l *lock, r *memory.Records, g memory.Grown) 
 		}
 		if dated.MatchString(prose) {
 			return nil, fmt.Errorf("SKILL.md line %d holds a date: a skill says how to do the task, not when it was done", n+1)
-		} else if words := narrated.FindString(line); words != "" {
-			return nil, fmt.Errorf("SKILL.md line %d tells what happened (%q): write the step, not the story", n+1, words)
+		} else if told := narrated.FindStringSubmatch(line); told != nil {
+			return nil, fmt.Errorf("SKILL.md line %d tells what happened (%q): write the step, not the story", n+1, told[1]+told[3])
 		}
 	}
 	if open != "" {

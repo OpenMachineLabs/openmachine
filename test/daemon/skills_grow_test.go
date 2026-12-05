@@ -543,8 +543,8 @@ func TestSkillsDraftChecks(t *testing.T) {
 		fmt.Sprintf("remark: %d lines; aim for 150\nremark: steps belong under Steps, not in the description\ndraft ios-release saved: version ", strings.Count(remarked, "\n")+3)) {
 		t.Errorf("draft printed\n%s", got)
 	}
-	if got := g.draft(coded, "--workload", w); !strings.HasPrefix(got, "draft ios-release saved: version ") {
-		t.Errorf("with dates in code draft printed\n%s", got)
+	if got := g.draft(strings.Replace(coded, "1. Raise", "1. In this time-boxed flow, raise", 1), "--workload", w); !strings.HasPrefix(got, "draft ios-release saved: version ") {
+		t.Errorf("with dates in code and a time-boxed flow draft printed\n%s", got)
 	}
 
 	// om sets its two keys in whatever metadata the file has, and changes nothing else.
@@ -631,7 +631,14 @@ func TestSkillsGrowUnreadable(t *testing.T) {
 	g.draft(growMD("android-release"), "--workload", also)
 	version := growID(g.read(".openmachine/drafts/android-release/SKILL.md"))[:16]
 	g.write(".openmachine/drafts/android-release/draft.json", "{")
-	g.refused("the draft android-release cannot be used: its draft.json cannot be read. Save it again with draft, or reject it", "approve", "android-release", "--version", version, "--author", "bella")
+	broken := "the draft android-release cannot be used: its draft.json cannot be read. Save it again with draft, or reject it"
+	g.refused(broken, "approve", "android-release", "--version", version, "--author", "bella")
+	if err := os.Remove(g.path(".openmachine/drafts/android-release/draft.json")); err != nil {
+		t.Fatal(err)
+	} else if err := os.Mkdir(g.path(".openmachine/drafts/android-release/draft.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	g.refused(broken, "approve", "android-release", "--version", version, "--author", "bella")
 	g.ok("", "reject", "android-release", "--author", "bella")
 	if g.exists(".openmachine/drafts/android-release") {
 		t.Error("after reject the draft still waits")

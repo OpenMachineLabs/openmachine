@@ -559,8 +559,9 @@ A command exits 0; 1 after `om: <sentence>`; or 2 with the usage.
   verified record, a missing section, no pitfall while a record went wrong,
   a date outside code, the story of one run, a finding of the checks above,
   or over 500 lines. Only `om` sets `openmachine-workload` and
-  `openmachine-sources`, what the skill rests on, under its `metadata:` line. `list` and `show NAME` show the draft; for a
-  new version `show` prints how it differs from the one in use.
+  `openmachine-sources`, what the skill rests on, under its `metadata:` line.
+  `list` and `show NAME` show the draft; for a new version `show` prints how
+  it differs from the one in use.
 - **The answer:** `approve` checks the draft's text again, not what it rests
   on, and installs it like any added skill; `skills.lock` records it as from
   this machine's memory, approved from a draft by `--author`. It needs no
