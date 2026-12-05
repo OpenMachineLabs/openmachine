@@ -301,7 +301,7 @@ func TestSkillsGrowRecord(t *testing.T) {
 	os.Chmod(locked, 0)
 	_, out, _ := g.m.run(note(also), "record")
 	os.Chmod(locked, 0o700)
-	if strings.Count(out, "\n") != 2 {
+	if strings.Count(out, "\n") != 2 && os.Geteuid() != 0 { // root reads it all the same
 		t.Errorf("with a folder of the store it cannot read record printed %q", out)
 	}
 	if got, want := said(note(also, `skill: "ios-release"`))+said(note(also)), fix+strings.Replace(draft(5, 4), w, "android-play-upload", 1); got != want {

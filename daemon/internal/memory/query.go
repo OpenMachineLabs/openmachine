@@ -406,9 +406,9 @@ func (c *command) brief() error {
 	if more == 0 && len(found) == 0 {
 		left, room = left+room, 0
 	}
-	data := ""
+	head := ""
 	if len(found)+more+len(others)+len(runs) > 0 {
-		data = fit(findings)
+		head = fit(findings)
 	}
 	var own strings.Builder
 	if len(others) > 0 {
@@ -430,11 +430,14 @@ func (c *command) brief() error {
 	for l := range strings.Lines(own.String()) {
 		after += fit(strings.TrimSuffix(l, "\n"))
 	}
-	data += listed(found)
+	data := listed(found)
 	if left += room; more > 0 {
 		data += fit(counted(more))
 	}
-	fmt.Fprint(c.stdout, first, follow, data, after, last)
+	if data+after == "" {
+		head = ""
+	}
+	fmt.Fprint(c.stdout, first, follow, head, data, after, last)
 	c.updates()
 	return nil
 }

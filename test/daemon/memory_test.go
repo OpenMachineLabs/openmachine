@@ -1786,18 +1786,33 @@ func TestMemoryBriefBound(t *testing.T) {
 	if out := m.ok("", "brief"); !strings.Contains(out, memFound+"(1 more here: ") {
 		t.Errorf("with a decision too long to list brief printed\n%s", out)
 	}
-	// However long the first line is, as in many groups, the last two lines are whole.
-	for g := range 17 {
-		group := []string{"group", fmt.Sprintf("g%02d", g), "inference", "--also"}
+	// A project in 20 groups, with one note. Each longer name of this computer leaves the
+	// second head and the note a byte less: the head is never printed with nothing under it,
+	// and once the first line is cut the last two are still whole.
+	m = memHome(t)
+	put("records", "NOTE-20260103T000000.000000Z-00000000", "kind: \"note\"\ntitle: \"A note.\"\nproject: \"inference\"\n")
+	for g := range 20 {
+		group := []string{"group", fmt.Sprintf("a-group-of-its-%02d", g), "inference", "--also"}
 		for p := range 8 {
 			name := fmt.Sprintf("a-project-with-a-long-name-of-its-own-%02d-%02d", g, p)
-			put("knowledge", fmt.Sprintf("K-20260106T0000%02d.%06dZ-00000000", g, p), "topic: \"t\"\nclaim: \"Theirs.\"\nbasis: \"inferred\"\nproject: \""+name+"\"\n")
+			put("records", fmt.Sprintf("NOTE-20260106T0000%02d.%06dZ-00000000", g, p), "kind: \"note\"\ntitle: \"Theirs.\"\nproject: \""+name+"\"\n")
 			group = append(group, name)
 		}
 		m.ok("", group...)
 	}
-	if out := m.ok("", "brief"); len(out) != 8192 || !utf8.ValidString(out) || !strings.HasSuffix(out, "\n"+memLast) {
-		t.Errorf("in 17 groups brief printed %d bytes:\n%s", len(out), out)
+	lines := 0
+	for n := 1; n <= 126; n++ {
+		name := strings.Repeat("m", min(n, 63)) + "." + strings.Repeat("m", max(n-63, 1))
+		m.names(`{"device_id":"dev_1","self":"` + name + `","hosts":[]}`)
+		out := m.ok("", "brief")
+		body, whole := strings.CutSuffix(out, memLast)
+		before := body[strings.LastIndex(body[:len(body)-1], "\n")+1:]
+		if lines = strings.Count(out, "\n"); len(out) > 8192 || !whole || strings.HasPrefix(memFound, before) || n == 1 && !strings.Contains(out, memFound+"NOTE-") {
+			t.Fatalf("with a name of %d bytes brief printed %d bytes:\n%s", len(name), len(out), out)
+		}
+	}
+	if lines != 3 {
+		t.Errorf("with a first line too long for it brief printed %d lines", lines)
 	}
 }
 
@@ -1849,7 +1864,7 @@ func TestMemoryHook(t *testing.T) {
 	_, want, said := m.run("", "brief")
 	code, out, errs := m.run("", "hook", "start")
 	os.Chmod(m.store, 0o700)
-	if code != 0 || out != want || errs != said || !strings.HasPrefix(errs, "om: skipped "+m.store+": ") {
+	if code != 0 || out != want || errs != said || !strings.HasPrefix(errs, "om: skipped "+m.store+": ") && os.Geteuid() != 0 { // root reads it all the same
 		t.Errorf("with a store that cannot be read hook start: exit %d, %q, %q; brief prints %q, %q", code, out, errs, want, said)
 	}
 }
