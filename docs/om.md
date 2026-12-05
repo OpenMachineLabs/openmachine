@@ -575,10 +575,11 @@ exits 3, printing nothing, for a version this machine does not hold.
   account and no network. `--version` is the ID `draft` printed: a draft
   changed since is not installed. `reject` deletes the draft and records the
   no in `~/.openmachine/drafts/rejected.json`; a draft unanswered for 14
-  days, and `remove` of a skill from memory, count as a no too. What was
-  turned down is a candidate again only after 3 more records of the
-  workload, or 2 more that went wrong. An imported skill never updates from
-  memory: it updates from its source.
+  days, and `remove` of a skill from memory, or the Console taking it off
+  this machine, count as a no too. What was turned down is a candidate
+  again only after 3 more records of the workload, or 2 more that went
+  wrong. An imported skill never updates from memory: it updates from its
+  source.
 - **Sandboxes:** Claude Code's sandbox after `om memory setup`, and a Read
   only or Workspace session, cannot write the store; `om skills` says
   `cannot write ~/.openmachine/skills here: run this command outside the sandbox`.

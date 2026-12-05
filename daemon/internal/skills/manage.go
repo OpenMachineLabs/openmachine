@@ -300,16 +300,7 @@ func (c *command) remove(name string, yes bool) error {
 	if !c.agreed(yes, "Remove it?", "Not removed", c.self+" skills remove "+name+" --yes") {
 		return nil
 	}
-	// A skill from memory that leaves this machine is a rejection of its workloads.
-	var turned []rejection
-	if e != nil && e.Digest != nil && e.Source.Type == "promoted" {
-		data, _ := readLimited(filepath.Join(c.kept(name, *e.Digest), skillFile), maxFile)
-		if f, wrong := frontMatter(data); wrong == "" {
-			for _, w := range listed(f.metadata[workloadKey]) {
-				turned = append(turned, rejection{Workload: w, Name: name, Reason: "removed", At: stamp(c.sys.Now())})
-			}
-		}
-	}
+	turned := c.turned(name, e)
 	was := decided(e)
 	report, err := c.commit(func(l *lock) error {
 		e, err := c.still(l, &proposal{name: name, was: was})
@@ -334,18 +325,39 @@ func (c *command) remove(name string, yes bool) error {
 	}
 	fmt.Fprintf(c.stdout, "removed %s from this machine\n", name)
 	failed := c.complain(report)
-	// With it goes a draft of its new version.
+	if err := c.left(name, turned); err != nil {
+		fmt.Fprintf(c.stderr, "om: %v\n", err)
+		failed = true
+	}
+	return c.said(failed)
+}
+
+// turned is, for a skill from memory, a rejection of each workload its version in use names:
+// what its leaving this machine records, read before its files go.
+func (c *command) turned(name string, e *entry) []rejection {
+	var turned []rejection
+	if e != nil && e.Digest != nil && e.Source.Type == "promoted" {
+		data, _ := readLimited(filepath.Join(c.kept(name, *e.Digest), skillFile), maxFile)
+		if f, wrong := frontMatter(data); wrong == "" {
+			for _, w := range listed(f.metadata[workloadKey]) {
+				turned = append(turned, rejection{Workload: w, Name: name, Reason: "removed", At: stamp(c.sys.Now())})
+			}
+		}
+	}
+	return turned
+}
+
+// left records that a skill left this machine: the rejections turned, and the draft of its
+// new version, if one waits, deleted.
+func (c *command) left(name string, turned []rejection) error {
 	gone := c.pending()
 	if gone != nil && (gone.Update == nil || *gone.Update != name) {
 		gone = nil
 	}
-	if gone != nil || len(turned) > 0 {
-		if err := c.turnDown(gone, turned...); err != nil {
-			fmt.Fprintf(c.stderr, "om: %v\n", err)
-			failed = true
-		}
+	if gone == nil && len(turned) == 0 {
+		return nil
 	}
-	return c.said(failed)
+	return c.turnDown(gone, turned...)
 }
 
 // turn is om skills disable and enable: this machine's links off or on. The files stay.

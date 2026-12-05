@@ -441,7 +441,8 @@ func (s *Sync) settle(c *command, l *lock, e *entry, st *step, active bool, now 
 
 // leave removes from this machine a skill the account confirmed for it and now leaves out:
 // its links, working copy and versions, but a version the account says to keep moves to
-// .staged, where this machine still serves it. A copy edited here is kept, off, and is
+// .staged, where this machine still serves it; a skill from memory records a rejection of
+// its workloads. A copy edited here is kept, off, and is
 // neither offered nor linked again until a command changes it or the account has its key again.
 func (s *Sync) leave(c *command, l *lock, k string, e *entry, keep []string) {
 	name, _ := keyed(k)
@@ -458,10 +459,12 @@ func (s *Sync) leave(c *command, l *lock, k string, e *entry, keep []string) {
 			}
 		}
 	}
-	recorded := e.Links
+	recorded, turned := e.Links, c.turned(name, e)
 	delete(l.Skills, k)
 	c.after = append(c.after, func() error {
-		c.forget(name, recorded, keep) // best effort: one skill left behind does not undo the reply
+		// Best effort: one skill left behind, or a rejection unrecorded, does not undo the reply.
+		c.forget(name, recorded, keep)
+		c.left(name, turned)
 		return nil
 	})
 }
