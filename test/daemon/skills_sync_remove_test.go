@@ -107,10 +107,10 @@ func TestSkillsEditedCopiesAreKept(t *testing.T) {
 		a.times.Local = 30 * time.Millisecond
 		a.start()
 		a.ok("", "rollback", "pdf", "--yes", "--to", short(v1))
-		n.until("A to install the account's version", func() bool { return a.has("pdf", v2) })
-		if a.read(".openmachine/skills/personal/pdf/SKILL.md") != skMD("pdf", "# PDF 2\n") {
-			t.Fatalf("A after it dropped its edit:\n%s", a.tree())
-		}
+		// The lock names the version before its working copy is in place.
+		n.until("A to install the account's version", func() bool {
+			return a.has("pdf", v2) && a.read(".openmachine/skills/personal/pdf/SKILL.md") == skMD("pdf", "# PDF 2\n")
+		})
 		a.times.Local = time.Hour
 		a.start()
 		n.settle()

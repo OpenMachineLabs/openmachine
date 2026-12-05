@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -15,9 +16,18 @@ import (
 // sent is how many reports the machine has sent, answered or not.
 func (m *skMachine) sent() int { return len(m.n.cloud.attempts(m.id)) }
 
-// gaps are the times between the machine's reports from the one numbered from on.
+// gaps are the times between the machine's reports from the one numbered from on. A command
+// writes the lock more than once, and a report that caught it between two is left out: the
+// machine reports the lock as the command left it at once, and what is retried is that one.
 func (m *skMachine) gaps(from int) []time.Duration {
-	at := m.n.cloud.attempts(m.id)[from:]
+	m.n.cloud.mu.Lock()
+	sent := m.n.cloud.machine(m.id).sent
+	m.n.cloud.mu.Unlock()
+	at := m.n.cloud.attempts(m.id)
+	for from+1 < len(at) && !bytes.Equal(sent[from], sent[from+1]) {
+		from++
+	}
+	at = at[from:]
 	var gaps []time.Duration
 	for i := 1; i < len(at); i++ {
 		gaps = append(gaps, at[i].Sub(at[i-1]))
@@ -36,7 +46,7 @@ func TestSkillsReportsAreRetried(t *testing.T) {
 		n.cloud.set(func() { n.cloud.refusing = true })
 		from := a.sent()
 		v2 := a.updated("pdf", "# PDF 2\n")
-		n.until("four reports with no answer", func() bool { return a.sent() >= from+4 })
+		n.until("four reports with no answer", func() bool { return len(a.gaps(from)) >= 3 })
 		// Again after 30 seconds, then 60, doubling: here 50 milliseconds, then 100, then 200.
 		if gaps := a.gaps(from); gaps[0] < 45*time.Millisecond || gaps[1] < 95*time.Millisecond || gaps[2] < 190*time.Millisecond {
 			t.Fatalf("the report was sent again after %v", gaps)
@@ -54,7 +64,7 @@ func TestSkillsReportsAreRetried(t *testing.T) {
 		n.cloud.set(func() { n.cloud.refusing = true })
 		from = a.sent()
 		a.ok("", "disable", "pdf")
-		n.until("six reports with no answer", func() bool { return a.sent() >= from+6 })
+		n.until("six reports with no answer", func() bool { return len(a.gaps(from)) >= 5 })
 		if gaps := a.gaps(from); gaps[4] > 700*time.Millisecond || gaps[4] < 380*time.Millisecond {
 			t.Fatalf("the report was sent again after %v", gaps)
 		}
@@ -68,7 +78,8 @@ func TestSkillsReportsAreRetried(t *testing.T) {
 		from := a.sent()
 		a.ok("", "enable", "pdf")
 		n.until("the report to be answered", func() bool { e := n.cloud.last("dev_1", "pdf"); return e != nil && !e.Off && a.sent() >= from+4 })
-		if gaps := a.gaps(from); len(gaps) != 3 || gaps[0] < 45*time.Millisecond || gaps[1] < 95*time.Millisecond || gaps[2] < 190*time.Millisecond {
+		// Three refusals and the answer; with a report left out, two of the three are retries.
+		if gaps := a.gaps(from); len(gaps) < 2 || gaps[0] < 45*time.Millisecond || gaps[1] < 95*time.Millisecond || len(gaps) > 2 && gaps[2] < 190*time.Millisecond {
 			t.Fatalf("the report was sent again after %v", gaps)
 		}
 		n.settle()
@@ -106,6 +117,49 @@ func TestSkillsReportsAreRetried(t *testing.T) {
 		if e := n.cloud.last("dev_1", "pdf"); e == nil || e.Off {
 			t.Fatalf("after the 404 the account was told %+v", e)
 		}
+	})
+
+	t.Run("a pass that comes before the report is answered does not drop it", func(t *testing.T) {
+		// The account's change is not this machine's: its own report has not changed, so only the
+		// report that is owed asks for it.
+		answered := func() bool { e := n.cloud.last("dev_1", "pdf"); return e != nil && !e.Off && !a.linked("pdf") }
+		n.cloud.set(func() { n.cloud.statuses = []int{500} })
+		from := a.sent()
+		n.cloud.disable("pdf", true)
+		a.frame(false)
+		n.until("the report", func() bool { return a.sent() == from+1 })
+		// Its retry comes with no lease, and the next connection's first lease sends it.
+		a.set(func() { a.leased = false })
+		time.Sleep(4 * skTimes.Retry)
+		if a.sent() != from+1 || !a.linked("pdf") {
+			t.Fatalf("a machine with no lease reported: %d reports, linked %v", a.sent()-from, a.linked("pdf"))
+		}
+		a.set(func() { a.leased = true })
+		a.frame(true)
+		n.until("the account's change to reach A at its first lease", answered)
+		n.cloud.disable("pdf", false)
+		n.settle()
+
+		// A pass every 15 minutes, here every 20 milliseconds, comes before the retry, which stays.
+		a.times.Retry, a.times.RetryMax, a.times.Local = 300*time.Millisecond, 300*time.Millisecond, 20*time.Millisecond
+		from = a.sent()
+		a.start()
+		n.until("A's first report to be answered", func() bool { return a.sent() > from && a.linked("pdf") && a.idle() })
+		n.cloud.set(func() { n.cloud.statuses = []int{500} })
+		from = a.sent()
+		n.cloud.disable("pdf", true)
+		a.frame(false)
+		n.until("the report", func() bool { return a.sent() == from+1 })
+		n.until("the account's change to reach A at the retry", answered)
+		if gaps := a.gaps(from); len(gaps) != 1 || gaps[0] < 280*time.Millisecond {
+			t.Fatalf("the report was sent again after %v", gaps)
+		}
+		n.cloud.disable("pdf", false)
+		a.frame(false)
+		n.until("A to link pdf", func() bool { return a.linked("pdf") })
+		a.times = skTimes
+		a.start()
+		n.settle()
 	})
 }
 

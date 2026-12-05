@@ -492,8 +492,8 @@ type scMachine struct {
 	team, deactivated, offline bool
 	last                       *scReport
 	reports                    []*scReport
-	bodies                     [][]byte
 	at                         []time.Time               // when each report came
+	sent                       [][]byte                  // and what it was
 	imports                    []map[string]any          // the imports asked of it
 	results                    map[string]map[string]any // their results
 	reads                      []map[string]any
@@ -620,14 +620,13 @@ func (c *stubCloud) serve(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("OM-Skill-Name", url.PathEscape(string(file[0])))
 		w.Write(file[1])
 	default:
-		m.at = append(m.at, time.Now())
+		m.at, m.sent = append(m.at, time.Now()), append(m.sent, body)
 		if c.refusing {
 			panic(http.ErrAbortHandler)
 		}
 		if len(c.statuses) > 0 {
 			status := c.statuses[0]
 			if c.statuses = c.statuses[1:]; status != 0 {
-				m.bodies = append(m.bodies, body)
 				c.refuse(w, status, map[int]string{404: "not_found", 409: "skill_changed", 429: "rate_limited"}[status])
 				return
 			}
@@ -638,7 +637,6 @@ func (c *stubCloud) serve(w http.ResponseWriter, r *http.Request) {
 			c.refuse(w, 400, "invalid_fields")
 			return
 		}
-		m.bodies = append(m.bodies, body)
 		var out bytes.Buffer
 		json.NewEncoder(&out).Encode(c.report(route[1], m, report))
 		w.Header().Set("Content-Type", "application/json")
@@ -808,6 +806,19 @@ func (c *stubCloud) report(device string, m *scMachine, r *scReport) map[string]
 		}
 		if m.last == nil || fmt.Sprint(m.last.Staged, len(m.last.Skills)) != fmt.Sprint(r.Staged, len(r.Skills)) {
 			c.changed() // holders of a version may have changed
+		}
+		// So does this device coming to hold, or no longer holding, a version another device waits for or failed to fetch.
+		next := &scMachine{last: r}
+		for id, o := range c.machines {
+			if id == device || o.last == nil {
+				continue
+			}
+			for _, e := range o.last.Skills {
+				if s := c.skills[e.Key]; s != nil && s.version != nil && (e.State == "waiting" || e.State == "failed") &&
+					m.holds(e.Key, *s.version) != next.holds(e.Key, *s.version) {
+					c.changed()
+				}
+			}
 		}
 	}
 	m.last = r
@@ -1040,7 +1051,7 @@ func (c *stubCloud) result(device, id string) map[string]any {
 func (c *stubCloud) reports(device string) int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return len(c.machine(device).bodies)
+	return len(c.machine(device).sent)
 }
 
 // last is a machine's last report's entry for a skill, nil when it has none.

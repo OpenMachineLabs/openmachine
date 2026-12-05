@@ -88,7 +88,7 @@ type SkillsSync struct {
 	reported   time.Time // when the last report was sent
 	backoff    time.Duration
 	retryAt    time.Time // when what waits is tried again; zero when nothing waits
-	retryPost  bool      // what waits is a report
+	retryPost  bool      // a report got no answer: it is owed until one is answered
 	refused    string    // device and account of a 403 skills_person_required
 	refusedAt  time.Time
 	dailyOwing atomic.Bool // the day's minute passed with no pass under a lease
@@ -236,22 +236,24 @@ func (s *SkillsSync) Run(ctx context.Context) {
 // target, the report where one is due, and what its reply says; then again while something
 // changed or was cut, at most three times.
 func (s *SkillsSync) pass(ctx context.Context, w skillsWant) {
-	now := time.Now()
-	retry := !s.retryAt.IsZero() && !now.Before(s.retryAt)
-	post := w.report || retry && s.retryPost || w.first && s.retryPost
+	// A report that got no answer stays owed until one is answered: a pass that comes before
+	// its retry, or with no lease, leaves it and the time it is tried again.
+	retry := !s.retryAt.IsZero() && !time.Now().Before(s.retryAt)
+	post := w.report || (retry || w.first) && s.retryPost
 	if w.daily {
 		s.dailyOwing.Store(true)
 	}
 	w.daily = s.dailyOwing.Load()
-	s.retryAt = time.Time{}
+	if retry {
+		s.retryAt = time.Time{}
+	}
 	later := func(report bool) {
 		// What waits is tried again after 30 seconds, doubling each time up to 15 minutes.
-		if s.backoff = min(max(s.backoff*2, s.t.Retry), s.t.RetryMax); report || !s.retryPost {
-			s.retryPost = report
+		if s.retryPost = s.retryPost || report; s.retryAt.IsZero() {
+			s.backoff = min(max(s.backoff*2, s.t.Retry), s.t.RetryMax)
+			s.retryAt = time.Now().Add(s.backoff)
 		}
-		s.retryAt = time.Now().Add(s.backoff)
 	}
-	s.retryPost = false
 	for round := 0; round < 3 && ctx.Err() == nil; round++ {
 		report, err := s.sync.Prepare(w.daily)
 		if err != nil {
@@ -291,7 +293,7 @@ func (s *SkillsSync) pass(ctx context.Context, w skillsWant) {
 		if !s.spend(ctx, 2, s.reported.Add(s.t.Between)) {
 			return
 		}
-		s.reported = time.Now()
+		s.reported, s.retryAt = time.Now(), time.Time{}
 		rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		status, _, body, err := s.m.Post(rctx, "", report.Body, skillsReply)
 		cancel()
@@ -305,7 +307,7 @@ func (s *SkillsSync) pass(ctx context.Context, w skillsWant) {
 			later(true)
 			return
 		case status == http.StatusForbidden && refusal.Code == "skills_person_required":
-			s.refused, s.refusedAt = s.device+" "+s.m.Account(), time.Now()
+			s.refused, s.refusedAt, s.retryPost = s.device+" "+s.m.Account(), time.Now(), false
 			s.dailyOwing.Store(false)
 			if err := s.sync.Note("skills_person_required"); err != nil {
 				log.Printf("native: skills: %v", err)
@@ -314,7 +316,7 @@ func (s *SkillsSync) pass(ctx context.Context, w skillsWant) {
 		case status != http.StatusOK:
 			// Any other status counts as answered, a Cloud without skills yet included: the
 			// next pass that reports tries again.
-			s.lastSum, s.answered = report.Sum, true
+			s.lastSum, s.answered, s.retryPost = report.Sum, true, false
 			s.dailyOwing.Store(false)
 			return
 		}
@@ -325,7 +327,7 @@ func (s *SkillsSync) pass(ctx context.Context, w skillsWant) {
 			return
 		}
 		s.sync.Answered(report)
-		s.last, s.lastSum, s.answered, s.backoff = body, report.Sum, true, 0
+		s.last, s.lastSum, s.answered, s.backoff, s.retryPost = body, report.Sum, true, 0, false
 		s.mu.Lock()
 		s.tag, s.tagged = &out.Tag, true
 		s.mu.Unlock()
