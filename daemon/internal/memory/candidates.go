@@ -279,7 +279,7 @@ func (c *command) grownLines() {
 	switch g := c.grown(); {
 	case g.Unread:
 	case g.Draft != "" && !g.Again:
-		fmt.Fprintf(c.stdout, "The skill draft %s is saved and not yet installed: if this task is of its kind and the person is answering you, ask once more at its end, the last time (%s).\n", g.Draft, guide)
+		fmt.Fprintf(c.stdout, "The skill draft %s waits: if this task is of its kind and the person is answering you, ask once more at its end, the last time (%s).\n", g.Draft, guide)
 	case g.Draft != "":
 	default:
 		listed := 0

@@ -40,7 +40,7 @@ most often a fact about one machine.
   adds  workload: "ios-testflight-release"  (reuse a name brief lists)  and
   outcome: "verified" | "failed" | "corrected" (by the person) | "unverified";
   and  skill: "NAME"  when it followed a skill and went wrong or was corrected.
-  An experiment takes  skill: "NAME"  the same way.
+  An experiment may add  skill: "NAME"  too.
 
   ---
   topic: "asr-batch-size"

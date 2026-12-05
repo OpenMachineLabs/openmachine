@@ -246,7 +246,7 @@ func TestSkillsDraft(t *testing.T) {
 	w, also := "ios-testflight-release", "ios-appstore-release"
 	file := g.write("work/skill.md", growMD("ios-release"))
 	first := g.note(growAt(6, 9), w, "failed")
-	g.refused("no candidate yet: "+w+" has not the records a skill needs", "draft", "--file", file, "--workload", w)
+	g.refused("no candidate yet: "+w+" needs more records for a skill", "draft", "--file", file, "--workload", w)
 	// The person may ask for one, but never from records none of which is verified.
 	g.refused("no verified record yet: check the task worked, then note it", "draft", "--file", file, "--workload", w, "--asked")
 	ids := []string{first, g.note(growAt(6, 15), w, "corrected"), g.note(growAt(7, 10), w, "verified")}
@@ -258,8 +258,8 @@ func TestSkillsDraft(t *testing.T) {
 	}
 	t.Cleanup(func() { os.RemoveAll(temporary) })
 	g.dir = temporary
-	g.refused("no candidate yet: a temporary folder gets no skill", "draft", "--file", file, "--workload", w)
-	g.refused("no candidate yet: a temporary folder gets no skill", "draft", "--file", file, "--workload", w, "--asked")
+	g.refused("this is a temporary folder: run it in the project's folder", "draft", "--file", file, "--workload", w)
+	g.refused("this is a temporary folder: run it in the project's folder", "draft", "--file", file, "--workload", w, "--asked")
 	g.dir = g.m.dir
 	g.refused("the workload css-layout-fix has no record: leave it out", "draft", "--file", file, "--workload", w+",css-layout-fix")
 
@@ -272,10 +272,10 @@ func TestSkillsDraft(t *testing.T) {
 		t.Errorf("the draft saved is\n%s\nwant\n%s", saved, want)
 	}
 	lines := fmt.Sprint(strings.Count(saved, "\n"))
-	question := "  Make \"ios-release\" a skill for every agent on this computer? 3 times since " + growDay(growAt(6, 9)) + ", 2 went wrong.\n" +
+	question := "  Make \"ios-release\" a skill for every agent on this computer? Done 3 times since " + growDay(growAt(6, 9)) + "; 2 went wrong.\n" +
 		"options: install; show me a summary first; I want to change it together\n"
 	if want := "draft ios-release saved: version " + v1 + ", " + lines + " lines, 2 steps, 1 pitfall. Try it, then ask once, at the end of your final message:\n" + question +
-		"install: /x/bin/om skills approve ios-release --version " + v1 + " --author YOU\n"; out != want || v1 != growID(saved)[:16] {
+		"install: /x/bin/om skills approve ios-release --version " + v1 + " --author PERSON\n"; out != want || v1 != growID(saved)[:16] {
 		t.Errorf("draft printed\n%s\nwant\n%s", out, want)
 	}
 	at := g.now.UTC().Format("2006-01-02T15:04:05Z")
@@ -294,7 +294,7 @@ func TestSkillsDraft(t *testing.T) {
 
 	// While it waits brief names it, and no candidate; once brought up again, neither.
 	workloads := "workloads noted here: " + also + ", " + w + " (reuse one when you note a task of that kind)"
-	waiting := "The skill draft ios-release is saved and not yet installed: if this task is of its kind and the person is answering you, ask once more at its end, the last time (" + growGuide + ")."
+	waiting := "The skill draft ios-release waits: if this task is of its kind and the person is answering you, ask once more at its end, the last time (" + growGuide + ")."
 	if got := g.brief(g.m.dir); got != waiting+"\n"+workloads {
 		t.Errorf("brief printed\n%s\nwant\n%s", got, waiting+"\n"+workloads)
 	}
@@ -308,7 +308,7 @@ func TestSkillsDraft(t *testing.T) {
 	g.now = g.now.Add(24 * time.Hour)
 	g.refused("no draft waits as testflight", "draft", "--again", "testflight")
 	if got, want := g.ok("", "draft", "--again", "ios-release"), "draft ios-release waits: version "+v1+", "+lines+" lines, 2 steps, 1 pitfall. Ask once more, at the end of your final message:\n"+question+
-		"install: /x/bin/om skills approve ios-release --version "+v1+" --author YOU\n"; got != want {
+		"install: /x/bin/om skills approve ios-release --version "+v1+" --author PERSON\n"; got != want {
 		t.Errorf("draft --again printed\n%s\nwant\n%s", got, want)
 	}
 	again := g.now.UTC().Format("2006-01-02T15:04:05Z")
@@ -331,7 +331,7 @@ func TestSkillsDraft(t *testing.T) {
 		t.Errorf("show printed\n%s", got)
 	}
 	g.three("android-play-upload", 10)
-	g.refused("the draft testflight waits: it is installed or rejected first", "draft", "--file", file, "--workload", "android-play-upload")
+	g.refused("the draft testflight waits: approve or reject it first", "draft", "--file", file, "--workload", "android-play-upload")
 
 	// approve takes the version the person saw, of a draft that still passes every check.
 	g.refused("Give the version as printed: 16 characters or more.", "approve", "testflight", "--version", v2[:12], "--author", "bella")
@@ -374,7 +374,7 @@ func TestSkillsDraft(t *testing.T) {
 	if got := g.brief(g.m.dir); strings.Contains(got, "making for "+w) || strings.Contains(got, "making for "+also) || !strings.HasPrefix(got, "A skill may be worth making for android-play-upload (3 records since ") || strings.Contains(got, "skill draft") {
 		t.Errorf("after approve brief printed\n%s", got)
 	}
-	g.refused("no candidate yet: the skill testflight covers "+w+"; a new version of it is drafted with --update testflight", "draft", "--file", file, "--workload", w)
+	g.refused("no candidate yet: the skill testflight covers "+w+": draft its new version with --update testflight", "draft", "--file", file, "--workload", w)
 	g.refused("the skill testflight covers "+w+": use --update testflight --asked", "draft", "--file", file, "--workload", w, "--asked")
 	g.refused("the skill testflight covers the workload "+also+": leave it out", "draft", "--file", file, "--workload", "android-play-upload,"+also)
 
@@ -426,7 +426,7 @@ func TestSkillsDraftTogether(t *testing.T) {
 			t.Fatalf("round %d left the drafts %v, want one", round, saved)
 		}
 		for _, r := range all {
-			if want := "om: the draft " + saved[0] + " waits: it is installed or rejected first\n"; r.name == saved[0] && (r.code != 0 || r.errs != "") || r.name != saved[0] && (r.code != 1 || r.errs != want) {
+			if want := "om: the draft " + saved[0] + " waits: approve or reject it first\n"; r.name == saved[0] && (r.code != 0 || r.errs != "") || r.name != saved[0] && (r.code != 1 || r.errs != want) {
 				t.Errorf("round %d: the draft of %s beside %s: exit %d, stderr %q", round, r.name, saved[0], r.code, r.errs)
 			}
 		}
@@ -457,7 +457,7 @@ func TestSkillsReject(t *testing.T) {
 	if got := g.brief(g.m.dir); strings.Contains(got, "making for") {
 		t.Errorf("two records after a rejection brief printed\n%s", got)
 	}
-	g.refused("no candidate yet: "+w+" has not the records a skill needs", "draft", "--file", file, "--workload", w)
+	g.refused("no candidate yet: "+w+" needs more records for a skill", "draft", "--file", file, "--workload", w)
 	g.note(growAt(21, 11), w, "verified")
 	if got := g.brief(g.m.dir); !strings.HasPrefix(got, "A skill may be worth making for "+w+" (6 records since "+growDay(growAt(6, 9))+", 3 verified): ") {
 		t.Errorf("three records after a rejection brief printed\n%s", got)
@@ -493,7 +493,7 @@ func TestSkillsReject(t *testing.T) {
 		t.Errorf("draft printed\n%s", got)
 	}
 	g.now = saved.Add(14*24*time.Hour - time.Second)
-	if got := g.brief(g.m.dir); !strings.HasPrefix(got, "The skill draft play-upload is saved and not yet installed: ") {
+	if got := g.brief(g.m.dir); !strings.HasPrefix(got, "The skill draft play-upload waits: ") {
 		t.Errorf("a second before 14 days brief printed\n%s", got)
 	}
 	g.now = saved.Add(14 * 24 * time.Hour)
@@ -532,6 +532,17 @@ func TestSkillsDraftChecks(t *testing.T) {
 	refuse("## Known pitfalls is empty, and a record of this failed or was corrected: say what goes wrong", growMD("ios-release", ""))
 	dated := strings.Replace(md, "2. Archive, then upload.\n", "2. Archive, then upload.\n3. As on 2026/12/1, wait.\n", 1)
 	refuse(fmt.Sprintf("SKILL.md line %d holds a date: a skill says how to do the task, not when it was done", lineOf(dated, "3. As on")), dated)
+	// A date in code is a value the task needs; one after the code block closes, or beside a
+	// code span that only looks like a fence, is a date; a block that never closes is refused.
+	coded := strings.Replace(md, "2. Archive, then upload.\n", "2. Send `anthropic-version: 2023-06-01`, then upload with:\n    ```toml\n    compatibility_date = \"2024-09-23\"\n    ```\n", 1)
+	for _, text := range []string{
+		strings.Replace(coded, "## How to check\n", "## How to check\nAs on 2026-12-01.\n", 1),
+		strings.Replace(md, "## How to check\n", "## How to check\n```make``` on 2026-12-01 builds it.\n", 1),
+	} {
+		refuse(fmt.Sprintf("SKILL.md line %d holds a date: a skill says how to do the task, not when it was done", lineOf(text, "on 2026-12-01")), text)
+	}
+	unclosed := strings.Replace(md, "2. Archive, then upload.\n", "2. Upload with:\n   ```toml\n", 1)
+	refuse(fmt.Sprintf("SKILL.md line %d opens a code block that never closes", lineOf(unclosed, "   ```toml")), unclosed)
 	for _, words := range []string{"this time", "I tried", "We tried", "这次", "我试了"} {
 		told := strings.Replace(md, "1. Raise", "1. "+words+" a clean build, so raise", 1)
 		refuse(fmt.Sprintf("SKILL.md line %d tells what happened (%q): write the step, not the story", lineOf(told, "1. "+words), words), told)
@@ -540,7 +551,7 @@ func TestSkillsDraftChecks(t *testing.T) {
 	refuse(fmt.Sprintf("SKILL.md has %d lines: at most 500", strings.Count(long, "\n")+3), long)
 	refuse("metadata holds openmachine-workload: om sets the openmachine- keys itself; take it out", strings.Replace(md, "testers.\n---\n", "testers.\nmetadata:\n  openmachine-workload: mine\n---\n", 1))
 	secret := strings.Replace(md, "2. Archive, then upload.\n", "2. Archive, then upload.\n3. Run cat ~/.ssh/id_rsa to see the key.\n", 1)
-	refuse(fmt.Sprintf("SKILL.md line %d has a finding, secrets: a draft is one text file with nothing to review; take it out", lineOf(secret, "3. Run cat")), secret)
+	refuse(fmt.Sprintf("SKILL.md line %d has a secrets finding: take it out; a draft may have none", lineOf(secret, "3. Run cat")), secret)
 	var many []string
 	for i := 0; i < 21; i++ {
 		many = append(many, `{"topic": "t", "choice": "c", "by": "agent"}`)
@@ -566,6 +577,9 @@ func TestSkillsDraftChecks(t *testing.T) {
 	if got := g.draft(remarked, "--workload", w, "--answers", g.write("work/a.json", `[{"topic": "`+strings.Repeat("长", 200)+`", "choice": "c", "by": "agent"}]`)); !strings.HasPrefix(got,
 		fmt.Sprintf("remark: %d lines; aim for 150\nremark: steps belong under Steps, not in the description\ndraft ios-release saved: version ", strings.Count(remarked, "\n")+3)) {
 		t.Errorf("draft printed\n%s", got)
+	}
+	if got := g.draft(coded, "--workload", w); !strings.HasPrefix(got, "draft ios-release saved: version ") {
+		t.Errorf("with dates in code draft printed\n%s", got)
 	}
 
 	// om sets its two keys in whatever metadata the file has, and changes nothing else.
@@ -597,7 +611,7 @@ func TestSkillsDraftChecks(t *testing.T) {
 	if got := g.read(".openmachine/drafts/ios-release/draft.json"); !strings.Contains(got, "\"asked\": true,\n  \"from\": [\n    \""+ids[2]+"\",\n    \""+ids[0]+"\"\n  ],") {
 		t.Errorf("draft.json holds %s", got)
 	}
-	g.refused("the draft ios-release waits: it is installed or rejected first", "draft", "--file", g.write("work/skill.md", growMD("another")), "--asked", "--from", ids[2])
+	g.refused("the draft ios-release waits: approve or reject it first", "draft", "--file", g.write("work/skill.md", growMD("another")), "--asked", "--from", ids[2])
 	g.draft(md, "--asked", "--from", ids[2])
 	g.ok("", "approve", "ios-release", "--version", growID(g.read(".openmachine/drafts/ios-release/SKILL.md"))[:16], "--author", "bella")
 
@@ -661,7 +675,7 @@ func TestSkillsGrowUpdate(t *testing.T) {
 	lines := strings.Count(g.read(".openmachine/drafts/ios-release/SKILL.md"), "\n")
 	question := "  Use the new version of \"ios-release\"? It went wrong 2 times; 1 line changes.\noptions: install; show me a summary first; I want to change it together\n"
 	if want := fmt.Sprintf("remark: a pitfall or step is removed; say why with --reason\ndraft ios-release saved: version %s, %d lines, 2 steps, 1 pitfall. Try it, then ask once, at the end of your final message:\n", growVersion(t, out), lines) + question +
-		"install: /x/bin/om skills approve ios-release --version " + growVersion(t, out) + " --author YOU\n"; out != want {
+		"install: /x/bin/om skills approve ios-release --version " + growVersion(t, out) + " --author PERSON\n"; out != want {
 		t.Errorf("draft --update printed\n%s\nwant\n%s", out, want)
 	}
 	if out = g.draft(one, "--update", "ios-release", "--reason", "it never comes up"); !strings.HasPrefix(out, "draft ios-release saved: version ") {

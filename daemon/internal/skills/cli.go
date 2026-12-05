@@ -30,9 +30,9 @@ const usage = `usage: om skills add SOURCE [--skill NAME]... [--all] [--yes [--v
        om skills draft --file FILE [--workload W[,W...] | --update NAME [--reason TEXT]] [--asked [--from ID,ID...]] [--answers FILE]
                                                 for an agent: save a skill written from memory
        om skills draft --again NAME             for an agent: bring a saved draft up once more
-       om skills approve NAME --version ID --author A
+       om skills approve NAME --version ID --author PERSON
                                                 after the person's yes: install a draft
-       om skills reject (NAME | --workload W) --author A [--reason R]`
+       om skills reject (NAME | --workload W) --author PERSON [--reason R]`
 
 // errUsage is a command line om skills does not have; errSaid, a failure it already printed.
 var errUsage, errSaid = errors.New("usage"), errors.New("said")

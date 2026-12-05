@@ -357,9 +357,12 @@ var (
 	// The sections every draft has.
 	sections = []string{"## When to use", "## Steps", "## Known pitfalls", "## How to check"}
 	itemForm = regexp.MustCompile(`^(\d+[.)]|[-*+])\s+\S`)
-	// A date, and the words of a story of what happened: a skill says how, not when.
+	// A date, and the words of a story of what happened: a skill says how, not when. A date in
+	// code, a fenced block or a code span, is a value the task needs, such as an API version.
 	dated    = regexp.MustCompile(`\b(19|20)\d{2}[-/]\d{1,2}[-/]\d{1,2}\b|(19|20)\d{2}\s*年\s*\d{1,2}\s*月`)
 	narrated = regexp.MustCompile(`(?i)\bthis time\b|\bI tried\b|\bwe tried\b|这次|我试了`)
+	fence    = regexp.MustCompile("^[ \t]*(`{3,}|~{3,})")
+	span     = regexp.MustCompile("``.*?``|`[^`]*`")
 	// Steps written in a description.
 	stepped = regexp.MustCompile(`(?i)(^|\s)1[.)]\s|\bfirst\b.*\bthen\b|先.*再`)
 	omLine  = regexp.MustCompile(`^\s*` + workloadKey + `:|^\s*` + sourcesKey + `:`)
@@ -425,7 +428,7 @@ func checkAnswers(answers []answer) error {
 func (c *command) examine(in drafted, l *lock, r *memory.Records, g memory.Grown) (*measured, error) {
 	switch {
 	case r.Temporary():
-		return nil, noCandidate("a temporary folder gets no skill")
+		return nil, &refusal{text: "this is a temporary folder: run it in the project's folder"}
 	case g.Unread:
 		return nil, noCandidate("the skills and rejections on this machine cannot all be read")
 	}
@@ -467,13 +470,13 @@ func (c *command) examine(in drafted, l *lock, r *memory.Records, g memory.Grown
 		case by != "" && i == 0 && in.asked:
 			return nil, &refusal{text: "the skill " + by + " covers " + w + ": use --update " + by + " --asked"}
 		case by != "" && i == 0:
-			return nil, noCandidate("the skill " + by + " covers " + w + "; a new version of it is drafted with --update " + by)
+			return nil, noCandidate("the skill " + by + " covers " + w + ": draft its new version with --update " + by)
 		case by != "":
 			return nil, &refusal{text: "the skill " + by + " covers the workload " + w + ": leave it out"}
 		case i == 0 && j >= 0:
 			m.candidate = &candidates[j]
 		case i == 0 && !in.asked:
-			return nil, noCandidate(w + " has not the records a skill needs")
+			return nil, noCandidate(w + " needs more records for a skill")
 		case i > 0 && r.Of(w).Count == 0:
 			return nil, &refusal{text: "the workload " + w + " has no record: leave it out"}
 		}
@@ -518,16 +521,30 @@ func (c *command) examine(in drafted, l *lock, r *memory.Records, g memory.Grown
 			return nil, &refusal{text: "SKILL.md has no section " + heading}
 		}
 	}
+	open, opened := "", 0 // the fence of the code block a line is in, and the line it opened on
 	for n, line := range lines {
-		if dated.MatchString(line) {
+		prose := ""
+		f := fence.FindStringSubmatch(line)
+		switch {
+		case open == "" && f != nil && !(f[1][0] == '`' && strings.Contains(line[len(f[0]):], "`")):
+			open, opened = f[1], n+1
+		case open != "" && f != nil && f[1][0] == open[0] && len(f[1]) >= len(open) && strings.TrimSpace(line[len(f[0]):]) == "":
+			open = ""
+		case open == "":
+			prose = span.ReplaceAllString(line, "")
+		}
+		if dated.MatchString(prose) {
 			return nil, fmt.Errorf("SKILL.md line %d holds a date: a skill says how to do the task, not when it was done", n+1)
 		} else if words := narrated.FindString(line); words != "" {
 			return nil, fmt.Errorf("SKILL.md line %d tells what happened (%q): write the step, not the story", n+1, words)
 		}
 	}
+	if open != "" {
+		return nil, fmt.Errorf("SKILL.md line %d opens a code block that never closes", opened)
+	}
 	if len(v.findings) > 0 {
 		f := v.findings[0]
-		return nil, fmt.Errorf("SKILL.md line %d has a finding, %s: a draft is one text file with nothing to review; take it out", f.Line, f.Rule)
+		return nil, fmt.Errorf("SKILL.md line %d has a %s finding: take it out; a draft may have none", f.Line, f.Rule)
 	}
 	steps, _ := section(lines, "## Steps")
 	pitfalls, _ := section(lines, "## Known pitfalls")
@@ -708,7 +725,7 @@ func (c *command) draft(path string, workloads []string, update, reason string, 
 		g := c.grown(l, c.sys.Now())
 		prior := c.pending()
 		if prior != nil && !prior.same(workload, update, name) {
-			return &refusal{name: prior.name, text: "the draft " + prior.name + " waits: it is installed or rejected first"}
+			return &refusal{name: prior.name, text: "the draft " + prior.name + " waits: approve or reject it first"}
 		}
 		if m, err = c.examine(in, l, memory.Read(c.home, c.dir, g), g); err != nil {
 			return err
@@ -817,10 +834,10 @@ func (c *command) question(d *draft, m *measured) {
 	case d.Asked:
 		fmt.Fprintf(c.stdout, "  Make %q a skill for every agent on this computer, as you asked?\n", d.name)
 	default:
-		fmt.Fprintf(c.stdout, "  Make %q a skill for every agent on this computer? %d times since %s, %d went wrong.\n", d.name, n.Count, memory.Day(n.Since), n.Wrong)
+		fmt.Fprintf(c.stdout, "  Make %q a skill for every agent on this computer? Done %d times since %s; %d went wrong.\n", d.name, n.Count, memory.Day(n.Since), n.Wrong)
 	}
 	fmt.Fprintln(c.stdout, "options: install; show me a summary first; I want to change it together")
-	fmt.Fprintf(c.stdout, "install: %s skills approve %s --version %s --author YOU\n", c.self, d.name, short(m.v.digest, 16))
+	fmt.Fprintf(c.stdout, "install: %s skills approve %s --version %s --author PERSON\n", c.self, d.name, short(m.v.digest, 16))
 }
 
 // reexamine runs every check again on the saved draft d.
@@ -880,20 +897,11 @@ func (c *command) again(name string) error {
 	return nil
 }
 
-// author is who a draft's approval or rejection is recorded as said by, as --author gives it.
-func (c *command) author(given string) (string, error) {
-	return given, nil
-}
-
 // approve is om skills approve: the saved draft, checked again, installed on this machine
 // as approved from a draft by author, and the draft deleted. version is the ID draft
 // printed, which the saved draft must still have.
 func (c *command) approve(name, version, author string) error {
 	if err := c.writable(); err != nil {
-		return err
-	}
-	by, err := c.author(author)
-	if err != nil {
 		return err
 	}
 	d := c.saved(name)
@@ -915,7 +923,7 @@ func (c *command) approve(name, version, author string) error {
 	}
 	from := source{Type: "promoted"}
 	m.v.source = from
-	report, err := c.install(&proposal{name: name, v: m.v, was: decided(l.Skills[key(name)]), source: &from, flags: []finding{}, via: "draft", by: &by})
+	report, err := c.install(&proposal{name: name, v: m.v, was: decided(l.Skills[key(name)]), source: &from, flags: []finding{}, via: "draft", by: &author})
 	if err != nil {
 		return err
 	}
@@ -928,15 +936,11 @@ func (c *command) approve(name, version, author string) error {
 // no new version of a skill from memory. It deletes the draft it names, if one is saved, and
 // records the rejection; it writes only drafts/.
 func (c *command) reject(name, workload, author, reason string) error {
-	by, err := c.author(author)
-	if err != nil {
-		return err
-	}
 	l, err := c.current()
 	if err != nil {
 		return err
 	}
-	turned := rejection{Workload: workload, Name: name, Reason: reason, Author: by, At: stamp(c.sys.Now())}
+	turned := rejection{Workload: workload, Name: name, Reason: reason, Author: author, At: stamp(c.sys.Now())}
 	var gone *draft
 	if workload != "" {
 		if !memory.WorkloadName(workload) {
