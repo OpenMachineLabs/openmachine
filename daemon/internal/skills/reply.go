@@ -239,20 +239,14 @@ func (s *Sync) Apply(r *Report, body []byte, fresh, daily bool) (*Outcome, error
 func (s *Sync) plan(c *command, r *Report, st *step, out *Outcome) {
 	e, sk := r.lock.Skills[st.key], st.skill
 	// An own version stays while the account's change is the one it was set against.
-	if s.mine(e) && e.Pin != nil {
+	switch {
+	case s.mine(e) && e.Pin != nil:
 		own := *e.Pin
 		st.pin = &own
-	}
-	switch st.offer {
-	case "review":
+	case st.offer == "review" && sk.Version != nil && e.Digest != nil:
 		// The account took the offer as this machine's version to review: the version in use
 		// stays its own, never one held for review.
-		st.pin = nil
-		if sk.Version != nil && e.Digest != nil {
-			st.pin = &pin{Digest: *e.Digest, Base: r.offered[st.key], Against: sk.Change}
-		}
-	case "created", "joined":
-		st.pin = nil
+		st.pin = &pin{Digest: *e.Digest, Base: r.offered[st.key], Against: sk.Change}
 	}
 	if p := st.pin; p != nil && (p.Against != sk.Change || sk.Version != nil && p.Digest == *sk.Version || e.Digest == nil || p.Digest != *e.Digest) {
 		// The Console set the account version since, even to one it had before: this machine follows it.
@@ -407,12 +401,6 @@ func (s *Sync) settle(c *command, l *lock, e *entry, st *step, active bool, now 
 	if e.Found != nil && (sk.Version == nil || e.Found.Digest != *sk.Version) {
 		e.Found = nil
 	}
-	if e.Digest != nil && sk.Version != nil && *e.Digest == *sk.Version {
-		e.Cloud.Failed, e.Cloud.Waiting, e.Cloud.Holder, e.Found = nil, "", "", nil
-		if e.Review != nil && e.Review.Digest == *e.Digest {
-			e.Review = nil
-		}
-	}
 	if st.newer != nil {
 		e.Upstream = st.newer
 	}
@@ -421,33 +409,19 @@ func (s *Sync) settle(c *command, l *lock, e *entry, st *step, active bool, now 
 		if !st.adopt && e.Digest != nil && c.altered(st.name, *e.Digest) {
 			return // edited since the report: never replaced
 		}
-		v, digest, at := st.install, st.install.digest, stamp(now)
-		if c.keep(st.name, digest, v.files) != nil {
-			return
-		}
-		flags := append([]finding{}, sk.Approved.Flags...)
-		e.Digest, e.Pin, e.Found = &digest, nil, nil
-		e.Approved = &approval{Via: sk.Approved.Via, By: sk.Approved.By, At: sk.Approved.At, Flags: flags}
-		if src := sk.Source; src != nil && (src.Type == "git" || src.Type == "url" || src.Type != e.Source.Type) {
-			e.Source = src.source()
+		from := e.Source
+		if src := sk.Source; src != nil && (src.Type == "git" || src.Type == "url" || src.Type != from.Type) {
+			from = src.source()
 		}
 		var commit *string
-		if e.Source.Type == "git" && e.Source.Commit != "" {
-			commit = &e.Source.Commit
+		if from.Type == "git" && from.Commit != "" {
+			commit = &from.Commit
 		}
-		e.Versions = slices.DeleteFunc(e.Versions, func(k kept) bool { return k.Digest == digest })
-		e.Versions = slices.Insert(e.Versions, 0, kept{Digest: digest, At: at, Commit: commit, Flags: &flags})
-		if e.Review != nil && e.Review.Digest == digest {
-			// The version this machine held for review is the account's now.
-			e.Review = nil
+		approved := approval{Via: sk.Approved.Via, By: sk.Approved.By, At: sk.Approved.At, Flags: append([]finding{}, sk.Approved.Flags...)}
+		if c.use(e, st.name, st.install, approved, commit, st.adopt) != nil {
+			return
 		}
-		if e.Upstream != nil && e.Upstream.Newer != nil && e.Upstream.Newer.Digest == digest {
-			e.Upstream.Newer = nil
-		}
-		e.Cloud.Failed, e.Cloud.Waiting, e.Cloud.Holder = nil, "", ""
-		if !st.adopt {
-			c.after = append(c.after, func() error { return replaceTree(c.work(st.name), v.files) })
-		}
+		e.Source = from
 	case st.found != nil:
 		if c.stage(st.name, st.found.Digest, st.stage.files) == nil {
 			e.Found = st.found
@@ -455,6 +429,13 @@ func (s *Sync) settle(c *command, l *lock, e *entry, st *step, active bool, now 
 		}
 	case st.fetched || st.failed != nil:
 		e.Cloud.Failed, e.Cloud.Waiting, e.Cloud.Holder = st.failed, st.waiting, st.holder
+	}
+	if e.Digest != nil && sk.Version != nil && *e.Digest == *sk.Version {
+		// The account's version is in use: why it was not, and a version held for review that it is, go.
+		e.Cloud.Failed, e.Cloud.Waiting, e.Cloud.Holder, e.Found = nil, "", "", nil
+		if e.Review != nil && e.Review.Digest == *e.Digest {
+			e.Review = nil
+		}
 	}
 }
 
@@ -480,18 +461,7 @@ func (s *Sync) leave(c *command, l *lock, k string, e *entry, keep []string) {
 	recorded := e.Links
 	delete(l.Skills, k)
 	c.after = append(c.after, func() error {
-		for _, folder := range c.agents() {
-			if path := filepath.Join(folder, name); c.ours(path, slices.Contains(recorded, c.tilde(path))) {
-				os.Remove(path)
-			}
-		}
-		staged, _ := filepath.Glob(filepath.Join(c.scoped(), ".staged", "*", name))
-		staged = slices.DeleteFunc(staged, func(dir string) bool {
-			return slices.Contains(keep, "sha256:"+filepath.Base(filepath.Dir(dir)))
-		})
-		for _, dir := range append(staged, c.work(name), filepath.Join(c.scoped(), ".versions", name)) {
-			os.RemoveAll(dir)
-		}
+		c.forget(name, recorded, keep) // best effort: one skill left behind does not undo the reply
 		return nil
 	})
 }
@@ -507,6 +477,9 @@ func (s *Sync) fetch(name, digest string, holders []string) (*version, *failure,
 		return nil, &failure{Code: "no_holder"}, ""
 	}
 	now := s.sys.Now()
+	if was, ok := s.asked[digest]; ok && now.Sub(was.at) < 24*time.Hour {
+		return nil, was.failed, "" // this machine's checks refused the version, whoever sends it
+	}
 	var last *failure
 	waiting, reachable := "", false
 	for _, holder := range holders {
@@ -516,9 +489,7 @@ func (s *Sync) fetch(name, digest string, holders []string) (*version, *failure,
 		reachable = true
 		mark := holder + " " + digest
 		if was, ok := s.asked[mark]; ok && now.Sub(was.at) < 24*time.Hour {
-			if last = was.failed; last.Holder == nil {
-				return nil, last, "" // this machine's checks refused the version, whoever sends it
-			}
+			last = was.failed
 			continue
 		}
 		fail := func(code, reason string) {
@@ -549,9 +520,8 @@ func (s *Sync) fetch(name, digest string, holders []string) (*version, *failure,
 			switch {
 			case refused != nil:
 				// This machine's checks refuse the version, whoever sends it: it is asked for again tomorrow.
-				last = failureOf(refused)
-				s.asked[mark] = holderFailure{at: now, failed: last}
-				return nil, last, ""
+				s.asked[digest] = holderFailure{at: now, failed: failureOf(refused)}
+				return nil, s.asked[digest].failed, ""
 			case v.digest != digest:
 				fail("wrong_version", "")
 				continue

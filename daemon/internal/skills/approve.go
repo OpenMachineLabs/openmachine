@@ -92,34 +92,44 @@ func (c *command) install(p *proposal) (map[string][]linked, error) {
 				return editedHere(p.name, c.self, short(*e.Digest, 7))
 			}
 		}
-		if err := c.keep(p.name, p.v.digest, p.v.files); err != nil {
-			return errUnwritable
-		}
 		if e == nil {
 			e = &entry{Versions: []kept{}, Links: []string{}}
 			l.Skills[key(p.name)] = e
 		}
-		now, digest, flags := stamp(c.sys.Now()), p.v.digest, append([]finding{}, p.flags...)
-		c.own(l, e, p.name, digest)
-		e.Digest = &digest
+		now := stamp(c.sys.Now())
+		c.own(l, e, p.name, p.v.digest)
+		if err := c.use(e, p.name, p.v, approval{Via: "local", By: c.by(), At: now, Flags: append([]finding{}, p.flags...)}, p.commit, p.inPlace); err != nil {
+			return err
+		}
 		if p.source != nil {
 			e.Source = *p.source
 		}
-		e.Approved = &approval{Via: "local", By: c.by(), At: now, Flags: flags}
 		// A version held for review is no longer the next: the person chose this one.
 		e.Review = nil
-		e.Versions = slices.DeleteFunc(e.Versions, func(k kept) bool { return k.Digest == digest })
-		e.Versions = slices.Insert(e.Versions, 0, kept{Digest: digest, At: now, Commit: p.commit, Flags: &flags})
 		if p.fresh {
 			e.Upstream = &upstream{CheckedAt: now}
-		} else if e.Upstream != nil && e.Upstream.Newer != nil && e.Upstream.Newer.Digest == digest {
-			e.Upstream.Newer = nil
-		}
-		if !p.inPlace {
-			c.after = append(c.after, func() error { return replaceTree(c.work(p.name), p.v.files) })
 		}
 		return nil
 	})
+}
+
+// use puts v in use for e, approved as given: kept under its ID, first among the versions
+// kept, and put in place as the working copy unless it is there already.
+func (c *command) use(e *entry, name string, v *version, approved approval, commit *string, inPlace bool) error {
+	digest := v.digest
+	if err := c.keep(name, digest, v.files); err != nil {
+		return errUnwritable
+	}
+	e.Digest, e.Approved = &digest, &approved
+	e.Versions = slices.DeleteFunc(e.Versions, func(k kept) bool { return k.Digest == digest })
+	e.Versions = slices.Insert(e.Versions, 0, kept{Digest: digest, At: stamp(c.sys.Now()), Commit: commit, Flags: &approved.Flags})
+	if e.Upstream != nil && e.Upstream.Newer != nil && e.Upstream.Newer.Digest == digest {
+		e.Upstream.Newer = nil
+	}
+	if !inPlace {
+		c.after = append(c.after, func() error { return replaceTree(c.work(name), v.files) })
+	}
+	return nil
 }
 
 // own records what putting digest in use means on a machine that syncs. On an entry the

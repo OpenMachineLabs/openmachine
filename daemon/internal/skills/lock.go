@@ -402,10 +402,6 @@ func (l *lock) confirmed(e *entry) bool {
 	return e != nil && e.Cloud != nil && e.Cloud.Device != "" && l.Account != nil && e.Cloud.Device == l.Account.Device
 }
 
-// follows reports whether e takes whatever version the account sets: confirmed, with no
-// version of this machine's own.
-func (l *lock) follows(e *entry) bool { return l.confirmed(e) && e.Pin == nil }
-
 // propose adds what this machine asks of the account for key, in place of an earlier ask of
 // the same kind for it.
 func (l *lock) propose(kind, key, digest string, now time.Time) {

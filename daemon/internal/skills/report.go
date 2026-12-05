@@ -58,7 +58,6 @@ type Sync struct {
 	sent    map[string]int64         // when an entry's findings were last sent, by key and versions
 	clock   int64                    // counts answered reports
 	asked   map[string]holderFailure // holders that answered with a failure, by holder and version
-	checked map[string]time.Time     // when a source was last checked, by key
 	heads   map[string]string        // within one check: a repository and ref's head
 }
 
@@ -74,8 +73,7 @@ func NewSync(home string, sys System, m Machine) *Sync {
 		home = real
 	}
 	sys.Device = m.Device
-	return &Sync{store: newStore(home), sys: sys, m: m, ran: map[string]bool{}, sent: map[string]int64{}, asked: map[string]holderFailure{},
-		checked: map[string]time.Time{}}
+	return &Sync{store: newStore(home), sys: sys, m: m, ran: map[string]bool{}, sent: map[string]int64{}, asked: map[string]holderFailure{}}
 }
 
 // command is a writer on this home that prints nothing and asks nobody.
@@ -385,23 +383,11 @@ func (s *Sync) Answered(r *Report) {
 	s.results = slices.DeleteFunc(s.results, func(result map[string]any) bool { return slices.Contains(r.results, result["id"].(string)) })
 }
 
-// heldVersions are the versions of e kept here that a report names: the one in use and the
-// account's first, then those last used.
+// heldVersions are the versions of e kept here that a report names, last used first.
 func heldVersions(e *entry) []string {
 	held := []string{}
-	add := func(digest string) {
-		if len(held) < maxHeld && !slices.Contains(held, digest) && slices.ContainsFunc(e.Versions, func(k kept) bool { return k.Digest == digest }) {
-			held = append(held, digest)
-		}
-	}
-	if e.Digest != nil {
-		add(*e.Digest)
-	}
-	if e.Cloud != nil && e.Cloud.Version != nil {
-		add(*e.Cloud.Version)
-	}
-	for _, k := range e.Versions {
-		add(k.Digest)
+	for _, k := range e.Versions[:min(len(e.Versions), maxHeld)] {
+		held = append(held, k.Digest)
 	}
 	return held
 }
@@ -429,11 +415,7 @@ func (c *command) described(name, digest string, from source) *version {
 	}
 	v, refused := check(name, files)
 	if refused != nil || v.digest != digest {
-		// A version an earlier om took, which this one's checks refuse, is told of as it is.
-		v = &version{name: name, files: files, digest: digest, findings: []finding{}}
-		for _, f := range files {
-			v.size += int64(len(f.data))
-		}
+		return nil
 	}
 	v.source = from
 	return v

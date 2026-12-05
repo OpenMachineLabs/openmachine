@@ -310,22 +310,7 @@ func (c *command) remove(name string, yes bool) error {
 			// The account takes this machine off the skill, and keeps the skill.
 			l.propose("remove", key(name), "", c.sys.Now())
 		}
-		c.after = append(c.after, func() error {
-			for _, folder := range c.agents() {
-				if path := filepath.Join(folder, name); c.ours(path, slices.Contains(recorded, c.tilde(path))) {
-					if err := os.Remove(path); err != nil {
-						return &refusal{name: name, text: "Its link " + shown(c.tilde(path)) + " cannot be deleted: " + cause(err) + "."}
-					}
-				}
-			}
-			staged, _ := filepath.Glob(filepath.Join(c.scoped(), ".staged", "*", name))
-			for _, dir := range append(staged, c.work(name), filepath.Join(c.scoped(), ".versions", name)) {
-				if err := os.RemoveAll(dir); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
+		c.after = append(c.after, func() error { return c.forget(name, recorded, nil) })
 		return nil
 	})
 	if err != nil {
@@ -394,4 +379,24 @@ func (c *command) sync() error {
 		}
 	}
 	return c.said(c.complain(report))
+}
+
+// forget deletes what a skill the lock no longer holds left: om's links to it, its working
+// copy, its kept versions, and its staged ones but those keep names.
+func (c *command) forget(name string, recorded, keep []string) error {
+	for _, folder := range c.agents() {
+		if path := filepath.Join(folder, name); c.ours(path, slices.Contains(recorded, c.tilde(path))) {
+			if err := os.Remove(path); err != nil {
+				return &refusal{name: name, text: "Its link " + shown(c.tilde(path)) + " cannot be deleted: " + cause(err) + "."}
+			}
+		}
+	}
+	staged, _ := filepath.Glob(filepath.Join(c.scoped(), ".staged", "*", name))
+	staged = slices.DeleteFunc(staged, func(dir string) bool { return slices.Contains(keep, "sha256:"+filepath.Base(filepath.Dir(dir))) })
+	for _, dir := range append(staged, c.work(name), filepath.Join(c.scoped(), ".versions", name)) {
+		if err := os.RemoveAll(dir); err != nil {
+			return err
+		}
+	}
+	return nil
 }
