@@ -174,6 +174,9 @@ func (s *store) drafting(change func() error) error {
 // turnDown records rejections and deletes the draft gone, if any. It writes only drafts/.
 func (s *store) turnDown(gone *draft, rejected ...rejection) error {
 	return s.drafting(func() error {
+		if gone != nil && s.moved(gone) {
+			return &refusal{name: gone.name, text: "the draft " + gone.name + " changed meanwhile: ~/.openmachine/drafts is left as it was"}
+		}
 		all, ok := s.rejections()
 		if !ok {
 			return &refusal{text: "~/.openmachine/drafts/rejected.json cannot be read; nothing was changed"}
@@ -383,6 +386,9 @@ func (c *command) examine(d *draft, l *lock, r *memory.Records, g memory.Grown) 
 	}
 	open, opened := "", 0 // the fence of the code block a line is in, and the line it opened on
 	for n, line := range lines {
+		if saved && omLine.MatchString(line) {
+			continue // om set it
+		}
 		prose := ""
 		f := fence.FindStringSubmatch(line)
 		switch {
@@ -602,10 +608,6 @@ func (c *command) draft(path string, workloads []string, update, reason string, 
 	if update != "" {
 		in.Update = &update
 	}
-	l, err := c.current()
-	if err != nil {
-		return err
-	}
 	workload, name := "", ""
 	if f, wrong := frontMatter(text); wrong == "" {
 		name = f.name
@@ -616,11 +618,16 @@ func (c *command) draft(path string, workloads []string, update, reason string, 
 	var d draft
 	var m *measured
 	for {
-		g := c.grown(l, c.sys.Now())
 		prior := c.pending()
 		if prior != nil && !prior.same(workload, update, name) {
 			return &refusal{name: prior.name, text: "the draft " + prior.name + " waits: approve or reject it first"}
 		}
+		// Read after what waits: a draft approve deleted is a skill installed.
+		l, err := c.current()
+		if err != nil {
+			return err
+		}
+		g := c.grown(l, c.sys.Now())
 		if m, err = c.examine(in, l, memory.Read(c.home, c.dir, g), g); err != nil {
 			return err
 		}
@@ -762,14 +769,21 @@ func (c *command) approve(name, version, author string) error {
 		return err
 	}
 	// A draft saved since approve read this one is a new question: it stays.
-	c.drafting(func() error {
+	err = c.drafting(func() error {
 		if c.moved(d) {
 			return nil
+		} else if os.RemoveAll(filepath.Join(c.drafts(), name)) != nil {
+			return errDrafts
 		}
-		return os.RemoveAll(filepath.Join(c.drafts(), name))
+		return nil
 	})
 	c.outcome("installed", name, report)
-	return c.said(c.complain(report))
+	failed := c.complain(report)
+	if err != nil {
+		fmt.Fprintf(c.stderr, "om: the draft %s stays: %v\n", name, err)
+		failed = true
+	}
+	return c.said(failed)
 }
 
 // reject is om skills reject: the person wants no skill for a workload, or not this draft, or

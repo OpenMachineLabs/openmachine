@@ -292,12 +292,12 @@ func (c *command) remove(name string, yes bool) error {
 	}
 	fmt.Fprintf(c.stdout, "removed %s from this machine\n", name)
 	failed := c.complain(report)
-	if len(turned) > 0 {
-		// With it goes a draft of its new version.
-		gone := c.pending()
-		if gone != nil && (gone.Update == nil || *gone.Update != name) {
-			gone = nil
-		}
+	// With it goes a draft of its new version.
+	gone := c.pending()
+	if gone != nil && (gone.Update == nil || *gone.Update != name) {
+		gone = nil
+	}
+	if gone != nil || len(turned) > 0 {
 		if err := c.turnDown(gone, turned...); err != nil {
 			fmt.Fprintf(c.stderr, "om: %v\n", err)
 			failed = true

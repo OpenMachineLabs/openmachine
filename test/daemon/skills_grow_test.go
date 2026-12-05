@@ -590,6 +590,20 @@ func TestSkillsDraftChecks(t *testing.T) {
 	g.refused("No skill named nope is on this machine.", "draft", "--file", g.write("work/skill.md", md), "--update", "nope")
 	g.refused("the name in SKILL.md must be ios-release, the skill this updates", "draft", "--file", g.write("work/skill.md", growMD("renamed")), "--update", "ios-release", "--asked")
 	g.refused("no candidate yet: nothing proposes a new version of ios-release", "draft", "--file", g.write("work/skill.md", md), "--update", "ios-release")
+	// A skill that names no workload takes the draft of its new version with it.
+	g.draft(growMD("ios-release", "- The upload fails with an old team ID -> the export options are stale -> generate them again.", "- The build is not listed -> it is still processing -> wait."), "--update", "ios-release", "--asked")
+	g.ok("", "remove", "ios-release", "--yes")
+	if g.exists(".openmachine/drafts/ios-release") {
+		t.Error("after remove the draft of its new version still waits")
+	}
+}
+
+// A workload's name may hold a date: the line om sets is not the agent's text.
+func TestSkillsDraftDatedWorkload(t *testing.T) {
+	g := growHome(t)
+	g.three("backup-2026-12-01", 6)
+	g.draft(growMD("backup"), "--workload", "backup-2026-12-01")
+	g.ok("", "approve", "backup", "--version", growID(g.read(".openmachine/drafts/backup/SKILL.md"))[:16], "--author", "bella")
 }
 
 // A skill from memory is proposed a new version when it went wrong twice, or when one of its
