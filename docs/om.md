@@ -552,7 +552,8 @@ A command exits 0; 1 after `om: <sentence>`; or 2 with the usage.
   The agent writes a `SKILL.md` as `om memory guide skill` says and saves it
   with `draft`, which prints the one question to ask the person and the
   command their yes runs. `draft --asked` saves one the person asked for,
-  with no candidate, from the records `--from` names too.
+  with no candidate, from the records `--from` names too; a new version
+  they ask for also rests on the records the skill was approved on.
 - **A draft** is one `SKILL.md` in `~/.openmachine/drafts/<name>/`, beside
   `draft.json`, which says what it is for; it is in no agent's folder and not
   in `skills.lock`. One waits at a time. `draft` writes nothing else, and

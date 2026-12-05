@@ -485,7 +485,16 @@ func (c *command) examine(in drafted, l *lock, r *memory.Records, g memory.Grown
 		}
 	}
 	if in.asked {
-		more, err := r.From(in.from)
+		from := slices.Clone(in.from)
+		if updated != nil {
+			// A change the person asks for still rests on the records the skill was approved on.
+			for _, id := range updated.Sources {
+				if held, stands := r.Stands(id); held && stands && !strings.HasPrefix(id, "K-") {
+					from = append(from, id)
+				}
+			}
+		}
+		more, err := r.From(from)
 		if err != nil {
 			return nil, err
 		}

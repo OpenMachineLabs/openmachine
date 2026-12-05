@@ -782,3 +782,25 @@ func TestSkillsGrowUpdate(t *testing.T) {
 		t.Errorf("in another project brief printed %q", got)
 	}
 }
+
+// A new version the person asks for also rests on the records the skill was approved on: it
+// needs no new verified record while one of those stands.
+func TestSkillsGrowAskedUpdate(t *testing.T) {
+	g := growHome(t)
+	w := "ios-testflight-release"
+	ids := g.three(w, 6)
+	g.draft(growMD("ios-release"), "--workload", w)
+	g.ok("", "approve", "ios-release", "--version", growID(g.read(".openmachine/drafts/ios-release/SKILL.md"))[:16], "--author", "bella")
+	file := g.write("work/skill.md", growMD("ios-release", "- The upload fails with an old team ID -> the export options are stale -> generate them again.", "- The build is not listed -> it is still processing -> wait."))
+	g.refused("no candidate yet: nothing proposes a new version of ios-release", "draft", "--file", file, "--update", "ios-release")
+	if out := g.ok("", "draft", "--file", file, "--update", "ios-release", "--asked"); !strings.Contains(out, "  Use the new version of \"ios-release\", as you asked? 1 line changes.\n") {
+		t.Errorf("draft --update --asked printed\n%s", out)
+	}
+	if saved := g.read(".openmachine/drafts/ios-release/SKILL.md"); !strings.Contains(saved, "  openmachine-sources: \""+strings.Join(ids, ",")+"\"\n") {
+		t.Errorf("the draft rests on\n%s", saved)
+	}
+	g.ok("", "reject", "ios-release", "--author", "bella")
+	// Once its verified record is archived, none is left.
+	g.m.ok("", "mark", "archive", ids[2], "--author", "bella", "--reason", "a wrong run")
+	g.refused("no verified record yet: check the task worked, then note it", "draft", "--file", file, "--update", "ios-release", "--asked")
+}
