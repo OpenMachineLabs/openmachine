@@ -633,3 +633,100 @@ func TestSkillsOverAHundred(t *testing.T) {
 		t.Fatalf("list says %q", a.line("skill-099"))
 	}
 }
+
+// TestSkillsSendRule is the one rule a report goes by, where the account and the machine
+// cross: what was answered is all it keeps, so news is never lost and nothing is sent again
+// that was answered.
+func TestSkillsSendRule(t *testing.T) {
+	t.Run("a cut report answered 404 is not sent again with nothing changed", func(t *testing.T) {
+		n := skNetwork(t)
+		a := n.a
+		n.cloud.set(func() { n.cloud.statuses = slices.Repeat([]int{404}, 1000) })
+		// Five entries held for review: a report carries the findings of four, so it is cut.
+		for i := range 5 {
+			name := fmt.Sprintf("risky-%d", i)
+			a.write("src/"+name+"/SKILL.md", skMD(name, skFinding1))
+			a.ok("", "add", a.path("src/"+name))
+		}
+		time.Sleep(300 * time.Millisecond)
+		n.quiet(500*time.Millisecond, nil)
+	})
+
+	t.Run("signing in again on the same connection reports", func(t *testing.T) {
+		n := skNetwork(t)
+		a := n.a
+		a.added("pdf", "# PDF\n")
+		n.settle()
+		a.set(func() { a.signedIn = false })
+		a.frame(true)
+		n.until("A to note that it is signed out", func() bool {
+			l := a.lock()
+			return l.Account != nil && l.Account.Code != nil && *l.Account.Code == "signed_out"
+		})
+		time.Sleep(100 * time.Millisecond) // a pass with nothing changed
+		from := a.sent()
+		a.set(func() { a.signedIn = true })
+		a.frame(false) // a renewal, with the tag unchanged
+		n.until("A to report once signed in", func() bool { return a.sent() > from })
+	})
+
+	t.Run("the account's change made while skills.lock cannot be read arrives", func(t *testing.T) {
+		n := skNetwork(t)
+		a := n.a
+		a.added("pdf", "# PDF\n")
+		n.settle()
+		saved := a.read(".openmachine/skills.lock")
+		a.write(".openmachine/skills.lock", "not a lock")
+		time.Sleep(100 * time.Millisecond) // the poll's pass, which cannot read it
+		n.cloud.disable("pdf", true)
+		a.frame(false)
+		time.Sleep(100 * time.Millisecond) // the frame's pass, which cannot read it either
+		a.write(".openmachine/skills.lock", saved)
+		n.until("the account's change to reach A", func() bool { return !a.linked("pdf") })
+	})
+
+	t.Run("a holder that comes online while a report waits for its retry gives the version", func(t *testing.T) {
+		n := skNetwork(t)
+		a := n.a
+		version := n.shared("pdf", "# PDF\n")
+		b := n.idle("dev_2")
+		b.times.Retry, b.times.RetryMax = 3*time.Second, 3*time.Second
+		a.set(func() { a.down = true })
+		b.start()
+		b.frame(true)
+		n.until("B to wait for A", func() bool { e := n.cloud.last("dev_2", "pdf"); return e != nil && e.State == "waiting" })
+		n.until("B to be idle", func() bool { return b.idle() })
+		from := b.sent()
+		n.cloud.set(func() { n.cloud.statuses = []int{500} })
+		n.cloud.do(func() {})
+		b.frame(false)
+		n.until("B's report with no answer", func() bool { return b.sent() > from })
+		a.set(func() { a.down = false })
+		start := time.Now()
+		b.presence("dev_1")
+		n.until("B to install pdf", func() bool { return b.has("pdf", version) })
+		if took := time.Since(start); took > time.Second {
+			t.Fatalf("B installed pdf %v after A came online: it waited for the report's retry", took)
+		}
+	})
+
+	t.Run("a report's retry does not wait as long as a holder's", func(t *testing.T) {
+		n := skNetwork(t)
+		a := n.a
+		n.shared("pdf", "# PDF\n")
+		b := n.idle("dev_2")
+		a.set(func() { a.down = true })
+		b.start()
+		b.frame(true)
+		n.until("B to wait for A", func() bool { e := n.cloud.last("dev_2", "pdf"); return e != nil && e.State == "waiting" })
+		time.Sleep(1500 * time.Millisecond) // the wait's backoff grows to its 400 milliseconds
+		n.cloud.set(func() { n.cloud.statuses = []int{500} })
+		from := b.sent()
+		b.added("notes", "# Notes\n")
+		n.until("B's report and its retry", func() bool { return b.sent() >= from+2 })
+		// Again after 30 seconds: here 50 milliseconds, not the wait's 400.
+		if at := n.cloud.attempts("dev_2"); at[from+1].Sub(at[from]) > 300*time.Millisecond {
+			t.Fatalf("the report was sent again after %v", at[from+1].Sub(at[from]))
+		}
+	})
+}

@@ -65,6 +65,10 @@ type SkillsTimes struct {
 // machine has when something changed, and makes the machine what the reply says. It syncs
 // only on a change. One pass runs at a time, and a trigger during a pass runs one more
 // after it; a trigger never waits.
+//
+// One rule says when a report goes: when the account and this machine have not heard each
+// other's latest (behind) and one may go now (open). What was answered is all it keeps; a
+// report that got no answer changes none of it, so the same rule sends it again.
 type SkillsSync struct {
 	sync   *skills.Sync
 	m      SkillsMachine
@@ -74,36 +78,35 @@ type SkillsSync struct {
 
 	mu      sync.Mutex
 	wants   skillsWant
-	tag     *string // the tag last acted on
-	tagged  bool    // a frame or a reply set it
-	reading bool    // a reads call runs
-	reread  bool    // one more follows it
+	reading bool // a reads call runs
+	reread  bool // one more follows it
 	made    []time.Time
-	waiting [3]int // those waiting for a signed request, by priority
+	waited  []string        // the machines a skill here waits for
+	run     context.Context // Run's, which reads calls end with
 
-	// The rest is the pass's own.
-	last       []byte    // the last reply
-	lastSum    [32]byte  // the SHA-256 of the last report Cloud answered
-	answered   bool      // Cloud answered a report
-	reported   time.Time // when the last report was sent
-	backoff    time.Duration
-	retryAt    time.Time // when what waits is tried again; zero when nothing waits
-	retryPost  bool      // a report got no answer: it is owed until one is answered
-	refused    string    // device and account of a 403 skills_person_required
-	refusedAt  time.Time
-	dailyOwing atomic.Bool     // the day's minute passed with no pass under a lease
-	owed       atomic.Bool     // a pass had something to send and no lease with a target: the next lease frame with one sends it
-	busy       atomic.Bool     // a pass runs
-	waited     []string        // the machines a skill here waits for
-	run        context.Context // under mu: Run's, which reads calls end with
+	// What the rule reads.
+	seen      string    // the account's latest tag, by a frame or an answer: "" before any, "-" for none
+	known     string    // the tag of the account's last whole answer, "" when it was cut
+	ahead     bool      // the last report made is not the last one answered, or was cut
+	dailyAt   time.Time // when the account last answered the day's report
+	retryAt   time.Time // a report that got no answer goes again then, or with news
+	refused   string    // device and account of a 403 skills_person_required
+	refusedAt time.Time
+
+	// The pass's own.
+	last     []byte   // the last reply
+	lastSum  [32]byte // the SHA-256 of the last report answered, zero for none since start or signing in
+	reported time.Time
+	backoff  time.Duration // of a report that got no answer
+	fetchAt  time.Time     // a skill that waits for a holder asks again then
+	fetchOff time.Duration // its backoff
+	busy     atomic.Bool   // a pass runs
 }
 
 // A skillsWant is what the next pass was asked for.
 type skillsWant struct {
-	any    bool
-	report bool // a frame's tag differed: it reports
-	first  bool // a connection's first lease: a report's retry is due
-	daily  bool
+	any  bool
+	news bool // a new tag, a connection's first lease or a changed skills.lock: a report goes before its retry
 }
 
 // NewSkillsSync returns the skills sync of the machine m, whose device is deviceID, on the
@@ -130,17 +133,50 @@ func NewSkillsSync(home, deviceID string, m SkillsMachine, t SkillsTimes) *Skill
 }
 
 // want asks for a pass.
-func (s *SkillsSync) want(change func(w *skillsWant)) {
+func (s *SkillsSync) want(news bool) {
 	s.mu.Lock()
-	s.wants.any = true
-	if change != nil {
-		change(&s.wants)
-	}
+	s.wants.any, s.wants.news = true, s.wants.news || news
 	s.mu.Unlock()
 	select {
 	case s.wake <- struct{}{}:
 	default:
 	}
+}
+
+// tagOf is a frame's or a reply's tag as the rule compares it.
+func tagOf(tag *string) string {
+	if tag == nil {
+		return "-"
+	}
+	return "=" + *tag
+}
+
+// behind reports, under mu, whether the account and this machine have not heard each
+// other's latest: a tag no report was answered with, a report other than the last one
+// answered, or the day's report.
+func (s *SkillsSync) behind(now time.Time) bool {
+	return s.seen != s.known || s.ahead || s.dailyAt.Before(s.due(now))
+}
+
+// open reports, under mu, whether a report may go now: under a lease with a target, with no
+// team's refusal standing, past the retry of one that got no answer unless news came.
+func (s *SkillsSync) open(now time.Time, news bool, lease *Lease, who string) bool {
+	return lease != nil && lease.Target != nil && (s.refused != who || now.Sub(s.refusedAt) >= s.t.Day) && (news || !now.Before(s.retryAt))
+}
+
+// ready reports whether a report is due and may go now. The lease is read only then.
+func (s *SkillsSync) ready(news bool) bool {
+	now := time.Now()
+	s.mu.Lock()
+	behind := s.behind(now)
+	s.mu.Unlock()
+	if !behind {
+		return false
+	}
+	lease, who := s.m.Lease(), s.device+" "+s.m.Account()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.open(now, news, lease, who)
 }
 
 // Frame is told what one of Cloud's frames says of the account's skills.
@@ -153,29 +189,18 @@ func (s *SkillsSync) Frame(f SkillsFrame) {
 		waited := slices.Contains(s.waited, f.Presence)
 		s.mu.Unlock()
 		if waited {
-			s.want(nil)
+			s.want(false)
 		}
 	case f.Lease:
 		s.mu.Lock()
-		differs := !s.tagged || (s.tag == nil) != (f.Tag == nil) || s.tag != nil && *s.tag != *f.Tag
-		if differs {
-			// A frame that begins a pass sets the tag acted on.
-			s.tag, s.tagged = f.Tag, true
-		}
+		news := tagOf(f.Tag) != s.seen || f.First
+		s.seen = tagOf(f.Tag)
 		s.mu.Unlock()
-		// What a pass could not send for want of a lease with a target goes once a frame brings one;
-		// until then a renewal starts no pass, so a frame every 20 seconds sends nothing more.
-		owed := s.owed.Load() && s.targeted()
-		if differs || f.First || owed {
-			s.want(func(w *skillsWant) { w.report, w.first = w.report || differs, w.first || f.First || owed })
+		// A renewal with nothing new starts no pass, so a frame every 20 seconds sends nothing more.
+		if news || s.ready(false) {
+			s.want(news)
 		}
 	}
-}
-
-// targeted reports whether this machine holds a current lease with a target, under which a pass reports.
-func (s *SkillsSync) targeted() bool {
-	lease := s.m.Lease()
-	return lease != nil && lease.Target != nil
 }
 
 // minute is the minute of the day, UTC, the device's daily pass runs at.
@@ -193,57 +218,34 @@ func (s *SkillsSync) due(now time.Time) time.Time {
 	return at
 }
 
-// Run syncs until ctx ends.
+// Run syncs until ctx ends. Each look at skills.lock also asks the rule, so a retry, the
+// day's minute and a lease that came back need no timer of their own; the wall clock is
+// read each time, so a minute that passed while the machine slept counts too.
 func (s *SkillsSync) Run(ctx context.Context) {
 	s.mu.Lock()
 	s.run = ctx
+	// A daemon that was not running at the day's minute owes that report.
+	s.dailyAt = s.sync.LastAnswer()
 	s.mu.Unlock()
 	poll, local := time.NewTicker(s.t.Poll), time.NewTicker(s.t.Local)
 	defer poll.Stop()
 	defer local.Stop()
-	// A daemon that was not running at the day's minute owes that pass at its first lease.
-	if at := s.sync.LastAnswer(); at.Before(s.due(time.Now())) {
-		s.dailyOwing.Store(true)
-	}
-	// next is when the day's minute comes, by the wall clock: a timer does not count the time a
-	// machine sleeps, so each look at skills.lock also sees a minute that passed in its sleep.
-	next := s.due(time.Now()).Add(s.t.Day)
-	retry, daily := time.NewTimer(time.Hour), time.NewTimer(time.Until(next))
-	defer retry.Stop()
-	defer daily.Stop()
-	day := func() {
-		at := time.Now()
-		if at.Before(next) {
-			at = next // a timer that fired early: the next minute is a day after this one
-		}
-		next = s.due(at).Add(s.t.Day)
-		daily.Reset(time.Until(next))
-		s.want(func(w *skillsWant) { w.daily = true })
-	}
 	for {
-		retry.Stop()
-		if !s.retryAt.IsZero() {
-			retry.Reset(max(time.Until(s.retryAt), 0))
-		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-s.wake:
 		case <-poll.C:
-			switch {
-			case !time.Now().Before(next):
-				day()
-			case s.sync.Changed():
-				s.want(nil)
+			switch changed := s.sync.Changed(); {
+			case changed || s.ready(false):
+				s.want(changed)
+			case !s.fetchAt.IsZero() && !time.Now().Before(s.fetchAt):
+				s.want(false)
 			default:
 				continue
 			}
 		case <-local.C:
-			s.want(nil)
-		case <-retry.C:
-			s.want(nil)
-		case <-daily.C:
-			day()
+			s.want(false)
 		}
 		for ctx.Err() == nil {
 			s.mu.Lock()
@@ -260,61 +262,60 @@ func (s *SkillsSync) Run(ctx context.Context) {
 }
 
 // pass is one pass: the store reconciled with the lock; then, under a current lease with a
-// target, the report where one is due, and what its reply says; then again while something
-// changed or was cut, at most three times.
+// target, the report where the rule says one goes, and what its reply says, or else the last
+// reply acted on; then again while that changed something or was cut, at most three times.
 func (s *SkillsSync) pass(ctx context.Context, w skillsWant) {
-	// A report that got no answer stays owed until one is answered: a pass that comes before
-	// its retry, or with no lease, leaves it and the time it is tried again.
-	retry := !s.retryAt.IsZero() && !time.Now().Before(s.retryAt)
-	post := w.report || (retry || w.first) && s.retryPost
-	if w.daily {
-		s.dailyOwing.Store(true)
+	if !s.fetchAt.IsZero() && !time.Now().Before(s.fetchAt) {
+		s.fetchAt = time.Time{}
 	}
-	w.daily = s.dailyOwing.Load()
-	if retry {
-		s.retryAt = time.Time{}
+	later := func() {
+		// What failed goes again after 30 seconds, doubling up to 15 minutes, with news, or at a
+		// connection's first lease; what was answered stays as it was, so the rule still says so.
+		s.backoff = min(max(s.backoff*2, s.t.Retry), s.t.RetryMax)
+		s.mu.Lock()
+		s.retryAt = time.Now().Add(s.backoff)
+		s.mu.Unlock()
 	}
-	later := func(report bool) {
-		// What waits is tried again after 30 seconds, doubling each time up to 15 minutes.
-		if s.retryPost = s.retryPost || report; s.retryAt.IsZero() {
-			s.backoff = min(max(s.backoff*2, s.t.Retry), s.t.RetryMax)
-			s.retryAt = time.Now().Add(s.backoff)
+	fetchLater := func() {
+		// A skill that waits for a holder asks again after 30 seconds, doubling up to 15 minutes.
+		if s.fetchAt.IsZero() {
+			s.fetchOff = min(max(s.fetchOff*2, s.t.Retry), s.t.RetryMax)
+			s.fetchAt = time.Now().Add(s.fetchOff)
 		}
 	}
 	for round := 0; round < 3 && ctx.Err() == nil; round++ {
-		report, err := s.sync.Prepare(w.daily)
+		now := time.Now()
+		s.mu.Lock()
+		daily := s.dailyAt.Before(s.due(now))
+		s.mu.Unlock()
+		report, err := s.sync.Prepare(daily)
 		if err != nil {
 			log.Printf("native: skills: %v", err)
+			later()
 			return
 		}
-		lease := s.m.Lease()
-		if lease == nil {
-			// Offline, or Cloud unreachable: skills stay as they are, and what this pass had to send
-			// stays owed, a report that got no answer with it, until a lease frame with a target.
-			if post || w.daily || !s.answered || report.Sum != s.lastSum || report.Cut {
-				s.retryPost = s.retryPost || post
-				s.owed.Store(true)
-			}
-			return
-		} else if lease.Target == nil {
+		lease, who := s.m.Lease(), s.device+" "+s.m.Account()
+		s.mu.Lock()
+		s.ahead = report.Sum != s.lastSum || report.Cut
+		behind := s.behind(now)
+		send := behind && s.open(now, w.news, lease, who)
+		seen := s.seen
+		s.mu.Unlock()
+		if lease != nil && lease.Target == nil {
 			if err := s.sync.Note("signed_out"); err != nil {
 				log.Printf("native: skills: %v", err)
 			}
-			// Signed out: the first lease with a target reports, since what changed meanwhile is
-			// this machine's to tell, and the reply kept is no longer the account's last word.
-			s.answered, s.last = false, nil
-			s.owed.Store(true)
+			// Signed out: what changed meanwhile is this machine's to tell, and the reply kept is
+			// no longer the account's last word.
+			s.lastSum, s.last = [32]byte{}, nil
+			s.mu.Lock()
+			s.ahead = true // whatever the lease brings next with a target
+			s.mu.Unlock()
 			return
 		}
-		if s.owed.Swap(false) {
-			post = post || s.retryPost // the first pass with a target sends what was owed
-		}
-		if who := s.device + " " + s.m.Account(); s.refused == who && time.Since(s.refusedAt) < s.t.Day {
-			return // a team's machine: none until the device or the account changes, or a day passes
-		}
-		if !post && !w.daily && s.answered && report.Sum == s.lastSum && !report.Cut {
-			// Nothing to report: the last reply is acted on, as for a version a holder may give now.
-			if round == 0 && s.last != nil {
+		if !send {
+			if round == 0 && !s.ahead && lease != nil && s.last != nil {
+				// Nothing to report: the last reply is acted on, as for a version a holder may give now.
 				out, err := s.sync.Apply(report, s.last, false, false)
 				if err != nil {
 					log.Printf("native: skills: %v", err)
@@ -322,19 +323,18 @@ func (s *SkillsSync) pass(ctx context.Context, w skillsWant) {
 				}
 				s.noteWaiting()
 				if out.Waiting {
-					later(false)
+					fetchLater()
 				}
-				if out.Changed || s.sync.Changed() {
-					// What acting on it changed, such as a version a holder gave now, is reported.
-					continue
+				if out.Changed {
+					continue // what acting on it changed, such as a version a holder gave now, is reported
 				}
 			}
-			break
-		}
-		if !s.spend(ctx, 2, s.reported.Add(s.t.Between)) {
 			return
 		}
-		s.reported, s.retryAt = time.Now(), time.Time{}
+		if !s.spend(ctx, skillsOther, s.reported.Add(s.t.Between)) {
+			return
+		}
+		s.reported = time.Now()
 		rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		status, _, body, err := s.m.Post(rctx, "", report.Body, skillsReply)
 		cancel()
@@ -342,50 +342,61 @@ func (s *SkillsSync) pass(ctx context.Context, w skillsWant) {
 			Code string `json:"error"`
 		}
 		json.Unmarshal(body, &refusal)
+		answered := func(tag string, cut bool) {
+			s.lastSum, s.backoff = report.Sum, 0
+			s.mu.Lock()
+			if s.seen == seen {
+				s.seen = tag // newer than the frames before the report, not one during it
+			}
+			if s.known, s.ahead, s.retryAt = tag, report.Cut && status == http.StatusOK, (time.Time{}); cut {
+				// Findings are sent only with a 200: a cut report answered otherwise waits for news.
+				s.known = "" // the rest of a cut answer is asked for
+			}
+			if daily {
+				s.dailyAt = time.Now()
+			}
+			s.mu.Unlock()
+		}
 		switch {
 		case err != nil || status == http.StatusConflict || status == http.StatusTooManyRequests || status >= 500:
-			// No answer: again later, or at the next connection's first lease.
-			later(true)
+			later() // no answer
+			s.mu.Lock()
+			s.wants.news = false // news that came before the answer goes with the retry, not sooner
+			s.mu.Unlock()
 			return
 		case status == http.StatusForbidden && refusal.Code == "skills_person_required":
-			s.refused, s.refusedAt, s.retryPost = s.device+" "+s.m.Account(), time.Now(), false
-			s.dailyOwing.Store(false)
+			s.mu.Lock()
+			s.refused, s.refusedAt, s.dailyAt = who, time.Now(), time.Now()
+			s.mu.Unlock()
+			s.last = nil
 			if err := s.sync.Note("skills_person_required"); err != nil {
 				log.Printf("native: skills: %v", err)
 			}
 			return
 		case status != http.StatusOK:
-			// Any other status counts as answered, a Cloud without skills yet included: the
-			// next pass that reports tries again.
-			s.lastSum, s.answered, s.retryPost = report.Sum, true, false
-			s.dailyOwing.Store(false)
+			// Any other status counts as answered, a Cloud without skills yet included.
+			answered(seen, false)
 			return
 		}
-		out, err := s.sync.Apply(report, body, true, w.daily)
+		out, err := s.sync.Apply(report, body, true, daily)
 		if err != nil {
 			log.Printf("native: skills: %v", err)
-			later(true)
+			later()
 			return
 		}
 		s.sync.Answered(report)
-		s.last, s.lastSum, s.answered, s.backoff, s.retryPost = body, report.Sum, true, 0, false
-		s.mu.Lock()
-		s.tag, s.tagged = &out.Tag, true
-		s.mu.Unlock()
-		if w.daily {
-			s.dailyOwing.Store(false)
-		}
+		s.last = body
+		answered(tagOf(&out.Tag), out.Cut)
 		s.noteWaiting()
-		post, w.daily = false, false
 		if out.Waiting {
-			later(false)
+			fetchLater()
+		} else {
+			s.fetchOff = 0
 		}
 		if round == 2 && (out.Cut || report.Cut) {
-			// What a cut report or reply left after three waits.
-			later(true)
-		} else if out.Cut || report.Cut {
-			post = true
+			later() // what a cut report or reply left after three rounds
 		}
+		// The next round reports what the reply changed, an import's result or what was cut.
 	}
 }
 
@@ -404,35 +415,18 @@ func (s *SkillsSync) noteWaiting() {
 	s.mu.Unlock()
 }
 
-// spend waits for one of the 12 signed skills requests this device makes in any minute, and
-// takes it: file answers first (0), then reads calls (1), then the rest (2), which leave two
-// for the others. It also waits until not before. It reports false when ctx ended first.
-func (s *SkillsSync) spend(ctx context.Context, priority int, not time.Time) bool {
-	s.mu.Lock()
-	s.waiting[priority]++
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		s.waiting[priority]--
-		s.mu.Unlock()
-	}()
+// spend waits for one of the signed skills requests this device makes in any minute, at
+// most limit of them, and takes it: reads calls and file answers may take all 12, the rest
+// only 10, so two are always left for a read. It also waits until not before. It reports
+// false when ctx ended first.
+func (s *SkillsSync) spend(ctx context.Context, limit int, not time.Time) bool {
 	for {
 		now := time.Now()
 		s.mu.Lock()
 		s.made = slices.DeleteFunc(s.made, func(at time.Time) bool { return now.Sub(at) >= s.t.Minute })
-		limit := skillsSigned
-		if priority == 2 {
-			limit = skillsOther
-		}
-		first := true
-		for higher := 0; higher < priority; higher++ {
-			first = first && s.waiting[higher] == 0
-		}
 		wait := time.Until(not)
 		if len(s.made) >= limit {
 			wait = max(wait, s.made[len(s.made)-limit].Add(s.t.Minute).Sub(now))
-		} else if !first {
-			wait = max(wait, 50*time.Millisecond)
 		}
 		if wait <= 0 {
 			s.made = append(s.made, now)
@@ -477,7 +471,7 @@ func (s *SkillsSync) reads() {
 
 // read is one reads call, and its files' answers.
 func (s *SkillsSync) read(ctx context.Context) {
-	if lease := s.m.Lease(); lease == nil || lease.Target == nil || !s.spend(ctx, 1, time.Time{}) {
+	if lease := s.m.Lease(); lease == nil || lease.Target == nil || !s.spend(ctx, skillsSigned, time.Time{}) {
 		return
 	}
 	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -510,7 +504,7 @@ func (s *SkillsSync) read(ctx context.Context) {
 			}
 		}
 		raw, _ := json.Marshal(answer)
-		if !s.spend(ctx, 0, time.Time{}) {
+		if !s.spend(ctx, skillsSigned, time.Time{}) {
 			return
 		}
 		rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -521,7 +515,7 @@ func (s *SkillsSync) read(ctx context.Context) {
 
 // upload reads an uploaded file's bytes from Cloud, once, and its name.
 func (s *SkillsSync) upload(id string) (data []byte, name string, gone bool, err error) {
-	if !s.spend(s.run, 2, time.Time{}) {
+	if !s.spend(s.run, skillsOther, time.Time{}) {
 		return nil, "", false, s.run.Err()
 	}
 	ctx, cancel := context.WithTimeout(s.run, 60*time.Second)
