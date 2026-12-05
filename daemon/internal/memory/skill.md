@@ -31,7 +31,8 @@ STEPS
     no:       om skills reject SKILL --author PERSON [--reason TEXT]
   They want no skill for W (said before any draft):
               om skills reject --workload W --author PERSON [--reason TEXT]
-  "Not now", or no answer: run nothing; the draft waits 14 days.
+  "Not now", or no answer: run nothing and do not ask again; after 14 days
+  the draft counts as rejected.
 Never approve without the person's own yes.
 
 CHANGING IT TOGETHER
@@ -41,8 +42,8 @@ with your recommendation and why: what the records cannot tell, such as a
 pitfall that was chance, a value that changes each time, how strict the
 steps must be, how to check it worked, what the person knows that you never
 met, whether a related workload from brief belongs in it. "Use your
-recommendations" ends the questions. Rewrite, save with draft --answers, try
-it again (3) and ask again (4).
+recommendations" ends the questions. Rewrite, save with draft, try it again
+(3) and ask again (4).
 
 ASKING
 With a tool for asking the person: at most 3 questions a call, 2-3 options
@@ -51,22 +52,17 @@ question a message, numbered options, your recommendation first, then "or
 say it your own way". If your rules forbid options written as text, ask one
 plain question that names your recommendation.
 
-A FIX, AND A SAVED DRAFT
+A FIX
 For a fix brief names, use draft --update and show only the change. It
 needs a verified record since approval: once the task works, note it as
-verified, then draft.
-If brief says a draft is saved, at the end of a task of its kind run
-  om skills draft --again SKILL
-and ask its question once more (4), the last time. If it prints no
-question, do not ask. If draft says another draft waits, tell the person to
+verified, then draft. If draft says another draft waits, tell the person to
 approve or reject that one first.
 
 DRAFT
-  om skills draft --workload W[,W...] --file skill.md [--answers a.json]    a new skill
-  om skills draft --update SKILL --reason TEXT --file skill.md             a fix to one
-  om skills draft --asked (--workload W | --from ID,ID) --file skill.md [--answers a.json]
-                                                                          the person asked
-  om skills draft --update SKILL --asked --reason TEXT --file skill.md    the person asked to change one
+  om skills draft --workload W[,W...] --file skill.md                    a new skill
+  om skills draft --update SKILL --reason TEXT --file skill.md           a fix to one
+  om skills draft --asked (--workload W | --from ID,ID) --file skill.md  the person asked
+  om skills draft --update SKILL --asked --reason TEXT --file skill.md  the person asked to change one
 Run it in the project's folder; skill.md may be anywhere. om gathers the
 records itself. skill.md is one SKILL.md:
   ---
@@ -80,11 +76,8 @@ records itself. skill.md is one SKILL.md:
 Write only what you would not know otherwise: no dates outside code, no
 story of what happened, no command that reads a key or pipes a download
 into a shell; aim for 150 lines. In a fix, change only what must change, and
-give a reason for anything removed. a.json lists what was chosen together:
-[{"topic": "...", "choice": "...", "by": "person"}]; "by" is "records" for
-what the records settled, "agent" for your defaults. One draft waits at a
-time; a new draft for the same skill replaces it, keeping the choices unless
-you give new ones.
+give a reason for anything removed. One draft waits at a time; a new draft
+for the same skill replaces it.
 
 workload names, for any kind of work: nextjs-deploy-vercel, css-layout-fix,
 unity-webgl-build, godot-export-android, cli-release, python-package-publish,

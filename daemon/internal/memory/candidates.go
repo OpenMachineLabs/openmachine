@@ -22,8 +22,6 @@ const (
 	DraftWait      = 14 * 24 * time.Hour // how long a draft waits for an answer
 	DraftAim       = 150                 // the lines of a draft's SKILL.md past which it is remarked on
 	DraftLines     = 500                 // and past which it is refused
-	Answers        = 20                  // the entries of a draft's --answers
-	AnswerText     = 200                 // the characters of each text in one
 
 	briefCandidates = 3 // the candidate lines brief prints
 	briefWorkloads  = 8 // the workloads brief names
@@ -36,7 +34,6 @@ type Grown struct {
 	Unread   bool // it could not be read: nothing is a candidate
 	Skills   []Skill
 	Draft    string // the draft that waits, by name, or ""
-	Again    bool   // it was brought up a second time
 	Rejected []Rejection
 }
 
@@ -50,11 +47,10 @@ type Skill struct {
 }
 
 // A Rejection is a draft, a candidate or a skill from memory the person turned down: of a
-// workload or of a skill, with the conclusions that skill rested on which no longer stood.
+// workload or of a skill.
 type Rejection struct {
 	Workload, Skill string
 	At              time.Time
-	Conclusions     []string
 }
 
 // The kinds of a Candidate.
@@ -62,20 +58,17 @@ const (
 	New      = "new"      // a workload no skill covers
 	Failures = "failures" // a skill from memory that went wrong
 	More     = "records"  // a skill from memory one of whose workloads has new records
-	Stale    = "stale"    // a skill from memory that rests on a conclusion which no longer stands
 )
 
 // A Candidate is a skill worth drafting now: a new one for Workload, or a new version of
 // Skill. Count records since Since make it one, Verified and Wrong of them verified and
-// failed or corrected; a stale one names the conclusion, Source. Here reports whether it
-// bears on the place: brief lists no other.
+// failed or corrected. Here reports whether it bears on the place: brief lists no other.
 type Candidate struct {
 	Kind            string
 	Workload, Skill string
 	Count           int
 	Since           time.Time
 	Verified, Wrong int
-	Source          string
 	Here            bool
 	newest          time.Time
 }
@@ -191,18 +184,14 @@ func (c *command) candidates(g Grown) []Candidate {
 		}
 		return records
 	}
-	// rejected is when the person last turned down the workload or the skill, and the
-	// conclusions every such time names.
-	rejected := func(workload, skill string) (at time.Time, conclusions []string) {
+	// rejected is when the person last turned down the workload or the skill.
+	rejected := func(workload, skill string) (at time.Time) {
 		for _, r := range g.Rejected {
-			if r.Workload == workload && r.Skill == skill {
-				conclusions = append(conclusions, r.Conclusions...)
-				if r.At.After(at) {
-					at = r.At
-				}
+			if r.Workload == workload && r.Skill == skill && r.At.After(at) {
+				at = r.At
 			}
 		}
-		return at, conclusions
+		return at
 	}
 	// made is a candidate of records, oldest first.
 	made := func(kind, workload, skill string, records []tally, since time.Time) Candidate {
@@ -226,7 +215,7 @@ func (c *command) candidates(g Grown) []Candidate {
 		if !s.Promoted {
 			continue
 		}
-		last, turned := rejected("", s.Name)
+		last := rejected("", s.Name)
 		if wrong := of(func(r tally) bool { return r.skill == s.Name && r.wrong() && r.at.After(s.Approved) }); len(wrong) >= UpdateWrong && len(after(wrong, last)) >= UpdateWrong {
 			n := made(Failures, "", s.Name, wrong, s.Approved)
 			n.Here = len(of(func(r tally) bool { return r.skill == s.Name && c.holds(r.d) })) > 0
@@ -240,13 +229,6 @@ func (c *command) candidates(g Grown) []Candidate {
 		if more >= 0 {
 			w := s.Workloads[more]
 			found = append(found, made(More, w, s.Name, of(func(r tally) bool { return r.workload == w && r.at.After(s.Approved) }), s.Approved))
-			continue
-		}
-		for _, id := range s.Sources {
-			if held, stands := c.stands(id); held && !stands && c.byID[id].folder == "knowledge" && !slices.Contains(turned, id) {
-				found = append(found, Candidate{Kind: Stale, Skill: s.Name, Source: id, Here: c.holds(c.byID[id])})
-				break
-			}
 		}
 	}
 	var fresh []Candidate
@@ -257,7 +239,7 @@ func (c *command) candidates(g Grown) []Candidate {
 		}
 		covered[w] = true
 		records := of(func(r tally) bool { return r.workload == w })
-		if last, _ := rejected(w, ""); enough(records) && (last.IsZero() || len(after(records, last)) >= NewRecords) {
+		if last := rejected(w, ""); enough(records) && (last.IsZero() || len(after(records, last)) >= NewRecords) {
 			fresh = append(fresh, made(New, w, "", records, records[0].at))
 		}
 	}
@@ -268,19 +250,15 @@ func (c *command) candidates(g Grown) []Candidate {
 	return append(found, fresh...)
 }
 
-// grownLines are brief's lines on skills: the draft that waits, until it was brought up a
-// second time, else the candidates that bear on this place, at most three; then the place's
-// newest workloads. A temporary place gets none.
+// grownLines are brief's lines on skills: while no draft waits, the candidates that bear on
+// this place, at most three; then the place's newest workloads. A temporary place gets none.
 func (c *command) grownLines() {
 	if c.place.key != "" || c.grown == nil {
 		return
 	}
 	guide := c.self + " memory guide skill"
 	switch g := c.grown(); {
-	case g.Unread:
-	case g.Draft != "" && !g.Again:
-		fmt.Fprintf(c.stdout, "The skill draft %s waits: if this task is of its kind and the person is answering you, ask once more at its end, the last time (%s).\n", g.Draft, guide)
-	case g.Draft != "":
+	case g.Unread, g.Draft != "":
 	default:
 		listed := 0
 		for _, n := range c.candidates(g) {
@@ -295,8 +273,6 @@ func (c *command) grownLines() {
 				fmt.Fprintf(c.stdout, "The skill %s went wrong %d times since %s: if this task uses it, %s says how to propose a fix.\n", n.Skill, n.Count, day(n.Since), guide)
 			case More:
 				fmt.Fprintf(c.stdout, "The skill %s has %d more records of %s since %s: if this task uses it, %s says how to propose an update.\n", n.Skill, n.Count, n.Workload, day(n.Since), guide)
-			case Stale:
-				fmt.Fprintf(c.stdout, "The skill %s rests on %s, which no longer stands: if this task uses it, %s says how to propose a fix.\n", n.Skill, n.Source, guide)
 			}
 		}
 	}
@@ -409,8 +385,7 @@ func (r *Records) scoped(w string) []*doc {
 }
 
 // Update is the evidence of a new version of the skill s: the records that name it and its
-// workloads' records, since its version in use was approved, and the live conclusions that
-// replaced its sources.
+// workloads' records, since its version in use was approved.
 func (r *Records) Update(s Skill) Evidence {
 	var records []tally
 	for _, n := range after(r.c.counts(), r.g.Now.Add(-Window)) {
@@ -418,33 +393,8 @@ func (r *Records) Update(s Skill) Evidence {
 			records = append(records, n)
 		}
 	}
-	// What replaced a source is followed until it stands.
-	var conclusions []*doc
-	seen := map[string]bool{}
-	for next := slices.Clone(s.Sources); len(next) > 0; next = next[1:] {
-		id := next[0]
-		d := r.c.byID[id]
-		if seen[id] || d == nil || d.folder != "knowledge" {
-			continue
-		}
-		seen[id] = true
-		if live(d) {
-			if !slices.Contains(s.Sources, id) {
-				conclusions = append(conclusions, d)
-			}
-			continue
-		}
-		for _, d := range r.c.docs {
-			switch {
-			case d.folder == "knowledge" && d.str("supersedes") == id:
-				next = append(next, d.id)
-			case d.folder == "events" && d.str("type") == "supersede" && d.str("target") == id:
-				next = append(next, d.str("by"))
-			}
-		}
-	}
 	var e Evidence
-	e.add(records, conclusions...)
+	e.add(records)
 	return e
 }
 

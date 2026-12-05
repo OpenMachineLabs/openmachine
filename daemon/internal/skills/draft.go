@@ -15,10 +15,8 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
-	"go.yaml.in/yaml/v3"
 )
 
 // The two keys of a SKILL.md's metadata that om sets in a skill grown from memory: the
@@ -42,24 +40,14 @@ var errMoved = errors.New("the drafts changed")
 // noCandidate refuses a draft nothing proposes.
 func noCandidate(why string) *refusal { return &refusal{text: "no candidate yet: " + why} }
 
-// An answer is one choice made when the person changed a draft with the agent.
-type answer struct {
-	Topic  string `json:"topic"`
-	Choice string `json:"choice"`
-	By     string `json:"by"` // person, records or agent
-}
-
 // A waiting is a draft's draft.json: the skill it updates, whether the person asked for it
-// and from which records, why it changes that skill, what was chosen with the person, when
-// its 14 days began, and when it was brought up a second time.
+// and from which records, why it changes that skill, and when its 14 days began.
 type waiting struct {
-	Update  *string  `json:"update"`
-	Asked   bool     `json:"asked"`
-	From    []string `json:"from"`
-	Reason  string   `json:"reason"`
-	Answers []answer `json:"answers"`
-	At      string   `json:"at"`
-	Again   *string  `json:"again"`
+	Update *string  `json:"update"`
+	Asked  bool     `json:"asked"`
+	From   []string `json:"from"`
+	Reason string   `json:"reason"`
+	At     string   `json:"at"`
 }
 
 // A draft is a skill written from memory that waits in drafts/<name>: its SKILL.md with the
@@ -150,16 +138,14 @@ func (d *draft) expired(now time.Time) (time.Time, bool) {
 }
 
 // A rejection is one entry of drafts/rejected.json: a draft, a candidate or a skill from
-// memory the person turned down, and for a skill the conclusions it rested on that no longer
-// stood then.
+// memory the person turned down.
 type rejection struct {
-	Workload    string   `json:"workload,omitempty"`
-	Skill       string   `json:"skill,omitempty"`
-	Name        string   `json:"name"`
-	Reason      string   `json:"reason"`
-	Author      string   `json:"author"`
-	At          string   `json:"at"`
-	Conclusions []string `json:"conclusions"`
+	Workload string `json:"workload,omitempty"`
+	Skill    string `json:"skill,omitempty"`
+	Name     string `json:"name"`
+	Reason   string `json:"reason"`
+	Author   string `json:"author"`
+	At       string `json:"at"`
 }
 
 // rejections reads drafts/rejected.json, and reports whether it could: a missing one is empty.
@@ -199,11 +185,6 @@ func (s *store) turnDown(gone *draft, rejected ...rejection) error {
 		all, ok := s.rejections()
 		if !ok {
 			return &refusal{text: "~/.openmachine/drafts/rejected.json cannot be read; nothing was changed"}
-		}
-		for i := range rejected {
-			if rejected[i].Conclusions == nil {
-				rejected[i].Conclusions = []string{}
-			}
 		}
 		data, _ := json.MarshalIndent(append(all, rejected...), "", "  ")
 		if err := writeWhole(filepath.Join(s.drafts(), "rejected.json"), append(data, '\n')); err != nil {
@@ -281,31 +262,17 @@ func (s *store) grown(l *lock, now time.Time) memory.Grown {
 	g.Unread = g.Unread || !ok
 	for _, r := range rejected {
 		at, _ := time.Parse(time.RFC3339, r.At)
-		g.Rejected = append(g.Rejected, memory.Rejection{Workload: r.Workload, Skill: r.Skill, At: at, Conclusions: r.Conclusions})
+		g.Rejected = append(g.Rejected, memory.Rejection{Workload: r.Workload, Skill: r.Skill, At: at})
 	}
 	if d := s.pending(); d != nil {
 		if end, over := d.expired(now); over {
 			workload, skill := d.target()
 			g.Rejected = append(g.Rejected, memory.Rejection{Workload: workload, Skill: skill, At: end})
 		} else {
-			g.Draft, g.Again = d.name, d.Again != nil
+			g.Draft = d.name
 		}
 	}
 	return g
-}
-
-// fallen are the conclusions the skill named rests on that this store holds and that no
-// longer stand.
-func fallen(g memory.Grown, r *memory.Records, name string) []string {
-	gone := []string{}
-	for _, s := range g.Skills {
-		for _, id := range s.Sources {
-			if held, stands := r.Stands(id); s.Name == name && strings.HasPrefix(id, "K-") && held && !stands {
-				gone = append(gone, id)
-			}
-		}
-	}
-	return gone
 }
 
 // expire records a draft unanswered for 14 days as rejected, and deletes it. Where it
@@ -320,12 +287,7 @@ func (c *command) expire() {
 		return
 	}
 	turned := rejection{Name: d.name, Reason: "unanswered", At: stamp(end)}
-	if turned.Workload, turned.Skill = d.target(); turned.Skill != "" {
-		if l, state := readLock(c.lockFile()); state == lockFine {
-			g := c.grown(l, c.sys.Now())
-			turned.Conclusions = fallen(g, memory.Read(c.home, c.dir, g), turned.Skill)
-		}
-	}
+	turned.Workload, turned.Skill = d.target()
 	c.turnDown(d, turned)
 }
 
@@ -339,7 +301,6 @@ type drafted struct {
 	reason    string
 	asked     bool
 	from      []string
-	answers   []answer
 }
 
 // A measured is a draft that passed its checks: the SKILL.md approve would install, its
@@ -402,24 +363,6 @@ func items(lines []string) int {
 // split is a SKILL.md's lines, a last line end being no line of its own.
 func split(text []byte) []string {
 	return strings.Split(strings.TrimSuffix(strings.ReplaceAll(string(text), "\r\n", "\n"), "\n"), "\n")
-}
-
-// checkAnswers refuses what --answers may not hold, naming the entry.
-func checkAnswers(answers []answer) error {
-	if len(answers) > memory.Answers {
-		return fmt.Errorf("--answers holds %d entries: at most %d", len(answers), memory.Answers)
-	}
-	for i, a := range answers {
-		switch {
-		case a.By != "person" && a.By != "records" && a.By != "agent":
-			return fmt.Errorf(`--answers entry %d: "by" must be "person", "records" or "agent"`, i+1)
-		case utf8.RuneCountInString(a.Topic) > memory.AnswerText:
-			return fmt.Errorf("--answers entry %d: its topic is over %d characters", i+1, memory.AnswerText)
-		case utf8.RuneCountInString(a.Choice) > memory.AnswerText:
-			return fmt.Errorf("--answers entry %d: its choice is over %d characters", i+1, memory.AnswerText)
-		}
-	}
-	return nil
 }
 
 // examine is every check of a draft, for draft on the agent's file and again for approve on
@@ -500,9 +443,6 @@ func (c *command) examine(in drafted, l *lock, r *memory.Records, g memory.Grown
 		}
 		evidence.Add(more)
 	}
-	if err := checkAnswers(in.answers); err != nil {
-		return nil, err
-	}
 
 	v, refused := check("", []file{{path: skillFile, data: in.text}})
 	if refused != nil {
@@ -578,7 +518,7 @@ func (c *command) examine(in drafted, l *lock, r *memory.Records, g memory.Grown
 		}
 		var ok bool
 		if m.final, ok = stamped(in.text, workload, strings.Join(sources, ",")); !ok {
-			return nil, errors.New("om cannot set the metadata of this SKILL.md: write its front matter as plain key: value lines")
+			return nil, errors.New("om cannot set the metadata of this SKILL.md: write metadata as key: value lines")
 		}
 		if m.v, refused = check("", []file{{path: skillFile, data: m.final}}); refused != nil {
 			return nil, refused
@@ -627,6 +567,7 @@ func (c *command) against(name string, l *lock, text []byte) []string {
 
 // stamped is the SKILL.md data with the two keys om sets in its metadata, and whether it
 // could be written so: nothing else of the file changes but its line ends, which become \n.
+// om adds the keys under a metadata: line, or adds that line.
 func stamped(data []byte, workload, sources string) ([]byte, bool) {
 	before, wrong := frontMatter(data)
 	text := strings.ReplaceAll(string(data), "\r\n", "\n")
@@ -635,88 +576,44 @@ func stamped(data []byte, workload, sources string) ([]byte, bool) {
 	if wrong != "" || end < 0 {
 		return nil, false
 	}
-	var document yaml.Node
-	if yaml.Unmarshal([]byte(rest[:end]), &document) != nil || len(document.Content) != 1 || document.Content[0].Kind != yaml.MappingNode {
-		return nil, false
-	}
-	set := []string{sourcesKey + `: "` + sources + `"`}
-	if workload != "" {
-		set = []string{workloadKey + `: "` + workload + `"`, set[0]}
-	}
 	lines := strings.SplitAfter(rest[:end], "\n")
-	block := func(indent string) string { return indent + strings.Join(set, "\n"+indent) + "\n" }
-	pairs := document.Content[0].Content
-	at := -1
-	for i := 0; i+1 < len(pairs); i += 2 {
-		if pairs[i].Value == "metadata" {
-			at = i
-		}
-	}
+	at := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, "metadata:") })
 	switch {
 	case at < 0:
-		lines = append(lines, "metadata:\n"+block("  "))
-	case pairs[at+1].Kind == yaml.ScalarNode && pairs[at+1].Tag == "!!null":
-		lines[pairs[at].Line-1] = "metadata:\n" + block("  ")
-	case pairs[at+1].Kind != yaml.MappingNode:
-		return nil, false
-	case pairs[at+1].Style&yaml.FlowStyle != 0:
-		// {a: b} takes the keys right after its brace.
-		value := pairs[at+1]
-		line := []rune(lines[value.Line-1])
-		if value.Column > len(line) || line[value.Column-1] != '{' {
-			return nil, false
-		}
-		added := strings.Join(set, ", ")
-		if len(value.Content) > 0 {
-			added += ", "
-		}
-		lines[value.Line-1] = string(line[:value.Column]) + added + string(line[value.Column:])
-	case len(pairs[at+1].Content) > 0:
-		first := pairs[at+1].Content[0]
-		lines[first.Line-1] = block(strings.Repeat(" ", first.Column-1)) + lines[first.Line-1]
-	default:
+		lines, at = append(lines, "metadata:\n"), len(lines)
+	case strings.TrimSpace(lines[at][len("metadata:"):]) != "":
 		return nil, false
 	}
-	front := strings.Join(lines, "")
-	if !strings.HasSuffix(front, "\n") {
-		front += "\n"
+	// The keys take the indent of the metadata already there.
+	indent := "  "
+	if next := slices.IndexFunc(lines[at+1:], func(l string) bool { return strings.TrimSpace(l) != "" }); next >= 0 {
+		if l := lines[at+1+next]; l[0] == ' ' {
+			indent = l[:len(l)-len(strings.TrimLeft(l, " "))]
+		}
 	}
-	out := []byte("---\n" + front + rest[end:])
+	if workload != "" {
+		lines[at] += indent + workloadKey + `: "` + workload + `"` + "\n"
+	}
+	lines[at] += indent + sourcesKey + `: "` + sources + `"` + "\n"
+	out := []byte("---\n" + strings.Join(lines, "") + rest[end:])
 	// What was set is what a reader finds, and nothing else of the front matter changed.
 	after, wrong := frontMatter(out)
-	if wrong != "" || after.name != before.name || after.description != before.description || !maps.Equal(after.keys, withKey(before.keys, "metadata")) {
-		return nil, false
-	}
-	want := maps.Clone(before.metadata)
-	if want[sourcesKey] = sources; workload != "" {
+	keys, want := maps.Clone(before.keys), maps.Clone(before.metadata)
+	keys["metadata"], want[sourcesKey] = true, sources
+	if workload != "" {
 		want[workloadKey] = workload
 	}
-	return out, maps.Equal(after.metadata, want)
-}
-
-// withKey is keys with one more.
-func withKey(keys map[string]bool, key string) map[string]bool {
-	keys = maps.Clone(keys)
-	keys[key] = true
-	return keys
+	return out, wrong == "" && after.name == before.name && after.description == before.description && maps.Equal(after.keys, keys) && maps.Equal(after.metadata, want)
 }
 
 // draft is om skills draft: a SKILL.md an agent wrote from the records of a kind of task,
 // checked and saved in drafts/ for the person's answer. It writes nothing else.
-func (c *command) draft(path string, workloads []string, update, reason string, asked bool, from []string, answers string) error {
+func (c *command) draft(path string, workloads []string, update, reason string, asked bool, from []string) error {
 	text, err := readFile(path)
 	if err != nil {
 		return fmt.Errorf("cannot read %s: %s", shown(path), cause(err))
 	}
 	in := drafted{text: text, workloads: workloads, update: update, reason: reason, asked: asked, from: from}
-	if answers != "" {
-		data, err := readFile(answers)
-		if err != nil {
-			return fmt.Errorf("cannot read %s: %s", shown(answers), cause(err))
-		} else if json.Unmarshal(data, &in.answers) != nil || in.answers == nil {
-			return errors.New("--answers is not a JSON list of {topic, choice, by}")
-		}
-	}
 	l, err := c.current()
 	if err != nil {
 		return err
@@ -740,15 +637,12 @@ func (c *command) draft(path string, workloads []string, update, reason string, 
 			return err
 		}
 		d = &draft{name: m.v.name, text: m.final, workloads: workloads}
-		d.waiting = waiting{Asked: asked, From: append([]string{}, from...), Reason: reason, Answers: append([]answer{}, in.answers...), At: stamp(c.sys.Now())}
+		d.waiting = waiting{Asked: asked, From: append([]string{}, from...), Reason: reason, At: stamp(c.sys.Now())}
 		if update != "" {
 			d.Update = &update
 		}
 		if prior != nil && prior.broken == "" {
-			// The draft it replaces keeps its second asking, and without new answers its 14 days.
-			if d.Again = prior.Again; answers == "" {
-				d.At, d.Answers = prior.At, append([]answer{}, prior.Answers...)
-			}
+			d.At = prior.At // a draft that replaces another keeps its 14 days
 		}
 		// Another draft saved meanwhile is read as any that waits: this one is checked again.
 		if err := c.save(d, prior); err != errMoved {
@@ -836,10 +730,8 @@ func (c *command) question(d *draft, m *measured) {
 		fmt.Fprintf(c.stdout, "  Use the new version of %q, as you asked? %s.\n", d.name, change)
 	case d.Update != nil && n.Kind == memory.Failures:
 		fmt.Fprintf(c.stdout, "  Use the new version of %q? It went wrong %d times; %s.\n", d.name, n.Count, change)
-	case d.Update != nil && n.Kind == memory.More:
-		fmt.Fprintf(c.stdout, "  Use the new version of %q? %d more records of %s since %s; %s.\n", d.name, n.Count, n.Workload, memory.Day(n.Since), change)
 	case d.Update != nil:
-		fmt.Fprintf(c.stdout, "  Use the new version of %q? It rests on %s, which no longer stands; %s.\n", d.name, n.Source, change)
+		fmt.Fprintf(c.stdout, "  Use the new version of %q? %d more records of %s since %s; %s.\n", d.name, n.Count, n.Workload, memory.Day(n.Since), change)
 	case d.Asked:
 		fmt.Fprintf(c.stdout, "  Make %q a skill for every agent on this computer, as you asked?\n", d.name)
 	default:
@@ -857,7 +749,7 @@ func (c *command) reexamine(d *draft, l *lock) (*measured, error) {
 	case len(d.others) > 0:
 		return nil, &refusal{name: d.name, text: "the draft " + d.name + " holds another file, " + shown(d.others[0]) + ": a draft is one SKILL.md"}
 	}
-	in := drafted{text: d.text, saved: true, workloads: d.workloads, reason: d.Reason, asked: d.Asked, from: d.From, answers: d.Answers}
+	in := drafted{text: d.text, saved: true, workloads: d.workloads, reason: d.Reason, asked: d.Asked, from: d.From}
 	if d.Update != nil {
 		in.update = *d.Update
 	}
@@ -867,43 +759,6 @@ func (c *command) reexamine(d *draft, l *lock) (*measured, error) {
 		err = &refusal{name: d.name, text: "the draft " + d.name + " holds a skill named " + m.v.name + ": save it again with draft"}
 	}
 	return m, err
-}
-
-// again is om skills draft --again: the saved draft brought up a second time, the last. It
-// records that, then prints the question once more; where it cannot record it, it prints
-// only why.
-func (c *command) again(name string) error {
-	var d *draft
-	var m *measured
-	for {
-		d = c.saved(name)
-		switch {
-		case d == nil:
-			return &refusal{name: name, text: "no draft waits as " + shown(name)}
-		case d.Again != nil:
-			return &refusal{name: name, text: "already brought up again: " + name + " is not asked about a third time"}
-		}
-		l, err := c.current()
-		if err != nil {
-			return err
-		}
-		if m, err = c.reexamine(d, l); err != nil {
-			return err
-		}
-		read := *d
-		now := stamp(c.sys.Now())
-		d.Again = &now
-		if err := c.save(d, &read); err != errMoved {
-			if err != nil {
-				return err
-			}
-			break
-		}
-	}
-	fmt.Fprintf(c.stdout, "draft %s waits: version %s, %s, %s, %s. Ask once more, at the end of your final message:\n", d.name, short(m.v.digest, 16),
-		plural(m.lines, "line"), plural(m.steps, "step"), plural(m.pitfalls, "pitfall"))
-	c.question(d, m)
-	return nil
 }
 
 // approve is om skills approve: the saved draft, checked again, installed on this machine
@@ -966,10 +821,6 @@ func (c *command) reject(name, workload, author, reason string) error {
 	} else {
 		return &refusal{name: name, text: "no draft waits as " + shown(name) + ", and no skill from memory has that name"}
 	}
-	if turned.Skill != "" {
-		g := c.grown(l, c.sys.Now())
-		turned.Conclusions = fallen(g, memory.Read(c.home, c.dir, g), turned.Skill)
-	}
 	if err := c.turnDown(gone, turned); err != nil {
 		return err
 	}
@@ -984,8 +835,8 @@ func (c *command) reject(name, workload, author, reason string) error {
 	return nil
 }
 
-// showDraft prints the draft d: what it is for, what was chosen with the person, and its
-// text, or for a new version of a skill how it differs from the one in use.
+// showDraft prints the draft d: what it is for, and its text, or for a new version of a
+// skill how it differs from the one in use.
 func (c *command) showDraft(d *draft, l *lock) error {
 	if d.broken != "" {
 		return &refusal{name: d.name, text: "the draft " + d.name + " cannot be shown: " + d.broken}
@@ -1004,16 +855,7 @@ func (c *command) showDraft(d *draft, l *lock) error {
 	if d.Asked {
 		saved += ", asked for by the person"
 	}
-	if d.Again != nil {
-		saved += ", brought up again " + shown(*d.Again)
-	}
 	fmt.Fprintln(c.stdout, saved)
-	if len(d.Answers) > 0 {
-		fmt.Fprintln(c.stdout, "chosen together:")
-		for _, a := range d.Answers {
-			fmt.Fprintf(c.stdout, "  %s: %s (%s)\n", shown(a.Topic), shown(a.Choice), shown(a.By))
-		}
-	}
 	fmt.Fprintln(c.stdout)
 	if d.Update != nil {
 		for i, line := range c.against(*d.Update, l, d.text) {

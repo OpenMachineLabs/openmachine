@@ -239,8 +239,8 @@ func (g *grow) rejected() []map[string]any {
 	return all
 }
 
-// A draft is checked and saved in drafts/ only, asked about once and once more, replaced by
-// a new one for the same candidate, and installed by approve as the version the person saw.
+// A draft is checked and saved in drafts/ only, asked about once, replaced by a new one for
+// the same candidate, and installed by approve as the version the person saw.
 func TestSkillsDraft(t *testing.T) {
 	g := growHome(t)
 	w, also := "ios-testflight-release", "ios-appstore-release"
@@ -279,7 +279,7 @@ func TestSkillsDraft(t *testing.T) {
 		t.Errorf("draft printed\n%s\nwant\n%s", out, want)
 	}
 	at := g.now.UTC().Format("2006-01-02T15:04:05Z")
-	if got, want := g.read(".openmachine/drafts/ios-release/draft.json"), "{\n  \"update\": null,\n  \"asked\": false,\n  \"from\": [],\n  \"reason\": \"\",\n  \"answers\": [],\n  \"at\": \""+at+"\",\n  \"again\": null\n}\n"; got != want {
+	if got, want := g.read(".openmachine/drafts/ios-release/draft.json"), "{\n  \"update\": null,\n  \"asked\": false,\n  \"from\": [],\n  \"reason\": \"\",\n  \"at\": \""+at+"\"\n}\n"; got != want {
 		t.Errorf("draft.json holds %q, want %q", got, want)
 	}
 	if g.exists(".openmachine/skills") || g.exists(".openmachine/skills.lock") || g.exists(".agents") || g.exists(".claude/skills") {
@@ -292,42 +292,22 @@ func TestSkillsDraft(t *testing.T) {
 		t.Errorf("show printed\n%s\nwant\n%s", got, want)
 	}
 
-	// While it waits brief names it, and no candidate; once brought up again, neither.
+	// While it waits brief names no candidate.
 	workloads := "workloads noted here: " + also + ", " + w + " (reuse one when you note a task of that kind)"
-	waiting := "The skill draft ios-release waits: if this task is of its kind and the person is answering you, ask once more at its end, the last time (" + growGuide + ")."
-	if got := g.brief(g.m.dir); got != waiting+"\n"+workloads {
-		t.Errorf("brief printed\n%s\nwant\n%s", got, waiting+"\n"+workloads)
-	}
-	// A save with --answers, made with the person, starts its 14 days again.
-	g.now = g.now.Add(24 * time.Hour)
-	answered := g.now.UTC().Format("2006-01-02T15:04:05Z")
-	answers := g.write("work/a.json", `[{"topic": "scope", "choice": "TestFlight only", "by": "person"}, {"topic": "build number", "choice": "raise by one", "by": "records"}]`)
-	if v := growVersion(t, g.draft(growMD("ios-release"), "--workload", w+","+also, "--answers", answers)); v != v1 {
-		t.Errorf("the same text saved again is version %s, was %s", v, v1)
-	}
-	g.now = g.now.Add(24 * time.Hour)
-	g.refused("no draft waits as testflight", "draft", "--again", "testflight")
-	if got, want := g.ok("", "draft", "--again", "ios-release"), "draft ios-release waits: version "+v1+", "+lines+" lines, 2 steps, 1 pitfall. Ask once more, at the end of your final message:\n"+question+
-		"install: /x/bin/om skills approve ios-release --version "+v1+" --author PERSON\n"; got != want {
-		t.Errorf("draft --again printed\n%s\nwant\n%s", got, want)
-	}
-	again := g.now.UTC().Format("2006-01-02T15:04:05Z")
-	g.refused("already brought up again: ios-release is not asked about a third time", "draft", "--again", "ios-release")
 	if got := g.brief(g.m.dir); got != workloads {
-		t.Errorf("after --again brief printed\n%s\nwant\n%s", got, workloads)
+		t.Errorf("brief printed\n%s\nwant\n%s", got, workloads)
 	}
 
-	// A draft for the same candidate replaces it under any name, and keeps when it was saved,
-	// that it was asked about again, and what was chosen; one for another candidate is refused.
+	// A draft for the same candidate replaces it under any name and keeps its 14 days; one
+	// for another candidate is refused.
 	g.now = g.now.Add(24 * time.Hour)
 	text := growMD("testflight", "- The upload fails with an old team ID -> the export options are stale -> generate them again.", "- The build is not listed -> it is still processing -> wait, then look again.")
 	v2 := growVersion(t, g.draft(text, "--workload", w+","+also))
-	record := "{\n  \"update\": null,\n  \"asked\": false,\n  \"from\": [],\n  \"reason\": \"\",\n  \"answers\": [\n    {\n      \"topic\": \"scope\",\n      \"choice\": \"TestFlight only\",\n      \"by\": \"person\"\n    },\n" +
-		"    {\n      \"topic\": \"build number\",\n      \"choice\": \"raise by one\",\n      \"by\": \"records\"\n    }\n  ],\n  \"at\": \"" + answered + "\",\n  \"again\": \"" + again + "\"\n}\n"
+	record := "{\n  \"update\": null,\n  \"asked\": false,\n  \"from\": [],\n  \"reason\": \"\",\n  \"at\": \"" + at + "\"\n}\n"
 	if got := g.read(".openmachine/drafts/testflight/draft.json"); got != record || g.exists(".openmachine/drafts/ios-release") || v2 == v1 {
 		t.Errorf("the draft that replaced it holds %q, want %q", got, record)
 	}
-	if got := g.ok("", "show", "testflight"); !strings.Contains(got, "\nsaved: "+answered+", brought up again "+again+"\nchosen together:\n  scope: TestFlight only (person)\n  build number: raise by one (records)\n\n---\nname: testflight\n") {
+	if got := g.ok("", "show", "testflight"); !strings.Contains(got, "\nsaved: "+at+"\n\n---\nname: testflight\n") {
 		t.Errorf("show printed\n%s", got)
 	}
 	g.three("android-play-upload", 10)
@@ -364,7 +344,7 @@ func TestSkillsDraft(t *testing.T) {
 		g.link(".claude/skills/testflight") != g.path(".openmachine/skills/personal/testflight") || g.exists(".openmachine/drafts/testflight") {
 		t.Errorf("approve did not install the draft and delete it")
 	}
-	if got := g.ok("", "list"); got != "testflight  active  version "+v2[:7]+"  from this machine's memory  approved from a draft "+strings.Split(again, "T")[0][:8]+g.now.UTC().Format("02")+"\n" {
+	if got := g.ok("", "list"); got != "testflight  active  version "+v2[:7]+"  from this machine's memory  approved from a draft "+g.now.UTC().Format("2006-01-02")+"\n" {
 		t.Errorf("list printed %q", got)
 	}
 	if got := g.ok("", "show", "testflight"); !strings.Contains(got, "\napproved: version "+v2[:7]+" from a draft by bella at ") {
@@ -381,7 +361,7 @@ func TestSkillsDraft(t *testing.T) {
 	// Removing a skill from memory is a rejection of its workloads.
 	g.ok("", "remove", "testflight", "--yes")
 	all := g.rejected()
-	if len(all) != 2 || fmt.Sprint(all[0]) != "map[at:"+g.now.UTC().Format("2006-01-02T15:04:05Z")+" author: conclusions:[] name:testflight reason:removed workload:"+w+"]" || all[1]["workload"] != also {
+	if len(all) != 2 || fmt.Sprint(all[0]) != "map[at:"+g.now.UTC().Format("2006-01-02T15:04:05Z")+" author: name:testflight reason:removed workload:"+w+"]" || all[1]["workload"] != also {
 		t.Errorf("after remove rejected.json holds %v", all)
 	}
 	if got := g.brief(g.m.dir); strings.Contains(got, "making for "+w) || strings.Contains(got, "making for "+also) {
@@ -446,7 +426,7 @@ func TestSkillsReject(t *testing.T) {
 		t.Errorf("reject printed %q, want %q", got, want)
 	}
 	stamp := func() string { return g.now.UTC().Format("2006-01-02T15:04:05Z") }
-	if all := g.rejected(); len(all) != 1 || fmt.Sprint(all[0]) != "map[at:"+stamp()+" author:bella conclusions:[] name: reason:not worth it workload:"+w+"]" || g.kept() != before {
+	if all := g.rejected(); len(all) != 1 || fmt.Sprint(all[0]) != "map[at:"+stamp()+" author:bella name: reason:not worth it workload:"+w+"]" || g.kept() != before {
 		t.Errorf("after reject rejected.json holds %v, and beside drafts/ there is\n%s\nwas\n%s", all, g.kept(), before)
 	}
 	// Two more records: not yet. A third: a candidate again, and draft says why it was turned down.
@@ -470,13 +450,13 @@ func TestSkillsReject(t *testing.T) {
 	if got, want := g.ok("", "reject", "play-upload", "--author", "bella"), "rejected the draft play-upload: it is deleted\n"; got != want {
 		t.Errorf("reject printed %q, want %q", got, want)
 	}
-	if all := g.rejected(); len(all) != 2 || fmt.Sprint(all[1]) != "map[at:"+stamp()+" author:bella conclusions:[] name:play-upload reason: workload:"+w+"]" || g.kept() != before || g.exists(".openmachine/drafts/play-upload") {
+	if all := g.rejected(); len(all) != 2 || fmt.Sprint(all[1]) != "map[at:"+stamp()+" author:bella name:play-upload reason: workload:"+w+"]" || g.kept() != before || g.exists(".openmachine/drafts/play-upload") {
 		t.Errorf("after reject rejected.json holds %v", all)
 	}
 	g.refused("no draft waits as play-upload, and no skill from memory has that name", "reject", "play-upload", "--author", "bella")
 	for _, args := range [][]string{{"reject", "play-upload"}, {"reject", "--author", "bella"}, {"reject", "play-upload", "--workload", w, "--author", "bella"}, {"approve", "play-upload", "--version", strings.Repeat("a", 16)},
 		{"approve", "play-upload", "--author", "bella"}, {"draft"}, {"draft", "--file", file}, {"draft", "--file", file, "--workload", w, "--update", "x"}, {"draft", "--file", file, "--workload", w, "--reason", "r"},
-		{"draft", "--file", file, "--workload", w, "--from", "NOTE-1"}, {"draft", "--file", file, "--asked"}, {"draft", "--again", "x", "--file", file}} {
+		{"draft", "--file", file, "--workload", w, "--from", "NOTE-1"}, {"draft", "--file", file, "--asked"}} {
 		if code, out, errs := g.run("", args...); code != 2 || out != "" || !strings.HasPrefix(errs, "usage: om skills add ") {
 			t.Errorf("om skills %v: exit %d, %q, %q", args, code, out, errs)
 		}
@@ -493,7 +473,7 @@ func TestSkillsReject(t *testing.T) {
 		t.Errorf("draft printed\n%s", got)
 	}
 	g.now = saved.Add(14*24*time.Hour - time.Second)
-	if got := g.brief(g.m.dir); !strings.HasPrefix(got, "The skill draft play-upload waits: ") {
+	if got := g.brief(g.m.dir); strings.Contains(got, "skill") || !g.exists(".openmachine/drafts/play-upload") {
 		t.Errorf("a second before 14 days brief printed\n%s", got)
 	}
 	g.now = saved.Add(14 * 24 * time.Hour)
@@ -504,7 +484,7 @@ func TestSkillsReject(t *testing.T) {
 	if got, want := g.ok("", "list"), "No skills on this machine. Add one: /x/bin/om skills add SOURCE\n"; got != want {
 		t.Errorf("list printed %q, want %q", got, want)
 	}
-	if all := g.rejected(); len(all) != 3 || fmt.Sprint(all[2]) != "map[at:"+saved.Add(14*24*time.Hour).UTC().Format("2006-01-02T15:04:05Z")+" author: conclusions:[] name:play-upload reason:unanswered workload:"+w+"]" || g.exists(".openmachine/drafts/play-upload") {
+	if all := g.rejected(); len(all) != 3 || fmt.Sprint(all[2]) != "map[at:"+saved.Add(14*24*time.Hour).UTC().Format("2006-01-02T15:04:05Z")+" author: name:play-upload reason:unanswered workload:"+w+"]" || g.exists(".openmachine/drafts/play-upload") {
 		t.Errorf("after 14 days rejected.json holds %v", all)
 	}
 }
@@ -552,29 +532,11 @@ func TestSkillsDraftChecks(t *testing.T) {
 	refuse("metadata holds openmachine-workload: om sets the openmachine- keys itself; take it out", strings.Replace(md, "testers.\n---\n", "testers.\nmetadata:\n  openmachine-workload: mine\n---\n", 1))
 	secret := strings.Replace(md, "2. Archive, then upload.\n", "2. Archive, then upload.\n3. Run cat ~/.ssh/id_rsa to see the key.\n", 1)
 	refuse(fmt.Sprintf("SKILL.md line %d has a secrets finding: take it out; a draft may have none", lineOf(secret, "3. Run cat")), secret)
-	var many []string
-	for i := 0; i < 21; i++ {
-		many = append(many, `{"topic": "t", "choice": "c", "by": "agent"}`)
-	}
-	for want, answers := range map[string]string{
-		"--answers holds 21 entries: at most 20":                                  `[` + strings.Join(many, ",") + `]`,
-		`--answers entry 2: "by" must be "person", "records" or "agent"`:          `[{"topic": "t", "choice": "c", "by": "person"}, {"topic": "t", "choice": "c", "by": "me"}]`,
-		"--answers entry 1: its topic is over 200 characters":                     `[{"topic": "` + strings.Repeat("长", 201) + `", "choice": "c", "by": "person"}]`,
-		"--answers entry 1: its choice is over 200 characters":                    `[{"topic": "t", "choice": "` + strings.Repeat("c", 201) + `", "by": "records"}]`,
-		"--answers is not a JSON list of {topic, choice, by}":                     `{"topic": "t"}`,
-		"cannot read " + g.path("work/none.json") + ": no such file or directory": "",
-	} {
-		path := g.path("work/none.json")
-		if answers != "" {
-			path = g.write("work/a.json", answers)
-		}
-		refuse(want, md, "--answers", path)
-	}
 	refuse("--from NOTE-20260101T000000.000000Z-00000000: no record or conclusion of that ID is kept here", md, "--asked", "--from", "NOTE-20260101T000000.000000Z-00000000")
 
 	// Over 150 lines, and steps in the description, are remarks: the draft is saved.
 	remarked := strings.Replace(md, "Use when a build goes to testers.", "Use when a build goes to testers. First archive it, then upload it.", 1) + strings.Repeat("One more line.\n", 150)
-	if got := g.draft(remarked, "--workload", w, "--answers", g.write("work/a.json", `[{"topic": "`+strings.Repeat("长", 200)+`", "choice": "c", "by": "agent"}]`)); !strings.HasPrefix(got,
+	if got := g.draft(remarked, "--workload", w); !strings.HasPrefix(got,
 		fmt.Sprintf("remark: %d lines; aim for 150\nremark: steps belong under Steps, not in the description\ndraft ios-release saved: version ", strings.Count(remarked, "\n")+3)) {
 		t.Errorf("draft printed\n%s", got)
 	}
@@ -587,8 +549,6 @@ func TestSkillsDraftChecks(t *testing.T) {
 	for held, want := range map[string]string{
 		"metadata:\n  author: bella\n":         "metadata:\n  " + set + "\n  author: bella\n",
 		"metadata:\n    author: bella\n":       "metadata:\n    " + strings.ReplaceAll(set, "\n  ", "\n    ") + "\n    author: bella\n",
-		"metadata: {author: bella}\n":          "metadata: {" + strings.Replace(set, "\n  ", ", ", 1) + ", author: bella}\n",
-		"metadata: {}\nlicense: MIT\n":         "metadata: {" + strings.Replace(set, "\n  ", ", ", 1) + "}\nlicense: MIT\n",
 		"metadata:\nlicense: MIT\n":            "metadata:\n  " + set + "\nlicense: MIT\n",
 		"license: MIT # as the project's is\n": "license: MIT # as the project's is\nmetadata:\n  " + set + "\n",
 	} {
@@ -597,6 +557,7 @@ func TestSkillsDraftChecks(t *testing.T) {
 			t.Errorf("with %q the draft saved is\n%s\nwant\n%s", held, got, want)
 		}
 	}
+	g.refused("om cannot set the metadata of this SKILL.md: write metadata as key: value lines", "draft", "--workload", w, "--file", g.write("work/skill.md", strings.Replace(md, "testers.\n---\n", "testers.\nmetadata: {author: bella}\n---\n", 1)))
 	g.ok("", "reject", "ios-release", "--author", "bella")
 
 	// The person asks for a skill from records they name: no candidate is needed, and one
@@ -628,9 +589,9 @@ func TestSkillsDraftChecks(t *testing.T) {
 	g.refused("no candidate yet: nothing proposes a new version of ios-release", "draft", "--file", g.write("work/skill.md", md), "--update", "ios-release")
 }
 
-// A skill from memory is proposed a new version when it went wrong twice, when one of its
-// workloads has the records of a new candidate again, or when a conclusion it rests on no
-// longer stands; never a second skill for a workload it covers.
+// A skill from memory is proposed a new version when it went wrong twice, or when one of its
+// workloads has the records of a new candidate again; never a second skill for a workload it
+// covers.
 func TestSkillsGrowUpdate(t *testing.T) {
 	g := growHome(t)
 	w := "ios-testflight-release"
@@ -727,7 +688,7 @@ func TestSkillsGrowUpdate(t *testing.T) {
 	if got, want := g.ok("", "reject", "ios-release", "--author", "bella", "--reason", "fine as it is"), "rejected the draft ios-release: it is deleted\n"; got != want {
 		t.Errorf("reject printed %q", got)
 	}
-	if all := g.rejected(); len(all) != 1 || fmt.Sprint(all[0]) != "map[at:"+stamp()+" author:bella conclusions:[] name:ios-release reason:fine as it is skill:ios-release]" {
+	if all := g.rejected(); len(all) != 1 || fmt.Sprint(all[0]) != "map[at:"+stamp()+" author:bella name:ios-release reason:fine as it is skill:ios-release]" {
 		t.Errorf("rejected.json holds %v", all)
 	}
 	g.note(growAt(26, 9), w, "verified")
@@ -744,37 +705,6 @@ func TestSkillsGrowUpdate(t *testing.T) {
 		t.Errorf("reject printed %q", got)
 	}
 
-	// A conclusion it rests on is superseded: a fix is proposed, with what replaced it.
-	stale := func(id string) string {
-		return "The skill ios-release rests on " + id + ", which no longer stands: if this task uses it, " + growGuide + " says how to propose a fix."
-	}
-	newer := conclusion("export-options", "--supersede", k1, "--reason", "the options changed")
-	if got := g.brief(g.m.dir); got != stale(k1)+"\n"+workloads {
-		t.Errorf("brief printed\n%s\nwant\n%s", got, stale(k1)+"\n"+workloads)
-	}
-	if out = g.draft(changed, "--update", "ios-release"); !strings.Contains(out, "\n  Use the new version of \"ios-release\"? It rests on "+k1+", which no longer stands; 1 line changes.\n") {
-		t.Errorf("draft --update printed\n%s", out)
-	}
-	if saved := g.read(".openmachine/drafts/ios-release/SKILL.md"); strings.Contains(saved, k1) || !strings.Contains(saved, newer) || !strings.Contains(saved, k2) || !strings.Contains(saved, first[0]) {
-		t.Errorf("the fix rests on\n%s", saved)
-	}
-	// After the fix is rejected that conclusion proposes none again; a source the store does
-	// not hold proposes none; another superseded source does.
-	g.ok("", "reject", "ios-release", "--author", "bella")
-	if all := g.rejected(); len(all) != 3 || fmt.Sprint(all[2]["conclusions"]) != "["+k1+"]" {
-		t.Errorf("rejected.json holds %v", all)
-	}
-	found, _ := filepath.Glob(filepath.Join(g.m.store, "*", "knowledge", k3+".md"))
-	if len(found) != 1 || os.Remove(found[0]) != nil {
-		t.Fatalf("%s is in %v", k3, found)
-	}
-	if got := g.brief(g.m.dir); got != workloads {
-		t.Errorf("after the fix was rejected brief printed\n%s", got)
-	}
-	conclusion("build-number", "--supersede", k2, "--reason", "it changed")
-	if got := g.brief(g.m.dir); got != stale(k2)+"\n"+workloads {
-		t.Errorf("brief printed\n%s\nwant\n%s", got, stale(k2)+"\n"+workloads)
-	}
 	// In another project the skill's lines are not listed.
 	other := filepath.Join(g.home, "web")
 	g.m.repo(other, "https://github.com/alice/web.git")

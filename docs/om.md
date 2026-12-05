@@ -473,8 +473,7 @@ coding agents read. It changes this computer only and never asks the daemon.
 | `om skills disable NAME`, `enable NAME` | Takes its links off, or makes them again |
 | `om skills sync` | Makes the store and the links what `skills.lock` says |
 | `om skills recover` | Enters skills again after `skills.lock` was damaged or lost |
-| `om skills draft --file FILE [--workload W[,W...] \| --update NAME [--reason TEXT]] [--asked [--from ID,ID...]] [--answers FILE]` | For an agent: checks a skill it wrote from memory and saves it as a draft |
-| `om skills draft --again NAME` | For an agent: asks about the saved draft a second and last time |
+| `om skills draft --file FILE [--workload W[,W...] \| --update NAME [--reason TEXT]] [--asked [--from ID,ID...]]` | For an agent: checks a skill it wrote from memory and saves it as a draft |
 | `om skills approve NAME --version ID --author PERSON` | After the person's yes: installs the draft |
 | `om skills reject (NAME \| --workload W) --author PERSON [--reason R]` | After the person's no: deletes the draft and records the answer |
 
@@ -547,8 +546,7 @@ A command exits 0; 1 after `om: <sentence>`; or 2 with the usage.
   the place it runs in: a new skill, for a workload no skill covers that has
   3 standing records in the last 90 days, on 2 dates, 8 hours or more apart,
   1 of them verified; or a new version of a skill from memory, when since its
-  approval it went wrong twice, one of its workloads has such records again,
-  or a conclusion it rests on no longer stands.
+  approval it went wrong twice or one of its workloads has such records again.
   The agent writes a `SKILL.md` as `om memory guide skill` says and saves it
   with `draft`, which prints the one question to ask the person and the
   command their yes runs. `draft --asked` saves one the person asked for,
@@ -556,14 +554,15 @@ A command exits 0; 1 after `om: <sentence>`; or 2 with the usage.
   they ask for also rests on the records the skill was approved on.
 - **A draft** is one `SKILL.md` in `~/.openmachine/drafts/<name>/`, beside
   `draft.json`, which says what it is for; it is in no agent's folder and not
-  in `skills.lock`. One waits at a time. `draft` writes nothing else, and
+  in `skills.lock`. One waits at a time, and is asked about once. `draft` writes nothing else, and
   refuses, naming the line or the part: a draft nothing proposes; no verified
   record; a missing `## When to use`, `## Steps`, `## Known pitfalls` or
   `## How to check`; no pitfall while a record failed or was corrected; a
   date outside code, a code block left open, or the story of one run; any
   finding of the checks above; over 500 lines; an `openmachine-` key in
   `metadata`, where `om` sets `openmachine-workload` and
-  `openmachine-sources`, the records and conclusions the skill rests on.
+  `openmachine-sources`, the records and conclusions the skill rests on; a
+  `metadata` not written as `key: value` lines is refused.
   `list` shows the draft as not installed and `show NAME` its text, or for a
   new version how it differs from the one in use.
 - **The answer:** `approve` checks the draft again and installs it like any
@@ -573,8 +572,8 @@ A command exits 0; 1 after `om: <sentence>`; or 2 with the usage.
   installed. `reject` deletes the draft and records the no in
   `~/.openmachine/drafts/rejected.json`; a draft unanswered for 14 days, and
   `remove` of a skill from memory, count as a no too. What was turned down
-  is a candidate again only after 3 more records of the workload, 2 more
-  that went wrong, or another conclusion that no longer stands. An imported
+  is a candidate again only after 3 more records of the workload, or 2 more
+  that went wrong. An imported
   skill never updates from memory: it updates from its source.
 - **Sandboxes:** Claude Code's sandbox after `om memory setup`, and a Read
   only session, cannot write the store; `om skills` says

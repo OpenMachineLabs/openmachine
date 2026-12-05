@@ -27,9 +27,8 @@ const usage = `usage: om skills add SOURCE [--skill NAME]... [--all] [--yes [--v
        om skills enable NAME
        om skills sync                           make the links as skills.lock says
        om skills recover                        enter skills again after skills.lock was lost
-       om skills draft --file FILE [--workload W[,W...] | --update NAME [--reason TEXT]] [--asked [--from ID,ID...]] [--answers FILE]
+       om skills draft --file FILE [--workload W[,W...] | --update NAME [--reason TEXT]] [--asked [--from ID,ID...]]
                                                 for an agent: save a skill written from memory
-       om skills draft --again NAME             for an agent: bring a saved draft up once more
        om skills approve NAME --version ID --author PERSON
                                                 after the person's yes: install a draft
        om skills reject (NAME | --workload W) --author PERSON [--reason R]`
@@ -95,8 +94,7 @@ func (c *command) run(args []string) error {
 	flags.Func("version", "", func(v string) error { versions = append(versions, v); return nil })
 	all, yes, to := flags.Bool("all", false, ""), flags.Bool("yes", false, ""), flags.String("to", "", "")
 	path, workload, update, why := flags.String("file", "", ""), flags.String("workload", "", ""), flags.String("update", "", ""), flags.String("reason", "", "")
-	asked, from, answers := flags.Bool("asked", false, ""), flags.String("from", "", ""), flags.String("answers", "", "")
-	again, author := flags.String("again", "", ""), flags.String("author", "", "")
+	asked, from, author := flags.Bool("asked", false, ""), flags.String("from", "", ""), flags.String("author", "", "")
 	// Flags and words may come in any order.
 	var words []string
 	for rest := args[1:]; ; {
@@ -122,12 +120,10 @@ func (c *command) run(args []string) error {
 		return ""
 	}
 	switch command := args[0]; {
-	case command == "draft" && has(0, 0, "again") && *again != "":
-		return c.again(*again)
-	case command == "draft" && has(0, 0, "file", "workload", "update", "reason", "asked", "from", "answers") && *path != "" &&
-		!(given["workload"] && given["update"]) && (!given["reason"] || given["update"]) && (!given["from"] || *asked) && (!given["answers"] || *answers != "") &&
+	case command == "draft" && has(0, 0, "file", "workload", "update", "reason", "asked", "from") && *path != "" &&
+		!(given["workload"] && given["update"]) && (!given["reason"] || given["update"]) && (!given["from"] || *asked) &&
 		(*workload != "" || *update != "" || *asked && *from != ""):
-		return c.draft(*path, listed(*workload), *update, *why, *asked, listed(*from), *answers)
+		return c.draft(*path, listed(*workload), *update, *why, *asked, listed(*from))
 	case command == "approve" && has(1, 1, "version", "author") && len(versions) == 1 && *author != "":
 		return c.approve(words[0], versions[0], *author)
 	case command == "reject" && has(0, 1, "workload", "author", "reason") && (len(words) == 1) != (*workload != "") && *author != "":
