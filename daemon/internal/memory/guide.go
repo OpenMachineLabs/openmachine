@@ -6,22 +6,28 @@ import (
 	"strings"
 )
 
-// guideText teaches an agent the store and its commands, and experimentText how to keep a
-// measured run. An agent is told no more: one line in its instructions has it run brief,
-// whose last line names the guide, which names the measuring page.
+// guideText teaches an agent the store and its commands, experimentText how to keep a
+// measured run, and skillText how to draft a skill from what was noted. An agent is told no
+// more: one line in its instructions has it run brief, whose last line names the guide,
+// which names the two pages.
 var (
 	//go:embed guide.md
 	guideText string
 	//go:embed experiment.md
 	experimentText string
+	//go:embed skill.md
+	skillText string
 )
 
-// guide is om memory guide: the text, or the measuring page, each command of om memory and
+// guide is om memory guide: the text, or the page named, each command of om memory and
 // om skills under the name om was started by. It reads nothing.
-func (c *command) guide(experiment bool) error {
+func (c *command) guide(page string) error {
 	text := guideText
-	if experiment {
+	switch page {
+	case "experiment":
 		text = experimentText
+	case "skill":
+		text = skillText
 	}
 	fmt.Fprint(c.stdout, strings.NewReplacer("om memory ", c.self+" memory ", "om skills ", c.self+" skills ").Replace(text))
 	return nil

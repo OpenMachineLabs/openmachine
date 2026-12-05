@@ -36,6 +36,13 @@ var (
 	naming = []string{"baseline", "evidence", "replaces", "supersedes", "target", "by", "archives"}
 )
 
+// workloadName is a note's workload, the kind of task that comes back, and skillName a
+// skill's name, of at most 64 characters.
+var (
+	workloadName = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`)
+	skillName    = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+)
+
 // A doc is one file of the store: front matter of one "key: JSON" a line between two
 // lines of ---, then a Markdown body.
 type doc struct {

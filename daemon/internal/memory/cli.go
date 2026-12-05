@@ -14,7 +14,7 @@ import (
 )
 
 const usage = `usage: om memory brief                                    what holds here, at the start of a task
-       om memory guide [experiment]                       how to keep what a task learned
+       om memory guide [experiment|skill]                 how to keep what a task learned
        om memory record [--no-project | --english NAME] [--new-name NAME]... [--file FILE]
        om memory propose [--no-project | --english NAME] [--new-name NAME]... [--file FILE] [--supersede ID --reason TEXT | --dispute]
        om memory mark confirm|archive ID --author NAME --reason TEXT
@@ -45,7 +45,8 @@ type command struct {
 	names          computer // this computer's names, as the daemon keeps them
 	stdin          io.Reader
 	stdout, stderr io.Writer
-	tty            *Terminal // standard input and output, when they are a terminal, for view
+	tty            *Terminal    // standard input and output, when they are a terminal, for view
+	grown          func() Grown // what om skills holds, for brief's lines on skills
 	*store
 }
 
@@ -60,8 +61,8 @@ var (
 // one shell word; tool and version say what writes, in each file written. setup alone writes
 // outside the store, in the agents' folders in home, and exits 1 after one line for each file
 // it could not write; group may stop part way, and says how to finish. tty is the terminal
-// view draws on, or nil.
-func Main(self, home, dir, tool, version string, args []string, stdin io.Reader, stdout, stderr io.Writer, tty *Terminal) int {
+// view draws on, or nil; grown reads what om skills holds, which brief counts candidates against.
+func Main(self, home, dir, tool, version string, args []string, stdin io.Reader, stdout, stderr io.Writer, tty *Terminal, grown func() Grown) int {
 	if real, err := filepath.EvalSymlinks(home); err == nil {
 		home = real
 	}
@@ -71,7 +72,7 @@ func Main(self, home, dir, tool, version string, args []string, stdin io.Reader,
 	if !release.MatchString(version) {
 		version = "unknown"
 	}
-	c := &command{self: word(self), started: self, home: home, tool: tool, args: args, place: locate(dir, home), stdin: stdin, stdout: stdout, stderr: stderr, tty: tty}
+	c := &command{self: word(self), started: self, home: home, tool: tool, args: args, place: locate(dir, home), stdin: stdin, stdout: stdout, stderr: stderr, tty: tty, grown: grown}
 	c.by = "om_tool: " + quote(tool) + "\nom_version: " + quote(version) + "\n"
 	// The store's folder is chosen here and nowhere else: a temporary folder's own, but for a
 	// person's view and setup.
@@ -170,8 +171,10 @@ func (c *command) run(args []string) error {
 		return c.view()
 	case command == "brief" && has(0, nil):
 		return c.brief()
-	case command == "guide" && (has(0, nil) || has(1, nil) && words[0] == "experiment"):
-		return c.guide(len(words) > 0)
+	case command == "guide" && has(0, nil):
+		return c.guide("")
+	case command == "guide" && has(1, nil) && oneOf("experiment|skill", words[0]):
+		return c.guide(words[0])
 	case command == "groups" && has(0, nil, "history"):
 		return c.groups(*history)
 	case command == "group" && has(0, []string{"undo"}, "author"):

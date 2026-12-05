@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/skills"
 	"golang.org/x/sys/unix"
 )
 
@@ -22,7 +23,9 @@ import (
 // running daemon.
 func Memory(self, home, dir string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	tool, release := MemoryBy()
-	return memory.Main(self, home, dir, tool, release, args, stdin, stdout, stderr, memoryTerminal(stdin, stdout))
+	// brief counts skill candidates against what om skills holds, which memory never reads itself.
+	grown := func() memory.Grown { return skills.Grown(home, SkillsHost().Now()) }
+	return memory.Main(self, home, dir, tool, release, args, stdin, stdout, stderr, memoryTerminal(stdin, stdout), grown)
 }
 
 // MemoryBy names, in each file om memory writes, the agent tool that runs om and om's release.

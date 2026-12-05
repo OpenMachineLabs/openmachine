@@ -20,6 +20,7 @@ const (
 	statuses = "baseline|adopted|rejected|failed|not_run|diagnostic|invalid"
 	bases    = "experiment|user_stated|inferred"
 	types    = "supersede|confirm|archive|restore"
+	outcomes = "verified|failed|corrected|unverified"
 )
 
 // A field is one key of a document: whether it must be there, and what it holds: "string",
@@ -46,6 +47,11 @@ var (
 		{"gpu", false, "string"}, {"machine", false, "string"}, {"workload", false, "string"}, {"task", false, "string"}, {"project", false, "string"},
 	}
 )
+
+// taskKeys are what a record says of a kind of task that comes back: the kind, how the task
+// ended, and the skill it followed. A note takes all three; an experiment, whose workload is
+// its own, the last. taskChecked checks their forms.
+var taskKeys = []field{{"workload", false, "string"}, {"outcome", false, outcomes}, {"skill", false, "string"}}
 
 func oneOf(values, v string) bool { return slices.Contains(strings.Split(values, "|"), v) }
 
@@ -197,15 +203,17 @@ func (c *command) record(o options) error {
 	if err != nil {
 		return err
 	}
-	prefix, a, headline, fields := "NOTE", "a note", "title", note
+	prefix, a, headline, fields := "NOTE", "a note", "title", slices.Concat(note, taskKeys)
 	if d.str("kind") == "experiment" {
-		prefix, a, headline, fields = "EXP", "an experiment", "change", experiment
+		prefix, a, headline, fields = "EXP", "an experiment", "change", slices.Concat(experiment, taskKeys[2:])
 	}
 	if err := d.check(headline, slices.Concat(record, fields)); err != nil {
 		return err
 	}
 	c.load(nil, io.Discard)
-	if err := c.settle(d, o); err != nil {
+	if err := c.taskChecked(d); err != nil {
+		return err
+	} else if err := c.settle(d, o); err != nil {
 		return err
 	}
 	front := d.front
@@ -229,6 +237,29 @@ func (c *command) record(o options) error {
 	}
 	fmt.Fprintf(c.stdout, "%s\n%s\n", written.id, line(written))
 	c.join(written)
+	return nil
+}
+
+// taskChecked refuses a record whose task keys are not of their form: a note's workload, 1 to 64
+// of a-z, 0-9, _ and -, and a skill's name. A workload has one spelling: one near a standing
+// note's, with the same letters and digits, is refused naming that one, and no --new-name
+// admits it.
+func (c *command) taskChecked(d *doc) error {
+	if skill := d.str("skill"); skill != "" && (len(skill) > 64 || !skillName.MatchString(skill)) {
+		return errors.New("skill must be a skill's name: 1 to 64 of a-z, 0-9 and -")
+	}
+	workload := d.str("workload")
+	if d.str("kind") != "note" || workload == "" {
+		return nil
+	} else if !workloadName.MatchString(workload) {
+		return errors.New("workload must be 1 to 64 of a-z, 0-9, _ and -")
+	}
+	for _, n := range c.docs {
+		if stored := n.str("workload"); n.folder == "records" && n.str("kind") == "note" && n.standing == "standing" &&
+			stored != workload && workloadName.MatchString(stored) && nearProject(stored, workload) {
+			return fmt.Errorf("workload %q is written %q here: write that", workload, stored)
+		}
+	}
 	return nil
 }
 

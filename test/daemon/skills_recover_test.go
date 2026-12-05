@@ -40,7 +40,7 @@ func (s *sk) asking(args ...string) (answer func(string) (int, string, string)) 
 	s.t.Helper()
 	in, person := io.Pipe()
 	out, errs, done := &skPrompt{asked: make(chan struct{})}, &bytes.Buffer{}, make(chan int, 1)
-	go func() { done <- daemon.Skills("/x/bin/om", s.home, args, in, out, errs) }()
+	go func() { done <- daemon.Skills("/x/bin/om", s.home, s.dir, args, in, out, errs) }()
 	select {
 	case <-out.asked:
 	case code := <-done:

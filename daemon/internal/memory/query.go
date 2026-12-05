@@ -362,6 +362,7 @@ func (c *command) brief() error {
 	if waiting > 0 {
 		fmt.Fprintf(c.stdout, "%d conclusions here wait for the person's yes (%s memory query knowledge%s standing=pending): ask about one only when your task relies on it.\n", waiting, c.self, arg)
 	}
+	c.grownLines()
 	fmt.Fprintf(c.stdout, "If this task learns something a later task would act on and could not see in the code, its history or its docs, %s memory guide says how to keep it.\n", c.self)
 	c.updates()
 	return nil
