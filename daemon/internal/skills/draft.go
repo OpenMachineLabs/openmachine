@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -57,7 +56,6 @@ type draft struct {
 	text []byte
 	waiting
 	workloads []string // the workloads its SKILL.md names
-	others    []string // what its folder holds beside the two files
 	broken    string   // why it cannot be read, or ""
 }
 
@@ -74,16 +72,10 @@ func (s *store) saved(name string) *draft {
 	} else if _, err := time.Parse(time.RFC3339, d.At); err != nil {
 		d.broken = "its draft.json says no time it was saved"
 	}
-	if d.text, err = readFile(filepath.Join(dir, skillFile)); err != nil {
+	if d.text, err = readLimited(filepath.Join(dir, skillFile), maxFile); err != nil {
 		d.broken = "its SKILL.md cannot be read"
 	} else if f, wrong := frontMatter(d.text); wrong == "" {
 		d.workloads = listed(f.metadata[workloadKey])
-	}
-	entries, _ := os.ReadDir(dir)
-	for _, e := range entries {
-		if e.Name() != skillFile && e.Name() != "draft.json" {
-			d.others = append(d.others, e.Name())
-		}
 	}
 	return d
 }
@@ -208,20 +200,6 @@ func listed(value string) []string {
 	return values
 }
 
-// readFile reads a file a command line names, of at most a skill's file's size.
-func readFile(path string) ([]byte, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, maxFile+1))
-	if err == nil && len(data) > maxFile {
-		err = errors.New("it is over 1 MB")
-	}
-	return data, err
-}
-
 // Grown reads what candidates are counted against from the store in home, for om memory
 // brief: the installed skills, the draft that waits and what the person turned down. A lock
 // or a list of rejections it cannot read leaves nothing a candidate.
@@ -249,7 +227,7 @@ func (s *store) grown(l *lock, now time.Time) memory.Grown {
 		if e.Approved != nil {
 			installed.Approved, _ = time.Parse(time.RFC3339, e.Approved.At)
 		}
-		data, err := readFile(filepath.Join(s.kept(name, *e.Digest), skillFile))
+		data, err := readLimited(filepath.Join(s.kept(name, *e.Digest), skillFile), maxFile)
 		if f, wrong := frontMatter(data); err == nil && wrong == "" {
 			installed.Workloads, installed.Sources = listed(f.metadata[workloadKey]), listed(f.metadata[sourcesKey])
 		} else if installed.Promoted {
@@ -289,18 +267,6 @@ func (c *command) expire() {
 	turned := rejection{Name: d.name, Reason: "unanswered", At: stamp(end)}
 	turned.Workload, turned.Skill = d.target()
 	c.turnDown(d, turned)
-}
-
-// A drafted is a draft as its checks read it: the SKILL.md, the agent's file or the saved
-// draft with the keys om set, and what the command line or draft.json says of it.
-type drafted struct {
-	text      []byte
-	saved     bool
-	workloads []string
-	update    string
-	reason    string
-	asked     bool
-	from      []string
 }
 
 // A measured is a draft that passed its checks: the SKILL.md approve would install, its
@@ -365,106 +331,51 @@ func split(text []byte) []string {
 	return strings.Split(strings.TrimSuffix(strings.ReplaceAll(string(text), "\r\n", "\n"), "\n"), "\n")
 }
 
-// examine is every check of a draft, for draft on the agent's file and again for approve on
-// the saved draft. It refuses naming the line or the part missing, and returns the SKILL.md
-// with the keys om sets, measured.
-func (c *command) examine(in drafted, l *lock, r *memory.Records, g memory.Grown) (*measured, error) {
-	switch {
-	case r.Temporary():
-		return nil, &refusal{text: "this is a temporary folder: run it in the project's folder"}
-	case g.Unread:
-		return nil, noCandidate("the skills and rejections on this machine cannot all be read")
+// examine is every check of a draft d, naming the line or the part missing, and returns its
+// SKILL.md with the keys om sets, measured. With the records r and what om skills holds g, for
+// draft, it checks what d rests on and sets the keys. Without, for approve, it checks the
+// saved text again: what it rests on was checked when it was saved.
+func (c *command) examine(d *draft, l *lock, r *memory.Records, g memory.Grown) (*measured, error) {
+	saved := r == nil
+	_, update := d.target()
+	if update != "" {
+		if err := c.known(l, update); err != nil {
+			return nil, err
+		}
+		if e := l.Skills[key(update)]; e.Digest == nil || e.Source.Type != "promoted" {
+			return nil, &refusal{name: update, text: update + " is not a skill from memory: an imported skill updates from its source"}
+		}
 	}
 	m := &measured{}
-	covering := func(w string) string {
-		for _, s := range g.Skills {
-			if slices.Contains(s.Workloads, w) {
-				return s.Name
-			}
-		}
-		return ""
-	}
-	candidates := r.Candidates()
 	var evidence memory.Evidence
 	var updated *memory.Skill
-	if in.update != "" {
-		if err := c.known(l, in.update); err != nil {
+	if !saved {
+		var err error
+		if updated, evidence, err = c.rests(d, m, r, g); err != nil {
 			return nil, err
 		}
-		i := slices.IndexFunc(g.Skills, func(s memory.Skill) bool { return s.Name == in.update })
-		if i < 0 || !g.Skills[i].Promoted {
-			return nil, &refusal{name: in.update, text: in.update + " is not a skill from memory: an imported skill updates from its source"}
-		}
-		updated = &g.Skills[i]
-		if j := slices.IndexFunc(candidates, func(n memory.Candidate) bool { return n.Skill == in.update }); j >= 0 {
-			m.candidate = &candidates[j]
-		} else if !in.asked {
-			return nil, noCandidate("nothing proposes a new version of " + in.update)
-		}
-		evidence = r.Update(*updated)
 	}
-	for i, w := range in.workloads {
-		by := covering(w)
-		j := slices.IndexFunc(candidates, func(n memory.Candidate) bool { return n.Kind == memory.New && n.Workload == w })
-		switch {
-		case in.update != "":
-		case !memory.WorkloadName(w):
-			return nil, &refusal{text: "workload " + shown(w) + " must be 1 to 64 of a-z, 0-9, _ and -"}
-		case by != "" && i == 0 && in.asked:
-			return nil, &refusal{text: "the skill " + by + " covers " + w + ": use --update " + by + " --asked"}
-		case by != "" && i == 0:
-			return nil, noCandidate("the skill " + by + " covers " + w + ": draft its new version with --update " + by)
-		case by != "":
-			return nil, &refusal{text: "the skill " + by + " covers the workload " + w + ": leave it out"}
-		case i == 0 && j >= 0:
-			m.candidate = &candidates[j]
-		case i == 0 && !in.asked:
-			return nil, noCandidate(w + " needs more records for a skill")
-		case i > 0 && r.Of(w).Count == 0:
-			return nil, &refusal{text: "the workload " + w + " has no record: leave it out"}
-		}
-		if in.update == "" {
-			evidence.Add(r.Workload(w))
-		}
-	}
-	if in.asked {
-		from := slices.Clone(in.from)
-		if updated != nil {
-			// A change the person asks for still rests on the records the skill was approved on.
-			for _, id := range updated.Sources {
-				if held, stands := r.Stands(id); held && stands && !strings.HasPrefix(id, "K-") {
-					from = append(from, id)
-				}
-			}
-		}
-		more, err := r.From(from)
-		if err != nil {
-			return nil, err
-		}
-		evidence.Add(more)
-	}
-
-	v, refused := check("", []file{{path: skillFile, data: in.text}})
+	v, refused := check("", []file{{path: skillFile, data: d.text}})
 	if refused != nil {
 		return nil, refused
 	}
 	switch e := l.Skills[key(v.name)]; {
-	case in.update != "" && v.name != in.update:
-		return nil, &refusal{name: v.name, text: "the name in SKILL.md must be " + in.update + ", the skill this updates"}
-	case in.update == "" && e != nil && e.Source.Type == "promoted":
+	case update != "" && v.name != update:
+		return nil, &refusal{name: v.name, text: "the name in SKILL.md must be " + update + ", the skill this updates"}
+	case update == "" && e != nil && e.Source.Type == "promoted":
 		return nil, &refusal{name: v.name, text: "a skill named " + v.name + " is installed: draft its new version with --update " + v.name}
-	case in.update == "" && e != nil:
+	case update == "" && e != nil:
 		return nil, &refusal{name: v.name, text: "a skill named " + v.name + " is installed: an imported skill updates from its source"}
 	}
 	for _, key := range slices.Sorted(maps.Keys(v.metadata)) {
-		if strings.HasPrefix(key, "openmachine-") && !(in.saved && (key == workloadKey || key == sourcesKey)) {
+		if strings.HasPrefix(key, "openmachine-") && !(saved && (key == workloadKey || key == sourcesKey)) {
 			return nil, &refusal{text: "metadata holds " + shown(key) + ": om sets the openmachine- keys itself; take it out"}
 		}
 	}
-	if _, set := v.metadata[sourcesKey]; in.saved && !set {
+	if _, set := v.metadata[sourcesKey]; saved && !set {
 		return nil, &refusal{text: "the saved draft lacks " + sourcesKey + ", which om set: save it again with draft"}
 	}
-	lines := split(in.text)
+	lines := split(d.text)
 	for _, heading := range sections {
 		if _, ok := section(lines, heading); !ok {
 			return nil, &refusal{text: "SKILL.md has no section " + heading}
@@ -498,16 +409,15 @@ func (c *command) examine(in drafted, l *lock, r *memory.Records, g memory.Grown
 	steps, _ := section(lines, "## Steps")
 	pitfalls, _ := section(lines, "## Known pitfalls")
 	m.steps, m.pitfalls = items(steps), items(pitfalls)
-	switch {
-	case evidence.Verified == 0:
-		return nil, errors.New("no verified record yet: check the task worked, then note it")
-	case evidence.Wrong > 0 && m.pitfalls == 0:
-		return nil, errors.New("## Known pitfalls is empty, and a record of this failed or was corrected: say what goes wrong")
-	}
-
-	m.v, m.final = v, in.text
-	if !in.saved {
-		workload, sources := strings.Join(in.workloads, ","), evidence.IDs
+	m.v, m.final = v, d.text
+	if !saved {
+		switch {
+		case evidence.Verified == 0:
+			return nil, errors.New("no verified record yet: check the task worked, then note it")
+		case evidence.Wrong > 0 && m.pitfalls == 0:
+			return nil, errors.New("## Known pitfalls is empty, and a record of this failed or was corrected: say what goes wrong")
+		}
+		workload, sources := strings.Join(d.workloads, ","), evidence.IDs
 		if updated != nil {
 			workload, sources = strings.Join(updated.Workloads, ","), nil
 			for _, id := range append(slices.Clone(updated.Sources), evidence.IDs...) {
@@ -517,7 +427,7 @@ func (c *command) examine(in drafted, l *lock, r *memory.Records, g memory.Grown
 			}
 		}
 		var ok bool
-		if m.final, ok = stamped(in.text, workload, strings.Join(sources, ",")); !ok {
+		if m.final, ok = stamped(d.text, workload, strings.Join(sources, ",")); !ok {
 			return nil, errors.New("om cannot set the metadata of this SKILL.md: write metadata as key: value lines")
 		}
 		if m.v, refused = check("", []file{{path: skillFile, data: m.final}}); refused != nil {
@@ -527,17 +437,17 @@ func (c *command) examine(in drafted, l *lock, r *memory.Records, g memory.Grown
 	if m.lines = len(split(m.final)); m.lines > memory.DraftLines {
 		return nil, fmt.Errorf("SKILL.md has %d lines: at most %d", m.lines, memory.DraftLines)
 	}
-	if updated != nil {
-		base := c.version(in.update, *l.Skills[key(in.update)].Digest)
-		if base == nil || base.file(skillFile) == nil {
-			return nil, &refusal{name: in.update, text: "The files of " + in.update + " are gone from this machine."}
+	if update != "" {
+		in := c.inUse(update, l)
+		if in == nil {
+			return nil, &refusal{name: update, text: "The files of " + update + " are gone from this machine."}
 		}
-		old := split(base.file(skillFile).data)
+		old := split(in)
 		before, _ := section(old, "## Steps")
 		traps, _ := section(old, "## Known pitfalls")
 		m.fewer = items(before) > m.steps || items(traps) > m.pitfalls
 		removed := 0
-		for _, line := range c.against(in.update, l, m.final) {
+		for _, line := range against(in, m.final) {
 			if m.changed++; strings.HasPrefix(line, "-") {
 				removed++
 			}
@@ -548,21 +458,96 @@ func (c *command) examine(in drafted, l *lock, r *memory.Records, g memory.Grown
 	return m, nil
 }
 
-// against is how the SKILL.md text differs from that of the version of name in use, the keys
-// om sets aside: the lines gone, each after "-", and those added, each after "+".
-func (c *command) against(name string, l *lock, text []byte) []string {
-	e := l.Skills[key(name)]
-	if e == nil || e.Digest == nil {
+// rests checks what the new draft d rests on, for draft: the candidate that proposes it, set
+// in m, nil when only the person asked; the skill it updates; and the records and conclusions.
+func (c *command) rests(d *draft, m *measured, r *memory.Records, g memory.Grown) (*memory.Skill, memory.Evidence, error) {
+	var evidence memory.Evidence
+	switch {
+	case r.Temporary():
+		return nil, evidence, &refusal{text: "this is a temporary folder: run it in the project's folder"}
+	case g.Unread:
+		return nil, evidence, noCandidate("the skills and rejections on this machine cannot all be read")
+	}
+	covering := func(w string) string {
+		for _, s := range g.Skills {
+			if slices.Contains(s.Workloads, w) {
+				return s.Name
+			}
+		}
+		return ""
+	}
+	candidates := r.Candidates()
+	var updated *memory.Skill
+	_, update := d.target()
+	if update != "" {
+		// grown lists every skill of the lock that has files, so the one examine checked is here.
+		updated = &g.Skills[slices.IndexFunc(g.Skills, func(s memory.Skill) bool { return s.Name == update })]
+		if j := slices.IndexFunc(candidates, func(n memory.Candidate) bool { return n.Skill == update }); j >= 0 {
+			m.candidate = &candidates[j]
+		} else if !d.Asked {
+			return nil, evidence, noCandidate("nothing proposes a new version of " + update)
+		}
+		evidence = r.Update(*updated)
+	}
+	// A new version takes its skill's workloads: draft names none with --update.
+	for i, w := range d.workloads {
+		by, records := covering(w), r.Workload(w)
+		j := slices.IndexFunc(candidates, func(n memory.Candidate) bool { return n.Kind == memory.New && n.Workload == w })
+		switch {
+		case !memory.WorkloadName(w):
+			return nil, evidence, &refusal{text: "workload " + shown(w) + " must be 1 to 64 of a-z, 0-9, _ and -"}
+		case by != "" && i == 0 && d.Asked:
+			return nil, evidence, &refusal{text: "the skill " + by + " covers " + w + ": use --update " + by + " --asked"}
+		case by != "" && i == 0:
+			return nil, evidence, noCandidate("the skill " + by + " covers " + w + ": draft its new version with --update " + by)
+		case by != "":
+			return nil, evidence, &refusal{text: "the skill " + by + " covers the workload " + w + ": leave it out"}
+		case i == 0 && j >= 0:
+			m.candidate = &candidates[j]
+		case i == 0 && !d.Asked:
+			return nil, evidence, noCandidate(w + " needs more records for a skill")
+		case i > 0 && records.Records == 0:
+			return nil, evidence, &refusal{text: "the workload " + w + " has no record: leave it out"}
+		}
+		evidence.Add(records)
+	}
+	if d.Asked {
+		from := slices.Clone(d.From)
+		if updated != nil {
+			// A change the person asks for still rests on the records the skill was approved on.
+			for _, id := range updated.Sources {
+				if held, stands := r.Stands(id); held && stands && !strings.HasPrefix(id, "K-") {
+					from = append(from, id)
+				}
+			}
+		}
+		more, err := r.From(from)
+		if err != nil {
+			return nil, evidence, err
+		}
+		evidence.Add(more)
+	}
+	return updated, evidence, nil
+}
+
+// inUse is the SKILL.md of the version of name in use, nil when its files are gone.
+func (c *command) inUse(name string, l *lock) []byte {
+	if e := l.Skills[key(name)]; e != nil && e.Digest != nil {
+		if v := c.version(name, *e.Digest); v != nil && v.file(skillFile) != nil {
+			return v.file(skillFile).data
+		}
+	}
+	return nil
+}
+
+// against is how the SKILL.md text differs from old, the keys om sets aside: the lines gone,
+// each after "-", and those added, each after "+"; nil without old.
+func against(old, text []byte) []string {
+	if old == nil {
 		return nil
 	}
-	base := c.version(name, *e.Digest)
-	if base == nil || base.file(skillFile) == nil {
-		return nil
-	}
-	own := func(lines []string) []string {
-		return slices.DeleteFunc(lines, func(line string) bool { return omLine.MatchString(line) })
-	}
-	return diff(own(split(base.file(skillFile).data)), own(split(text)))
+	own := func(text []byte) []string { return slices.DeleteFunc(split(text), omLine.MatchString) }
+	return diff(own(old), own(text))
 }
 
 // stamped is the SKILL.md data with the two keys om sets in its metadata, and whether it
@@ -609,11 +594,14 @@ func stamped(data []byte, workload, sources string) ([]byte, bool) {
 // draft is om skills draft: a SKILL.md an agent wrote from the records of a kind of task,
 // checked and saved in drafts/ for the person's answer. It writes nothing else.
 func (c *command) draft(path string, workloads []string, update, reason string, asked bool, from []string) error {
-	text, err := readFile(path)
+	text, err := readLimited(path, maxFile)
 	if err != nil {
 		return fmt.Errorf("cannot read %s: %s", shown(path), cause(err))
 	}
-	in := drafted{text: text, workloads: workloads, update: update, reason: reason, asked: asked, from: from}
+	in := &draft{text: text, workloads: workloads, waiting: waiting{Asked: asked, From: append([]string{}, from...), Reason: reason}}
+	if update != "" {
+		in.Update = &update
+	}
 	l, err := c.current()
 	if err != nil {
 		return err
@@ -625,7 +613,7 @@ func (c *command) draft(path string, workloads []string, update, reason string, 
 	if update == "" && len(workloads) > 0 {
 		workload = workloads[0]
 	}
-	var d *draft
+	var d draft
 	var m *measured
 	for {
 		g := c.grown(l, c.sys.Now())
@@ -636,26 +624,23 @@ func (c *command) draft(path string, workloads []string, update, reason string, 
 		if m, err = c.examine(in, l, memory.Read(c.home, c.dir, g), g); err != nil {
 			return err
 		}
-		d = &draft{name: m.v.name, text: m.final, workloads: workloads}
-		d.waiting = waiting{Asked: asked, From: append([]string{}, from...), Reason: reason, At: stamp(c.sys.Now())}
-		if update != "" {
-			d.Update = &update
-		}
+		d = *in
+		d.name, d.text, d.At = m.v.name, m.final, stamp(c.sys.Now())
 		if prior != nil && prior.broken == "" {
 			d.At = prior.At // a draft that replaces another keeps its 14 days
 		}
 		// Another draft saved meanwhile is read as any that waits: this one is checked again.
-		if err := c.save(d, prior); err != errMoved {
+		if err := c.save(&d, prior); err != errMoved {
 			if err != nil {
 				return err
 			}
 			break
 		}
 	}
-	c.remarks(d, m)
+	c.remarks(&d, m)
 	fmt.Fprintf(c.stdout, "draft %s saved: version %s, %s, %s, %s. Try it, then ask once, at the end of your final message:\n", d.name, short(m.v.digest, 16),
 		plural(m.lines, "line"), plural(m.steps, "step"), plural(m.pitfalls, "pitfall"))
-	c.question(d, m)
+	c.question(&d, m)
 	return nil
 }
 
@@ -741,28 +726,8 @@ func (c *command) question(d *draft, m *measured) {
 	fmt.Fprintf(c.stdout, "install: %s skills approve %s --version %s --author PERSON\n", c.self, d.name, short(m.v.digest, 16))
 }
 
-// reexamine runs every check again on the saved draft d.
-func (c *command) reexamine(d *draft, l *lock) (*measured, error) {
-	switch {
-	case d.broken != "":
-		return nil, &refusal{name: d.name, text: "the draft " + d.name + " cannot be used: " + d.broken + ". Save it again with draft, or reject it"}
-	case len(d.others) > 0:
-		return nil, &refusal{name: d.name, text: "the draft " + d.name + " holds another file, " + shown(d.others[0]) + ": a draft is one SKILL.md"}
-	}
-	in := drafted{text: d.text, saved: true, workloads: d.workloads, reason: d.Reason, asked: d.Asked, from: d.From}
-	if d.Update != nil {
-		in.update = *d.Update
-	}
-	g := c.grown(l, c.sys.Now())
-	m, err := c.examine(in, l, memory.Read(c.home, c.dir, g), g)
-	if err == nil && m.v.name != d.name {
-		err = &refusal{name: d.name, text: "the draft " + d.name + " holds a skill named " + m.v.name + ": save it again with draft"}
-	}
-	return m, err
-}
-
-// approve is om skills approve: the saved draft, checked again, installed on this machine
-// as approved from a draft by author, and the draft deleted. version is the ID draft
+// approve is om skills approve: the saved draft, its text checked again, installed on this
+// machine as approved from a draft by author, and the draft deleted. version is the ID draft
 // printed, which the saved draft must still have.
 func (c *command) approve(name, version, author string) error {
 	if err := c.writable(); err != nil {
@@ -772,6 +737,8 @@ func (c *command) approve(name, version, author string) error {
 	switch {
 	case d == nil:
 		return &refusal{name: name, text: "no draft waits as " + shown(name)}
+	case d.broken != "":
+		return &refusal{name: name, text: "the draft " + name + " cannot be used: " + d.broken + ". Save it again with draft, or reject it"}
 	case !versionForm.MatchString(version):
 		return shortVersion
 	case !strings.HasPrefix(id(identify([]file{{path: skillFile, data: d.text}})), version):
@@ -781,7 +748,10 @@ func (c *command) approve(name, version, author string) error {
 	if err != nil {
 		return err
 	}
-	m, err := c.reexamine(d, l)
+	m, err := c.examine(d, l, nil, memory.Grown{})
+	if err == nil && m.v.name != name {
+		err = &refusal{name: name, text: "the draft " + name + " holds a skill named " + m.v.name + ": save it again with draft"}
+	}
 	if err != nil {
 		return err
 	}
@@ -858,7 +828,7 @@ func (c *command) showDraft(d *draft, l *lock) error {
 	fmt.Fprintln(c.stdout, saved)
 	fmt.Fprintln(c.stdout)
 	if d.Update != nil {
-		for i, line := range c.against(*d.Update, l, d.text) {
+		for i, line := range against(c.inUse(*d.Update, l), d.text) {
 			if i == maxDiff {
 				fmt.Fprintln(c.stdout, "...")
 				break

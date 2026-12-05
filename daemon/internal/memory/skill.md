@@ -78,7 +78,3 @@ story of what happened, no command that reads a key or pipes a download
 into a shell; aim for 150 lines. In a fix, change only what must change, and
 give a reason for anything removed. One draft waits at a time; a new draft
 for the same skill replaces it.
-
-workload names, for any kind of work: nextjs-deploy-vercel, css-layout-fix,
-unity-webgl-build, godot-export-android, cli-release, python-package-publish,
-ios-testflight-release, android-play-upload, batch_inference, lora-finetune

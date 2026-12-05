@@ -268,7 +268,7 @@ func (c *command) grownLines() {
 			listed++
 			switch n.Kind {
 			case New:
-				fmt.Fprintf(c.stdout, "A skill may be worth making for %s (%d records since %s, %d verified): if this task is of that kind and the person is answering you, %s says how to draft it and ask them once the task is done.\n", n.Workload, n.Count, day(n.Since), n.Verified, guide)
+				fmt.Fprintf(c.stdout, "A skill for %s may be worth drafting (%d records since %s, %d verified): if this task is of that kind and the person is answering you, %s says how.\n", n.Workload, n.Count, day(n.Since), n.Verified, guide)
 			case Failures:
 				fmt.Fprintf(c.stdout, "The skill %s went wrong %d times since %s: if this task uses it, %s says how to propose a fix.\n", n.Skill, n.Count, day(n.Since), guide)
 			case More:
@@ -425,25 +425,6 @@ func (r *Records) From(ids []string) (Evidence, error) {
 
 // WorkloadName reports whether w has the form of a note's workload.
 func WorkloadName(w string) bool { return workloadName.MatchString(w) }
-
-// Of counts the workload w as a new candidate counts it, whether or not it is one.
-func (r *Records) Of(w string) Candidate {
-	n := Candidate{Kind: New, Workload: w}
-	for _, t := range after(r.c.counts(), r.g.Now.Add(-Window)) {
-		if t.workload != w {
-			continue
-		}
-		if n.Count++; n.Count == 1 {
-			n.Since = t.at
-		}
-		if t.outcome == "verified" {
-			n.Verified++
-		} else if t.wrong() {
-			n.Wrong++
-		}
-	}
-	return n
-}
 
 // Day is t's date in this machine's time zone, as brief prints it.
 func Day(t time.Time) string { return day(t) }

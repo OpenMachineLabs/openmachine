@@ -42,12 +42,7 @@ func (c *command) list() error {
 	}
 	slices.SortFunc(rows, func(a, b []string) int { return strings.Compare(a[0], b[0]) })
 	if d := c.pending(); d != nil {
-		// A draft is not installed: it waits for the person's answer.
-		state := "draft, not installed: waits for your answer"
-		if d.Update != nil {
-			state = "draft of a new version, not installed: waits for your answer"
-		}
-		rows = append(rows, []string{d.name, state, "version " + short(identify([]file{{path: skillFile, data: d.text}}), 7), "from " + source{Type: "promoted"}.label(), "saved " + strings.Split(d.At, "T")[0]})
+		rows = append(rows, []string{d.name, "draft: waits for your answer", "version " + short(identify([]file{{path: skillFile, data: d.text}}), 7), "from " + source{Type: "promoted"}.label(), "saved " + strings.Split(d.At, "T")[0]})
 	}
 	if len(rows) == 0 {
 		fmt.Fprintf(c.stdout, "No skills on this machine. Add one: %s skills add SOURCE\n", c.self)
@@ -256,7 +251,7 @@ func (c *command) remove(name string, yes bool) error {
 	// A skill from memory that leaves this machine is a rejection of its workloads.
 	var turned []rejection
 	if e != nil && e.Digest != nil && e.Source.Type == "promoted" {
-		data, _ := readFile(filepath.Join(c.kept(name, *e.Digest), skillFile))
+		data, _ := readLimited(filepath.Join(c.kept(name, *e.Digest), skillFile), maxFile)
 		if f, wrong := frontMatter(data); wrong == "" {
 			for _, w := range listed(f.metadata[workloadKey]) {
 				turned = append(turned, rejection{Workload: w, Name: name, Reason: "removed", At: stamp(c.sys.Now())})

@@ -135,8 +135,8 @@ func TestSkillsGrowBrief(t *testing.T) {
 	}
 	// Every condition met: one line, with its numbers.
 	g.three("ios-testflight-release", 6)
-	line := "A skill may be worth making for ios-testflight-release (3 records since " + growDay(growAt(6, 9)) + ", 1 verified): if this task is of that kind and the person is answering you, " +
-		growGuide + " says how to draft it and ask them once the task is done."
+	line := "A skill for ios-testflight-release may be worth drafting (3 records since " + growDay(growAt(6, 9)) + ", 1 verified): if this task is of that kind and the person is answering you, " +
+		growGuide + " says how."
 	listed = strings.Replace(listed, "here: ", "here: ios-testflight-release, ", 1)
 	if got := g.brief(g.m.dir); got != line+"\n"+listed {
 		t.Errorf("brief printed %q, want %q", got, line+"\n"+listed)
@@ -166,8 +166,8 @@ func TestSkillsGrowBrief(t *testing.T) {
 	g.experiment(growAt(10, 20), "lora-finetune", "not_run")
 	g.experiment(growAt(11, 9), "lora-finetune", "fail")
 	want := []string{
-		"A skill may be worth making for lora-finetune (3 records since " + growDay(growAt(10, 9)) + ", 1 verified): if this task is of that kind and the person is answering you, " + growGuide + " says how to draft it and ask them once the task is done.",
-		"A skill may be worth making for batch_inference (3 records since " + growDay(growAt(8, 9)) + ", 1 verified): if this task is of that kind and the person is answering you, " + growGuide + " says how to draft it and ask them once the task is done.",
+		"A skill for lora-finetune may be worth drafting (3 records since " + growDay(growAt(10, 9)) + ", 1 verified): if this task is of that kind and the person is answering you, " + growGuide + " says how.",
+		"A skill for batch_inference may be worth drafting (3 records since " + growDay(growAt(8, 9)) + ", 1 verified): if this task is of that kind and the person is answering you, " + growGuide + " says how.",
 		line,
 		"workloads noted here: lora-finetune, batch_inference, ios-testflight-release, none-verified, two-dates-close, one-date (reuse one when you note a task of that kind)",
 	}
@@ -180,18 +180,18 @@ func TestSkillsGrowBrief(t *testing.T) {
 		g.note(growAt(14, 9+i), fmt.Sprintf("more-%d", i), "verified")
 	}
 	got := strings.Split(g.brief(g.m.dir), "\n")
-	if len(got) != 4 || !strings.HasPrefix(got[0], "A skill may be worth making for fourth ") || !strings.HasPrefix(got[2], "A skill may be worth making for batch_inference ") ||
+	if len(got) != 4 || !strings.HasPrefix(got[0], "A skill for fourth may be worth drafting ") || !strings.HasPrefix(got[2], "A skill for batch_inference may be worth drafting ") ||
 		got[3] != "workloads noted here: more-3, more-2, more-1, more-0, fourth, lora-finetune, batch_inference, ios-testflight-release (reuse one when you note a task of that kind)" {
 		t.Errorf("brief printed\n%s", strings.Join(got, "\n"))
 	}
 	// Records over 90 days old count toward none; a lock that cannot be read leaves no candidate.
 	g.now = growAt(6, 9).Add(91 * 24 * time.Hour)
-	if got := g.brief(g.m.dir); strings.Contains(got, "worth making for ios-testflight-release") || !strings.Contains(got, "worth making for fourth") {
+	if got := g.brief(g.m.dir); strings.Contains(got, "skill for ios-testflight-release may") || !strings.Contains(got, "skill for fourth may") {
 		t.Errorf("91 days on brief printed\n%s", got)
 	}
 	g.now = growAt(20, 12)
 	g.write(".openmachine/skills.lock", "{")
-	if got := g.brief(g.m.dir); strings.Contains(got, "worth making") || !strings.HasPrefix(got, "workloads noted here: ") {
+	if got := g.brief(g.m.dir); strings.Contains(got, "worth drafting") || !strings.HasPrefix(got, "workloads noted here: ") {
 		t.Errorf("with a lock it cannot read brief printed\n%s", got)
 	}
 }
@@ -285,7 +285,7 @@ func TestSkillsDraft(t *testing.T) {
 	if g.exists(".openmachine/skills") || g.exists(".openmachine/skills.lock") || g.exists(".agents") || g.exists(".claude/skills") {
 		t.Errorf("draft wrote the store, the lock or a link")
 	}
-	if got, want := g.ok("", "list"), "ios-release  draft, not installed: waits for your answer  version "+v1[:7]+"  from this machine's memory  saved "+strings.Split(at, "T")[0]+"\n"; got != want {
+	if got, want := g.ok("", "list"), "ios-release  draft: waits for your answer  version "+v1[:7]+"  from this machine's memory  saved "+strings.Split(at, "T")[0]+"\n"; got != want {
 		t.Errorf("list printed %q, want %q", got, want)
 	}
 	if got, want := g.ok("", "show", "ios-release"), "ios-release draft, version "+v1+", not installed\nfor: "+w+", "+also+"\nsaved: "+at+"\n\n"+saved; got != want {
@@ -324,24 +324,27 @@ func TestSkillsDraft(t *testing.T) {
 	g.refused(fmt.Sprintf("SKILL.md line %d holds a date: a skill says how to do the task, not when it was done", strings.Count(strings.Split(byHand, "It worked")[0], "\n")+1),
 		"approve", "testflight", "--version", growID(byHand)[:16], "--author", "bella")
 	g.write(".openmachine/drafts/testflight/SKILL.md", good)
-	g.write(".openmachine/drafts/testflight/run.txt", "more")
-	g.refused("the draft testflight holds another file, run.txt: a draft is one SKILL.md", "approve", "testflight", "--version", v2, "--author", "bella")
-	os.Remove(g.path(".openmachine/drafts/testflight/run.txt"))
 	if g.exists(".openmachine/skills.lock") || g.exists(".openmachine/skills/personal") {
 		t.Errorf("a refused approve installed something")
 	}
 
 	// The person's yes installs it and links it, on a machine that never synced skills too.
+	// What it rests on was checked when it was saved: a record archived since, or a temporary
+	// folder, does not stop it; a file put beside its SKILL.md is not installed.
+	g.m.ok("", "mark", "archive", ids[2], "--author", "bella", "--reason", "a wrong run")
+	g.write(".openmachine/drafts/testflight/run.txt", "more")
+	g.dir = temporary
 	if got, want := g.ok("", "approve", "testflight", "--version", v2, "--author", "bella"), "installed testflight: ~/.agents/skills, ~/.claude/skills\n"; got != want {
 		t.Errorf("approve printed %q, want %q", got, want)
 	}
+	g.dir = g.m.dir
 	e := g.entry("testflight")
 	approved, _ := e["approved"].(map[string]any)
 	if fmt.Sprint(e["digest"]) != "sha256:"+growID(good) || fmt.Sprint(e["source"]) != "map[type:promoted]" || fmt.Sprint(approved) != "map[at:"+g.now.UTC().Format("2006-01-02T15:04:05Z")+" by:bella flags:[] via:draft]" {
 		t.Errorf("the lock holds %v", e)
 	}
 	if g.read(".openmachine/skills/personal/testflight/SKILL.md") != good || g.link(".agents/skills/testflight") != g.path(".openmachine/skills/personal/testflight") ||
-		g.link(".claude/skills/testflight") != g.path(".openmachine/skills/personal/testflight") || g.exists(".openmachine/drafts/testflight") {
+		g.link(".claude/skills/testflight") != g.path(".openmachine/skills/personal/testflight") || g.exists(".openmachine/drafts/testflight") || g.exists(".openmachine/skills/personal/testflight/run.txt") {
 		t.Errorf("approve did not install the draft and delete it")
 	}
 	if got := g.ok("", "list"); got != "testflight  active  version "+v2[:7]+"  from this machine's memory  approved from a draft "+g.now.UTC().Format("2006-01-02")+"\n" {
@@ -351,7 +354,7 @@ func TestSkillsDraft(t *testing.T) {
 		t.Errorf("show printed\n%s", got)
 	}
 	// Neither workload it names is a new candidate now; the third still is.
-	if got := g.brief(g.m.dir); strings.Contains(got, "making for "+w) || strings.Contains(got, "making for "+also) || !strings.HasPrefix(got, "A skill may be worth making for android-play-upload (3 records since ") || strings.Contains(got, "skill draft") {
+	if got := g.brief(g.m.dir); strings.Contains(got, "skill for "+w+" may") || strings.Contains(got, "skill for "+also+" may") || !strings.HasPrefix(got, "A skill for android-play-upload may be worth drafting (3 records since ") || strings.Contains(got, "skill draft") {
 		t.Errorf("after approve brief printed\n%s", got)
 	}
 	g.refused("no candidate yet: the skill testflight covers "+w+": draft its new version with --update testflight", "draft", "--file", file, "--workload", w)
@@ -364,7 +367,7 @@ func TestSkillsDraft(t *testing.T) {
 	if len(all) != 2 || fmt.Sprint(all[0]) != "map[at:"+g.now.UTC().Format("2006-01-02T15:04:05Z")+" author: name:testflight reason:removed workload:"+w+"]" || all[1]["workload"] != also {
 		t.Errorf("after remove rejected.json holds %v", all)
 	}
-	if got := g.brief(g.m.dir); strings.Contains(got, "making for "+w) || strings.Contains(got, "making for "+also) {
+	if got := g.brief(g.m.dir); strings.Contains(got, "skill for "+w+" may") || strings.Contains(got, "skill for "+also+" may") {
 		t.Errorf("after remove brief printed\n%s", got)
 	}
 }
@@ -434,12 +437,12 @@ func TestSkillsReject(t *testing.T) {
 	g.note(growAt(21, 10), w, "failed")
 	rejectedOn := growDay(g.now)
 	g.now = growAt(22, 12)
-	if got := g.brief(g.m.dir); strings.Contains(got, "making for") {
+	if got := g.brief(g.m.dir); strings.Contains(got, "worth drafting") {
 		t.Errorf("two records after a rejection brief printed\n%s", got)
 	}
 	g.refused("no candidate yet: "+w+" needs more records for a skill", "draft", "--file", file, "--workload", w)
 	g.note(growAt(21, 11), w, "verified")
-	if got := g.brief(g.m.dir); !strings.HasPrefix(got, "A skill may be worth making for "+w+" (6 records since "+growDay(growAt(6, 9))+", 3 verified): ") {
+	if got := g.brief(g.m.dir); !strings.HasPrefix(got, "A skill for "+w+" may be worth drafting (6 records since "+growDay(growAt(6, 9))+", 3 verified): ") {
 		t.Errorf("three records after a rejection brief printed\n%s", got)
 	}
 	if got := g.ok("", "draft", "--file", file, "--workload", w); !strings.HasPrefix(got, "rejected before ("+rejectedOn+"): not worth it\ndraft play-upload saved: version ") {
@@ -647,7 +650,7 @@ func TestSkillsGrowUpdate(t *testing.T) {
 		"\n\n-- The build is not listed -> it is still processing -> wait.\n"; got != want {
 		t.Errorf("show printed\n%s\nwant\n%s", got, want)
 	}
-	if got := strings.Split(g.ok("", "list"), "\n"); len(got) != 3 || !strings.HasPrefix(got[0], "ios-release  active  version ") || !strings.HasPrefix(got[1], "ios-release  draft of a new version, not installed: waits for your answer  version ") {
+	if got := strings.Split(g.ok("", "list"), "\n"); len(got) != 3 || !strings.HasPrefix(got[0], "ios-release  active  version ") || !strings.HasPrefix(got[1], "ios-release  draft: waits for your answer  version ") {
 		t.Errorf("list printed %q", got)
 	}
 	// Over half its lines gone looks like a rewrite.
