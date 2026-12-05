@@ -100,11 +100,11 @@ func main() {
 			fmt.Fprintf(os.Stderr, "om: %v\n", err)
 			os.Exit(1)
 		}
-		if os.Args[1] == "skills" {
-			os.Exit(daemon.Skills(self, account, os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
-		}
 		// The folder it runs in decides the project, as getcwd names it: $PWD may be stale.
 		dir, _ := syscall.Getwd()
+		if os.Args[1] == "skills" {
+			os.Exit(daemon.Skills(self, account, dir, os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+		}
 		os.Exit(daemon.Memory(self, account, dir, os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	default:
 		usage()
@@ -115,6 +115,6 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "usage: om daemon -core-python PATH [-core-state DIR] [-core-config FILE]\n       om proxy [-state DIR] HOST\n"+
 		"       om git-credential get|store|erase\n       om github pr create|view|list ... | ci [REF]\n"+
 		"       om memory brief|guide|record|propose|mark|get|query|groups|group|forget|restore|view|setup ...\n"+
-		"       om skills add|list|show|update|rollback|remove|disable|enable|sync|recover ...")
+		"       om skills add|list|show|update|rollback|remove|disable|enable|sync|recover|draft|approve|reject ...")
 	os.Exit(2)
 }

@@ -352,7 +352,7 @@ func (m *skMachine) session(ch ssh.Channel, reqs <-chan *ssh.Request, visit *dae
 			if mode == "read-only" {
 				m.writable(false)
 			}
-			status = daemon.Skills("/x/bin/om", m.home, []string{"export", spec}, strings.NewReader(""), ch, ch.Stderr())
+			status = daemon.Skills("/x/bin/om", m.home, m.home, []string{"export", spec}, strings.NewReader(""), ch, ch.Stderr())
 			if mode == "read-only" {
 				m.writable(true)
 			}

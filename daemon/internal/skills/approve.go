@@ -26,6 +26,8 @@ type proposal struct {
 	inPlace bool      // the working copy already holds it: an edit kept
 	review  bool      // it has findings no approval covers: held, never installed by a command
 	fresh   bool      // it was read from the skill's source, where a version not taken is still newer
+	via     string    // how it was approved, when not on this machine's command line: draft
+	by      *string   // and by whom
 }
 
 // version reads the version of name kept under digest, nil when it is not kept whole.
@@ -98,7 +100,11 @@ func (c *command) install(p *proposal) (map[string][]linked, error) {
 		}
 		now := stamp(c.sys.Now())
 		c.own(l, e, p.name, p.v.digest)
-		if err := c.use(e, p.name, p.v, approval{Via: "local", By: c.by(), At: now, Flags: append([]finding{}, p.flags...)}, p.commit, p.inPlace); err != nil {
+		approved := approval{Via: "local", By: c.by(), At: now, Flags: append([]finding{}, p.flags...)}
+		if p.via != "" {
+			approved.Via, approved.By = p.via, p.by
+		}
+		if err := c.use(e, p.name, p.v, approved, p.commit, p.inPlace); err != nil {
 			return err
 		}
 		if p.source != nil {

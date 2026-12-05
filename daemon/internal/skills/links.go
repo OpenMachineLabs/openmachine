@@ -244,11 +244,11 @@ func (c *command) current() (*lock, error) {
 
 // lost reports whether the lock's file is missing while a link of om's names a folder the
 // store still has.
-func (c *command) lost(l *lock) bool {
-	if _, err := os.Lstat(c.lockFile()); !errors.Is(err, fs.ErrNotExist) {
+func (s *store) lost(l *lock) bool {
+	if _, err := os.Lstat(s.lockFile()); !errors.Is(err, fs.ErrNotExist) {
 		return false
 	}
-	return slices.ContainsFunc(c.strays(l), func(s stray) bool { return s.there })
+	return slices.ContainsFunc(s.strays(l), func(st stray) bool { return st.there })
 }
 
 // commit is how every command writes: it takes the writers' lock, reads skills.lock again,

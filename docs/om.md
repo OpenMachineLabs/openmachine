@@ -356,10 +356,21 @@ program.
   It counts other machines' conclusions in one line, then lists the five newest
   records, and how many runs were rejected or failed and how many conclusions
   wait for the person's yes. In a place of no project it lists what names no
-  project.
+  project. Before its last line it names up to three skills worth drafting
+  from the notes there, none while a draft waits, then the last eight
+  workloads noted there ([Skills](#skills)); none in a temporary folder.
+- A note may say what kind of task it was and how it ended: `workload`, a
+  name of 1 to 64 of `a-z`, `0-9`, `_` and `-` that later notes of that kind
+  reuse; `outcome`, one of `verified`, `failed`, `corrected` (by the person)
+  and `unverified`; and `skill`, the skill the task followed when it went
+  wrong or was corrected, which an experiment takes too. A workload spelled
+  close to one already noted is refused, naming it. An older `om` reads such
+  a note like any other.
   `om memory query --text` keeps the files that hold every word it is given.
-  `om memory guide` says how to keep what a task learned, and
-  `om memory guide experiment` how to record a measured run.
+  `om memory guide` says how to keep what a task learned,
+  `om memory guide experiment` how to record a measured run, and
+  `om memory guide skill` how to draft a skill from the notes and ask the
+  person about it.
   An agent uses them once its instructions hold the line below, which
   `om memory setup` writes. For an agent `setup` does not know, add it by
   hand. An Open Machine session finds `om` on `PATH`; elsewhere, write `om`'s
@@ -382,7 +393,7 @@ has it use the store, even when an entry is missing or could not be taken out;
 
 | Agent | Folder | The line goes in | Runs without asking | Asks first |
 | --- | --- | --- | --- | --- |
-| Claude Code | `$CLAUDE_CONFIG_DIR`, else `~/.claude` | `CLAUDE.md` | `settings.json` gains `Bash(<om> memory C *)` in `permissions.allow`, and `~/.openmachine/memory` and `~/.openmachine/scratch` in `sandbox.filesystem.allowWrite` | `Bash(<om> memory forget *)`, `Bash(<om> memory restore *)` and the same with bare `om`, in `permissions.ask` |
+| Claude Code | `$CLAUDE_CONFIG_DIR`, else `~/.claude` | `CLAUDE.md` | `settings.json` gains `Bash(<om> memory C *)` and `Bash(<om> skills C *)` in `permissions.allow`, and `~/.openmachine/memory`, `~/.openmachine/scratch` and `~/.openmachine/drafts` in `sandbox.filesystem.allowWrite` | `Bash(<om> memory forget *)`, `Bash(<om> memory restore *)` and the same with bare `om`, in `permissions.ask` |
 | Codex | `$CODEX_HOME`, else `~/.codex` | `AGENTS.override.md` while it holds text, else `AGENTS.md` | `om`'s own `rules/om-memory.rules`: `allow` | the same file: `prompt` |
 | Gemini CLI | `$GEMINI_CLI_HOME/.gemini`, else `~/.gemini` | `GEMINI.md` | `om`'s own `policies/om-memory.toml`: `allow`, priority 100 | the same file: `ask_user`, priority 200 |
 | GitHub Copilot | `$COPILOT_HOME`, else `~/.copilot` | `copilot-instructions.md` | | |
@@ -431,17 +442,20 @@ has it use the store, even when an entry is missing or could not be taken out;
   is and named on standard error as `om: cannot write <path>: <reason>`;
   `setup` then goes on with the others and exits 1.
 - What lets `om memory` run without asking, or asks first, matches a command
-  of plain words.
+  of plain words. Of `om skills`, only `draft`, `list`, `show` and `reject`
+  run without asking: they read skills and write only
+  `~/.openmachine/drafts`.
   `record` and `propose` so take their document from `--file FILE`, as the
   guide prints them; one that reads it through `<` or a here-document is asked
   about, and Codex keeps it in its sandbox.
 - Codex runs a command it allows outside its sandbox. Gemini CLI's own
   sandbox, off unless a person turns it on, still refuses a write to the
   store.
-- For Claude Code, `setup` makes the folders `~/.openmachine/memory` and
-  `~/.openmachine/scratch`, empty: its sandbox on Linux lets a command write
-  only a folder that is there when the session starts. `--remove` leaves them.
-  `setup` never reads or writes the store in them.
+- For Claude Code, `setup` makes the folders `~/.openmachine/memory`,
+  `~/.openmachine/scratch` and `~/.openmachine/drafts`, empty: its sandbox on
+  Linux lets a command write only a folder that is there when the session
+  starts. `--remove` leaves them. `setup` never reads or writes what is in
+  them.
 - An agent too old to read the file named here prints `on` all the same;
   Crush and Zed read theirs only in recent versions.
 
@@ -465,6 +479,9 @@ their other machines.
 | `om skills sync` | Makes the store and the links what `skills.lock` says |
 | `om skills recover` | Enters skills again after `skills.lock` was damaged or lost |
 | `om skills export NAME@sha256:ID` | Prints a version's files as a tar, for the person's other machines |
+| `om skills draft --file FILE [--workload W[,W...] \| --update NAME [--reason TEXT]] [--asked [--from ID,ID...]]` | For an agent: checks a skill it wrote from memory and saves it as a draft |
+| `om skills approve NAME --version ID --author PERSON` | After the person's yes: installs the draft |
+| `om skills reject (NAME \| --workload W) --author PERSON [--reason R]` | After the person's no: deletes the draft and records the answer |
 
 A command exits 0; 1 after `om: <sentence>`; or 2 with the usage. `export`
 exits 3, printing nothing, for a version this machine does not hold.
@@ -531,6 +548,37 @@ exits 3, printing nothing, for a version this machine does not hold.
   changes nothing and names `recover`, which keeps the damaged file aside and
   enters each skill it finds after a yes; it changes no link. A lock a newer
   `om` wrote is left: update `om`.
+- **From memory:** a skill can grow from the notes agents keep, which name
+  their task's kind as `workload`. `om memory brief` names a candidate for
+  the place it runs in: a new skill, for a workload no skill covers that has
+  3 standing records in the last 90 days, on 2 dates, 8 hours or more apart,
+  1 of them verified; or a new version of a skill from memory, when since its
+  approval it went wrong twice or one of its workloads has such records again.
+  The agent writes a `SKILL.md` as `om memory guide skill` says and saves it
+  with `draft`, which prints the one question to ask the person and the
+  command their yes runs. `draft --asked` saves one the person asked for,
+  with no candidate, from the records `--from` names too; a new version
+  they ask for also rests on the records the skill was approved on.
+- **A draft** is one `SKILL.md` in `~/.openmachine/drafts/<name>/`, beside
+  `draft.json`, which says what it is for; it is in no agent's folder and not
+  in `skills.lock`. One waits at a time, and is asked about once. `draft`
+  refuses, naming the line or the part, a draft nothing proposes, with no
+  verified record, a missing section, no pitfall while a record went wrong,
+  a date outside code, the story of one run, a finding of the checks above,
+  or over 500 lines. Only `om` sets `openmachine-workload` and
+  `openmachine-sources`, what the skill rests on, under its `metadata:` line.
+  `list` and `show NAME` show the draft; for a new version `show` prints how
+  it differs from the one in use.
+- **The answer:** `approve` checks the draft's text again, not what it rests
+  on, and installs it like any added skill; `skills.lock` records it as from
+  this machine's memory, approved from a draft by `--author`. It needs no
+  account and no network. `--version` is the ID `draft` printed: a draft
+  changed since is not installed. `reject` deletes the draft and records the
+  no in `~/.openmachine/drafts/rejected.json`; a draft unanswered for 14
+  days, and `remove` of a skill from memory, count as a no too. What was
+  turned down is a candidate again only after 3 more records of the
+  workload, or 2 more that went wrong. An imported skill never updates from
+  memory: it updates from its source.
 - **Sandboxes:** Claude Code's sandbox after `om memory setup`, and a Read
   only or Workspace session, cannot write the store; `om skills` says
   `cannot write ~/.openmachine/skills here: run this command outside the sandbox`.

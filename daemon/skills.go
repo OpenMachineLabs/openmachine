@@ -15,8 +15,9 @@ import (
 
 // Skills is om skills: Agent Skills added once on this computer, checked, kept by version
 // under home's .openmachine/skills and linked into the folders coding agents read. self is
-// how om was started. It never asks the running daemon, and reaches no other machine.
-func Skills(self, home string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+// how om was started, and dir the folder it runs in, where a draft of a skill grown from
+// memory is counted. It never asks the running daemon, and reaches no other machine.
+func Skills(self, home, dir string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	host := SkillsHost()
 	sys := skills.System{Git: host.Git, XcodeSelect: host.XcodeSelect, Transport: host.Transport, Now: host.Now,
 		Terminal: host.Terminal(stdin, stdout)}
@@ -25,7 +26,7 @@ func Skills(self, home string, args []string, stdin io.Reader, stdout, stderr io
 	if data, err := os.ReadFile(filepath.Join(StateDir(home), "names.json")); err == nil && json.Unmarshal(data, &names) == nil {
 		sys.Device = names.DeviceID
 	}
-	return skills.Main(self, home, args, sys, stdin, stdout, stderr)
+	return skills.Main(self, home, dir, args, sys, stdin, stdout, stderr)
 }
 
 // A SkillsSystem is what om skills takes from the computer it runs on.

@@ -36,12 +36,13 @@ var memAgents = [][3]string{
 const (
 	memLine = "At the start of every task, and when I ask you to remember something, run /x/bin/om memory brief and follow it."
 	memRule = `prefix_rule(pattern = ["/x/bin/om", "memory", ["brief", "guide", "get", "query", "record", "propose", "mark", "groups", "group"]], decision = "allow", justification = "Open Machine memory: reads and writes only ~/.openmachine")
+prefix_rule(pattern = ["/x/bin/om", "skills", ["draft", "list", "show", "reject"]], decision = "allow", justification = "Open Machine skills: reads skills and writes only drafts in ~/.openmachine/drafts")
 prefix_rule(pattern = ["/x/bin/om", "memory", ["forget", "restore"]], decision = "prompt", justification = "Open Machine memory: forget erases a memory for good and restore brings one back, so the person says yes first")
 prefix_rule(pattern = ["om", "memory", ["forget", "restore"]], decision = "prompt", justification = "Open Machine memory: forget erases a memory for good and restore brings one back, so the person says yes first")
 `
 	memPolicy = `[[rule]]
 toolName = "run_shell_command"
-commandPrefix = ["/x/bin/om memory brief", "/x/bin/om memory guide", "/x/bin/om memory get", "/x/bin/om memory query", "/x/bin/om memory record", "/x/bin/om memory propose", "/x/bin/om memory mark", "/x/bin/om memory groups", "/x/bin/om memory group"]
+commandPrefix = ["/x/bin/om memory brief", "/x/bin/om memory guide", "/x/bin/om memory get", "/x/bin/om memory query", "/x/bin/om memory record", "/x/bin/om memory propose", "/x/bin/om memory mark", "/x/bin/om memory groups", "/x/bin/om memory group", "/x/bin/om skills draft", "/x/bin/om skills list", "/x/bin/om skills show", "/x/bin/om skills reject"]
 decision = "allow"
 priority = 100
 
@@ -60,13 +61,18 @@ priority = 200
       "Bash(/x/bin/om memory propose *)",
       "Bash(/x/bin/om memory mark *)",
       "Bash(/x/bin/om memory groups *)",
-      "Bash(/x/bin/om memory group *)"`
+      "Bash(/x/bin/om memory group *)",
+      "Bash(/x/bin/om skills draft *)",
+      "Bash(/x/bin/om skills list *)",
+      "Bash(/x/bin/om skills show *)",
+      "Bash(/x/bin/om skills reject *)"`
 	memAsk = `"Bash(/x/bin/om memory forget *)",
       "Bash(/x/bin/om memory restore *)",
       "Bash(om memory forget *)",
       "Bash(om memory restore *)"`
 	memWrite = `"~/.openmachine/memory",
-        "~/.openmachine/scratch"`
+        "~/.openmachine/scratch",
+        "~/.openmachine/drafts"`
 	memMade = "{\n  \"permissions\": {\n    \"allow\": [\n      " + memAllow + "\n    ],\n    \"ask\": [\n      " + memAsk + "\n    ]\n  },\n  \"sandbox\": {\n    \"filesystem\": {\n      \"allowWrite\": [\n        " + memWrite + "\n      ]\n    }\n  }\n}\n"
 )
 
@@ -305,7 +311,7 @@ func TestMemorySetup(t *testing.T) {
 	m.all("off", nil, "--remove")
 	after := memHeld(m.tree())
 	for name, want := range map[string]string{".config/goose/.goosehints": `-rw-r--r-- ""`, ".codex/rules": "d", ".gemini/policies": "d", ".kiro/steering": "d", ".augment/rules": "d",
-		".openmachine": "drwx------", ".openmachine/memory": "drwx------", ".openmachine/scratch": "drwx------"} {
+		".openmachine": "drwx------", ".openmachine/memory": "drwx------", ".openmachine/scratch": "drwx------", ".openmachine/drafts": "drwx------"} {
 		if made := filepath.Join(m.home, name); first[made] != "" || !strings.HasPrefix(after[made], want) {
 			t.Errorf("after --remove %s, which setup made, is %q; want %q", name, after[made], want)
 		} else {
@@ -346,7 +352,7 @@ func TestMemorySetupUpgrade(t *testing.T) {
 			t.Errorf("%s holds %q, want %q", name, got, want)
 		}
 	}
-	for _, folder := range []string{".openmachine/memory", ".openmachine/scratch"} {
+	for _, folder := range []string{".openmachine/memory", ".openmachine/scratch", ".openmachine/drafts"} {
 		if m.mode(folder) != fs.ModeDir|0o700 {
 			t.Errorf("%s has mode %v", folder, m.mode(folder))
 		}
@@ -489,7 +495,7 @@ func TestMemorySetupAgents(t *testing.T) {
 		state string
 	}{
 		"Claude Code": {func() {
-			m.put(".claude/settings.json", strings.Replace(m.get(".claude/settings.json"), `"~/.openmachine/scratch"`, `"~/.openmachine"`, 1))
+			m.put(".claude/settings.json", strings.Replace(m.get(".claude/settings.json"), `"~/.openmachine/drafts"`, `"~/.openmachine"`, 1))
 		}, "on"},
 		"Codex": {func() { os.Remove(filepath.Join(m.home, ".codex/rules/om-memory.rules")) }, "on"},
 		"Gemini CLI": {func() {
