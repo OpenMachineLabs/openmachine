@@ -205,14 +205,14 @@ func listed(value string) []string {
 
 // Grown reads what candidates are counted against from the store in home, for om memory
 // brief: the installed skills, the draft that waits and what the person turned down. A lock
-// or a list of rejections it cannot read leaves nothing a candidate.
+// or a list of rejections it cannot read, or a lost lock, leaves nothing a candidate.
 func Grown(home string, now time.Time) memory.Grown {
 	if real, err := filepath.EvalSymlinks(home); err == nil {
 		home = real
 	}
 	s := newStore(home)
 	l, state := readLock(s.lockFile())
-	if state != lockFine {
+	if state != lockFine || s.lost(l) {
 		return memory.Grown{Now: now, Unread: true}
 	}
 	return s.grown(l, now)

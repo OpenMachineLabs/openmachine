@@ -598,6 +598,46 @@ func TestSkillsDraftChecks(t *testing.T) {
 	}
 }
 
+// What om cannot read leaves no candidate, and a draft it cannot read is never installed.
+func TestSkillsGrowUnreadable(t *testing.T) {
+	g := growHome(t)
+	w, also := "ios-testflight-release", "android-release"
+	g.three(w, 6)
+	g.draft(growMD("ios-release"), "--workload", w)
+	g.ok("", "approve", "ios-release", "--version", growID(g.read(".openmachine/drafts/ios-release/SKILL.md"))[:16], "--author", "bella")
+	g.three(also, 8)
+	if got := g.brief(g.m.dir); strings.Contains(got, "skill for "+w+" may") || !strings.Contains(got, "skill for "+also+" may") {
+		t.Errorf("brief printed\n%s", got)
+	}
+	// A lock lost with om's links left.
+	lock := g.read(".openmachine/skills.lock")
+	if err := os.Remove(g.path(".openmachine/skills.lock")); err != nil {
+		t.Fatal(err)
+	}
+	if got := g.brief(g.m.dir); strings.Contains(got, "worth drafting") {
+		t.Errorf("with the lock lost brief printed\n%s", got)
+	}
+	g.write(".openmachine/skills.lock", lock)
+	// A list of rejections.
+	g.write(".openmachine/drafts/rejected.json", "{")
+	if got := g.brief(g.m.dir); strings.Contains(got, "worth drafting") {
+		t.Errorf("with rejected.json damaged brief printed\n%s", got)
+	}
+	g.refused("~/.openmachine/drafts/rejected.json cannot be read; nothing was changed", "reject", "--workload", also, "--author", "bella")
+	if err := os.Remove(g.path(".openmachine/drafts/rejected.json")); err != nil {
+		t.Fatal(err)
+	}
+	// A draft's record: it is refused, and reject deletes it.
+	g.draft(growMD("android-release"), "--workload", also)
+	version := growID(g.read(".openmachine/drafts/android-release/SKILL.md"))[:16]
+	g.write(".openmachine/drafts/android-release/draft.json", "{")
+	g.refused("the draft android-release cannot be used: its draft.json cannot be read. Save it again with draft, or reject it", "approve", "android-release", "--version", version, "--author", "bella")
+	g.ok("", "reject", "android-release", "--author", "bella")
+	if g.exists(".openmachine/drafts/android-release") {
+		t.Error("after reject the draft still waits")
+	}
+}
+
 // A workload's name may hold a date: the line om sets is not the agent's text.
 func TestSkillsDraftDatedWorkload(t *testing.T) {
 	g := growHome(t)

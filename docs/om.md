@@ -555,12 +555,11 @@ A command exits 0; 1 after `om: <sentence>`; or 2 with the usage.
 - **A draft** is one `SKILL.md` in `~/.openmachine/drafts/<name>/`, beside
   `draft.json`, which says what it is for; it is in no agent's folder and not
   in `skills.lock`. One waits at a time, and is asked about once. `draft`
-  writes nothing else, and refuses, naming the line or the part, a draft
-  nothing proposes, with no verified record, a missing section, no pitfall
-  while a record went wrong, a date outside code, the story of one run, a
-  finding of the checks above, or over 500 lines. Only `om` sets
-  `openmachine-workload` and `openmachine-sources`, what the skill rests on,
-  under its `metadata:` line. `list` and `show NAME` show the draft; for a
+  refuses, naming the line or the part, a draft nothing proposes, with no
+  verified record, a missing section, no pitfall while a record went wrong,
+  a date outside code, the story of one run, a finding of the checks above,
+  or over 500 lines. Only `om` sets `openmachine-workload` and
+  `openmachine-sources`, what the skill rests on, under its `metadata:` line. `list` and `show NAME` show the draft; for a
   new version `show` prints how it differs from the one in use.
 - **The answer:** `approve` checks the draft's text again, not what it rests
   on, and installs it like any added skill; `skills.lock` records it as from
@@ -575,7 +574,6 @@ A command exits 0; 1 after `om: <sentence>`; or 2 with the usage.
 - **Sandboxes:** Claude Code's sandbox after `om memory setup`, and a Read
   only session, cannot write the store; `om skills` says
   `cannot write ~/.openmachine/skills here: run this command outside the sandbox`.
-  That sandbox can write a draft; `approve` runs outside it.
 
 ## Linux
 
