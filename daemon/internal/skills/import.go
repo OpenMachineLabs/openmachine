@@ -348,11 +348,7 @@ func (c *command) download(r *request) (*haul, error) {
 		return nil
 	}}
 	if c.private != nil {
-		pin, refused := c.private.pin(r.link)
-		if refused != nil {
-			return nil, refused
-		}
-		client = c.private.client(c.sys.Transport, pin)
+		client.Transport = c.private.transport(c.sys.Transport)
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, r.link, nil)
 	if err != nil {

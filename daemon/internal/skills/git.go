@@ -38,7 +38,16 @@ func (c *command) git(ctx context.Context, dir string, input []byte, args ...str
 	cmd.Stdin = bytes.NewReader(input)
 	var out, said bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &said
+	if c.private != nil {
+		c.private.failure()
+	}
 	if err := cmd.Run(); err != nil {
+		if c.private != nil {
+			// A connection the daemon's proxy would not or could not make says why better than Git.
+			if failed := c.private.failure(); failed != nil {
+				return nil, failed
+			}
+		}
 		return nil, &gitError{said: said.String(), err: err}
 	}
 	return out.Bytes(), nil
@@ -136,23 +145,15 @@ func (c *command) repository(r *request, wanted func(dir string) bool) (*haul, e
 		// Without the developer tools macOS answers /usr/bin/git with a window that offers to install them.
 		return nil, noGit
 	}
-	if c.private != nil {
-		// The daemon's Git: 2.37 or later, to an address checked public and pinned.
-		if !gitFine(c.sys) {
-			return nil, oldGit
-		}
-		pin, refused := c.private.pin(r.repository)
-		if refused != nil {
-			return nil, refused
-		}
-		c.private.pins = []string{pin}
+	if c.private != nil && !gitFine(c.sys) {
+		return nil, oldGit
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), gitTime)
 	defer cancel()
 	unreadable := func(err error) error {
-		var failed *gitError
-		if c.private != nil && ctx.Err() == nil && errors.As(err, &failed) && strings.Contains(strings.ToLower(failed.said), "redirect") {
-			return redirected
+		var refused *refusal
+		if errors.As(err, &refused) {
+			return refused
 		}
 		return linkUnreadable(r.given, reason(ctx, err))
 	}

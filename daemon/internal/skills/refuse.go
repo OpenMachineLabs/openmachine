@@ -105,7 +105,7 @@ func notArchive(link string) *refusal {
 }
 
 func tooManyRedirects(link string) *refusal {
-	return &refusal{text: shown(link) + " redirects too many times."}
+	return &refusal{code: "redirect", text: shown(link) + " redirects too many times."}
 }
 
 func noUpdate(name string) *refusal {

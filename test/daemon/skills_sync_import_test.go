@@ -133,8 +133,6 @@ func TestSkillsConsoleImports(t *testing.T) {
 		if found := n.cloud.found("dev_1", id, "tools"); result["state"] != "ready" || found == nil || string(found.Source) != `{"type":"url","url":"`+origin+`/files/tools.zip"}` {
 			t.Fatalf("the download's result: %v", result)
 		}
-		_, result = a.imported(map[string]any{"kind": "link", "link": origin + "/hops/1/tools.zip"})
-		failedWith(t, "a redirect", result, "redirect")
 	})
 }
 
@@ -221,27 +219,23 @@ func TestSkillsDaemonFetchRules(t *testing.T) {
 					t.Errorf("git ran with %s:\n%s", line, run)
 				}
 			}
-			for _, want := range []string{"-c credential.helper=", "-c http.proxy=", "-c http.followRedirects=false", "-c core.askPass="} {
+			for _, want := range []string{"-c credential.helper=", "-c http.proxy=http://127.0.0.1:", "-c core.askPass="} {
 				if !strings.Contains(args, want) {
 					t.Errorf("git ran without %s:\n%.300s", want, args)
 				}
 			}
 			if strings.Contains(args, " ls-remote ") || strings.Contains(args, " fetch ") || strings.Contains(args, " clone ") {
 				fetched++
-				if !strings.Contains(args, "-c http.curloptResolve=127.0.0.1:"+port+":127.0.0.1") {
-					t.Errorf("git fetched without the pinned address:\n%s", args)
-				}
 			}
 		}
 		if fetched == 0 {
 			t.Fatalf("the daemon's Git fetched nothing:\n%s", a.read("git.log"))
 		}
 
-		// A name is resolved once, checked and pinned.
-		os.Remove(a.path("git.log"))
+		// A name is resolved by the daemon, not by Git: example.com is this computer to it alone.
 		_, result = a.imported(map[string]any{"kind": "link", "link": "https://example.com:" + port + "/git/" + repo})
-		if result["state"] != "ready" || !strings.Contains(a.read("git.log"), "-c http.curloptResolve=example.com:"+port+":127.0.0.1") {
-			t.Fatalf("a named host's result: %v\n%s", result, a.read("git.log"))
+		if result["state"] != "ready" {
+			t.Fatalf("a named host's result: %v", result)
 		}
 
 		// A private repository fails, and nothing asks for a password.
@@ -252,20 +246,50 @@ func TestSkillsDaemonFetchRules(t *testing.T) {
 		}
 	})
 
-	t.Run("a Git older than 2.37 fetches nothing", func(t *testing.T) {
+	t.Run("a redirect is followed to a public address only", func(t *testing.T) {
 		n := skNetwork(t)
 		a := n.a
 		v, origin := n.hosted()
 		const repo = "git.example.com/team/skills.git"
 		v.commit(repo, "main", "skills/docs/SKILL.md", skMD("docs", "# Docs\n"))
-		a.git = a.write("git.sh", "#!/bin/sh\nif [ \"$1\" = version ]; then echo 'git version 2.34.1'; exit 0; fi\necho \"$*\" >> "+a.path("git.log")+"\nexec git \"$@\"\n")
+		v.files["tools.zip"] = skZip(t, skEntry{name: "tools/SKILL.md", text: skMD("tools", "# Tools\n")})
+		a.public = func(address netip.Addr) bool { return address.IsLoopback() }
+		a.resolve = func(host string) ([]netip.Addr, error) {
+			if address, ok := map[string]string{"example.com": "127.0.0.1", "inside.example": "10.0.0.1"}[host]; ok {
+				return []netip.Addr{netip.MustParseAddr(address)}, nil
+			}
+			return nil, errors.New("no such host")
+		}
+		a.start()
+		// 5 redirects are followed, and no more; a repository that moved, to its new host.
+		for _, link := range []string{origin + "/hops/5/tools.zip", origin + "/moved/example.com/git/" + repo} {
+			if _, result := a.imported(map[string]any{"kind": "link", "link": link}); result["state"] != "ready" {
+				t.Errorf("%s: the import's result is %v", link, result)
+			}
+		}
+		_, result := a.imported(map[string]any{"kind": "link", "link": origin + "/hops/6/tools.zip"})
+		failedWith(t, "6 redirects", result, "redirect")
+		// A redirect to an address that is not public reaches nothing, a download's or Git's.
+		for _, link := range []string{origin + "/moved/inside.example/files/tools.zip", origin + "/moved/inside.example/git/" + repo} {
+			_, result := a.imported(map[string]any{"kind": "link", "link": link})
+			failedWith(t, link, result, "not_public")
+		}
+	})
+
+	t.Run("a Git older than 2.29 fetches nothing", func(t *testing.T) {
+		n := skNetwork(t)
+		a := n.a
+		v, origin := n.hosted()
+		const repo = "git.example.com/team/skills.git"
+		v.commit(repo, "main", "skills/docs/SKILL.md", skMD("docs", "# Docs\n"))
+		a.git = a.write("git.sh", "#!/bin/sh\nif [ \"$1\" = version ]; then echo 'git version 2.28.0'; exit 0; fi\necho \"$*\" >> "+a.path("git.log")+"\nexec git \"$@\"\n")
 		a.start()
 		_, result := a.imported(map[string]any{"kind": "link", "link": origin + "/git/" + repo})
-		failedWith(t, "a link, with Git 2.34", result, "old_git")
+		failedWith(t, "a link, with Git 2.28", result, "old_git")
 		var git bool
 		n.cloud.set(func() { git = n.cloud.machine("dev_1").last.Git })
 		if git || a.exists("git.log") {
-			t.Fatalf("with Git 2.34 the report says git %v, and Git ran:\n%s", git, a.read("git.log"))
+			t.Fatalf("with Git 2.28 the report says git %v, and Git ran:\n%s", git, a.read("git.log"))
 		}
 	})
 }

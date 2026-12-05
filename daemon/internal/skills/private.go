@@ -1,11 +1,13 @@
 package skills
 
 import (
+	"bufio"
 	"context"
+	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,29 +15,31 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 // A private is how the daemon fetches what the account asks of it, for nobody who watches:
 // https only, with the person's and the system's Git configuration unread, no credential,
-// no SSH agent, no proxy, no redirect, and an address checked public first and pinned, so
-// nothing it fetches opens a window, uses the person's credentials or follows a rewrite to
-// another host.
+// no SSH agent and no proxy of the system's, and each connection, a redirect's too, made
+// only to an address checked public as it is made, so nothing it fetches opens a window,
+// uses the person's credentials or reaches an address that is not public.
 type private struct {
 	home    string                                  // an empty folder of its own, for HOME and XDG_CONFIG_HOME
 	public  func(netip.Addr) bool                   // whether an address is one a link may name
 	resolve func(host string) ([]netip.Addr, error) // a host's addresses
-	pins    []string                                // host:port:address, each checked public
+	proxy   net.Listener                            // Git's way out: each connection it asks for is dialed
+	mu      sync.Mutex
+	failed  error // the first connection the proxy could not make for the Git command running
 }
 
 // The refusals only the daemon's own fetches meet.
 var (
 	notPublic     = &refusal{code: "not_public", text: "This link's address is not public."}
-	redirected    = &refusal{code: "redirect", text: "This link redirects to another."}
 	fileUnread    = &refusal{code: "file_unreadable", text: "This file is not a SKILL.md or an archive."}
 	notHTTPS      = &refusal{code: "not_https", text: "Only https links are fetched."}
 	tooManySkills = &refusal{code: "too_many_skills", text: "This holds more skills than one import takes."}
-	oldGit        = &refusal{code: "old_git", text: "Git on this machine is older than 2.37."}
+	oldGit        = &refusal{code: "old_git", text: "Git on this machine is older than 2.29."}
 )
 
 // The addresses no link may name though they are unicast: shared, reserved and documentation
@@ -79,29 +83,85 @@ func publicAddress(a netip.Addr) bool {
 	return world.Contains(a)
 }
 
-// pin resolves the host a link names, checks its address is public and returns
-// host:port:address, as Git and a download are then held to.
-func (p *private) pin(link string) (string, *refusal) {
-	u, err := url.Parse(link)
-	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Hostname() == "" {
-		return "", notHTTPS
-	}
-	host, port := u.Hostname(), u.Port()
-	if port == "" {
-		port = "443"
+// dial connects to address, a host and port, at the first of the host's addresses that is
+// public and answers, within 15 seconds. Each connection is checked as it is made, a
+// redirect's too.
+func (p *private) dial(ctx context.Context, _, address string) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
 	}
 	var addresses []netip.Addr
 	if literal, err := netip.ParseAddr(host); err == nil {
 		addresses = []netip.Addr{literal}
 	} else if addresses, err = p.resolve(host); err != nil || len(addresses) == 0 {
-		return "", linkUnreadable(link, "its host has no address")
+		return nil, errors.New("its host has no address")
 	}
+	err = notPublic
 	for _, a := range addresses {
 		if a = a.Unmap(); p.public(a) {
-			return host + ":" + port + ":" + a.String(), nil
+			conn, failed := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", net.JoinHostPort(a.String(), port))
+			if failed == nil {
+				return conn, nil
+			}
+			err = failed
 		}
 	}
-	return "", notPublic
+	return nil, err
+}
+
+// serve is Git's proxy, on this machine's loopback only: it answers each CONNECT by dial, so
+// Git's connections reach no address the daemon's own would not, and TLS stays Git's.
+func (p *private) serve() {
+	defer p.proxy.Close()
+	for {
+		conn, err := p.proxy.Accept()
+		if err != nil {
+			return
+		}
+		go func() {
+			defer conn.Close()
+			conn.SetDeadline(time.Now().Add(10 * time.Second))
+			in := bufio.NewReader(conn)
+			r, err := http.ReadRequest(in)
+			if err != nil || r.Method != http.MethodConnect {
+				io.WriteString(conn, "HTTP/1.1 405 Method Not Allowed\r\n\r\n")
+				return
+			}
+			out, err := p.dial(context.Background(), "tcp", r.URL.Host)
+			if err != nil {
+				p.mu.Lock()
+				if p.failed == nil {
+					p.failed = err
+				}
+				p.mu.Unlock()
+				io.WriteString(conn, "HTTP/1.1 502 Bad Gateway\r\n\r\n")
+				return
+			}
+			defer out.Close()
+			// A tunnel lasts no longer than the Git command that asked for it may.
+			conn.SetDeadline(time.Now().Add(gitTime))
+			out.SetDeadline(time.Now().Add(gitTime))
+			io.WriteString(conn, "HTTP/1.1 200 OK\r\n\r\n")
+			go func() {
+				io.Copy(out, in)
+				out.Close()
+			}()
+			io.Copy(conn, out)
+		}()
+	}
+}
+
+// failure returns, and forgets, the first connection the proxy could not make since it was
+// last asked.
+func (p *private) failure() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	failed := p.failed
+	p.failed = nil
+	return failed
 }
 
 // private returns c as the daemon fetches: the same store, with nothing of the person's.
@@ -110,7 +170,12 @@ func (c *command) privately(m Machine) (*command, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	p := &private{home: home, public: m.Public, resolve: m.Resolve}
+	proxy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		os.RemoveAll(home)
+		return nil, nil, err
+	}
+	p := &private{home: home, public: m.Public, resolve: m.Resolve, proxy: proxy}
 	if p.public == nil {
 		p.public = publicAddress
 	}
@@ -121,18 +186,15 @@ func (c *command) privately(m Machine) (*command, func(), error) {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 		}
 	}
+	go p.serve()
 	own := *c
 	own.private, own.ssh, own.after = p, "", nil
-	return &own, func() { os.RemoveAll(home) }, nil
+	return &own, func() { proxy.Close(); os.RemoveAll(home) }, nil
 }
 
 // arguments are what every Git command of the daemon's starts with.
 func (p *private) arguments() []string {
-	args := []string{"-c", "core.hooksPath=/dev/null", "-c", "core.askPass=", "-c", "credential.helper=", "-c", "http.proxy=", "-c", "http.followRedirects=false"}
-	for _, pin := range p.pins {
-		args = append(args, "-c", "http.curloptResolve="+pin)
-	}
-	return args
+	return []string{"-c", "core.hooksPath=/dev/null", "-c", "core.askPass=", "-c", "credential.helper=", "-c", "http.proxy=http://" + p.proxy.Addr().String()}
 }
 
 // environment is the daemon's Git's: this process's without a proxy, an SSH agent, anything
@@ -153,8 +215,8 @@ func (p *private) environment() []string {
 
 var gitVersion = regexp.MustCompile(`^git version (\d+)\.(\d+)`)
 
-// gitFine reports whether the daemon can use this machine's Git: it is installed, and 2.37
-// or later, since an older one ignores GIT_CONFIG_GLOBAL or http.curloptResolve without a word.
+// gitFine reports whether the daemon can use this machine's Git: it is installed, and 2.29
+// or later, the first to fetch the files it names in one fetch.
 func gitFine(sys System) bool {
 	if sys.XcodeSelect != "" && exec.Command(sys.XcodeSelect, "-p").Run() != nil {
 		// Without the developer tools macOS answers /usr/bin/git with a window that offers to install them.
@@ -171,21 +233,17 @@ func gitFine(sys System) bool {
 	}
 	major, _ := strconv.Atoi(string(m[1]))
 	minor, _ := strconv.Atoi(string(m[2]))
-	return major > 2 || major == 2 && minor >= 37
+	return major > 2 || major == 2 && minor >= 29
 }
 
-// client is how the daemon downloads a link: from the address pinned for it, through no
-// proxy, following no redirect.
-func (p *private) client(base http.RoundTripper, pin string) *http.Client {
-	parts := strings.SplitN(pin, ":", 3)
-	transport := &http.Transport{Proxy: nil, TLSHandshakeTimeout: 10 * time.Second,
-		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, network, net.JoinHostPort(parts[2], parts[1]))
-		}}
+// transport is how the daemon downloads a link: through no proxy, each connection by dial,
+// with base's trusted certificates.
+func (p *private) transport(base http.RoundTripper) *http.Transport {
+	transport := &http.Transport{Proxy: nil, DialContext: p.dial, TLSHandshakeTimeout: 10 * time.Second, DisableKeepAlives: true}
 	if given, ok := base.(*http.Transport); ok && given.TLSClientConfig != nil {
 		transport.TLSClientConfig = given.TLSClientConfig.Clone()
 	}
-	return &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return redirected }}
+	return transport
 }
 
 // remote reads a link the account asks this machine to check: one of the https link forms
@@ -207,11 +265,6 @@ func (c *command) head(repository, ref string) (string, error) {
 	if !gitFine(c.sys) {
 		return "", oldGit
 	}
-	pin, refused := c.private.pin(repository)
-	if refused != nil {
-		return "", refused
-	}
-	c.private.pins = []string{pin}
 	ctx, cancel := context.WithTimeout(context.Background(), gitTime)
 	defer cancel()
 	args := []string{"ls-remote", "--", repository, "HEAD"}
