@@ -389,6 +389,50 @@ func TestSkillsDraft(t *testing.T) {
 	}
 }
 
+// Agents that draft at the same moment leave one draft: the others are told it waits, as if
+// they had come after it, and two that draft the same skill both save it.
+func TestSkillsDraftTogether(t *testing.T) {
+	names := []string{"ios-release", "android-release", "web-release"}
+	for round := range 5 {
+		g := growHome(t)
+		for i, name := range names {
+			g.three(name+"-upload", 10+2*i)
+		}
+		type result struct {
+			name, errs string
+			code       int
+		}
+		results := make(chan result)
+		for i := 0; i < 2*len(names); i++ {
+			name := names[i%len(names)]
+			file := g.write(fmt.Sprintf("work/%d/skill.md", i), growMD(name))
+			go func() {
+				code, _, errs := g.run("", "draft", "--file", file, "--workload", name+"-upload")
+				results <- result{name, errs, code}
+			}()
+		}
+		var all []result
+		for range 2 * len(names) {
+			all = append(all, <-results)
+		}
+		var saved []string
+		entries, _ := os.ReadDir(g.path(".openmachine/drafts"))
+		for _, e := range entries {
+			if e.IsDir() {
+				saved = append(saved, e.Name())
+			}
+		}
+		if len(saved) != 1 {
+			t.Fatalf("round %d left the drafts %v, want one", round, saved)
+		}
+		for _, r := range all {
+			if want := "om: the draft " + saved[0] + " waits: it is installed or rejected first\n"; r.name == saved[0] && (r.code != 0 || r.errs != "") || r.name != saved[0] && (r.code != 1 || r.errs != want) {
+				t.Errorf("round %d: the draft of %s beside %s: exit %d, stderr %q", round, r.name, saved[0], r.code, r.errs)
+			}
+		}
+	}
+}
+
 // reject records that the person wants no skill for a workload, or not this draft, and
 // writes only drafts/: the workload is a candidate again after three more records. A draft
 // nobody answers for 14 days counts as rejected.

@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -32,6 +34,10 @@ func (s *store) drafts() string { return filepath.Join(s.base, "drafts") }
 
 // errDrafts is a drafts folder this command cannot write, as in a Read only session.
 var errDrafts = &refusal{text: "cannot write ~/.openmachine/drafts here"}
+
+// errMoved is save finding that another command changed what waits since its draft was
+// checked: the command reads again and decides again.
+var errMoved = errors.New("the drafts changed")
 
 // noCandidate refuses a draft nothing proposes.
 func noCandidate(why string) *refusal { return &refusal{text: "no candidate yet: " + why} }
@@ -103,6 +109,16 @@ func (s *store) pending() *draft {
 		}
 	}
 	return nil
+}
+
+// moved reports whether what waits is no longer what a command read: seen, the draft that
+// waited then, or with nil none.
+func (s *store) moved(seen *draft) bool {
+	if seen == nil {
+		return s.pending() != nil
+	}
+	now := s.saved(seen.name)
+	return now == nil || now.broken != seen.broken || !bytes.Equal(now.text, seen.text) || !reflect.DeepEqual(now.waiting, seen.waiting)
 }
 
 // target is what d would make: a new version of a skill, else a skill for a workload, the
@@ -679,7 +695,6 @@ func (c *command) draft(path string, workloads []string, update, reason string, 
 	if err != nil {
 		return err
 	}
-	g := c.grown(l, c.sys.Now())
 	workload, name := "", ""
 	if f, wrong := frontMatter(text); wrong == "" {
 		name = f.name
@@ -687,27 +702,35 @@ func (c *command) draft(path string, workloads []string, update, reason string, 
 	if update == "" && len(workloads) > 0 {
 		workload = workloads[0]
 	}
-	prior := c.pending()
-	if prior != nil && !prior.same(workload, update, name) {
-		return &refusal{name: prior.name, text: "the draft " + prior.name + " waits: it is installed or rejected first"}
-	}
-	m, err := c.examine(in, l, memory.Read(c.home, c.dir, g), g)
-	if err != nil {
-		return err
-	}
-	d := &draft{name: m.v.name, text: m.final, workloads: workloads}
-	d.waiting = waiting{Asked: asked, From: append([]string{}, from...), Reason: reason, Answers: append([]answer{}, in.answers...), At: stamp(c.sys.Now())}
-	if update != "" {
-		d.Update = &update
-	}
-	if prior != nil && prior.broken == "" {
-		// The draft it replaces keeps its second asking, and without new answers its 14 days.
-		if d.Again = prior.Again; answers == "" {
-			d.At, d.Answers = prior.At, append([]answer{}, prior.Answers...)
+	var d *draft
+	var m *measured
+	for {
+		g := c.grown(l, c.sys.Now())
+		prior := c.pending()
+		if prior != nil && !prior.same(workload, update, name) {
+			return &refusal{name: prior.name, text: "the draft " + prior.name + " waits: it is installed or rejected first"}
 		}
-	}
-	if err := c.save(d, prior); err != nil {
-		return err
+		if m, err = c.examine(in, l, memory.Read(c.home, c.dir, g), g); err != nil {
+			return err
+		}
+		d = &draft{name: m.v.name, text: m.final, workloads: workloads}
+		d.waiting = waiting{Asked: asked, From: append([]string{}, from...), Reason: reason, Answers: append([]answer{}, in.answers...), At: stamp(c.sys.Now())}
+		if update != "" {
+			d.Update = &update
+		}
+		if prior != nil && prior.broken == "" {
+			// The draft it replaces keeps its second asking, and without new answers its 14 days.
+			if d.Again = prior.Again; answers == "" {
+				d.At, d.Answers = prior.At, append([]answer{}, prior.Answers...)
+			}
+		}
+		// Another draft saved meanwhile is read as any that waits: this one is checked again.
+		if err := c.save(d, prior); err != errMoved {
+			if err != nil {
+				return err
+			}
+			break
+		}
 	}
 	c.remarks(d, m)
 	fmt.Fprintf(c.stdout, "draft %s saved: version %s, %s, %s, %s. Try it, then ask once, at the end of your final message:\n", d.name, short(m.v.digest, 16),
@@ -716,9 +739,14 @@ func (c *command) draft(path string, workloads []string, update, reason string, 
 	return nil
 }
 
-// save writes d as drafts/<name>, whole, in place of the draft it replaces.
+// save writes d as drafts/<name>, whole, in place of the draft it replaces: the one that
+// waited when d was checked, nil for none. Where what waits has changed since, it writes
+// nothing and returns errMoved.
 func (c *command) save(d *draft, replaced *draft) error {
 	return c.drafting(func() error {
+		if c.moved(replaced) {
+			return errMoved
+		}
 		temporary := filepath.Join(c.drafts(), "."+d.name+"."+random()+".tmp")
 		if err := os.Mkdir(temporary, 0o700); err != nil {
 			return errDrafts
@@ -819,25 +847,32 @@ func (c *command) reexamine(d *draft, l *lock) (*measured, error) {
 // records that, then prints the question once more; where it cannot record it, it prints
 // only why.
 func (c *command) again(name string) error {
-	d := c.saved(name)
-	switch {
-	case d == nil:
-		return &refusal{name: name, text: "no draft waits as " + shown(name)}
-	case d.Again != nil:
-		return &refusal{name: name, text: "already brought up again: " + name + " is not asked about a third time"}
-	}
-	l, err := c.current()
-	if err != nil {
-		return err
-	}
-	m, err := c.reexamine(d, l)
-	if err != nil {
-		return err
-	}
-	now := stamp(c.sys.Now())
-	d.Again = &now
-	if err := c.save(d, nil); err != nil {
-		return err
+	var d *draft
+	var m *measured
+	for {
+		d = c.saved(name)
+		switch {
+		case d == nil:
+			return &refusal{name: name, text: "no draft waits as " + shown(name)}
+		case d.Again != nil:
+			return &refusal{name: name, text: "already brought up again: " + name + " is not asked about a third time"}
+		}
+		l, err := c.current()
+		if err != nil {
+			return err
+		}
+		if m, err = c.reexamine(d, l); err != nil {
+			return err
+		}
+		read := *d
+		now := stamp(c.sys.Now())
+		d.Again = &now
+		if err := c.save(d, &read); err != errMoved {
+			if err != nil {
+				return err
+			}
+			break
+		}
 	}
 	fmt.Fprintf(c.stdout, "draft %s waits: version %s, %s, %s, %s. Ask once more, at the end of your final message:\n", d.name, short(m.v.digest, 16),
 		plural(m.lines, "line"), plural(m.steps, "step"), plural(m.pitfalls, "pitfall"))
