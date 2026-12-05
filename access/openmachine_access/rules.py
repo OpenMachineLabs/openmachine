@@ -109,13 +109,12 @@ def _inside(path: Path, other: Path) -> bool:
 
 def _areas() -> tuple[Path, list[Path]]:
     """The account home, and everything the sandbox denies before a folder's grant, which would re-open it:
-    the denied areas, devices and Core's runtime trees, and on Linux the system directories. On macOS also
-    om's folder, which a grant would make writable; on Linux it is one of the home's hidden entries."""
-    home = account_home()
+    the denied areas, devices and Core's runtime trees, and on Linux the system directories. Also om's folder
+    where it physically is, which a grant would make writable, though a link in the home leads elsewhere."""
+    home, store = account_home(), Path(os.path.realpath(account_store()))
     if sys.platform == "linux":
-        return home, [*sandbox.read_denials(home), *sandbox.system_directories()]
-    return home, [*seatbelt.read_denials(home)[0], Path("/dev"), seatbelt.user_temp() / "omc",
-                  Path(os.path.realpath(account_store()))]
+        return home, [*sandbox.read_denials(home), *sandbox.system_directories(), store]
+    return home, [*seatbelt.read_denials(home)[0], Path("/dev"), seatbelt.user_temp() / "omc", store]
 
 
 def _refusal(path: Path, home: Path, denied: list[Path], control: tuple[Path, ...]) -> str | None:

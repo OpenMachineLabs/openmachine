@@ -90,6 +90,7 @@ type Outcome struct {
 	Tag     string // the account's tag as the reply gives it
 	Cut     bool   // the reply left something for a later one
 	Waiting bool   // a skill waits for a holder that may yet give it: a later pass asks again
+	Changed bool   // skills.lock is not as the report read it: the next report differs
 }
 
 // A step is what a reply means for one of its skills, decided with no lock held.
@@ -124,7 +125,7 @@ func (s *Sync) Apply(r *Report, body []byte, fresh, daily bool) (*Outcome, error
 	if err != nil {
 		return nil, err
 	}
-	c := s.command()
+	c, read := s.command(), s.seen
 	out := &Outcome{Tag: R.Tag}
 	offers, refusals, answered := map[string]string{}, map[string]string{}, map[string]bool{}
 	if fresh {
@@ -189,7 +190,11 @@ func (s *Sync) Apply(r *Report, body []byte, fresh, daily bool) (*Outcome, error
 	now := c.sys.Now()
 	_, err = c.commit(func(l *lock) error {
 		s.tidy(l)
-		l.Account = &account{Device: s.m.Device, At: stamp(now), Active: R.Active}
+		at := stamp(now)
+		if !fresh && l.Account != nil && l.Account.Device == s.m.Device && l.Account.Code == nil {
+			at = l.Account.At // a reply kept from an earlier report: when the account answered stays
+		}
+		l.Account = &account{Device: s.m.Device, At: at, Active: R.Active}
 		l.Keep, l.Recovered = R.Keep, nil
 		// Answered asks leave the lock.
 		l.Proposals = slices.DeleteFunc(l.Proposals, func(p pending) bool { return answered[p.ID] })
@@ -223,6 +228,7 @@ func (s *Sync) Apply(r *Report, body []byte, fresh, daily bool) (*Outcome, error
 	if _, _, err := s.read(); err != nil {
 		return nil, err
 	}
+	out.Changed = !bytes.Equal(read, s.seen)
 	out.Waiting = slices.ContainsFunc(steps, func(st *step) bool { return st.waiting != "" && st.waiting != "connections" })
 	return out, nil
 }
@@ -493,8 +499,9 @@ func (s *Sync) leave(c *command, l *lock, k string, e *entry, keep []string) {
 // fetch asks each holder the lease lets this machine reach, in order, for the version: its
 // export's tar, whose content must be that ID, then this machine's checks. A holder that
 // answered with a failure is asked for that version again once a day; one that only could
-// not be reached, or does not hold it, on the next pass. With none left it returns why: the
-// holder waited for, connections when the lease lists none of them, or the failure.
+// not be reached, or does not hold it, on the next pass. A version the checks refuse is
+// refused whoever sends it. With none left it returns why: the holder waited for,
+// connections when the lease lists none of them, or the failure.
 func (s *Sync) fetch(name, digest string, holders []string) (*version, *failure, string) {
 	if len(holders) == 0 {
 		return nil, &failure{Code: "no_holder"}, ""
@@ -509,7 +516,9 @@ func (s *Sync) fetch(name, digest string, holders []string) (*version, *failure,
 		reachable = true
 		mark := holder + " " + digest
 		if was, ok := s.asked[mark]; ok && now.Sub(was.at) < 24*time.Hour {
-			last = was.failed
+			if last = was.failed; last.Holder == nil {
+				return nil, last, "" // this machine's checks refused the version, whoever sends it
+			}
 			continue
 		}
 		fail := func(code, reason string) {
@@ -537,9 +546,15 @@ func (s *Sync) fetch(name, digest string, holders []string) (*version, *failure,
 				continue
 			}
 			v, refused := check(name, files)
-			if refused != nil {
-				// This machine's checks refuse it, whoever sends it.
-				return nil, failureOf(refused), ""
+			switch {
+			case refused != nil:
+				// This machine's checks refuse the version, whoever sends it: it is asked for again tomorrow.
+				last = failureOf(refused)
+				s.asked[mark] = holderFailure{at: now, failed: last}
+				return nil, last, ""
+			case v.digest != digest:
+				fail("wrong_version", "")
+				continue
 			}
 			return v, nil, ""
 		}

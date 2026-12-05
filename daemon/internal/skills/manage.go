@@ -269,7 +269,9 @@ func (c *command) remove(name string, yes bool) error {
 	if _, err := os.Lstat(c.work(name)); e == nil && (!named(name) || err != nil) {
 		return &refusal{name: name, text: "No skill named " + shown(name) + " is on this machine."}
 	}
-	asks := e != nil && l.standing() != unsynced && l.standing() != teamMachine && (e.Cloud == nil || e.Cloud.Refused == "" && !e.Cloud.Removed)
+	// On a machine that has synced, signed out now too, the account may have the skill here: it is
+	// asked to take this machine off it, or its next reply would bring the skill back.
+	asks := e != nil && l.Account != nil && l.standing() != teamMachine && (e.Cloud == nil || e.Cloud.Refused == "" && !e.Cloud.Removed)
 	switch {
 	case e == nil:
 		fmt.Fprintf(c.stdout, "%s is a folder skills.lock does not hold: the folder and om's links to it go from this machine.\n", name)

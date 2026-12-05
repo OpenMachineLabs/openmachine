@@ -163,7 +163,10 @@ func (c *command) reconcile(l *lock) map[string][]linked {
 			at := linked{folder: folder, path: path, state: isOff}
 			switch {
 			case e.Digest == nil && e.Review == nil:
-				// The account's version has not arrived yet.
+				// The account's version has not arrived yet, or its files are gone: a link to them leads nowhere.
+				if c.ours(path, recorded) {
+					os.Remove(path)
+				}
 				at.state = isGone
 			case e.Digest == nil && !e.Off:
 				// A skill recover entered that waits for its first review keeps the links agents

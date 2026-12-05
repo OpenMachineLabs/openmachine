@@ -195,6 +195,16 @@ class LinuxFolderRuleTests(unittest.TestCase):
             self.refused("folder_protected", 0, self.root / "data")
             self.refused("folder_protected", 0, Path("/lib"))
 
+    def test_no_folder_lies_in_oms_folder_where_a_link_leads(self):
+        """A hidden entry of the home is refused already; om's folder behind a link is refused where it is."""
+        store, moved = self.home / ".openmachine", self.root / "data/om"
+        (moved / "skills/personal/pdf").mkdir(parents=True)
+        store.symlink_to(moved, target_is_directory=True)
+        for path in (store, moved, moved / "skills", moved / "skills/personal/pdf", self.root / "data"):
+            with self.subTest(path=path):
+                self.refused("folder_protected", 1, self.notes, path)
+        self.assertEqual(self.check(self.notes, self.code), [self.notes, self.code])
+
     def test_a_folder_may_not_repeat_or_lie_inside_another(self):
         (self.code / "docs").mkdir()
         self.refused("folder_overlap", 1, self.code, self.code)

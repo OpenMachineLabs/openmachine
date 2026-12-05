@@ -1,10 +1,15 @@
 package daemon
 
 import (
+	"archive/tar"
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // shared gives the account a skill A added, wanted on every machine, and returns its version.
@@ -63,6 +68,47 @@ func TestSkillsFetchChecksTheVersion(t *testing.T) {
 	}
 }
 
+// forged is a tar of one file, the version's SKILL.md, whose path carries the line the
+// version's ID has for its notes.txt: its lines hash to the ID asked for, though it holds
+// other files than the version does.
+func (m *skMachine) forged(spec string) []byte {
+	name, digest, _ := strings.Cut(spec, "@")
+	dir := ".openmachine/skills/personal/.versions/" + name + "/" + strings.TrimPrefix(digest, "sha256:") + "/"
+	notes, skill := sha256.Sum256([]byte(m.read(dir+"notes.txt"))), []byte(m.read(dir+"SKILL.md"))
+	var out bytes.Buffer
+	w := tar.NewWriter(&out)
+	w.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: name + "/SKILL.md\n644 " + hex.EncodeToString(notes[:]) + " notes.txt", Mode: 0o644, Size: int64(len(skill))})
+	w.Write(skill)
+	w.Close()
+	return out.Bytes()
+}
+
+// TestSkillsFetchRefusesAForgedTar is acceptance 2's wrong ID for a tar whose paths would
+// make its lines read as the version's: the next holder is tried.
+func TestSkillsFetchRefusesAForgedTar(t *testing.T) {
+	n := skNetwork(t)
+	a, c := n.a, n.add("dev_3")
+	a.write("src/pdf/SKILL.md", skMD("pdf", "# PDF\n"))
+	a.write("src/pdf/notes.txt", "Notes\n")
+	a.install(a.path("src/pdf"))
+	version := a.digest("pdf")
+	n.settle()
+	n.cloud.target("pdf", "*")
+	n.settle()
+	if !c.has("pdf", version) {
+		t.Fatal("C did not install pdf")
+	}
+	a.set(func() { a.mode = "forged" })
+	b := n.add("dev_2")
+	n.settle()
+	if !b.has("pdf", version) || !slices.Contains(a.exports(), "pdf@"+version) || !slices.Equal(c.exports(), []string{"pdf@" + version}) {
+		t.Fatalf("B did not install pdf from C after A's forged tar; C exported %v:\n%s", c.exports(), b.read(".openmachine/skills.lock"))
+	}
+	if b.read(".openmachine/skills/personal/pdf/notes.txt") != "Notes\n" {
+		t.Fatalf("B's pdf:\n%s", b.tree())
+	}
+}
+
 // TestSkillsWaitForAHolder is acceptance 3.
 func TestSkillsWaitForAHolder(t *testing.T) {
 	n := skNetwork(t)
@@ -72,7 +118,10 @@ func TestSkillsWaitForAHolder(t *testing.T) {
 	t.Run("a holder offline is waited for, and its presence installs", func(t *testing.T) {
 		a.set(func() { a.down = true })
 		n.cloud.set(func() { n.cloud.machine("dev_1").offline = true })
-		b := n.add("dev_2")
+		// B tries again only after a minute: what it installs on A's presence it reports at once.
+		b := n.idle("dev_2")
+		b.times.Retry, b.times.RetryMax = time.Minute, time.Minute
+		b.start()
 		n.settle()
 		if b.digest("pdf") != "" {
 			t.Fatal("B installed pdf with its holder offline")
@@ -86,6 +135,9 @@ func TestSkillsWaitForAHolder(t *testing.T) {
 		b.presence("dev_3") // of a machine it does not wait for: nothing
 		b.presence("dev_1")
 		n.until("B to install pdf on A's presence", func() bool { return b.has("pdf", version) })
+		n.until("the account to learn that B installed it", func() bool { e := n.cloud.last("dev_2", "pdf"); return e != nil && e.State == "installed" })
+		b.times = skTimes
+		b.start()
 
 		t.Run("with two holders and one off, the other is used", func(t *testing.T) {
 			a.set(func() { a.down = true })

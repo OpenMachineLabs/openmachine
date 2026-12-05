@@ -176,6 +176,10 @@ func TestSkillsDaemonFetchRules(t *testing.T) {
 		}
 		t.Setenv("SSH_AUTH_SOCK", a.path("agent.sock"))
 		t.Setenv("GIT_ASKPASS", a.write("ask.sh", "#!/bin/sh\necho asked >> "+a.path("asked")+"\necho secret\n"))
+		// And Git variables that would turn TLS checks off, send a client certificate or trace to a file.
+		t.Setenv("GIT_SSL_NO_VERIFY", "1")
+		t.Setenv("GIT_SSL_CERT", a.path("client.pem"))
+		t.Setenv("GIT_TRACE", a.path("trace.log"))
 		a.write(".gitconfig", a.read(".gitconfig")+"[url \"https://127.0.0.1:9/\"]\n\tinsteadOf = "+origin+"/\n[credential]\n\thelper = store\n")
 		// A git that writes down how it was started, then runs.
 		a.git = a.write("git.sh", "#!/bin/sh\n{ echo \"ARGS $*\"; env | grep -iE '^(HOME|XDG_CONFIG_HOME|SSH_AUTH_SOCK|GIT_[A-Z_]*|[a-z_]*proxy)='; echo END; } >> "+a.path("git.log")+"\nexec git \"$@\"\n")
@@ -204,7 +208,7 @@ func TestSkillsDaemonFetchRules(t *testing.T) {
 			if strings.HasPrefix(args, "ARGS version") {
 				continue
 			}
-			for _, want := range []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_ALLOW_PROTOCOL=https", "GIT_TERMINAL_PROMPT=0"} {
+			for _, want := range []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_ALLOW_PROTOCOL=https", "GIT_TERMINAL_PROMPT=0", "GIT_SSL_CAINFO=" + a.path("ca.pem")} {
 				if !slices.Contains(env, want) {
 					t.Errorf("git ran without %s:\n%s", want, run)
 				}
@@ -212,7 +216,8 @@ func TestSkillsDaemonFetchRules(t *testing.T) {
 			for _, line := range env {
 				name, value, _ := strings.Cut(line, "=")
 				lower := strings.ToLower(name)
-				if strings.HasSuffix(lower, "proxy") || name == "SSH_AUTH_SOCK" || name == "GIT_ASKPASS" || (name == "HOME" || name == "XDG_CONFIG_HOME") && (value == a.home || strings.HasPrefix(value, a.home+"/")) {
+				if strings.HasSuffix(lower, "proxy") || name == "SSH_AUTH_SOCK" || name == "GIT_ASKPASS" || name == "GIT_SSL_NO_VERIFY" || name == "GIT_SSL_CERT" || name == "GIT_TRACE" ||
+					(name == "HOME" || name == "XDG_CONFIG_HOME") && (value == a.home || strings.HasPrefix(value, a.home+"/")) {
 					t.Errorf("git ran with %s:\n%s", line, run)
 				}
 			}

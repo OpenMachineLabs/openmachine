@@ -56,12 +56,13 @@ type skMachine struct {
 	sync     *daemon.SkillsSync
 	stop     func()
 	leased   bool                     // it holds a current lease
+	offline  bool                     // set offline: its frames come, and its lease is not used
 	signedIn bool                     // whose target is set
 	account  string                   // the account its lease is of
 	tagless  bool                     // its frames carry no skills, as a team's presence's
 	cut      map[string]bool          // the machines Connections does not let it reach
 	down     bool                     // its OM SSH answers nobody
-	mode     string                   // how its export answers: "", old, blocked, silent, wrong or read-only
+	mode     string                   // how its export answers: "", old, blocked, silent, wrong, forged or read-only
 	wrong    string                   // the version a wrong holder gives instead
 	record   bool                     // its account records commands
 	ran      []string                 // the commands run on it over OM SSH
@@ -182,7 +183,7 @@ func (m *skMachine) alias() string { return "m-" + strings.ReplaceAll(m.id, "_",
 func (m *skMachine) Lease() *daemon.Lease {
 	m.n.mu.Lock()
 	defer m.n.mu.Unlock()
-	if !m.leased {
+	if !m.leased || m.offline {
 		return nil
 	}
 	l := &daemon.Lease{}
@@ -342,7 +343,9 @@ func (m *skMachine) session(ch ssh.Channel, reqs <-chan *ssh.Request, visit *dae
 			status = 127
 		}
 		visit.Write(start)
-		if status == 0 {
+		if status == 0 && mode == "forged" {
+			ch.Write(m.forged(spec))
+		} else if status == 0 {
 			if mode == "wrong" {
 				spec = wrong
 			}

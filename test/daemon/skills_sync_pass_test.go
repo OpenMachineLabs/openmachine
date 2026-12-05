@@ -257,6 +257,78 @@ func TestSkillsDailyPass(t *testing.T) {
 	a.set(func() { a.leased = true })
 	a.frame(false)
 	n.until("the day's report at the next lease frame", func() bool { return a.sent() > from })
+
+	// A day's report with no answer is sent again on the backoff, not at each renewal.
+	n.settle()
+	n.cloud.set(func() { n.cloud.refusing = true })
+	from = a.sent()
+	n.until("the day's report with no answer", func() bool { return a.sent() > from })
+	from = a.sent()
+	for end := time.Now().Add(600 * time.Millisecond); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		a.frame(false)
+	}
+	// After 50, 100 and 200 milliseconds, and the next day's.
+	if got := a.sent() - from; got > 6 {
+		t.Fatalf("%d reports in 600 milliseconds of renewals while the day's report had no answer", got)
+	}
+}
+
+// TestSkillsOffline is a machine set offline, whose Code connection stays: the account's change
+// that a frame brings then reaches it once it is online again, and a renewal sends nothing
+// meanwhile; a command run offline is reported then too.
+func TestSkillsOffline(t *testing.T) {
+	t.Run("the account's change reaches it once online", func(t *testing.T) {
+		n := skNetwork(t)
+		a := n.a
+		version := a.added("pdf", "# PDF\n")
+		n.settle()
+		a.set(func() { a.offline = true })
+		n.cloud.disable("pdf", true)
+		n.quiet(150*time.Millisecond, func() {
+			for range 3 {
+				a.frame(false)
+			}
+		})
+		if !a.has("pdf", version) {
+			t.Fatal("a machine offline acted on the account's change")
+		}
+		a.set(func() { a.offline = false })
+		a.frame(false)
+		n.until("the account's change to reach A once it is online", func() bool { return !a.linked("pdf") })
+	})
+
+	t.Run("a pass before the next renewal reports what was owed", func(t *testing.T) {
+		n := skNetwork(t)
+		a := n.a
+		a.added("pdf", "# PDF\n")
+		n.settle()
+		a.times.Local = 30 * time.Millisecond // a pass that never settles
+		a.start()
+		a.frame(true)
+		time.Sleep(200 * time.Millisecond)
+		a.set(func() { a.offline = true })
+		n.cloud.disable("pdf", true)
+		a.frame(false)
+		time.Sleep(100 * time.Millisecond) // the frame's pass, with no lease
+		a.set(func() { a.offline = false })
+		time.Sleep(100 * time.Millisecond) // the 15-minute pass, here every 30 milliseconds, with one
+		a.frame(false)
+		n.until("the account's change to reach A once it is online", func() bool { return !a.linked("pdf") })
+	})
+
+	t.Run("a command run offline is reported once online", func(t *testing.T) {
+		n := skNetwork(t)
+		a := n.a
+		a.added("pdf", "# PDF\n")
+		n.settle()
+		a.set(func() { a.offline = true })
+		from := a.sent()
+		a.ok("", "disable", "pdf")
+		time.Sleep(100 * time.Millisecond) // the poll's pass, with no lease
+		a.set(func() { a.offline = false })
+		a.frame(false)
+		n.until("A to report the command run offline", func() bool { return a.sent() > from })
+	})
 }
 
 // TestSkillsCrossingACommand is acceptance 10's reply that crosses a local command, and the
@@ -425,6 +497,31 @@ func TestSkillsSignedOutAndTeams(t *testing.T) {
 		n.settle()
 		if n.cloud.accountVersion("notes") != notes || a.lock().Account.Code != nil || strings.Contains(a.line("pdf"), "not synced") {
 			t.Fatalf("A after signing in again:\n%s", a.read(".openmachine/skills.lock"))
+		}
+	})
+
+	t.Run("a skill removed while signed out stays off that machine after signing in", func(t *testing.T) {
+		n := skNetwork(t)
+		a, b := n.a, n.add("dev_2")
+		version := n.shared("pdf", "# PDF\n")
+		if !b.has("pdf", version) {
+			t.Fatal("B has no pdf")
+		}
+		b.set(func() { b.signedIn = false })
+		b.frame(true)
+		n.until("B to note that it is signed out", func() bool {
+			l := b.lock()
+			return l.Account != nil && l.Account.Code != nil && *l.Account.Code == "signed_out"
+		})
+		b.ok("", "remove", "pdf", "--yes")
+		if got := b.lock().Proposals; len(got) != 1 || got[0].Kind != "remove" {
+			t.Fatalf("remove while signed out left the proposals %+v", got)
+		}
+		b.set(func() { b.signedIn = true })
+		b.frame(true)
+		n.settle()
+		if s := n.cloud.skill("pdf"); b.lock().Skills["personal/pdf"] != nil || b.linked("pdf") || s.wanted("dev_2") || !a.has("pdf", version) {
+			t.Fatalf("B after signing in again:\n%s", b.tree())
 		}
 	})
 

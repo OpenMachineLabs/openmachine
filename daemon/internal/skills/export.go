@@ -53,8 +53,10 @@ func exported(name, digest string, data []byte) ([]file, *refusal) {
 		return nil, refused
 	}
 	for i := range files {
+		// Each path as an export writes it, one that the ID's lines cannot be read across: a
+		// path with a newline could make other files hash to the ID asked for.
 		rest, ok := strings.CutPrefix(files[i].path, name+"/")
-		if !ok || files[i].over {
+		if path, portable := portable(rest); !ok || !portable || path != rest || files[i].over {
 			return nil, wrongVersion
 		}
 		files[i].path = rest

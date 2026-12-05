@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -135,18 +136,19 @@ func (p *private) arguments() []string {
 }
 
 // environment is the daemon's Git's: this process's without a proxy, an SSH agent, anything
-// that asks, or any Git variable that names a configuration or a repository; with https the
-// only protocol, no configuration of the person's or the system's, and an empty home.
+// that asks, or any Git variable but where the trusted certificates are, so none names a
+// configuration, a repository, a program or a client certificate, or turns TLS checks off;
+// with https the only protocol, no configuration of the person's or the system's, an empty
+// home, and no repository found above the folder Git runs in.
 func (p *private) environment() []string {
-	dropped := []string{"http_proxy", "https_proxy", "all_proxy", "no_proxy", "ssh_auth_sock", "ssh_askpass", "git_askpass", "git_ssh", "git_ssh_command",
-		"git_config", "git_config_global", "git_config_system", "git_config_nosystem", "git_config_count", "git_config_parameters", "home", "xdg_config_home"}
+	dropped := []string{"http_proxy", "https_proxy", "all_proxy", "no_proxy", "ssh_auth_sock", "ssh_askpass", "home", "xdg_config_home"}
 	env := slices.DeleteFunc(os.Environ(), func(pair string) bool {
 		name, _, _ := strings.Cut(pair, "=")
-		lower := strings.ToLower(name)
-		return slices.Contains(dropped, lower) || strings.HasPrefix(lower, "git_config_key_") || strings.HasPrefix(lower, "git_config_value_") || slices.Contains(gitLocal, name)
+		return slices.Contains(dropped, strings.ToLower(name)) ||
+			strings.HasPrefix(strings.ToUpper(name), "GIT_") && name != "GIT_SSL_CAINFO" && name != "GIT_SSL_CAPATH"
 	})
 	return append(env, "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=https", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
-		"HOME="+p.home, "XDG_CONFIG_HOME="+p.home, "LC_ALL=C")
+		"GIT_CEILING_DIRECTORIES="+filepath.Dir(p.home), "HOME="+p.home, "XDG_CONFIG_HOME="+p.home, "LC_ALL=C")
 }
 
 var gitVersion = regexp.MustCompile(`^git version (\d+)\.(\d+)`)

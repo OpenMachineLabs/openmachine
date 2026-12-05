@@ -91,10 +91,11 @@ type SkillsSync struct {
 	retryPost  bool      // a report got no answer: it is owed until one is answered
 	refused    string    // device and account of a 403 skills_person_required
 	refusedAt  time.Time
-	dailyOwing atomic.Bool // the day's minute passed with no pass under a lease
-	busy       atomic.Bool // a pass runs
-	waited     []string    // the machines a skill here waits for
-	run        context.Context
+	dailyOwing atomic.Bool     // the day's minute passed with no pass under a lease
+	owed       atomic.Bool     // a pass had something to send and no lease with a target: the next lease frame with one sends it
+	busy       atomic.Bool     // a pass runs
+	waited     []string        // the machines a skill here waits for
+	run        context.Context // under mu: Run's, which reads calls end with
 }
 
 // A skillsWant is what the next pass was asked for.
@@ -162,10 +163,19 @@ func (s *SkillsSync) Frame(f SkillsFrame) {
 			s.tag, s.tagged = f.Tag, true
 		}
 		s.mu.Unlock()
-		if differs || f.First || s.dailyOwing.Load() {
-			s.want(func(w *skillsWant) { w.report, w.first = w.report || differs, w.first || f.First })
+		// What a pass could not send for want of a lease with a target goes once a frame brings one;
+		// until then a renewal starts no pass, so a frame every 20 seconds sends nothing more.
+		owed := s.owed.Load() && s.targeted()
+		if differs || f.First || owed {
+			s.want(func(w *skillsWant) { w.report, w.first = w.report || differs, w.first || f.First || owed })
 		}
 	}
+}
+
+// targeted reports whether this machine holds a current lease with a target, under which a pass reports.
+func (s *SkillsSync) targeted() bool {
+	lease := s.m.Lease()
+	return lease != nil && lease.Target != nil
 }
 
 // minute is the minute of the day, UTC, the device's daily pass runs at.
@@ -185,7 +195,9 @@ func (s *SkillsSync) due(now time.Time) time.Time {
 
 // Run syncs until ctx ends.
 func (s *SkillsSync) Run(ctx context.Context) {
+	s.mu.Lock()
 	s.run = ctx
+	s.mu.Unlock()
 	poll, local := time.NewTicker(s.t.Poll), time.NewTicker(s.t.Local)
 	defer poll.Stop()
 	defer local.Stop()
@@ -193,9 +205,21 @@ func (s *SkillsSync) Run(ctx context.Context) {
 	if at := s.sync.LastAnswer(); at.Before(s.due(time.Now())) {
 		s.dailyOwing.Store(true)
 	}
-	retry, daily := time.NewTimer(time.Hour), time.NewTimer(time.Until(s.due(time.Now()).Add(s.t.Day)))
+	// next is when the day's minute comes, by the wall clock: a timer does not count the time a
+	// machine sleeps, so each look at skills.lock also sees a minute that passed in its sleep.
+	next := s.due(time.Now()).Add(s.t.Day)
+	retry, daily := time.NewTimer(time.Hour), time.NewTimer(time.Until(next))
 	defer retry.Stop()
 	defer daily.Stop()
+	day := func() {
+		at := time.Now()
+		if at.Before(next) {
+			at = next // a timer that fired early: the next minute is a day after this one
+		}
+		next = s.due(at).Add(s.t.Day)
+		daily.Reset(time.Until(next))
+		s.want(func(w *skillsWant) { w.daily = true })
+	}
 	for {
 		retry.Stop()
 		if !s.retryAt.IsZero() {
@@ -206,17 +230,20 @@ func (s *SkillsSync) Run(ctx context.Context) {
 			return
 		case <-s.wake:
 		case <-poll.C:
-			if !s.sync.Changed() {
+			switch {
+			case !time.Now().Before(next):
+				day()
+			case s.sync.Changed():
+				s.want(nil)
+			default:
 				continue
 			}
-			s.want(nil)
 		case <-local.C:
 			s.want(nil)
 		case <-retry.C:
 			s.want(nil)
 		case <-daily.C:
-			daily.Reset(time.Until(s.due(time.Now()).Add(s.t.Day)))
-			s.want(func(w *skillsWant) { w.daily = true })
+			day()
 		}
 		for ctx.Err() == nil {
 			s.mu.Lock()
@@ -262,12 +289,25 @@ func (s *SkillsSync) pass(ctx context.Context, w skillsWant) {
 		}
 		lease := s.m.Lease()
 		if lease == nil {
-			return // signed out or Cloud unreachable: skills stay as they are
+			// Offline, or Cloud unreachable: skills stay as they are, and what this pass had to send
+			// stays owed, a report that got no answer with it, until a lease frame with a target.
+			if post || w.daily || !s.answered || report.Sum != s.lastSum || report.Cut {
+				s.retryPost = s.retryPost || post
+				s.owed.Store(true)
+			}
+			return
 		} else if lease.Target == nil {
 			if err := s.sync.Note("signed_out"); err != nil {
 				log.Printf("native: skills: %v", err)
 			}
+			// Signed out: the first lease with a target reports, since what changed meanwhile is
+			// this machine's to tell, and the reply kept is no longer the account's last word.
+			s.answered, s.last = false, nil
+			s.owed.Store(true)
 			return
+		}
+		if s.owed.Swap(false) {
+			post = post || s.retryPost // the first pass with a target sends what was owed
 		}
 		if who := s.device + " " + s.m.Account(); s.refused == who && time.Since(s.refusedAt) < s.t.Day {
 			return // a team's machine: none until the device or the account changes, or a day passes
@@ -284,7 +324,8 @@ func (s *SkillsSync) pass(ctx context.Context, w skillsWant) {
 				if out.Waiting {
 					later(false)
 				}
-				if s.sync.Changed() {
+				if out.Changed || s.sync.Changed() {
+					// What acting on it changed, such as a version a holder gave now, is reported.
 					continue
 				}
 			}
@@ -417,12 +458,13 @@ func (s *SkillsSync) reads() {
 		return
 	}
 	s.reading = true
+	ctx := s.run
 	s.mu.Unlock()
 	go func() {
 		for {
-			s.read(s.run)
+			s.read(ctx)
 			s.mu.Lock()
-			if !s.reread || s.run.Err() != nil {
+			if !s.reread || ctx.Err() != nil {
 				s.reading = false
 				s.mu.Unlock()
 				return

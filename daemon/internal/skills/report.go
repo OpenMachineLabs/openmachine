@@ -92,10 +92,10 @@ func (s *Sync) mine(e *entry) bool {
 func (s *Sync) Home() string { return s.store.home }
 
 // LastAnswer is when the account last answered a report of this machine's, as the lock's
-// account holds it; the zero time when it holds none.
+// account holds it; the zero time when it holds none, or says why this machine does not sync.
 func (s *Sync) LastAnswer() time.Time {
 	l, state := readLock(s.store.lockFile())
-	if state != lockFine || l.Account == nil || l.Account.Device != s.m.Device {
+	if state != lockFine || l.Account == nil || l.Account.Device != s.m.Device || l.Account.Code != nil {
 		return time.Time{}
 	}
 	at, _ := time.Parse(time.RFC3339, l.Account.At)
