@@ -354,7 +354,7 @@ program.
   records, and how many runs were rejected or failed and how many conclusions
   wait for the person's yes. In a place of no project it lists what names no
   project. Before its last line it names up to three skills worth drafting
-  from the notes there, or the draft that waits, then the last eight
+  from the notes there, none while a draft waits, then the last eight
   workloads noted there ([Skills](#skills)); none in a temporary folder.
 - A note may say what kind of task it was and how it ended: `workload`, a
   name of 1 to 64 of `a-z`, `0-9`, `_` and `-` that later notes of that kind

@@ -761,7 +761,13 @@ func (c *command) approve(name, version, author string) error {
 	if err != nil {
 		return err
 	}
-	c.drafting(func() error { return os.RemoveAll(filepath.Join(c.drafts(), name)) })
+	// A draft saved since approve read this one is a new question: it stays.
+	c.drafting(func() error {
+		if c.moved(d) {
+			return nil
+		}
+		return os.RemoveAll(filepath.Join(c.drafts(), name))
+	})
 	c.outcome("installed", name, report)
 	return c.said(c.complain(report))
 }
