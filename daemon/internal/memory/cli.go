@@ -27,7 +27,12 @@ const usage = `usage: om memory brief                                    what ho
        om memory forget ID --author NAME --reason TEXT    only when the person asks: erase a file's text for good
        om memory restore ID --author NAME --reason TEXT   only when the person asks: bring back an archived file
        om memory view                                     for a person, in a terminal
-       om memory setup [--remove | --status]              for a person`
+       om memory setup [--remove | --status]              for a person
+       om memory hook start|prompt                        run by an agent's hooks`
+
+// promptLine is what hook prompt prints, around om's name: an agent's program adds it to
+// each message.
+const promptLine = "om memory: if this turn settles what the person decides or prefers beyond this task, or asks you to remember, or your work finds or changes something, keep it before the turn ends, in your own words: %s memory guide says how.\n"
 
 // errUsage is a command line om memory does not have; errSaid, a failure it already printed.
 var errUsage, errSaid = errors.New("usage"), errors.New("said")
@@ -60,9 +65,24 @@ var (
 // not have. self is the name om was started by, which the commands it prints start with, as
 // one shell word; tool and version say what writes, in each file written. setup alone writes
 // outside the store, in the agents' folders in home, and exits 1 after one line for each file
-// it could not write; group may stop part way, and says how to finish. tty is the terminal
-// view draws on, or nil; grown reads what om skills holds, which brief counts candidates against.
+// it could not write; group may stop part way, and says how to finish; hook always exits 0.
+// tty is the terminal view draws on, or nil; grown reads what om skills holds, which brief
+// counts candidates against.
 func Main(self, home, dir, tool, version string, args []string, stdin io.Reader, stdout, stderr io.Writer, tty *Terminal, grown func() Grown) int {
+	// om memory hook is run by an agent's program at the start of a session, after a compaction
+	// and on each message, and by no agent: start prints what brief prints here, and prompt one
+	// line, reading no file. It never fails its caller, which would refuse the person's message.
+	if len(args) > 0 && args[0] == "hook" {
+		switch {
+		case slices.Equal(args[1:], []string{"start"}):
+			Main(self, home, dir, tool, version, []string{"brief"}, stdin, stdout, stderr, tty, grown)
+		case slices.Equal(args[1:], []string{"prompt"}):
+			fmt.Fprintf(stdout, promptLine, word(self))
+		default:
+			fmt.Fprintln(stderr, "om: usage: om memory hook start|prompt")
+		}
+		return 0
+	}
 	if real, err := filepath.EvalSymlinks(home); err == nil {
 		home = real
 	}

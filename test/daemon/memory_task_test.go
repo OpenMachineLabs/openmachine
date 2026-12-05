@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -115,4 +116,53 @@ func TestMemoryTaskKeysAcrossVersions(t *testing.T) {
 	m.ok("", "brief")
 	// Its spelling is not one a new note must follow: only a workload of the key's form is.
 	m.new(memDoc(memNote, `workload: "ios-release"`), "record")
+}
+
+// A task note is what one task did, kept for a search to find: a title, an author and a body
+// of at most 4 KiB, with a note's task keys and neither its source nor an experiment's task.
+// A later turn of the task replaces it, and it is forgotten as any record.
+func TestMemoryTaskNote(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	m.strict = true
+	task := func(changes ...string) string {
+		return memDoc(memNote, append([]string{`kind: "task"`, "source"}, changes...)...)
+	}
+	note := m.new(memDoc(memNote), "record")
+	first := m.new(task(`workload: "ios-release"`, `outcome: "verified"`, `skill: "ios-release"`), "record")
+	if got := m.ok("", "get", first); !strings.HasPrefix(first, "TASK-") || !strings.Contains(got, "\nkind: \"task\"\n") || !strings.HasSuffix(got, "\nThe body.\n") {
+		t.Errorf("get %s prints %q", first, got)
+	}
+	// A query of records shows it, and of kind=task only task notes.
+	listed := func(args ...string) []string {
+		return memIDs(m.ok("", append([]string{"query", "records"}, args...)...))
+	}
+	if all, tasks := listed(), listed("kind=task"); !slices.Equal(all, []string{first, note}) || !slices.Equal(tasks, []string{first}) {
+		t.Errorf("query records lists %v, and kind=task %v", all, tasks)
+	}
+	// A body of 4 KiB is kept, and a longer one refused.
+	head := strings.TrimSuffix(task(), "The body.\n")
+	m.new(head+strings.Repeat("x", 4<<10-1)+"\n", "record")
+	for want, doc := range map[string]string{
+		"a task note is a summary of at most 4 KiB: keep what matters and link the rest": head + strings.Repeat("x", 4<<10) + "\n",
+		"a task note takes no source: remove it":                                         memDoc(memNote, `kind: "task"`),
+		"a task note takes no task: remove it":                                           task(`task: "asr-pipeline"`),
+		"missing title":                                                                  task("title"),
+		"workload must be 1 to 64 of a-z, 0-9, _ and -":                                  task(`workload: "iOS release"`),
+		"replaces " + note + " is not a task note":                                       task(`replaces: "` + note + `"`),
+		"replaces " + first + " is not a note":                                           memDoc(memNote, `replaces: "`+first+`"`),
+	} {
+		m.refused(want, doc, "record")
+	}
+	// A later turn's replaces the task's: the older shows only with --history.
+	second := m.new(task(`title: "The second turn"`, `replaces: "`+first+`"`), "record")
+	if tasks, history := listed("kind=task", "--text", "turn"), listed("kind=task", "--history"); !slices.Equal(tasks, []string{second}) || !slices.Contains(history, first) {
+		t.Errorf("after a second turn kind=task lists %v, and with --history %v", tasks, history)
+	}
+	// Forgotten, its stub is still a task note that replaces the first, which stays replaced.
+	m.ok("", "forget", second, "--author", "person", "--reason", "r")
+	stub, _ := os.ReadFile(m.path(second))
+	if !strings.Contains(string(stub), "\nkind: \"task\"\nreplaces: \""+first+"\"\n") || slices.Contains(listed(), first) {
+		t.Errorf("after forget the stub holds %q, and query records lists %v", stub, listed())
+	}
 }

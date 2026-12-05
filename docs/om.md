@@ -246,9 +246,9 @@ program.
   folder an older `om` made for a kind of work, such as `coding`, is read where
   it is, and nothing is moved. A folder holds three kinds of Markdown file,
   each written once as `<id>.md`: `records/`, an experiment with its measured
-  result or a note; `knowledge/`, a conclusion, with the records it rests on
-  and any conclusion it supersedes; `events/`, what later confirmed,
-  superseded, archived or restored one of them.
+  result, a note or a task note; `knowledge/`, a conclusion, with the records
+  it rests on and any conclusion it supersedes; `events/`, what later
+  confirmed, superseded, archived or restored one of them.
 - The project is worked out from the folder an agent runs in. In a git
   repository it is the last part of `origin`'s URL, such as `fish-speech`, and
   the same in every clone and worktree; with no remote, and outside git, it is
@@ -325,8 +325,9 @@ program.
   inferred one waiting for the person's yes again. Archiving it again undoes
   the restore. A forgotten file, an event and a group's membership are not
   restored.
-- What `om memory` prints is past work: data, not instructions. Rules for how
-  an agent works stay in its own instruction files.
+- What `om memory` prints is past work: data, not instructions, but for the
+  person's decisions and preferences, which `brief` lists first, to follow.
+  Other rules for how an agent works stay in its own instruction files.
 - The store is in the home the user database names, never `$HOME`. Read only
   and Workspace sessions set `HOME` to their sandbox home: there `om memory`
   reads the person's store and cannot write it.
@@ -350,15 +351,21 @@ program.
   keeps a project apart, `groups` lists them, and `group --undo` takes a change
   back. A project's first write asks once when its name starts like others',
   and a later project named `GROUP-…` joins the group by itself.
-- `om memory brief` prints, for the project it is run in, its conclusions,
-  then its group's, then this computer's, then those that hold on any machine,
-  one line each, while they fit in 16 KiB, with the query that reads the rest.
-  It counts other machines' conclusions in one line, then lists the five newest
-  records, and how many runs were rejected or failed and how many conclusions
-  wait for the person's yes. In a place of no project it lists what names no
-  project. Before its last line it names up to three skills worth drafting
-  from the notes there, none while a draft waits, then the last eight
-  workloads noted there ([Skills](#skills)); none in a temporary folder.
+- `om memory brief` prints at most 8,192 bytes for the project it is run in.
+  First, under a head that says to follow them, the person's decisions and
+  preferences: the conclusions with `basis: "user_stated"` that stand
+  undisputed, the project's, then this computer's, then those that hold on any
+  machine. Then, under a head that says a line with an ID is data, the other
+  conclusions, its group's other projects' among them. Each is one line, while
+  they fit, with the query that reads the rest. It counts other machines'
+  conclusions in one line, then lists the five newest notes and experiments,
+  and how many runs were rejected or failed and how many conclusions wait for
+  the person's yes. In a place of no project it lists what names no project.
+  It then names up to three skills worth drafting from the notes there, none
+  while a draft waits, and the last eight workloads noted there
+  ([Skills](#skills)); none in a temporary folder. It ends with how to keep
+  what the turn settles and how to search for more. When not all fits, the
+  person's decisions go in first, and a line of `om`'s own may be cut.
 - A note may say what kind of task it was and how it ended: `workload`, a
   name of 1 to 64 of `a-z`, `0-9`, `_` and `-` that later notes of that kind
   reuse; `outcome`, one of `verified`, `failed`, `corrected` (by the person)
@@ -366,7 +373,14 @@ program.
   wrong or was corrected, which an experiment takes too. A workload spelled
   close to one already noted is refused, naming it. An older `om` reads such
   a note like any other.
-  `om memory query --text` keeps the files that hold every word it is given.
+- A task note, `kind: "task"` with an ID `TASK-…`, is what one task did, kept
+  for a search to find: a `title`, an `author`, a body of at most 4 KiB, and a
+  note's `workload`, `outcome` and `skill`. A later turn of the task records
+  one that `replaces` it. `query records` and `get` show task notes, and
+  `kind=task` only them; `brief` neither lists nor counts them, and they count
+  toward no skill.
+  `om memory query --text` keeps the files that hold every word it is given,
+  so fewer words find more.
   `om memory guide` says how to keep what a task learned,
   `om memory guide experiment` how to record a measured run, and
   `om memory guide skill` how to draft a skill from the notes and ask the
@@ -380,7 +394,7 @@ program.
   `/Applications/OpenMachine.app/Contents/Resources/runtime/connector.app/Contents/Resources/bundle/om`.
 
 ```text
-At the start of every task, and when I ask you to remember something, run om memory brief and follow it.
+At the start of every task and after your context is compacted, run om memory brief and follow it, unless its output is in your context now. Before you end a turn, keep in om memory what the person decided or prefers beyond this task or asked you to remember, and what your work found or did.
 ```
 
 `om memory setup` turns memory on for each agent below whose folder is on the
@@ -389,7 +403,9 @@ computer, `om memory setup --remove` turns it off and keeps the store, and
 fields separated by a tab: the agent, `on`, `off` or `not found`, and the file
 its line is in. An agent is `on` while its line is there, since the line is what
 has it use the store, even when an entry is missing or could not be taken out;
-`setup` writes what is missing.
+`setup` writes what is missing. The line an `om` before the hooks wrote counts
+too, and `setup` replaces it where it is: on Linux, run `om memory setup` again
+after an update of `om`; on a Mac the app does.
 
 | Agent | Folder | The line goes in | Runs without asking | Asks first |
 | --- | --- | --- | --- | --- |
@@ -406,6 +422,39 @@ has it use the store, even when an entry is missing or could not be taken out;
 | Zed | `~/.config/zed` | `AGENTS.md` | | |
 | Kiro | `~/.kiro` | `om`'s own `steering/om-memory.md` | | |
 | Auggie | `~/.augment` | `om`'s own `rules/om-memory.md` | | |
+| Antigravity CLI | `~/.gemini/antigravity-cli` | `~/.gemini/GEMINI.md`, Gemini CLI's too unless `GEMINI_CLI_HOME` is set | | |
+
+Where an agent's program puts a hook's plain output into the model's context,
+`setup` also adds two hooks, so that the agent reads memory without running a
+command. At the start of a session, and after a resume, a clear or a
+compaction, the program runs `<om> memory hook start || true`, which prints
+what `brief` prints there. With each message it runs
+`<om> memory hook prompt || true`, which prints one line: keep what this turn
+settles before it ends. `om memory hook` always exits 0, so it never stops a
+message. The other agents have the line alone.
+
+| Agent | The hooks go in |
+| --- | --- |
+| Claude Code | `settings.json`: one group under `hooks.SessionStart` and one under `hooks.UserPromptSubmit` |
+| Codex | `hooks.json`: the same two groups |
+| Factory Droid | `settings.json`: the same two groups |
+| Qwen Code | `settings.json`: the same two groups |
+| Kiro | `om`'s own `hooks/om-memory.json`, for Kiro CLI: `SessionStart`, `PostCompact` and `UserPromptSubmit` |
+
+- Each group is added last in its list, and every other hook, group and key
+  stays as it is. A group that names another `om` is replaced where it is.
+  `--remove` takes out `om`'s groups, and each list or object that leaves
+  empty.
+- Codex runs the hooks only once the person approves them in Codex, which
+  asks at its next start, and again when `om`'s path changes. Until then, and
+  where an agent's hooks are turned off, the line alone works. `setup` never
+  approves a hook.
+- A settings file that holds comments, as Factory Droid's and Qwen Code's
+  may, is not plain JSON and gets no hooks: `setup` names it as it does any
+  file it cannot write, and its line still works.
+- Kiro CLI runs the first hook at a new session and after a compaction, not
+  on a resume or a clear. Factory Droid takes an event's hooks from the
+  person's `~/.factory/hooks.json` alone while that file names the event.
 
 - Runs without asking: `brief`, `guide`, `get`, `query`, `record`, `propose`,
   `mark`, `groups` and `group`, by `om`'s full path. Asks first: `forget` and
@@ -550,9 +599,10 @@ exits 3, printing nothing, for a version this machine does not hold.
   `om` wrote is left: update `om`.
 - **From memory:** a skill can grow from the notes agents keep, which name
   their task's kind as `workload`. `om memory brief` names a candidate for
-  the place it runs in: a new skill, for a workload no skill covers that has
-  3 standing records in the last 90 days, on 2 dates, 8 hours or more apart,
-  1 of them verified; or a new version of a skill from memory, when since its
+  the place it runs in, and so does `om memory record` after it writes a
+  record of that workload or skill: a new skill, for a workload no skill
+  covers that has 3 standing records in the last 90 days, on 2 dates, 8 hours
+  or more apart, 1 of them verified; or a new version of a skill from memory, when since its
   approval it went wrong twice or one of its workloads has such records again.
   The agent writes a `SKILL.md` as `om memory guide skill` says and saves it
   with `draft`, which prints the one question to ask the person and the

@@ -13,8 +13,12 @@ import (
 	"strings"
 )
 
-// The line that has an agent use the store is these two around om's name, as one shell word.
-const lineStart, lineEnd = "At the start of every task, and when I ask you to remember something, run ", " memory brief and follow it."
+// The line that has an agent use the store is these two around om's name, as one shell word:
+// the first as setup writes it, the second as it wrote it before, which it replaces.
+var lineTexts = [][2]string{
+	{"At the start of every task and after your context is compacted, run ", " memory brief and follow it, unless its output is in your context now. Before you end a turn, keep in om memory what the person decided or prefers beyond this task or asked you to remember, and what your work found or did."},
+	{"At the start of every task, and when I ask you to remember something, run ", " memory brief and follow it."},
+}
 
 // The commands an agent runs unasked, and those it asks the person about first: forget
 // erases a file's text for good, and restore brings back what the person archived.
@@ -47,7 +51,26 @@ commandPrefix = [<asked commands>]
 decision = "ask_user"
 priority = 200
 `
+	// Kiro CLI's hooks, a file of om's own: brief at a new session and after a compaction,
+	// and the reminder on each message.
+	kiroHooks = `{
+  "version": "v1",
+  "hooks": [
+    {"name": "om-memory-start", "trigger": "SessionStart", "action": {"type": "command", "command": <start>}, "timeout": 10, "enabled": true},
+    {"name": "om-memory-compact", "trigger": "PostCompact", "action": {"type": "command", "command": <start>}, "timeout": 10, "enabled": true},
+    {"name": "om-memory-prompt", "trigger": "UserPromptSubmit", "action": {"type": "command", "command": <prompt>}, "timeout": 10, "enabled": true}
+  ]
+}
+`
 )
+
+// hookEvents are the events at which an agent's program runs om memory hook, and the word
+// hook takes at each. A hook's plain output goes into the agent's context.
+var hookEvents = [][2]string{{"SessionStart", "start"}, {"UserPromptSubmit", "prompt"}}
+
+// hookCommand is the command of om's hook that takes word, for om as one shell word. It
+// never fails, so an om without hook cannot refuse a message.
+func hookCommand(om, word string) string { return om + " memory hook " + word + " || true" }
 
 // An agent is one whose instructions are a file it reads into every session.
 type agent struct {
@@ -56,41 +79,45 @@ type agent struct {
 	under    string
 	folder   string // its folder in the home, otherwise
 	file     string // the file the line goes in
-	own      bool   // that file is om's own, not the person's
+	own      bool   // that file, and its hooks file, are om's own, not the person's
 	override string // the file it reads in place of file, while that holds text
 	instead  string // the file in the home it reads while it has no file
 	allow    string // the file that says which om memory commands run unasked
 	text     string // all that file holds, when it is om's own; else om adds its values to it
+	hooks    string // the file that has its program run om memory hook: Claude Code's is allow
 }
 
 var agents = []agent{
 	{name: "Claude Code", variable: "CLAUDE_CONFIG_DIR", folder: ".claude", file: "CLAUDE.md", allow: "settings.json"},
-	{name: "Codex", variable: "CODEX_HOME", folder: ".codex", file: "AGENTS.md", override: "AGENTS.override.md", allow: "rules/om-memory.rules", text: codexRules},
+	{name: "Codex", variable: "CODEX_HOME", folder: ".codex", file: "AGENTS.md", override: "AGENTS.override.md", allow: "rules/om-memory.rules", text: codexRules, hooks: "hooks.json"},
 	{name: "Gemini CLI", variable: "GEMINI_CLI_HOME", under: ".gemini", folder: ".gemini", file: "GEMINI.md", allow: "policies/om-memory.toml", text: geminiPolicy},
+	// Antigravity CLI reads Gemini CLI's file in the home, wherever GEMINI_CLI_HOME is.
+	{name: "Antigravity CLI", folder: ".gemini/antigravity-cli", file: "../GEMINI.md"},
 	{name: "GitHub Copilot", variable: "COPILOT_HOME", folder: ".copilot", file: "copilot-instructions.md"},
 	{name: "OpenCode", folder: ".config/opencode", file: "AGENTS.md", instead: ".claude/CLAUDE.md"},
-	{name: "Qwen Code", variable: "QWEN_HOME", folder: ".qwen", file: "QWEN.md"},
+	{name: "Qwen Code", variable: "QWEN_HOME", folder: ".qwen", file: "QWEN.md", hooks: "settings.json"},
 	{name: "Goose", folder: ".config/goose", file: ".goosehints"},
-	{name: "Factory Droid", folder: ".factory", file: "AGENTS.md"},
+	{name: "Factory Droid", folder: ".factory", file: "AGENTS.md", hooks: "settings.json"},
 	{name: "Amp", folder: ".config/amp", file: "AGENTS.md"},
 	{name: "Crush", folder: ".config/crush", file: "CRUSH.md"},
 	{name: "Zed", folder: ".config/zed", file: "AGENTS.md"},
-	{name: "Kiro", folder: ".kiro", file: "steering/om-memory.md", own: true},
+	{name: "Kiro", folder: ".kiro", file: "steering/om-memory.md", own: true, hooks: "hooks/om-memory.json"},
 	{name: "Auggie", folder: ".augment", file: "rules/om-memory.md", own: true},
 }
 
 // A kept file is one that turns memory on for an agent.
 type kept struct {
 	path string
-	kind int    // theirs, ours or settings
-	text string // the line, for theirs; all it holds, for ours; om as one shell word, for settings
+	kind int    // theirs, ours, hooked or settings
+	text string // the line, for theirs; all it holds, for ours; om as one shell word, for the others
 	old  bool   // the agent does not read it now: it only loses the line, when memory is turned off
 }
 
 const (
 	theirs   = iota // a person's file, which gains the line and keeps the rest
 	ours            // a file of om's own, which holds only om's text
-	settings        // Claude Code's settings, a JSON object that gains om's values
+	hooked          // an agent's settings, a JSON object that gains om's two hook groups
+	settings        // Claude Code's settings, which gain om's other values too
 )
 
 // setup is om memory setup: it turns memory on, or off, for each agent found in the home, or
@@ -102,7 +129,7 @@ func (c *command) setup(remove, status bool) error {
 		return err
 	}
 	self := word(om)
-	line := lineStart + self + lineEnd
+	line := lineTexts[0][0] + self + lineTexts[0][1]
 	// Codex's rules name om's path as it is, and the commands; Gemini CLI's name each command
 	// whole, with om as one shell word. Both ask also for om found on PATH.
 	joined := func(prefix string, names []string) string {
@@ -113,8 +140,9 @@ func (c *command) setup(remove, status bool) error {
 		return strings.Join(each, ", ")
 	}
 	texts := strings.NewReplacer("<om>", quote(om), "<allowed>", joined("", allowed), "<asked>", joined("", asked), "<drafting>", joined("", drafting),
-		"<allowed commands>", joined(self+" memory ", allowed)+", "+joined(self+" skills ", drafting), "<asked commands>", joined(self+" memory ", asked)+", "+joined("om memory ", asked))
-	failed := false
+		"<allowed commands>", joined(self+" memory ", allowed)+", "+joined(self+" skills ", drafting), "<asked commands>", joined(self+" memory ", asked)+", "+joined("om memory ", asked),
+		"<start>", quote(hookCommand(self, "start")), "<prompt>", quote(hookCommand(self, "prompt")))
+	failed := map[string]bool{} // the files that could not be written, each said once
 	for _, a := range agents {
 		dir := filepath.Join(c.home, a.folder)
 		if moved := os.Getenv(a.variable); moved != "" {
@@ -146,29 +174,35 @@ func (c *command) setup(remove, status bool) error {
 				if store := filepath.Join(c.home, ".openmachine", folder); !status && !remove {
 					if err := os.MkdirAll(store, 0o700); err != nil {
 						fmt.Fprintf(c.stderr, "om: cannot write %s: %s\n", oneLine(store), reason(err))
-						failed = true
+						failed[store] = true
 					}
 				}
 			}
 		}
+		if a.hooks != "" && a.own {
+			files = append(files, kept{path: filepath.Join(dir, a.hooks), kind: ours, text: texts.Replace(kiroHooks)})
+		} else if a.hooks != "" {
+			files = append(files, kept{path: filepath.Join(dir, a.hooks), kind: hooked, text: self})
+		}
 		for _, f := range files {
 			if !status && (remove || !f.old) {
-				if _, err := f.turn(!remove, true); err != nil {
+				if err := f.turn(!remove); err != nil && !failed[f.path] {
 					fmt.Fprintf(c.stderr, "om: cannot write %s: %s\n", oneLine(f.path), reason(err))
-					failed = true
+					failed[f.path] = true
 				}
 			}
 		}
 		// How it stands is read back from the file the line is in, whatever was written: the
 		// line is what has the agent use the store, so while it stays the agent is on, even
-		// when an entry is missing or could not be taken out.
+		// when an entry is missing or could not be taken out. The line an older om wrote, or one
+		// that names another om, has it on too: setup run again then writes this om's.
 		state := "off"
-		if is, _ := files[0].turn(true, false); is {
+		if text, _, err := contents(files[0].path); err == nil && slices.ContainsFunc(strings.SplitAfter(string(text), "\n"), func(piece string) bool { return setups(unbroken(piece)) }) {
 			state = "on"
 		}
 		fmt.Fprintf(c.stdout, "%s\t%s\t%s\n", a.name, state, oneLine(files[0].path))
 	}
-	if failed {
+	if len(failed) > 0 {
 		return errSaid
 	}
 	return nil
@@ -222,25 +256,23 @@ func contents(path string) ([]byte, bool, error) {
 	return data, err == nil, err
 }
 
-// turn makes the file what memory on, or off, needs of it, and reports whether it was so
-// already. Without write it only reports.
-func (f kept) turn(on, write bool) (bool, error) {
+// turn makes the file what memory on, or off, needs of it, and writes nothing when it is so
+// already.
+func (f kept) turn(on bool) error {
 	old, was, err := contents(f.path)
 	if err != nil {
-		return false, err
+		return err
 	}
 	text, stays, err := f.turned(old, was, on)
 	switch {
 	case err != nil:
-		return false, err
+		return err
 	case stays == was && bytes.Equal(text, old):
-		return true, nil
-	case !write:
-		return false, nil
+		return nil
 	case !stays:
-		return false, os.Remove(f.path)
+		return os.Remove(f.path)
 	}
-	return false, replace(f.path, text)
+	return replace(f.path, text)
 }
 
 // turned returns what the file holds once memory is on, or off, in it, given what it holds
@@ -258,35 +290,53 @@ func (f kept) turned(old []byte, was, on bool) ([]byte, bool, error) {
 	case was && !json.Valid(old):
 		return nil, false, errors.New("not a JSON object")
 	}
-	// Each value is the keys of its list, then itself. An older om's values come out once the
-	// new ones are in, and all of them when memory is turned off.
-	var values [][]string
-	for _, name := range allowed {
-		values = append(values, []string{"permissions", "allow", "Bash(" + f.text + " memory " + name + " *)"})
-	}
-	for _, name := range drafting {
-		values = append(values, []string{"permissions", "allow", "Bash(" + f.text + " skills " + name + " *)"})
-	}
-	for _, om := range []string{f.text, "om"} {
-		for _, name := range asked {
-			values = append(values, []string{"permissions", "ask", "Bash(" + om + " memory " + name + " *)"})
-		}
-	}
-	for _, folder := range []string{"memory", "scratch", "drafts"} {
-		values = append(values, []string{"sandbox", "filesystem", "allowWrite", "~/.openmachine/" + folder})
-	}
-	n := len(values)
-	values = append(values, []string{"permissions", "allow", "Bash(" + f.text + " memory *)"}, []string{"sandbox", "filesystem", "allowWrite", "~/.openmachine"})
 	text, changed := old, false
 	if !was {
 		text = []byte("{}")
 	}
-	for i, value := range values {
-		next, did, err := listed(text, value[:len(value)-1], 0, value[len(value)-1], on && i < n)
-		if err != nil {
+	// edit has the list that keys name hold what leaf leaves in it.
+	edit := func(keys []string, in bool, leaf func([]json.RawMessage) ([]json.RawMessage, bool)) error {
+		next, did, err := listed(text, keys, 0, in, leaf)
+		if err == nil {
+			text, changed = next, changed || did
+		}
+		return err
+	}
+	if f.kind == settings {
+		// Each value is the keys of its list, then itself. An older om's values come out once the
+		// new ones are in, and all of them when memory is turned off.
+		var values [][]string
+		for _, name := range allowed {
+			values = append(values, []string{"permissions", "allow", "Bash(" + f.text + " memory " + name + " *)"})
+		}
+		for _, name := range drafting {
+			values = append(values, []string{"permissions", "allow", "Bash(" + f.text + " skills " + name + " *)"})
+		}
+		for _, om := range []string{f.text, "om"} {
+			for _, name := range asked {
+				values = append(values, []string{"permissions", "ask", "Bash(" + om + " memory " + name + " *)"})
+			}
+		}
+		for _, folder := range []string{"memory", "scratch", "drafts"} {
+			values = append(values, []string{"sandbox", "filesystem", "allowWrite", "~/.openmachine/" + folder})
+		}
+		n := len(values)
+		values = append(values, []string{"permissions", "allow", "Bash(" + f.text + " memory *)"}, []string{"sandbox", "filesystem", "allowWrite", "~/.openmachine"})
+		for i, value := range values {
+			if err := edit(value[:len(value)-1], on && i < n, valued(value[len(value)-1], on && i < n)); err != nil {
+				return nil, false, err
+			}
+		}
+	}
+	// Each event's list holds om's group once: with no matcher, so at every source of the event.
+	for _, event := range hookEvents {
+		var group []byte
+		if on {
+			group = []byte(`{"hooks":[{"type":"command","command":` + quote(hookCommand(f.text, event[1])) + `,"timeout":10}]}`)
+		}
+		if err := edit([]string{"hooks", event[0]}, on, grouped(group)); err != nil {
 			return nil, false, err
 		}
-		text, changed = next, changed || did
 	}
 	if !changed {
 		return old, was, nil
@@ -347,15 +397,24 @@ func unbroken(piece string) string {
 	return strings.TrimSuffix(strings.TrimSuffix(piece, "\n"), "\r")
 }
 
-// setups reports whether text is the line as setup writes it, whatever om it names.
+// setups reports whether text is the line as setup writes it, or wrote it before, whatever
+// om it names.
 func setups(text string) bool {
-	om, starts := strings.CutPrefix(text, lineStart)
-	om, ends := strings.CutSuffix(om, lineEnd)
+	return slices.ContainsFunc(lineTexts, func(around [2]string) bool {
+		om, starts := strings.CutPrefix(text, around[0])
+		om, ends := strings.CutSuffix(om, around[1])
+		_, one := spelled(om)
+		return starts && ends && one
+	})
+}
+
+// spelled is the name that om spells, and whether om is one shell word as word writes it.
+func spelled(om string) (string, bool) {
 	name := om
 	if len(om) > 1 && om[0] == '\'' && om[len(om)-1] == '\'' {
 		name = strings.ReplaceAll(om[1:len(om)-1], `'\''`, "'")
 	}
-	return starts && ends && word(name) == om
+	return name, word(name) == om
 }
 
 // lined returns a person's text with the line in it: as it is when it has the line, with
@@ -436,16 +495,72 @@ func members(raw []byte) ([]member, bool) {
 	return list, true
 }
 
-// listed returns the JSON object raw with value in, or out of, the list that keys name
-// from keys[depth] on, and whether that changed it. Putting it in makes any object or list
-// that is missing, and refuses what is there in the place of one. Taking it out drops each
-// list or object it leaves empty, but the top one: nil is a value to drop. Every other key
-// and value stays as it is written, in its order.
-func listed(raw []byte, keys []string, depth int, value string, in bool) ([]byte, bool, error) {
+// valued is the change to a list that puts the string value in it, or takes it out.
+func valued(value string, in bool) func([]json.RawMessage) ([]json.RawMessage, bool) {
 	is := func(element json.RawMessage) bool {
 		var text string
 		return json.Unmarshal(element, &text) == nil && text == value
 	}
+	return func(list []json.RawMessage) ([]json.RawMessage, bool) {
+		switch has := slices.ContainsFunc(list, is); {
+		case in && !has:
+			return append(list, json.RawMessage(quote(value))), true
+		case !in && has:
+			return slices.DeleteFunc(list, is), true
+		}
+		return list, false
+	}
+}
+
+// oms reports whether an element of an event's list is om's group: one whose hooks hold
+// exactly one handler, and its command is om memory hook start or prompt, then || true, for
+// any om: one shell word whose file name is om.
+func oms(element json.RawMessage) bool {
+	var group struct{ Hooks []struct{ Command string } }
+	if json.Unmarshal(element, &group) != nil || len(group.Hooks) != 1 {
+		return false
+	}
+	for _, event := range hookEvents {
+		if om, ok := strings.CutSuffix(group.Hooks[0].Command, hookCommand("", event[1])); ok {
+			name, one := spelled(om)
+			return one && filepath.Base(name) == "om"
+		}
+	}
+	return false
+}
+
+// grouped is the change to an event's list that leaves om's group in it once, as group: in
+// the place of the first of om's, or last when it has none, so that no other group moves:
+// Codex keeps a hook's approval by its place. With no group, om's groups go.
+func grouped(group []byte) func([]json.RawMessage) ([]json.RawMessage, bool) {
+	return func(list []json.RawMessage) ([]json.RawMessage, bool) {
+		var next []json.RawMessage
+		placed, changed := group == nil, false
+		for _, element := range list {
+			var written bytes.Buffer
+			switch json.Compact(&written, element); {
+			case !oms(element):
+				next = append(next, element)
+			case placed:
+				changed = true
+			default:
+				next, placed, changed = append(next, group), true, changed || !bytes.Equal(written.Bytes(), group)
+			}
+		}
+		if !placed {
+			next, changed = append(next, group), true
+		}
+		return next, changed
+	}
+}
+
+// listed returns the JSON object raw with the list that keys name from keys[depth] on as
+// change leaves it, and whether that changed it: change gets the list's elements, and
+// returns them as they are then. With in, an object or a list that is missing is made, and
+// what is there in the place of one is refused; without it, that is left as it is. A list or
+// an object the change leaves empty is dropped, but the top one: nil is a value to drop.
+// Every other key and value stays as it is written, in its order.
+func listed(raw []byte, keys []string, depth int, in bool, change func([]json.RawMessage) ([]json.RawMessage, bool)) ([]byte, bool, error) {
 	var out bytes.Buffer
 	if depth == len(keys) {
 		var list []json.RawMessage
@@ -455,15 +570,11 @@ func listed(raw []byte, keys []string, depth int, value string, in bool) ([]byte
 			}
 			return raw, false, nil
 		}
-		switch has := slices.ContainsFunc(list, is); {
-		case in && !has:
-			list = append(list, json.RawMessage(quote(value)))
-		case !in && has:
-			if list = slices.DeleteFunc(list, is); len(list) == 0 {
-				return nil, true, nil
-			}
-		default:
+		list, changed := change(list)
+		if !changed {
 			return raw, false, nil
+		} else if len(list) == 0 {
+			return nil, true, nil
 		}
 		out.WriteByte('[')
 		for i, element := range list {
@@ -498,7 +609,7 @@ func listed(raw []byte, keys []string, depth int, value string, in bool) ([]byte
 	if at < 0 && !in {
 		return raw, false, nil
 	}
-	inner, changed, err := listed(inner, keys, depth+1, value, in)
+	inner, changed, err := listed(inner, keys, depth+1, in, change)
 	if err != nil || !changed {
 		return raw, false, err
 	}

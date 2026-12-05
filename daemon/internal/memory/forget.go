@@ -24,7 +24,7 @@ var (
 		"knowledge": {"topic", "basis", "evidence", "supersedes"},
 		"events":    {"type", "target", "by", "archives"},
 	}
-	known   = map[string]string{"kind": "experiment|note", "status": statuses, "basis": bases, "type": types}
+	known   = map[string]string{"kind": "experiment|note|task", "status": statuses, "basis": bases, "type": types}
 	instant = regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$`)
 )
 
