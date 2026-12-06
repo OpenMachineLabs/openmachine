@@ -426,6 +426,20 @@ func TestSkillsDraft(t *testing.T) {
 	if got := g.brief(g.m.dir); got != waits+workloads {
 		t.Errorf("brief printed\n%s\nwant\n%s", got, waits+workloads)
 	}
+	// It blocks every candidate, so every project hears of it; a temporary place does not.
+	other := filepath.Join(g.home, "web")
+	g.m.repo(other, "https://github.com/alice/web.git")
+	if got := g.brief(other); got+"\n" != waits {
+		t.Errorf("in another project brief printed %q", got)
+	}
+	temporary, err = os.MkdirTemp("/tmp", "omtmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(temporary) })
+	if got := g.brief(temporary); got != "" {
+		t.Errorf("in a temporary place brief printed %q", got)
+	}
 
 	// A draft for the same candidate replaces it under any name and keeps its 14 days; one
 	// for another candidate is refused.

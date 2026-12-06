@@ -361,9 +361,8 @@ program.
   and how many runs were rejected or failed and how many conclusions wait for
   the person's yes. In a place of no project it lists what names no project.
   It then names up to three skills worth drafting from the notes there, or
-  the draft that waits for the person's answer, and the last eight workloads
-  noted there
-  ([Skills](#skills)); none in a temporary folder. It ends with how to keep
+  in any project the draft that waits for the person's answer, and the last
+  eight workloads noted there ([Skills](#skills)); none in a temporary folder. It ends with how to keep
   what the turn settles and how to search for more. When not all fits, the
   closing lines and the person's decisions go in first, the other conclusions
   last; a line of `om`'s own may be cut.
@@ -612,9 +611,8 @@ exits 3, printing nothing, for a version this machine does not hold.
   they ask for also rests on the records the skill was approved on.
 - **A draft** is one `SKILL.md` in `~/.openmachine/drafts/<name>/`, beside
   `draft.json`, which says what it is for; it is in no agent's folder and not
-  in `skills.lock`. One waits at a time; the agent that saves it asks once,
-  and `brief` names it until it is answered, so a later task of its kind
-  asks again. `draft`
+  in `skills.lock`. One waits at a time; `brief` names it until it is
+  answered or its 14 days end, so a later task of its kind asks again. `draft`
   refuses, naming the line or the part, a draft nothing proposes, with no
   verified record, a missing section, no pitfall while a record went wrong,
   a date outside code, the story of one run, a finding of the checks above,
@@ -625,7 +623,7 @@ exits 3, printing nothing, for a version this machine does not hold.
 - **The answer:** `approve` checks the draft's text again, not what it rests
   on, and installs it like any added skill; `skills.lock` records it as from
   this machine's memory, approved from a draft by `--author`. It needs no
-  account and no network. `--version` is the ID `draft` printed: a draft
+  account and no network. `--version` is the ID `draft` and `show` print: a draft
   changed since is not installed. `reject` deletes the draft and records the
   no in `~/.openmachine/drafts/rejected.json`; a draft unanswered for 14
   days, and `remove` of a skill from memory, or the Console taking it off

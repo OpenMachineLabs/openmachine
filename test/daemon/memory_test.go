@@ -1220,8 +1220,9 @@ approve or reject that one first.
 
 A DRAFT THAT WAITS
 When brief names one and your task was of its kind, do not draft again:
-om skills show SKILL prints it and its version ID. Ask as in step 4, in
-your own words.
+om skills show SKILL prints what it is for and its version ID. Ask as in
+step 4, in your own words. If show refuses it, tell the person: reject
+deletes it.
 
 DRAFT
   om skills draft --workload W[,W...] --file skill.md                    a new skill
