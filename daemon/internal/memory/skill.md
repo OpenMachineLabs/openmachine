@@ -32,8 +32,8 @@ STEPS
     no:       om skills reject SKILL --author PERSON [--reason TEXT]
   They want no skill for W (said before any draft):
               om skills reject --workload W --author PERSON [--reason TEXT]
-  "Not now", or no answer: run nothing and do not ask again; after 14 days
-  the draft counts as rejected.
+  "Not now", or no answer: run nothing and do not ask again in this session;
+  after 14 days the draft counts as rejected.
 Never approve without the person's own yes.
 
 CHANGING IT TOGETHER
@@ -58,6 +58,12 @@ For a fix brief or om names, use draft --update and show only the change. It
 needs a verified record since approval: once the task works, note it as
 verified, then draft. If draft says another draft waits, tell the person to
 approve or reject that one first.
+
+A DRAFT THAT WAITS
+When brief names one and your task was of its kind, do not draft again:
+om skills show SKILL prints what it is for and its version ID. Ask as in
+step 4, in your own words. If show refuses it, tell the person: reject
+deletes it.
 
 DRAFT
   om skills draft --workload W[,W...] --file skill.md                    a new skill
