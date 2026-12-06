@@ -360,8 +360,9 @@ program.
   conclusions in one line, then lists the five newest notes and experiments,
   and how many runs were rejected or failed and how many conclusions wait for
   the person's yes. In a place of no project it lists what names no project.
-  It then names up to three skills worth drafting from the notes there, none
-  while a draft waits, and the last eight workloads noted there
+  It then names up to three skills worth drafting from the notes there, or
+  the draft that waits for the person's answer, and the last eight workloads
+  noted there
   ([Skills](#skills)); none in a temporary folder. It ends with how to keep
   what the turn settles and how to search for more. When not all fits, the
   closing lines and the person's decisions go in first, the other conclusions
@@ -611,7 +612,9 @@ exits 3, printing nothing, for a version this machine does not hold.
   they ask for also rests on the records the skill was approved on.
 - **A draft** is one `SKILL.md` in `~/.openmachine/drafts/<name>/`, beside
   `draft.json`, which says what it is for; it is in no agent's folder and not
-  in `skills.lock`. One waits at a time, and is asked about once. `draft`
+  in `skills.lock`. One waits at a time; the agent that saves it asks once,
+  and `brief` names it until it is answered, so a later task of its kind
+  asks again. `draft`
   refuses, naming the line or the part, a draft nothing proposes, with no
   verified record, a missing section, no pitfall while a record went wrong,
   a date outside code, the story of one run, a finding of the checks above,

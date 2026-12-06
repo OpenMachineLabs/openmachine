@@ -419,10 +419,12 @@ func TestSkillsDraft(t *testing.T) {
 		t.Errorf("show printed\n%s\nwant\n%s", got, want)
 	}
 
-	// While it waits brief names no candidate.
+	// While it waits brief names it and no candidate, so that a draft a run nobody watched
+	// saved is asked about.
 	workloads := "workloads noted here: " + also + ", " + w + " (reuse one when you note a task of that kind)"
-	if got := g.brief(g.m.dir); got != workloads {
-		t.Errorf("brief printed\n%s\nwant\n%s", got, workloads)
+	waits := "The draft of the skill ios-release waits for the person's answer: when you finish a task of its kind with the person answering you, read " + growGuide + " before your final message and ask them once.\n"
+	if got := g.brief(g.m.dir); got != waits+workloads {
+		t.Errorf("brief printed\n%s\nwant\n%s", got, waits+workloads)
 	}
 
 	// A draft for the same candidate replaces it under any name and keeps its 14 days; one
@@ -603,7 +605,7 @@ func TestSkillsReject(t *testing.T) {
 		t.Errorf("draft printed\n%s", got)
 	}
 	g.now = saved.Add(14*24*time.Hour - time.Second)
-	if got := g.brief(g.m.dir); strings.Contains(got, "skill") || !g.exists(".openmachine/drafts/play-upload") {
+	if got := g.brief(g.m.dir); !strings.HasPrefix(got, "The draft of the skill play-upload waits ") || strings.Contains(got, "worth drafting") || !g.exists(".openmachine/drafts/play-upload") {
 		t.Errorf("a second before 14 days brief printed\n%s", got)
 	}
 	g.now = saved.Add(14 * 24 * time.Hour)

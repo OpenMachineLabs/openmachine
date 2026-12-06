@@ -252,31 +252,35 @@ func (c *command) candidates(g Grown) []Candidate {
 
 // briefed are the candidates brief lists: those that bear on this place, at most three, and
 // none while a draft waits, in a temporary place or when what om skills holds cannot be
-// read. It also returns the skills installed.
-func (c *command) briefed() (here []Candidate, skills []Skill) {
+// read. It also returns the skills installed, or the draft that waits.
+func (c *command) briefed() (here []Candidate, skills []Skill, draft string) {
 	if c.place.key != "" {
-		return nil, nil
+		return nil, nil, ""
 	}
 	g := c.grown()
 	if g.Draft != "" {
-		return nil, nil
+		return nil, nil, g.Draft
 	}
 	for _, n := range c.candidates(g) {
 		if n.Here && len(here) < briefCandidates {
 			here = append(here, n)
 		}
 	}
-	return here, g.Skills
+	return here, g.Skills, ""
 }
 
-// grownLines are brief's lines on skills, written to w: the candidates it lists, then the
-// place's newest workloads. A temporary place gets none.
+// grownLines are brief's lines on skills, written to w: the candidates it lists, or the
+// draft that waits, which a run nobody watched may have left unasked, then the place's
+// newest workloads. A temporary place gets none.
 func (c *command) grownLines(w io.Writer) {
 	if c.place.key != "" || c.grown == nil {
 		return
 	}
 	guide := c.self + " memory guide skill"
-	here, _ := c.briefed()
+	here, _, draft := c.briefed()
+	if draft != "" {
+		fmt.Fprintf(w, "The draft of the skill %s waits for the person's answer: when you finish a task of its kind with the person answering you, read %s before your final message and ask them once.\n", draft, guide)
+	}
 	for _, n := range here {
 		switch n.Kind {
 		case New:
@@ -310,7 +314,7 @@ func (c *command) candidate(d *doc) {
 	// A workload is the one d names when it is spelled so, or near it, as an experiment's is counted.
 	same := func(w string) bool { return workload != "" && nearProject(w, workload) }
 	guide := c.self + " memory guide skill"
-	here, skills := c.briefed()
+	here, skills, _ := c.briefed()
 	for _, n := range here {
 		of := n.Skill == skill || slices.ContainsFunc(skills, func(s Skill) bool { return s.Name == n.Skill && slices.ContainsFunc(s.Workloads, same) })
 		switch {
