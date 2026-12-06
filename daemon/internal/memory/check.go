@@ -32,7 +32,7 @@ type field struct {
 }
 
 var (
-	record     = []field{{"kind", true, "experiment|note"}, {"author", true, "string"}, {"project", false, "string"}, {"replaces", false, "string"}}
+	record     = []field{{"kind", true, "experiment|note|task"}, {"author", true, "string"}, {"project", false, "string"}, {"replaces", false, "string"}}
 	experiment = []field{
 		{"task", true, "string"}, {"workload", true, "string"}, {"machines", true, "strings"},
 		{"gpu", true, "string"}, {"gpu_count", true, "0"}, {"software", false, "strings"},
@@ -49,8 +49,8 @@ var (
 )
 
 // taskKeys are what a record says of a kind of task that comes back: the kind, how the task
-// ended, and the skill it followed. A note takes all three; an experiment, whose workload is
-// its own, the last. taskChecked checks their forms.
+// ended, and the skill it followed. A note and a task note take all three; an experiment,
+// whose workload is its own, the last. taskChecked checks their forms.
 var taskKeys = []field{{"workload", false, "string"}, {"outcome", false, outcomes}, {"skill", false, "string"}}
 
 func oneOf(values, v string) bool { return slices.Contains(strings.Split(values, "|"), v) }
@@ -194,7 +194,13 @@ func (c *command) conclusion(id string) (*doc, error) {
 
 func live(d *doc) bool { return d.standing == "current" || d.standing == "disputed" }
 
-// record is om memory record: one experiment or note, checked and written.
+// taskBody is the most bytes a task note's body holds: it is a summary, replaced by the
+// task's later turns.
+const taskBody = 4 << 10
+
+// record is om memory record: one experiment, note or task note, checked and written. A task
+// note is what one task did, for a search to find: a title and a short body, and neither a
+// note's source nor an experiment's task.
 func (c *command) record(o options) error {
 	d, err := c.input()
 	if err == nil {
@@ -204,8 +210,19 @@ func (c *command) record(o options) error {
 		return err
 	}
 	prefix, a, headline, fields := "NOTE", "a note", "title", slices.Concat(note, taskKeys)
-	if d.str("kind") == "experiment" {
+	switch d.str("kind") {
+	case "experiment":
 		prefix, a, headline, fields = "EXP", "an experiment", "change", slices.Concat(experiment, taskKeys[2:])
+	case "task":
+		prefix, a, fields = "TASK", "a task note", slices.Concat(note[:1], taskKeys)
+		for _, key := range []string{"source", "task"} {
+			if _, given := d.raw[key]; given {
+				return fmt.Errorf("a task note takes no %s: remove it", key)
+			}
+		}
+		if len(d.body) > taskBody {
+			return errors.New("a task note is a summary of at most 4 KiB: keep what matters and link the rest")
+		}
 	}
 	if err := d.check(headline, slices.Concat(record, fields)); err != nil {
 		return err
@@ -237,19 +254,20 @@ func (c *command) record(o options) error {
 	}
 	fmt.Fprintf(c.stdout, "%s\n%s\n", written.id, line(written))
 	c.join(written)
+	c.candidate(written)
 	return nil
 }
 
-// taskChecked refuses a record whose task keys are not of their form: a note's workload, 1 to 64
-// of a-z, 0-9, _ and -, and a skill's name. A workload has one spelling: one near a standing
-// note's, with the same letters and digits, is refused naming that one, and no --new-name
-// admits it.
+// taskChecked refuses a record whose task keys are not of their form: a note's or a task
+// note's workload, 1 to 64 of a-z, 0-9, _ and -, and a skill's name. A workload has one
+// spelling: one near a standing note's, with the same letters and digits, is refused naming
+// that one, and no --new-name admits it.
 func (c *command) taskChecked(d *doc) error {
 	if skill := d.str("skill"); skill != "" && (len(skill) > 64 || !skillName.MatchString(skill)) {
 		return errors.New("skill must be a skill's name: 1 to 64 of a-z, 0-9 and -")
 	}
 	workload := d.str("workload")
-	if d.str("kind") != "note" || workload == "" {
+	if d.str("kind") == "experiment" || workload == "" {
 		return nil
 	} else if !workloadName.MatchString(workload) {
 		return errors.New("workload must be 1 to 64 of a-z, 0-9, _ and -")

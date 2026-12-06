@@ -29,7 +29,7 @@ var (
 	topicName  = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
 	idForm     = regexp.MustCompile(`^([A-Z]+)-(\d{8}T\d{6}\.\d{6}Z-[0-9a-f]{8})$`)
 	// folders names the folder that holds the IDs of each prefix this om knows.
-	folders = map[string]string{"EXP": "records", "NOTE": "records", "K": "knowledge", "EV": "events"}
+	folders = map[string]string{"EXP": "records", "NOTE": "records", "TASK": "records", "K": "knowledge", "EV": "events"}
 	// scopeKeys say where a conclusion holds; one it leaves out means anywhere.
 	scopeKeys = []string{"gpu", "machine", "workload", "task", "project"}
 	// naming are the keys whose values are the IDs of other files.

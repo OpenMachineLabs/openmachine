@@ -115,6 +115,10 @@ const growGuide = "/x/bin/om memory guide skill"
 // where one of them is in the reading set; a temporary place gets neither.
 func TestSkillsGrowBrief(t *testing.T) {
 	g := growHome(t)
+	// A task note counts toward no candidate, and names no workload.
+	for i := range 3 {
+		g.put("TASK", growAt(1+i, 9), `kind: "task"`, `author: "claude"`, `title: "A task"`, `workload: "task-notes"`, `outcome: "verified"`)
+	}
 	if got := g.brief(g.m.dir); got != "" {
 		t.Errorf("with nothing noted brief printed %q", got)
 	}
@@ -135,8 +139,8 @@ func TestSkillsGrowBrief(t *testing.T) {
 	}
 	// Every condition met: one line, with its numbers.
 	g.three("ios-testflight-release", 6)
-	line := "A skill for ios-testflight-release may be worth drafting (3 records since " + growDay(growAt(6, 9)) + ", 1 verified): if this task is of that kind and the person is answering you, " +
-		growGuide + " says how."
+	line := "A skill for ios-testflight-release is worth drafting (3 records since " + growDay(growAt(6, 9)) + ", 1 verified): when you finish a task of that kind with the person answering you, read " +
+		growGuide + " before your final message."
 	listed = strings.Replace(listed, "here: ", "here: ios-testflight-release, ", 1)
 	if got := g.brief(g.m.dir); got != line+"\n"+listed {
 		t.Errorf("brief printed %q, want %q", got, line+"\n"+listed)
@@ -166,8 +170,8 @@ func TestSkillsGrowBrief(t *testing.T) {
 	g.experiment(growAt(10, 20), "lora-finetune", "not_run")
 	g.experiment(growAt(11, 9), "lora-finetune", "fail")
 	want := []string{
-		"A skill for lora-finetune may be worth drafting (3 records since " + growDay(growAt(10, 9)) + ", 1 verified): if this task is of that kind and the person is answering you, " + growGuide + " says how.",
-		"A skill for batch_inference may be worth drafting (3 records since " + growDay(growAt(8, 9)) + ", 1 verified): if this task is of that kind and the person is answering you, " + growGuide + " says how.",
+		"A skill for lora-finetune is worth drafting (3 records since " + growDay(growAt(10, 9)) + ", 1 verified): when you finish a task of that kind with the person answering you, read " + growGuide + " before your final message.",
+		"A skill for batch_inference is worth drafting (3 records since " + growDay(growAt(8, 9)) + ", 1 verified): when you finish a task of that kind with the person answering you, read " + growGuide + " before your final message.",
 		line,
 		"workloads noted here: lora-finetune, batch_inference, ios-testflight-release, none-verified, two-dates-close, one-date (reuse one when you note a task of that kind)",
 	}
@@ -180,19 +184,142 @@ func TestSkillsGrowBrief(t *testing.T) {
 		g.note(growAt(14, 9+i), fmt.Sprintf("more-%d", i), "verified")
 	}
 	got := strings.Split(g.brief(g.m.dir), "\n")
-	if len(got) != 4 || !strings.HasPrefix(got[0], "A skill for fourth may be worth drafting ") || !strings.HasPrefix(got[2], "A skill for batch_inference may be worth drafting ") ||
+	if len(got) != 4 || !strings.HasPrefix(got[0], "A skill for fourth is worth drafting ") || !strings.HasPrefix(got[2], "A skill for batch_inference is worth drafting ") ||
 		got[3] != "workloads noted here: more-3, more-2, more-1, more-0, fourth, lora-finetune, batch_inference, ios-testflight-release (reuse one when you note a task of that kind)" {
 		t.Errorf("brief printed\n%s", strings.Join(got, "\n"))
 	}
 	// Records over 90 days old count toward none; a lock that cannot be read leaves no candidate.
 	g.now = growAt(6, 9).Add(91 * 24 * time.Hour)
-	if got := g.brief(g.m.dir); strings.Contains(got, "skill for ios-testflight-release may") || !strings.Contains(got, "skill for fourth may") {
+	if got := g.brief(g.m.dir); strings.Contains(got, "skill for ios-testflight-release is") || !strings.Contains(got, "skill for fourth is") {
 		t.Errorf("91 days on brief printed\n%s", got)
 	}
 	g.now = growAt(20, 12)
 	g.write(".openmachine/skills.lock", "{")
 	if got := g.brief(g.m.dir); strings.Contains(got, "worth drafting") || !strings.HasPrefix(got, "workloads noted here: ") {
 		t.Errorf("with a lock it cannot read brief printed\n%s", got)
+	}
+}
+
+// record tells the agent of a candidate that the record it wrote concerns, in one more line
+// after what it prints without one: a new skill for its workload, or a new version of the
+// skill it names or that covers its workload.
+func TestSkillsGrowRecord(t *testing.T) {
+	g := growHome(t)
+	// record writes at this moment, so the records before it are put from it.
+	start := time.Now()
+	g.now = start.Add(-time.Minute)
+	ago := func(hours int) time.Time { return start.Add(-time.Duration(hours) * time.Hour) }
+	w := "ios-testflight-release"
+	// said is what record prints after the ID and the line of what it wrote.
+	said := func(doc string) string {
+		t.Helper()
+		lines := strings.SplitAfterN(g.m.ok(doc, "record"), "\n", 3)
+		if len(lines) != 3 || lines[1] != g.m.ok("", "query", "records", "id="+strings.TrimSpace(lines[0])) {
+			t.Fatalf("record printed %q", lines)
+		}
+		return lines[2]
+	}
+	note := func(changes ...string) string {
+		return memDoc(memNote, append([]string{`workload: "` + w + `"`, `outcome: "verified"`}, changes...)...)
+	}
+	draft := func(records, verified int) string {
+		return fmt.Sprintf("om memory: a skill for %s is now worth drafting (%d records since %s, %d verified). If the person is answering you in this session, "+
+			"then before your final message read %s and do as it says: draft, try, then ask them once. In a run nobody watches, do nothing.\n", w, records, growDay(ago(60)), verified, growGuide)
+	}
+	// Two records and a third none of which is verified are no candidate. The note that makes
+	// one is told so, and after it a task note, which counts toward none, and an experiment
+	// whose own words are near the workload; a record of another workload or of none is not.
+	g.note(ago(60), w, "failed")
+	g.note(ago(30), w, "corrected")
+	for i, c := range []struct{ doc, want string }{
+		{note("outcome"), ""},
+		{note(), draft(4, 1)},
+		{note(`workload: "another"`), ""},
+		{note("workload"), ""},
+		{note(`kind: "task"`, "source"), draft(4, 1)},
+		{memDoc(memExperiment, `workload: "iOS TestFlight release"`, `machines: ["mac-1"]`), draft(5, 2)},
+	} {
+		if got := said(c.doc); got != c.want {
+			t.Errorf("record %d printed %q after its line, want %q", i, got, c.want)
+		}
+	}
+	// A temporary place has a store of its own, and no candidate.
+	temporary, err := os.MkdirTemp("/tmp", "omtmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(temporary) })
+	app := g.m.dir
+	g.m.dir = temporary
+	first := g.m.new(note(), "record")
+	files, _ := filepath.Glob(filepath.Join(g.home, ".openmachine", "scratch", "*", "*", "records", first+".md"))
+	if len(files) != 1 {
+		t.Fatalf("%s is in %v", first, files)
+	}
+	for _, at := range []time.Time{ago(60), ago(30)} {
+		id := "NOTE-" + at.UTC().Format("20060102T150405.000000Z") + "-00000000"
+		g.write(strings.TrimPrefix(filepath.Dir(files[0]), g.home)+"/"+id+".md", strings.ReplaceAll(g.read(strings.TrimPrefix(files[0], g.home)), first, id))
+	}
+	if got := said(note()); got != "" {
+		t.Errorf("in a temporary place record printed %q after its line", got)
+	}
+	g.m.dir = app
+	// While a draft waits nothing is said; once it is installed its workload is no new candidate.
+	g.draft(growMD("ios-release"), "--workload", w)
+	if got := said(note()); got != "" {
+		t.Errorf("while a draft waits record printed %q after its line", got)
+	}
+	g.ok("", "approve", "ios-release", "--version", growID(g.read(".openmachine/drafts/ios-release/SKILL.md"))[:16], "--author", "bella")
+	if got := said(note()); got != "" {
+		t.Errorf("with the skill installed record printed %q after its line", got)
+	}
+	// Records of its workload since it was approved, as a new candidate needs them: an update,
+	// for a record of the workload and for one that names the skill. Two that name it as gone
+	// wrong: a fix. It was approved as of a minute before this test's seven records.
+	g.note(start.Add(30*time.Hour), w, "unverified")
+	update := fmt.Sprintf("om memory: the skill ios-release has 7 more records of %s since %s. If the person is answering you in this session, "+
+		"then before your final message read %s to propose an update, and ask them once. In a run nobody watches, do nothing.\n", w, growDay(g.now), growGuide)
+	fix := fmt.Sprintf("om memory: the skill ios-release went wrong 2 times since %s. If the person is answering you in this session, "+
+		"then before your final message read %s to propose a fix, and ask them once. In a run nobody watches, do nothing.\n", growDay(g.now), growGuide)
+	for i, c := range []struct{ doc, want string }{
+		{note(), update},
+		{note("workload", `skill: "ios-release"`, `outcome: "failed"`), update},
+		{note("workload", `skill: "ios-release"`, `outcome: "corrected"`), fix},
+	} {
+		if got := said(c.doc); got != c.want {
+			t.Errorf("with the skill installed record %d printed %q after its line, want %q", i, got, c.want)
+		}
+	}
+	// With another workload a candidate too: nothing from a store read only in part; then a
+	// record that concerns both candidates is told of the first alone, and one of the
+	// workload of that workload's.
+	also := `workload: "android-play-upload"`
+	g.note(ago(60), "android-play-upload", "failed")
+	g.note(ago(30), "android-play-upload", "verified")
+	memPut(t, g.m.store, "elsewhere", "records", "NOTE-20260101T000000.000000Z-00000000", "kind: \"note\"\ntitle: \"Another project's\"\nproject: \"elsewhere\"\n")
+	locked := filepath.Join(g.m.store, "elsewhere", "records")
+	os.Chmod(locked, 0)
+	_, out, _ := g.m.run(note(also), "record")
+	os.Chmod(locked, 0o700)
+	if strings.Count(out, "\n") != 2 && os.Geteuid() != 0 { // root reads it all the same
+		t.Errorf("with a folder of the store it cannot read record printed %q", out)
+	}
+	if got, want := said(note(also, `skill: "ios-release"`))+said(note(also)), fix+strings.Replace(draft(5, 4), w, "android-play-upload", 1); got != want {
+		t.Errorf("with two candidates the records printed %q after their lines, want %q", got, want)
+	}
+
+	// After the person turned the workload down, nothing until three more records.
+	g = growHome(t)
+	g.now = start.Add(-time.Minute)
+	g.note(ago(60), w, "verified")
+	g.note(ago(30), w, "failed")
+	g.note(ago(10), w, "verified")
+	g.ok("", "reject", "--workload", w, "--author", "bella", "--reason", "not worth it")
+	if got := said(note()) + said(note()); got != "" {
+		t.Errorf("two records after a rejection printed %q after their lines", got)
+	}
+	if got := said(note()); got != draft(6, 5) {
+		t.Errorf("the third record after a rejection printed %q after its line, want %q", got, draft(6, 5))
 	}
 }
 
@@ -354,7 +481,7 @@ func TestSkillsDraft(t *testing.T) {
 		t.Errorf("show printed\n%s", got)
 	}
 	// Neither workload it names is a new candidate now; the third still is.
-	if got := g.brief(g.m.dir); strings.Contains(got, "skill for "+w+" may") || strings.Contains(got, "skill for "+also+" may") || !strings.HasPrefix(got, "A skill for android-play-upload may be worth drafting (3 records since ") || strings.Contains(got, "skill draft") {
+	if got := g.brief(g.m.dir); strings.Contains(got, "skill for "+w+" is") || strings.Contains(got, "skill for "+also+" is") || !strings.HasPrefix(got, "A skill for android-play-upload is worth drafting (3 records since ") || strings.Contains(got, "skill draft") {
 		t.Errorf("after approve brief printed\n%s", got)
 	}
 	g.refused("no candidate yet: the skill testflight covers "+w+": draft its new version with --update testflight", "draft", "--file", file, "--workload", w)
@@ -367,7 +494,7 @@ func TestSkillsDraft(t *testing.T) {
 	if len(all) != 2 || fmt.Sprint(all[0]) != "map[at:"+g.now.UTC().Format("2006-01-02T15:04:05Z")+" author: name:testflight reason:removed workload:"+w+"]" || all[1]["workload"] != also {
 		t.Errorf("after remove rejected.json holds %v", all)
 	}
-	if got := g.brief(g.m.dir); strings.Contains(got, "skill for "+w+" may") || strings.Contains(got, "skill for "+also+" may") {
+	if got := g.brief(g.m.dir); strings.Contains(got, "skill for "+w+" is") || strings.Contains(got, "skill for "+also+" is") {
 		t.Errorf("after remove brief printed\n%s", got)
 	}
 }
@@ -442,7 +569,7 @@ func TestSkillsReject(t *testing.T) {
 	}
 	g.refused("no candidate yet: "+w+" needs more records for a skill", "draft", "--file", file, "--workload", w)
 	g.note(growAt(21, 11), w, "verified")
-	if got := g.brief(g.m.dir); !strings.HasPrefix(got, "A skill for "+w+" may be worth drafting (6 records since "+growDay(growAt(6, 9))+", 3 verified): ") {
+	if got := g.brief(g.m.dir); !strings.HasPrefix(got, "A skill for "+w+" is worth drafting (6 records since "+growDay(growAt(6, 9))+", 3 verified): ") {
 		t.Errorf("three records after a rejection brief printed\n%s", got)
 	}
 	if got := g.ok("", "draft", "--file", file, "--workload", w); !strings.HasPrefix(got, "rejected before ("+rejectedOn+"): not worth it\ndraft play-upload saved: version ") {
@@ -606,7 +733,7 @@ func TestSkillsGrowUnreadable(t *testing.T) {
 	g.draft(growMD("ios-release"), "--workload", w)
 	g.ok("", "approve", "ios-release", "--version", growID(g.read(".openmachine/drafts/ios-release/SKILL.md"))[:16], "--author", "bella")
 	g.three(also, 8)
-	if got := g.brief(g.m.dir); strings.Contains(got, "skill for "+w+" may") || !strings.Contains(got, "skill for "+also+" may") {
+	if got := g.brief(g.m.dir); strings.Contains(got, "skill for "+w+" is") || !strings.Contains(got, "skill for "+also+" is") {
 		t.Errorf("brief printed\n%s", got)
 	}
 	// A lock lost with om's links left.
@@ -679,7 +806,7 @@ func TestSkillsGrowUpdate(t *testing.T) {
 		t.Errorf("the skill rests on\n%s", v1)
 	}
 	approved := growDay(g.now)
-	fix := "The skill ios-release went wrong 2 times since " + approved + ": if this task uses it, " + growGuide + " says how to propose a fix."
+	fix := "The skill ios-release went wrong 2 times since " + approved + ": when you finish a task that used it with the person answering you, read " + growGuide + " before your final message to propose a fix."
 	workloads := "workloads noted here: " + w + " (reuse one when you note a task of that kind)"
 
 	// One record that names it as failed: nothing. A second, an experiment: a fix is proposed.
@@ -739,7 +866,7 @@ func TestSkillsGrowUpdate(t *testing.T) {
 	}
 	g.note(growAt(24, 9), w, "verified")
 	more := func(n int) string {
-		return fmt.Sprintf("The skill ios-release has %d more records of %s since %s: if this task uses it, %s says how to propose an update.", n, w, approved, growGuide)
+		return fmt.Sprintf("The skill ios-release has %d more records of %s since %s: when you finish a task of that kind with the person answering you, read %s before your final message to propose an update.", n, w, approved, growGuide)
 	}
 	if got := g.brief(g.m.dir); got != more(3)+"\n"+workloads {
 		t.Errorf("brief printed\n%s\nwant\n%s", got, more(3)+"\n"+workloads)

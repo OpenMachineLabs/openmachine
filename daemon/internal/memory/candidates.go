@@ -23,7 +23,7 @@ const (
 	DraftAim       = 150                 // the lines of a draft's SKILL.md past which it is remarked on
 	DraftLines     = 500                 // and past which it is refused
 
-	briefCandidates = 3 // the candidate lines brief prints
+	briefCandidates = 3 // the candidates brief lists
 	briefWorkloads  = 8 // the workloads brief names
 )
 
@@ -250,30 +250,41 @@ func (c *command) candidates(g Grown) []Candidate {
 	return append(found, fresh...)
 }
 
-// grownLines are brief's lines on skills: while no draft waits, the candidates that bear on
-// this place, at most three; then the place's newest workloads. A temporary place gets none.
-func (c *command) grownLines() {
+// briefed are the candidates brief lists: those that bear on this place, at most three, and
+// none while a draft waits, in a temporary place or when what om skills holds cannot be
+// read. It also returns the skills installed.
+func (c *command) briefed() (here []Candidate, skills []Skill) {
+	if c.place.key != "" {
+		return nil, nil
+	}
+	g := c.grown()
+	if g.Draft != "" {
+		return nil, nil
+	}
+	for _, n := range c.candidates(g) {
+		if n.Here && len(here) < briefCandidates {
+			here = append(here, n)
+		}
+	}
+	return here, g.Skills
+}
+
+// grownLines are brief's lines on skills, written to w: the candidates it lists, then the
+// place's newest workloads. A temporary place gets none.
+func (c *command) grownLines(w io.Writer) {
 	if c.place.key != "" || c.grown == nil {
 		return
 	}
 	guide := c.self + " memory guide skill"
-	switch g := c.grown(); {
-	case g.Unread, g.Draft != "":
-	default:
-		listed := 0
-		for _, n := range c.candidates(g) {
-			if !n.Here || listed == briefCandidates {
-				continue
-			}
-			listed++
-			switch n.Kind {
-			case New:
-				fmt.Fprintf(c.stdout, "A skill for %s may be worth drafting (%d records since %s, %d verified): if this task is of that kind and the person is answering you, %s says how.\n", n.Workload, n.Count, day(n.Since), n.Verified, guide)
-			case Failures:
-				fmt.Fprintf(c.stdout, "The skill %s went wrong %d times since %s: if this task uses it, %s says how to propose a fix.\n", n.Skill, n.Count, day(n.Since), guide)
-			case More:
-				fmt.Fprintf(c.stdout, "The skill %s has %d more records of %s since %s: if this task uses it, %s says how to propose an update.\n", n.Skill, n.Count, n.Workload, day(n.Since), guide)
-			}
+	here, _ := c.briefed()
+	for _, n := range here {
+		switch n.Kind {
+		case New:
+			fmt.Fprintf(w, "A skill for %s is worth drafting (%d records since %s, %d verified): when you finish a task of that kind with the person answering you, read %s before your final message.\n", n.Workload, n.Count, day(n.Since), n.Verified, guide)
+		case Failures:
+			fmt.Fprintf(w, "The skill %s went wrong %d times since %s: when you finish a task that used it with the person answering you, read %s before your final message to propose a fix.\n", n.Skill, n.Count, day(n.Since), guide)
+		case More:
+			fmt.Fprintf(w, "The skill %s has %d more records of %s since %s: when you finish a task of that kind with the person answering you, read %s before your final message to propose an update.\n", n.Skill, n.Count, n.Workload, day(n.Since), guide)
 		}
 	}
 	var workloads []string
@@ -283,7 +294,36 @@ func (c *command) grownLines() {
 		}
 	}
 	if len(workloads) > 0 {
-		fmt.Fprintf(c.stdout, "workloads noted here: %s (reuse one when you note a task of that kind)\n", strings.Join(workloads, ", "))
+		fmt.Fprintf(w, "workloads noted here: %s (reuse one when you note a task of that kind)\n", strings.Join(workloads, ", "))
+	}
+}
+
+// candidate says, once the record d is written, the first candidate brief lists here that d
+// concerns, by its workload or by the skill it names: a new version of that skill or of
+// the skill for that workload, else a new skill for the workload. It is said at the end of
+// a task of that kind, while the person can still answer, and never of a store read in part.
+func (c *command) candidate(d *doc) {
+	workload, skill := d.str("workload"), d.str("skill")
+	if c.unread || workload == "" && skill == "" {
+		return
+	}
+	// A workload is the one d names when it is spelled so, or near it, as an experiment's is counted.
+	same := func(w string) bool { return workload != "" && nearProject(w, workload) }
+	guide := c.self + " memory guide skill"
+	here, skills := c.briefed()
+	for _, n := range here {
+		of := n.Skill == skill || slices.ContainsFunc(skills, func(s Skill) bool { return s.Name == n.Skill && slices.ContainsFunc(s.Workloads, same) })
+		switch {
+		case n.Kind == New && same(n.Workload):
+			fmt.Fprintf(c.stdout, "om memory: a skill for %s is now worth drafting (%d records since %s, %d verified). If the person is answering you in this session, then before your final message read %s and do as it says: draft, try, then ask them once. In a run nobody watches, do nothing.\n", n.Workload, n.Count, day(n.Since), n.Verified, guide)
+		case n.Kind == Failures && of:
+			fmt.Fprintf(c.stdout, "om memory: the skill %s went wrong %d times since %s. If the person is answering you in this session, then before your final message read %s to propose a fix, and ask them once. In a run nobody watches, do nothing.\n", n.Skill, n.Count, day(n.Since), guide)
+		case n.Kind == More && of:
+			fmt.Fprintf(c.stdout, "om memory: the skill %s has %d more records of %s since %s. If the person is answering you in this session, then before your final message read %s to propose an update, and ask them once. In a run nobody watches, do nothing.\n", n.Skill, n.Count, n.Workload, day(n.Since), guide)
+		default:
+			continue
+		}
+		return
 	}
 }
 

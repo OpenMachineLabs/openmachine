@@ -18,8 +18,8 @@ func TestSkillsGuide(t *testing.T) {
 	want := "\nSKILLS\n" +
 		"A skill is how to do a kind of task that comes back, and where it goes wrong;\n" +
 		"every agent on this computer reads it when a task matches its description.\n" +
-		"- brief names a skill candidate and your task was of that kind, or the person\n" +
-		"  asks you to make a skill: /x/bin/om memory guide skill\n" +
+		"- brief, or om after a write, names a skill candidate and your task was of\n" +
+		"  that kind, or the person asks you to make a skill: /x/bin/om memory guide skill\n" +
 		"- the person gives you a skill to add (a link or a file): /x/bin/om skills add SOURCE\n" +
 		"  and show them what it prints; after their yes, run the command its last\n" +
 		"  lines give. If it says the skill waits for review, they review it in the\n" +

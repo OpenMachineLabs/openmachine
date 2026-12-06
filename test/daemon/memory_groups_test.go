@@ -76,7 +76,8 @@ func TestMemoryGroups(t *testing.T) {
 	}
 	same("the yes")
 
-	// Desktop's brief names its group, and lists its own, then the group's, never a membership.
+	// Desktop's brief names its group, and lists its own under the first head, then the group's
+	// under the second, never a membership.
 	m.in("acme-desktop")
 	brief := m.ok("", "brief")
 	var ids []string
@@ -84,9 +85,9 @@ func TestMemoryGroups(t *testing.T) {
 		ids = append(ids, line[0])
 	}
 	cloud := memIDs(m.ok("", "query", "knowledge", "project=acme-cloud", "topic=b,b2"))
-	want := slices.Concat([]string{desktop, cloud[1], cloud[0]}, memIDs(m.ok("", "query", "knowledge", "project=acme", "topic=a")))
-	if !strings.HasPrefix(brief, "om memory: project acme-desktop (group acme, with acme, acme-cloud), this computer mac-1.") ||
-		strings.Contains(brief, "\tgroup ") || len(ids) != 5 || !slices.Equal(ids[:4], want) {
+	want := slices.Concat(memIDs(memDecided), []string{desktop}, memIDs(memFound), []string{cloud[1], cloud[0]}, memIDs(m.ok("", "query", "knowledge", "project=acme", "topic=a")))
+	if !strings.HasPrefix(brief, "om memory: project acme-desktop (group acme, with acme, acme-cloud), this computer mac-1.\n") ||
+		strings.Contains(brief, "\tgroup ") || len(ids) != 8 || !slices.Equal(ids[:6], want) {
 		t.Errorf("brief in acme-desktop printed\n%s\nwant %v", brief, want)
 	}
 
@@ -410,7 +411,7 @@ func TestMemoryGroupMemberCase(t *testing.T) {
 	for _, line := range memLines(brief)[1:] {
 		ids = append(ids, line[0])
 	}
-	if len(ids) < 3 || !slices.Equal(ids[1:3], []string{cloud, older}) {
+	if len(ids) < 5 || !slices.Equal(ids[3:5], []string{cloud, older}) {
 		t.Errorf("brief in acme printed\n%s\nwant %s and %s after acme's own", brief, cloud, older)
 	}
 }

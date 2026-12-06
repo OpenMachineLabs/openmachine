@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -24,17 +26,20 @@ func init() {
 }
 
 // memAgents is each agent setup knows, in its order: its name, its folder in the home and
-// the file its line goes in.
+// the file there its line goes in. Antigravity CLI's is Gemini CLI's.
 var memAgents = [][3]string{
-	{"Claude Code", ".claude", "CLAUDE.md"}, {"Codex", ".codex", "AGENTS.md"}, {"Gemini CLI", ".gemini", "GEMINI.md"},
-	{"GitHub Copilot", ".copilot", "copilot-instructions.md"}, {"OpenCode", ".config/opencode", "AGENTS.md"}, {"Qwen Code", ".qwen", "QWEN.md"},
-	{"Goose", ".config/goose", ".goosehints"}, {"Factory Droid", ".factory", "AGENTS.md"}, {"Amp", ".config/amp", "AGENTS.md"},
-	{"Crush", ".config/crush", "CRUSH.md"}, {"Zed", ".config/zed", "AGENTS.md"}, {"Kiro", ".kiro", "steering/om-memory.md"}, {"Auggie", ".augment", "rules/om-memory.md"},
+	{"Claude Code", ".claude", ".claude/CLAUDE.md"}, {"Codex", ".codex", ".codex/AGENTS.md"}, {"Gemini CLI", ".gemini", ".gemini/GEMINI.md"},
+	{"Antigravity CLI", ".gemini/antigravity-cli", ".gemini/GEMINI.md"},
+	{"GitHub Copilot", ".copilot", ".copilot/copilot-instructions.md"}, {"OpenCode", ".config/opencode", ".config/opencode/AGENTS.md"}, {"Qwen Code", ".qwen", ".qwen/QWEN.md"},
+	{"Goose", ".config/goose", ".config/goose/.goosehints"}, {"Factory Droid", ".factory", ".factory/AGENTS.md"}, {"Amp", ".config/amp", ".config/amp/AGENTS.md"},
+	{"Crush", ".config/crush", ".config/crush/CRUSH.md"}, {"Zed", ".config/zed", ".config/zed/AGENTS.md"}, {"Kiro", ".kiro", ".kiro/steering/om-memory.md"}, {"Auggie", ".augment", ".augment/rules/om-memory.md"},
 }
 
-// The line setup writes for an om started as /x/bin/om, and what has that om run unasked, or ask first.
+// The line setup writes for an om started as /x/bin/om, the line an older om wrote, and what
+// has that om run unasked, or ask first.
 const (
-	memLine = "At the start of every task, and when I ask you to remember something, run /x/bin/om memory brief and follow it."
+	memLine = "At the start of every task and after your context is compacted, run /x/bin/om memory brief and follow it, unless its output is in your context now. Before you end a turn, keep in om memory what the person decided or prefers beyond this task or asked you to remember, and what your work found or did."
+	memOld  = "At the start of every task, and when I ask you to remember something, run /x/bin/om memory brief and follow it."
 	memRule = `prefix_rule(pattern = ["/x/bin/om", "memory", ["brief", "guide", "get", "query", "record", "propose", "mark", "groups", "group"]], decision = "allow", justification = "Open Machine memory: reads and writes only ~/.openmachine")
 prefix_rule(pattern = ["/x/bin/om", "skills", ["draft", "list", "show", "reject"]], decision = "allow", justification = "Open Machine skills: reads skills and writes only drafts in ~/.openmachine/drafts")
 prefix_rule(pattern = ["/x/bin/om", "memory", ["forget", "restore"]], decision = "prompt", justification = "Open Machine memory: forget erases a memory for good and restore brings one back, so the person says yes first")
@@ -73,7 +78,43 @@ priority = 200
 	memWrite = `"~/.openmachine/memory",
         "~/.openmachine/scratch",
         "~/.openmachine/drafts"`
-	memMade = "{\n  \"permissions\": {\n    \"allow\": [\n      " + memAllow + "\n    ],\n    \"ask\": [\n      " + memAsk + "\n    ]\n  },\n  \"sandbox\": {\n    \"filesystem\": {\n      \"allowWrite\": [\n        " + memWrite + "\n      ]\n    }\n  }\n}\n"
+	// memHooks is the hooks key of an agent's settings that hold om's two groups alone, as setup indents it.
+	memHooks = `"hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/x/bin/om memory hook start || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/x/bin/om memory hook prompt || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }`
+	memMade = "{\n  \"permissions\": {\n    \"allow\": [\n      " + memAllow + "\n    ],\n    \"ask\": [\n      " + memAsk + "\n    ]\n  },\n  \"sandbox\": {\n    \"filesystem\": {\n      \"allowWrite\": [\n        " + memWrite + "\n      ]\n    }\n  },\n  " + memHooks + "\n}\n"
+	// memHooked is the settings setup makes for an agent that gets only the hooks, and memKiro Kiro CLI's.
+	memHooked = "{\n  " + memHooks + "\n}\n"
+	memKiro   = `{
+  "version": "v1",
+  "hooks": [
+    {"name": "om-memory-start", "trigger": "SessionStart", "action": {"type": "command", "command": "/x/bin/om memory hook start || true"}, "timeout": 10, "enabled": true},
+    {"name": "om-memory-compact", "trigger": "PostCompact", "action": {"type": "command", "command": "/x/bin/om memory hook start || true"}, "timeout": 10, "enabled": true},
+    {"name": "om-memory-prompt", "trigger": "UserPromptSubmit", "action": {"type": "command", "command": "/x/bin/om memory hook prompt || true"}, "timeout": 10, "enabled": true}
+  ]
+}
+`
 )
 
 // memSetup gives the test a home that holds the folder of each agent named, or of every
@@ -153,9 +194,9 @@ func (m *mem) all(state string, files map[string]string, args ...string) {
 		m.t.Errorf("om memory setup %q: exit %d, %q", args, code, errs)
 	}
 	for _, agent := range memAgents {
-		want := state + " " + agent[1] + "/" + agent[2]
+		want := state + " " + agent[2]
 		if _, err := os.Stat(filepath.Join(m.home, agent[1])); err != nil {
-			want = "not found " + agent[1] + "/" + agent[2]
+			want = "not found " + agent[2]
 		} else if file := files[agent[0]]; file != "" {
 			want = state + " " + file
 		}
@@ -237,7 +278,7 @@ func TestMemorySetup(t *testing.T) {
 	theirs := [][3]string{
 		{".claude/CLAUDE.md", "# Mine\n\nUse tabs.\n", "\n" + memLine + "\n"},
 		{".codex/AGENTS.md", "No line break at its end", "\n\n" + memLine},
-		{".gemini/GEMINI.md", "a\r\nb\r\n", "\r\n" + memLine + "\r\n"},
+		{".gemini/GEMINI.md", "a\r\nb\r\n", "\r\n" + memLine + "\r\n"}, // one line serves Antigravity CLI too
 		{".copilot/copilot-instructions.md", "", memLine + "\n"},
 		{".config/opencode/AGENTS.md", "mine\n", "\n" + memLine + "\n"},
 		{".qwen/QWEN.md", "a\r\nb", "\r\n\r\n" + memLine},
@@ -283,10 +324,13 @@ func TestMemorySetup(t *testing.T) {
 			t.Errorf("%s holds %q, want %q", file[0], got, file[1]+file[2])
 		}
 	}
-	gained := strings.NewReplacer("\"Bash(git status)\"\n", "\"Bash(git status)\",\n      "+memAllow+"\n", "\"deny\": []", "\"deny\": [],\n    \"ask\": [\n      "+memAsk+"\n    ]", "\"/tmp/x\"\n", "\"/tmp/x\",\n        "+memWrite+"\n").Replace(settings)
+	gained := strings.NewReplacer("\"Bash(git status)\"\n", "\"Bash(git status)\",\n      "+memAllow+"\n", "\"deny\": []", "\"deny\": [],\n    \"ask\": [\n      "+memAsk+"\n    ]", "\"/tmp/x\"\n", "\"/tmp/x\",\n        "+memWrite+"\n",
+		"\"caf\\u00e9\": null\n", "\"caf\\u00e9\": null,\n  "+memHooks+"\n").Replace(settings)
 	for name, want := range map[string]string{
 		".config/goose/.goosehints": memLine + "\n", ".kiro/steering/om-memory.md": memLine + "\n", ".augment/rules/om-memory.md": memLine + "\n",
 		".codex/rules/om-memory.rules": memRule, ".gemini/policies/om-memory.toml": memPolicy, ".claude/settings.json": gained,
+		// The hooks: a missing file is made for the agents whose own settings hold them, and Kiro CLI's is om's own.
+		".codex/hooks.json": memHooked, ".qwen/settings.json": memHooked, ".factory/settings.json": memHooked, ".kiro/hooks/om-memory.json": memKiro,
 	} {
 		if got := m.get(name); got != want {
 			t.Errorf("%s holds %q, want %q", name, got, want)
@@ -301,7 +345,7 @@ func TestMemorySetup(t *testing.T) {
 
 	// A second run and --status write nothing, and say the same.
 	for _, args := range [][]string{nil, {"--status"}} {
-		if code, stands, errs := m.unchanged(args...); code != 0 || errs != "" || slices.ContainsFunc(memAgents, func(agent [3]string) bool { return stands[agent[0]] != "on "+agent[1]+"/"+agent[2] }) {
+		if code, stands, errs := m.unchanged(args...); code != 0 || errs != "" || slices.ContainsFunc(memAgents, func(agent [3]string) bool { return stands[agent[0]] != "on "+agent[2] }) {
 			t.Errorf("om memory setup %q, run again: exit %d, %v, %q", args, code, stands, errs)
 		}
 	}
@@ -311,6 +355,7 @@ func TestMemorySetup(t *testing.T) {
 	m.all("off", nil, "--remove")
 	after := memHeld(m.tree())
 	for name, want := range map[string]string{".config/goose/.goosehints": `-rw-r--r-- ""`, ".codex/rules": "d", ".gemini/policies": "d", ".kiro/steering": "d", ".augment/rules": "d",
+		".codex/hooks.json": `-rw-r--r-- "{}\n"`, ".qwen/settings.json": `-rw-r--r-- "{}\n"`, ".factory/settings.json": `-rw-r--r-- "{}\n"`, ".kiro/hooks": "d",
 		".openmachine": "drwx------", ".openmachine/memory": "drwx------", ".openmachine/scratch": "drwx------", ".openmachine/drafts": "drwx------"} {
 		if made := filepath.Join(m.home, name); first[made] != "" || !strings.HasPrefix(after[made], want) {
 			t.Errorf("after --remove %s, which setup made, is %q; want %q", name, after[made], want)
@@ -333,7 +378,8 @@ func TestMemorySetup(t *testing.T) {
 }
 
 // What v0.3.5 to v0.3.7 wrote is replaced: forget and restore are asked, the rest allowed, and
-// the sandbox writes only the store's folders. The person's own entries stay.
+// the sandbox writes only the store's folders. So is the line an om before the hooks wrote,
+// which has its agent on until then. The person's own entries stay.
 func TestMemorySetupUpgrade(t *testing.T) {
 	t.Parallel()
 	m := memSetup(t, "Claude Code", "Codex", "Gemini CLI")
@@ -341,12 +387,14 @@ func TestMemorySetupUpgrade(t *testing.T) {
 	m.put(".codex/rules/om-memory.rules", `prefix_rule(pattern = ["/x/bin/om", "memory"], decision = "allow", justification = "Open Machine memory: reads and writes only ~/.openmachine/memory")`+"\n")
 	m.put(".gemini/policies/om-memory.toml", "[[rule]]\ntoolName = \"run_shell_command\"\ncommandPrefix = \"/x/bin/om memory\"\ndecision = \"allow\"\npriority = 100\n")
 	for _, agent := range memAgents[:3] {
-		m.put(agent[1]+"/"+agent[2], memLine+"\n")
+		m.put(agent[2], "Mine.\n\n"+memOld+"\nMine too.\n")
 	}
+	m.all("on", nil, "--status")
 	m.all("on", nil)
 	for name, want := range map[string]string{
-		".claude/settings.json":        "{\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(npm test)\",\n      " + memAllow + "\n    ],\n    \"ask\": [\n      \"Bash(git push *)\",\n      " + memAsk + "\n    ]\n  },\n  \"sandbox\": {\n    \"filesystem\": {\n      \"allowWrite\": [\n        " + memWrite + "\n      ]\n    }\n  }\n}\n",
+		".claude/settings.json":        "{\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(npm test)\",\n      " + memAllow + "\n    ],\n    \"ask\": [\n      \"Bash(git push *)\",\n      " + memAsk + "\n    ]\n  },\n  \"sandbox\": {\n    \"filesystem\": {\n      \"allowWrite\": [\n        " + memWrite + "\n      ]\n    }\n  },\n  " + memHooks + "\n}\n",
 		".codex/rules/om-memory.rules": memRule, ".gemini/policies/om-memory.toml": memPolicy,
+		".claude/CLAUDE.md": "Mine.\n\n" + memLine + "\nMine too.\n", ".codex/AGENTS.md": "Mine.\n\n" + memLine + "\nMine too.\n", ".gemini/GEMINI.md": "Mine.\n\n" + memLine + "\nMine too.\n",
 	} {
 		if got := m.get(name); got != want {
 			t.Errorf("%s holds %q, want %q", name, got, want)
@@ -370,7 +418,7 @@ func TestMemorySetupLine(t *testing.T) {
 	other := strings.Replace(memLine, "/x/bin/om", "/y/bin/om", 1)
 	spaced := strings.Replace(memLine, "/x/bin/om", `'/Users/a/Library/Application Support/Bob'\''s/om'`, 1)
 	reworded := []string{
-		strings.Replace(memLine, "follow it.", "follow it!", 1), "- " + memLine, memLine + " ", strings.Replace(memLine, "At the start", "at the start", 1),
+		strings.Replace(memLine, "found or did.", "found or did!", 1), strings.Replace(memOld, "follow it.", "follow it!", 1), "- " + memLine, memLine + " ", strings.Replace(memLine, "At the start", "at the start", 1),
 		strings.Replace(memLine, "/x/bin/om", "/a b/om", 1), strings.Replace(memLine, "/x/bin/om", "'/x/bin/om'", 1), strings.Replace(memLine, "/x/bin/om memory", "/x/bin/om  memory", 1),
 		strings.Replace(memLine, "/x/bin/om", "om memory query records, then /x/bin/om", 1), strings.Replace(memLine, "/x/bin/om ", "", 1),
 	}
@@ -384,7 +432,17 @@ func TestMemorySetupLine(t *testing.T) {
 		{"a\r\n" + other + "\r\n", "a\r\n" + memLine + "\r\n", "a\r\n"},
 		{strings.Replace(memLine, "/x/bin/om", "om", 1) + "\n", memLine + "\n", ""},
 		{"a\n" + spaced, "a\n" + memLine, "a"},
-		{other + "\n" + other + "\n", memLine + "\n" + memLine + "\n", ""},
+		// So is the line an older om wrote, whatever om it names; --remove takes out either.
+		{"a\n\n" + memOld + "\nb\n", "a\n\n" + memLine + "\nb\n", "a\nb\n"},
+		// With more than one, the first becomes the line and the others come out.
+		{other + "\n" + other + "\n", memLine + "\n", ""},
+		{"Mine.\n\n" + memOld + "\n" + memLine + "\n", "Mine.\n\n" + memLine + "\n", "Mine.\n"},
+		{"a\n" + memLine + "\n\n" + memOld + "\nb\n", "a\n" + memLine + "\nb\n", "a\nb\n"},
+		// A last one with no line break takes the break before it, as --remove does.
+		{"a\n\n" + memOld + "\n\n" + memLine, "a\n\n" + memLine, "a"},
+		{"a\r\n" + other + "\r\n" + memLine, "a\r\n" + memLine, "a"},
+		{strings.Replace(memOld, "/x/bin/om", "om", 1), memLine, ""},
+		{"a\n" + strings.Replace(memOld, "/x/bin/om", `'/Users/a/Library/Application Support/Bob'\''s/om'`, 1) + "\r\n", "a\n" + memLine + "\r\n", "a\n"},
 		// A carriage return that ends the person's text is theirs, and comes back.
 		{"a\r", "a\r\n\n" + memLine, "a\r"},
 		{"a\r\nb\r", "a\r\nb\r\r\n\r\n" + memLine, "a\r\nb\r"},
@@ -396,8 +454,9 @@ func TestMemorySetupLine(t *testing.T) {
 	} {
 		m := memSetup(t, "Zed")
 		m.put(".config/zed/AGENTS.md", c.first)
+		// An agent is on while its file holds the line, the older one too, whatever om it names.
 		_, stands, _ := m.unchanged("--status")
-		if want := map[bool]string{true: "on", false: "off"}[c.first == c.on] + " .config/zed/AGENTS.md"; stands["Zed"] != want {
+		if want := map[bool]string{true: "on", false: "off"}[c.first != c.off] + " .config/zed/AGENTS.md"; stands["Zed"] != want {
 			t.Errorf("with %q Zed is %q, want %q", c.first, stands["Zed"], want)
 		}
 		if code, stands, errs := m.setup(); code != 0 || errs != "" || stands["Zed"] != "on .config/zed/AGENTS.md" || m.get(".config/zed/AGENTS.md") != c.on {
@@ -421,12 +480,12 @@ func TestMemorySetupAgents(t *testing.T) {
 		t.Errorf("setup with Codex alone: exit %d, %q, %q", code, errs, stands["Codex"])
 	}
 	for _, agent := range memAgents[2:] {
-		if stands[agent[0]] != "not found "+agent[1]+"/"+agent[2] {
+		if stands[agent[0]] != "not found "+agent[2] {
 			t.Errorf("%s is %q", agent[0], stands[agent[0]])
 		}
 	}
 	after := m.tree()
-	for _, made := range []string{".codex/AGENTS.md", ".codex/rules", ".codex/rules/om-memory.rules"} {
+	for _, made := range []string{".codex/AGENTS.md", ".codex/rules", ".codex/rules/om-memory.rules", ".codex/hooks.json"} {
 		delete(after, filepath.Join(m.home, made))
 	}
 	// The store's folder is made for Claude Code alone, so not here.
@@ -501,8 +560,9 @@ func TestMemorySetupAgents(t *testing.T) {
 		"Gemini CLI": {func() {
 			m.put(".gemini/policies/om-memory.toml", strings.ReplaceAll(memPolicy, "/x/bin/om", "/y/bin/om"))
 		}, "on"},
-		"Qwen Code": {func() { m.put(".qwen/QWEN.md", "") }, "off"},
-		"Kiro":      {func() { m.put(".kiro/steering/om-memory.md", memLine) }, "off"},
+		"Factory Droid": {func() { m.put(".factory/settings.json", "{}") }, "on"},
+		"Qwen Code":     {func() { m.put(".qwen/QWEN.md", "") }, "off"},
+		"Kiro":          {func() { m.put(".kiro/steering/om-memory.md", memLine) }, "on"},
 	} {
 		c.lose()
 		offs := map[string]int{"on": 0, "off": 1}[c.state]
@@ -511,8 +571,8 @@ func TestMemorySetupAgents(t *testing.T) {
 		}
 		m.all("on", map[string]string{"OpenCode": ".claude/CLAUDE.md"})
 	}
-	if m.get(".gemini/policies/om-memory.toml") != memPolicy || m.get(".kiro/steering/om-memory.md") != memLine+"\n" || m.get(".claude/settings.json")+"\n" != memMade {
-		t.Errorf("setup did not write what was missing: %q, %q, %q", m.get(".gemini/policies/om-memory.toml"), m.get(".kiro/steering/om-memory.md"), m.get(".claude/settings.json"))
+	if m.get(".gemini/policies/om-memory.toml") != memPolicy || m.get(".kiro/steering/om-memory.md") != memLine+"\n" || m.get(".claude/settings.json")+"\n" != memMade || m.get(".factory/settings.json")+"\n" != memHooked {
+		t.Errorf("setup did not write what was missing: %q, %q, %q, %q", m.get(".gemini/policies/om-memory.toml"), m.get(".kiro/steering/om-memory.md"), m.get(".claude/settings.json"), m.get(".factory/settings.json"))
 	}
 }
 
@@ -527,20 +587,20 @@ func TestMemorySetupSettings(t *testing.T) {
 		// Any indentation becomes two spaces; the file ends in a line break only if it did. --remove
 		// drops what it leaves empty, a person's empty list on its way too.
 		{"{\"model\":\t\"opus\" , \"sandbox\" : {\"enabled\":true,\n\"filesystem\":{ }},\"permissions\":{\"allow\":[ ],\"ask\":[\"Bash(rm *)\"]}}",
-			"{\n  \"model\": \"opus\",\n  \"sandbox\": {\n    \"enabled\": true,\n    \"filesystem\": {\n      \"allowWrite\": [\n        " + memWrite + "\n      ]\n    }\n  },\n  \"permissions\": {\n    \"allow\": [\n      " + memAllow + "\n    ],\n    \"ask\": [\n      \"Bash(rm *)\",\n      " + memAsk + "\n    ]\n  }\n}",
+			"{\n  \"model\": \"opus\",\n  \"sandbox\": {\n    \"enabled\": true,\n    \"filesystem\": {\n      \"allowWrite\": [\n        " + memWrite + "\n      ]\n    }\n  },\n  \"permissions\": {\n    \"allow\": [\n      " + memAllow + "\n    ],\n    \"ask\": [\n      \"Bash(rm *)\",\n      " + memAsk + "\n    ]\n  },\n  " + memHooks + "\n}",
 			"{\n  \"model\": \"opus\",\n  \"sandbox\": {\n    \"enabled\": true\n  },\n  \"permissions\": {\n    \"ask\": [\n      \"Bash(rm *)\"\n    ]\n  }\n}"},
 		// A value that is there is not added again, however it is written; a file that has them all is left as it is.
 		{escaped, escaped, "{}\n"},
 		// Of a key written twice, the last is the one read. Another om's value is not this om's; this om's older ones go.
 		{"{\"permissions\":{\"allow\":[\"a\"]},\"permissions\":{\"allow\":[\"Bash(/y/bin/om memory *)\",7,null,\"Bash(/x/bin/om memory *)\"]},\"sandbox\":{\"filesystem\":{\"allowWrite\":[\"~/.openmachine\"]}}}",
-			"{\n  \"permissions\": {\n    \"allow\": [\n      \"a\"\n    ]\n  },\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(/y/bin/om memory *)\",\n      7,\n      null,\n      " + memAllow + "\n    ],\n    \"ask\": [\n      " + memAsk + "\n    ]\n  },\n  \"sandbox\": {\n    \"filesystem\": {\n      \"allowWrite\": [\n        " + memWrite + "\n      ]\n    }\n  }\n}",
+			"{\n  \"permissions\": {\n    \"allow\": [\n      \"a\"\n    ]\n  },\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(/y/bin/om memory *)\",\n      7,\n      null,\n      " + memAllow + "\n    ],\n    \"ask\": [\n      " + memAsk + "\n    ]\n  },\n  \"sandbox\": {\n    \"filesystem\": {\n      \"allowWrite\": [\n        " + memWrite + "\n      ]\n    }\n  },\n  " + memHooks + "\n}",
 			"{\n  \"permissions\": {\n    \"allow\": [\n      \"a\"\n    ]\n  },\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(/y/bin/om memory *)\",\n      7,\n      null\n    ]\n  }\n}"},
 		// An emptied key that was written twice stays, so the earlier one is still not read.
 		{"{\"permissions\":{\"allow\":[\"a\"]},\"permissions\":{}}",
-			"{\n  \"permissions\": {\n    \"allow\": [\n      \"a\"\n    ]\n  },\n  \"permissions\": {\n    \"allow\": [\n      " + memAllow + "\n    ],\n    \"ask\": [\n      " + memAsk + "\n    ]\n  },\n  \"sandbox\": {\n    \"filesystem\": {\n      \"allowWrite\": [\n        " + memWrite + "\n      ]\n    }\n  }\n}",
+			"{\n  \"permissions\": {\n    \"allow\": [\n      \"a\"\n    ]\n  },\n  \"permissions\": {\n    \"allow\": [\n      " + memAllow + "\n    ],\n    \"ask\": [\n      " + memAsk + "\n    ]\n  },\n  \"sandbox\": {\n    \"filesystem\": {\n      \"allowWrite\": [\n        " + memWrite + "\n      ]\n    }\n  },\n  " + memHooks + "\n}",
 			"{\n  \"permissions\": {\n    \"allow\": [\n      \"a\"\n    ]\n  },\n  \"permissions\": {}\n}"},
 		{"{\"permissions\":{\"allow\":[\"a\"]},\"permissions\":{\"ask\":[\"b\"],\"ask\":[]}}",
-			"{\n  \"permissions\": {\n    \"allow\": [\n      \"a\"\n    ]\n  },\n  \"permissions\": {\n    \"ask\": [\n      \"b\"\n    ],\n    \"ask\": [\n      " + memAsk + "\n    ],\n    \"allow\": [\n      " + memAllow + "\n    ]\n  },\n  \"sandbox\": {\n    \"filesystem\": {\n      \"allowWrite\": [\n        " + memWrite + "\n      ]\n    }\n  }\n}",
+			"{\n  \"permissions\": {\n    \"allow\": [\n      \"a\"\n    ]\n  },\n  \"permissions\": {\n    \"ask\": [\n      \"b\"\n    ],\n    \"ask\": [\n      " + memAsk + "\n    ],\n    \"allow\": [\n      " + memAllow + "\n    ]\n  },\n  \"sandbox\": {\n    \"filesystem\": {\n      \"allowWrite\": [\n        " + memWrite + "\n      ]\n    }\n  },\n  " + memHooks + "\n}",
 			"{\n  \"permissions\": {\n    \"allow\": [\n      \"a\"\n    ]\n  },\n  \"permissions\": {\n    \"ask\": [\n      \"b\"\n    ],\n    \"ask\": []\n  }\n}"},
 	} {
 		m := memSetup(t, "Claude Code")
@@ -574,6 +634,68 @@ func TestMemorySetupSettings(t *testing.T) {
 	}
 }
 
+// An agent's settings gain om's two hook groups and lose only those: each last in its event's
+// list, or where the first of om's was, once. Every other group, key and value stays, in its order.
+func TestMemorySetupHooks(t *testing.T) {
+	t.Parallel()
+	const (
+		start  = `{"hooks":[{"type":"command","command":"/x/bin/om memory hook start || true","timeout":10}]}`
+		prompt = `{"hooks":[{"type":"command","command":"/x/bin/om memory hook prompt || true","timeout":10}]}`
+		lint   = `"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"lint"}]}]`
+		before = `{"hooks":[{"type":"command","command":"echo before"}]}`
+		after  = `{"matcher":"startup","hooks":[{"type":"command","command":"echo after","timeout":3}]}`
+		each   = `{"hooks":[{"type":"command","command":"echo each"}]}`
+		// Groups of the person's that name om memory hook: two handlers, a file that is not om, more
+		// than one shell word, no || true, a word written otherwise; and what is no group.
+		theirs = `{"hooks":[{"type":"command","command":"/x/bin/om memory hook start || true","timeout":10},{"type":"command","command":"date"}]},` +
+			`{"hooks":[{"type":"command","command":"/x/bin/omx memory hook start || true"}]},{"hooks":[{"type":"command","command":"cd /tmp && om memory hook start || true"}]},` +
+			`{"hooks":[{"type":"command","command":"/x/bin/om memory hook start"}]},{"hooks":[{"type":"command","command":"'/x/bin/om' memory hook start || true"}]},` +
+			`{"hooks":"om memory hook start || true"},"om memory hook start || true",7,null`
+	)
+	for _, c := range []struct{ first, on, off string }{
+		// The person's hooks before and after om's stay where they are. Another om's group, with
+		// its own timeout and matcher, is replaced where it is, and a second one of om's goes.
+		{`{"description":"mine","hooks":{` + lint + `,"SessionStart":[` + before + `,{"matcher":"startup","hooks":[{"type":"command","command":"/y/bin/om memory hook start || true","timeout":5}]},` + after +
+			`,{"hooks":[{"type":"command","command":"'/a b/om' memory hook start || true","timeout":10}]}],"UserPromptSubmit":[` + each + `]},"model":"x"}`,
+			`{"description":"mine","hooks":{` + lint + `,"SessionStart":[` + before + `,` + start + `,` + after + `],"UserPromptSubmit":[` + each + `,` + prompt + `]},"model":"x"}`,
+			`{"description":"mine","hooks":{` + lint + `,"SessionStart":[` + before + `,` + after + `],"UserPromptSubmit":[` + each + `]},"model":"x"}`},
+		// What only looks like om's group is the person's.
+		{`{"hooks":{"SessionStart":[` + theirs + `]}}`, `{"hooks":{"SessionStart":[` + theirs + `,` + start + `],"UserPromptSubmit":[` + prompt + `]}}`, `{"hooks":{"SessionStart":[` + theirs + `]}}`},
+		// om's group for the other event, of an om found on PATH, is om's: --remove drops each list
+		// and object it leaves empty, and a list the person left empty stays.
+		{`{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"om memory hook prompt || true"}]}]}}`, `{"hooks":{"SessionStart":[` + start + `],"UserPromptSubmit":[` + prompt + `]}}`, `{}`},
+		{`{"hooks":{"Stop":[]}}`, `{"hooks":{"Stop":[],"SessionStart":[` + start + `],"UserPromptSubmit":[` + prompt + `]}}`, `{"hooks":{"Stop":[]}}`},
+	} {
+		// Each is written as setup indents it.
+		indented := func(text string) string {
+			var b bytes.Buffer
+			if err := json.Indent(&b, []byte(text), "", "  "); err != nil {
+				t.Fatal(err)
+			}
+			return b.String()
+		}
+		m := memSetup(t, "Codex")
+		m.put(".codex/hooks.json", c.first)
+		m.unchanged("--status")
+		m.all("on", nil)
+		if got := m.get(".codex/hooks.json"); got != indented(c.on) {
+			t.Errorf("setup made of %s\n%s\nwant\n%s", c.first, got, indented(c.on))
+		}
+		if code, _, errs := m.unchanged(); code != 0 || errs != "" {
+			t.Errorf("a second setup of %s: exit %d, %q", c.first, code, errs)
+		}
+		m.all("off", nil, "--remove")
+		if got := m.get(".codex/hooks.json"); got != indented(c.off) {
+			t.Errorf("--remove made of %s\n%s\nwant\n%s", c.on, got, indented(c.off))
+		}
+		// With none of om's, --remove leaves the file as the person wrote it.
+		m.put(".codex/hooks.json", c.off)
+		if code, _, errs := m.unchanged("--remove"); code != 0 || errs != "" {
+			t.Errorf("--remove of %s: exit %d, %q", c.off, code, errs)
+		}
+	}
+}
+
 // A file setup cannot write is named on standard error and left as it was; the other files
 // and agents are written, and it exits 1.
 func TestMemorySetupCannotWrite(t *testing.T) {
@@ -598,11 +720,17 @@ func TestMemorySetupCannotWrite(t *testing.T) {
 		{"Claude Code", func(m *mem) {
 			m.put(".claude/settings.json", "{\"sandbox\": {\"filesystem\": {\"allowWrite\": null}}}")
 		}, nil, ".claude/settings.json: sandbox.filesystem.allowWrite is not a JSON list", "on"},
+		// Settings with a comment, as Qwen Code and Factory Droid read them, and a value where the
+		// hooks go that is no object or list: the agent has its line, and no hooks.
+		{"Qwen Code", func(m *mem) { m.put(".qwen/settings.json", "{\n  // mine\n  \"model\": \"x\"\n}\n") }, nil, ".qwen/settings.json: not a JSON object", "on"},
+		{"Codex", func(m *mem) { m.put(".codex/hooks.json", "{\"hooks\": []}") }, nil, ".codex/hooks.json: hooks is not a JSON object", "on"},
+		{"Factory Droid", func(m *mem) { m.put(".factory/settings.json", "{\"hooks\": {\"UserPromptSubmit\": {}}}") }, nil, ".factory/settings.json: hooks.UserPromptSubmit is not a JSON list", "on"},
 		// A file the person made read-only, and a folder om may not write in.
 		{"Claude Code", func(m *mem) {
 			m.put(".claude/CLAUDE.md", "Mine.\n")
 			os.Chmod(filepath.Join(m.home, ".claude/CLAUDE.md"), 0o444)
 		}, nil, ".claude/CLAUDE.md: permission denied", "off"},
+		// Antigravity CLI's line is in Gemini CLI's file, which is named once.
 		{"Gemini CLI", func(m *mem) { m.put(".gemini/GEMINI.md", "Mine.\n"); os.Chmod(filepath.Join(m.home, ".gemini"), 0o555) }, nil, ".gemini/GEMINI.md: permission denied\n.gemini/policies/om-memory.toml: permission denied", "off"},
 		{"Gemini CLI", func(m *mem) { m.all("on", nil); os.Chmod(filepath.Join(m.home, ".gemini"), 0o555) }, []string{"--remove"}, ".gemini/GEMINI.md: permission denied", "on"},
 		{"Kiro", func(m *mem) { m.all("on", nil); os.Chmod(filepath.Join(m.home, ".kiro/steering"), 0o555) }, []string{"--remove"}, ".kiro/steering/om-memory.md: permission denied", "on"},
@@ -641,8 +769,9 @@ func TestMemorySetupCannotWrite(t *testing.T) {
 			t.Errorf("setup %q with %s: exit %d, %q; want 1 and %q", c.args, c.errs, code, errs, want)
 		}
 		others := map[bool]string{true: "off", false: "on"}[len(c.args) > 0]
+		file := memAgents[slices.IndexFunc(memAgents, func(agent [3]string) bool { return agent[0] == c.agent })][2]
 		for _, agent := range memAgents {
-			if state, _, _ := strings.Cut(stands[agent[0]], " "); state != map[bool]string{true: c.after, false: others}[agent[0] == c.agent] {
+			if state, _, _ := strings.Cut(stands[agent[0]], " "); state != map[bool]string{true: c.after, false: others}[agent[2] == file] {
 				t.Errorf("setup %q with %s: %s is %q", c.args, c.errs, agent[0], stands[agent[0]])
 			}
 		}
@@ -735,10 +864,12 @@ func TestMemorySetupName(t *testing.T) {
 	}
 	// Run as another om, its line is replaced and its files rewritten; its value in the settings stays.
 	m.self = "/x/bin/om"
-	m.all("off", map[string]string{"OpenCode": ".claude/CLAUDE.md"}, "--status")
+	// Its hooks are replaced where they are, and never added a second time.
+	m.all("on", map[string]string{"OpenCode": ".claude/CLAUDE.md"}, "--status")
 	m.all("on", map[string]string{"OpenCode": ".claude/CLAUDE.md"})
-	if m.get(".claude/CLAUDE.md") != "Mine.\n\n"+memLine+"\n" || m.get(".codex/rules/om-memory.rules") != memRule || !strings.Contains(m.get(".claude/settings.json"), `Bob'\\''s`) || !strings.Contains(m.get(".claude/settings.json"), `"Bash(/x/bin/om memory brief *)"`) {
-		t.Errorf("as another om: %q, %q, %q", m.get(".claude/CLAUDE.md"), m.get(".codex/rules/om-memory.rules"), m.get(".claude/settings.json"))
+	if m.get(".claude/CLAUDE.md") != "Mine.\n\n"+memLine+"\n" || m.get(".codex/rules/om-memory.rules") != memRule || !strings.Contains(m.get(".claude/settings.json"), `Bob'\\''s`) || !strings.Contains(m.get(".claude/settings.json"), `"Bash(/x/bin/om memory brief *)"`) ||
+		!strings.HasSuffix(m.get(".claude/settings.json"), ",\n  "+memHooks+"\n}\n") || m.get(".codex/hooks.json") != memHooked || m.get(".kiro/hooks/om-memory.json") != memKiro {
+		t.Errorf("as another om: %q, %q, %q, %q", m.get(".claude/CLAUDE.md"), m.get(".codex/rules/om-memory.rules"), m.get(".claude/settings.json"), m.get(".codex/hooks.json"))
 	}
 	m.all("off", map[string]string{"OpenCode": ".claude/CLAUDE.md"}, "--remove")
 	if m.get(".claude/CLAUDE.md") != "Mine.\n" {
@@ -769,7 +900,7 @@ func TestMemorySetupName(t *testing.T) {
 	m.put(".codex/AGENTS.md", "")
 	code, out, errs := m.run("", "setup")
 	shown := strings.NewReplacer("\t", `\t`, "\n", `\n`, "\x1b", `\x1b`).Replace(m.home)
-	if lines := memLines(out); code != 1 || len(lines) != len(memAgents) || len(lines[0]) != 3 || lines[0][2] != shown+"/.claude/CLAUDE.md" || lines[1][1] != "on" || lines[12][2] != shown+"/.augment/rules/om-memory.md" ||
+	if lines := memLines(out); code != 1 || len(lines) != len(memAgents) || len(lines[0]) != 3 || lines[0][2] != shown+"/.claude/CLAUDE.md" || lines[1][1] != "on" || lines[13][2] != shown+"/.augment/rules/om-memory.md" ||
 		errs != "om: cannot write "+shown+"/.claude/settings.json: not a JSON object\n" {
 		t.Errorf("setup in a folder of such a name: exit %d, %q, %q", code, out, errs)
 	}
@@ -786,7 +917,7 @@ func TestMemorySetupMoved(t *testing.T) {
 	m.self = "om"
 	moved := map[string]string{}
 	for i, name := range memMoved {
-		agent := memAgents[[]int{0, 1, 2, 3, 5}[i]]
+		agent := memAgents[[]int{0, 1, 2, 4, 6}[i]]
 		dir := filepath.Join(m.home, "moved", agent[1])
 		t.Setenv(name, dir)
 		if name == "GEMINI_CLI_HOME" {
@@ -795,7 +926,7 @@ func TestMemorySetupMoved(t *testing.T) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		moved[agent[0]] = strings.TrimPrefix(dir, m.home+"/") + "/" + agent[2]
+		moved[agent[0]] = strings.TrimPrefix(dir, m.home+"/") + "/" + filepath.Base(agent[2])
 	}
 	// A variable that is set and empty is not followed.
 	t.Setenv("QWEN_HOME", "")
@@ -816,6 +947,7 @@ func TestMemorySetupMoved(t *testing.T) {
 	for name, want := range map[string]string{
 		"moved/.codex/rules/om-memory.rules": strings.ReplaceAll(memRule, "/x/bin/om", bin+"/om"), "moved/.gemini/.gemini/policies/om-memory.toml": strings.ReplaceAll(memPolicy, "/x/bin/om", bin+"/om"),
 		"moved/.claude/settings.json": strings.ReplaceAll(memMade, "/x/bin/om", bin+"/om"), ".qwen/QWEN.md": line + "\n",
+		"moved/.codex/hooks.json": strings.ReplaceAll(memHooked, "/x/bin/om", bin+"/om"), ".qwen/settings.json": strings.ReplaceAll(memHooked, "/x/bin/om", bin+"/om"),
 	} {
 		if got := m.get(name); got != want {
 			t.Errorf("%s holds %q, want %q", name, got, want)
@@ -839,7 +971,13 @@ func TestMemorySetupMoved(t *testing.T) {
 	if _, stands, _ := m.setup(); stands["OpenCode"] != "on .claude/CLAUDE.md" || m.get(".claude/CLAUDE.md") != "Not read now.\n\n"+line+"\n" || stands["Claude Code"] != "on "+moved["Claude Code"] {
 		t.Errorf("OpenCode is %q, Claude Code %q, and ~/.claude/CLAUDE.md holds %q", stands["OpenCode"], stands["Claude Code"], m.get(".claude/CLAUDE.md"))
 	}
-	if code, stands, errs := m.setup("--remove"); code != 0 || errs != "" || stands["OpenCode"] != "off .claude/CLAUDE.md" || m.get(".claude/CLAUDE.md") != "Not read now.\n" || m.get(moved["Codex"]) != "" {
+	// Antigravity CLI reads ~/.gemini/GEMINI.md wherever Gemini CLI's folder is, so its line goes there.
+	os.MkdirAll(filepath.Join(m.home, ".gemini/antigravity-cli"), 0o755)
+	if _, stands, _ := m.setup(); stands["Antigravity CLI"] != "on .gemini/GEMINI.md" || m.get(".gemini/GEMINI.md") != line+"\n" || stands["Gemini CLI"] != "on "+moved["Gemini CLI"] {
+		t.Errorf("Antigravity CLI is %q, Gemini CLI %q, and ~/.gemini/GEMINI.md holds %q", stands["Antigravity CLI"], stands["Gemini CLI"], m.get(".gemini/GEMINI.md"))
+	}
+	if code, stands, errs := m.setup("--remove"); code != 0 || errs != "" || stands["OpenCode"] != "off .claude/CLAUDE.md" || m.get(".claude/CLAUDE.md") != "Not read now.\n" || m.get(moved["Codex"]) != "" ||
+		stands["Antigravity CLI"] != "off .gemini/GEMINI.md" || m.get(".gemini/GEMINI.md") != "" {
 		t.Errorf("--remove: exit %d, %q, %v", code, errs, stands)
 	}
 }

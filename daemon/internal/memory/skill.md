@@ -1,9 +1,10 @@
 A skill is how to do one kind of task that comes back, and where it goes
 wrong. Every agent on this computer reads it when a task matches its
-description. Draft one only when brief names a skill candidate and your task
-was of that kind, or when the person asks for one, and only while the person
-is there to answer: never in a run nobody watches. An unanswered or skipped
-question is not a choice.
+description.
+Draft one only when brief, or om after a write, names a skill candidate and
+your task was of that kind, or when the person asks for one, and only while
+the person is there to answer: never in a run nobody watches. An unanswered
+or skipped question is not a choice.
 
 WHAT BECOMES A SKILL
 A fact about a machine or a version is a conclusion. A rule that always holds
@@ -53,7 +54,7 @@ say it your own way". If your rules forbid options written as text, ask one
 plain question that names your recommendation.
 
 A FIX
-For a fix brief names, use draft --update and show only the change. It
+For a fix brief or om names, use draft --update and show only the change. It
 needs a verified record since approval: once the task works, note it as
 verified, then draft. If draft says another draft waits, tell the person to
 approve or reject that one first.
