@@ -37,10 +37,11 @@ func TestMemoryView(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	put("knowledge", conclusion, memDoc(memConclusion, `id: "`+conclusion+`"`, `evidence: ["`+experiment+`", "`+note+`", "EXP-20261201T070000.000000Z-0000000d"]`))
+	// The conclusion's text names its own evidence and itself, which add no link.
+	put("knowledge", conclusion, strings.Replace(memDoc(memConclusion, `id: "`+conclusion+`"`, `evidence: ["`+experiment+`", "`+note+`", "EXP-20261201T070000.000000Z-0000000d"]`), "The body.", "Shown by "+experiment+"; see "+conclusion+".", 1))
 	put("records", experiment, memDoc(memExperiment, `id: "`+experiment+`"`, `change: "Batch 24"`, `change_pct: -12.5`, `status: "adopted"`, `project: "asr-v2"`))
 	put("records", note, "---\nid: \""+note+"\"\nkind: \"note\"\nauthor: \"claude\"\nproject: \"asr\"\ntitle: \"An old process held the GPU\"\ntags: []\n---\n"+
-		"before \x1b]52;c;aGk=\x07 after \x1b[2J and \u202egnirts\u202c.\n\nneedle 中文 cafe\u0301 か\u3099\n\nSee https://example.com/gpu\n")
+		"before \x1b]52;c;aGk=\x07 after \x1b[2J and \u202egnirts\u202c.\n\nneedle 中文 cafe\u0301 か\u3099\n\nSee https://example.com/gpu\n\nRan as "+experiment+" and "+experiment+", then NOTE-20261201T050000.000000Z-0000000f.\n")
 	put("records", "NOTE-20261201T060000.000000Z-0000000e", "not a document")
 
 	v := memView(t, m, 110, 30)
@@ -54,10 +55,13 @@ func TestMemoryView(t *testing.T) {
 	v.send("\x1b[B\x1b[B")
 	rows := v.screen("Batch 24 is the largest that fits")
 	page := strings.Join(rows, "\n")
-	for _, want := range []string{"asr-batch-size", "● current  ·  evidence missing", "Properties", "basis", "user_stated", "Links", "evidence  ● An old process held the GPU"} {
+	for _, want := range []string{"asr-batch-size", "● current  ·  evidence missing", "Properties", "basis", "user_stated", "Links", "evidence  ● An old process held the GPU", "evidence  ○ missing EXP-20261201T070000.000000Z-0000000d"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the conclusion's page lacks %q:\n%s", want, page)
 		}
+	}
+	if strings.Contains(page, "mentions") || strings.Contains(page, "mentioned in") {
+		t.Errorf("the conclusion's text added a link:\n%s", page)
 	}
 	// A click on its evidence opens the experiment, also when the click comes in two reads.
 	clicked := false
@@ -74,7 +78,7 @@ func TestMemoryView(t *testing.T) {
 		t.Fatalf("no link to the experiment:\n%s", page)
 	}
 	page = strings.Join(v.screen("audio_hours_per_wall_sec 0.153 (higher is better)"), "\n")
-	if !strings.Contains(page, "evidence for  ● asr-batch-size") || !strings.Contains(page, "● adopted") {
+	if !strings.Contains(page, "evidence for  ● asr-batch-size") || !strings.Contains(page, "● adopted") || strings.Count(page, "mentioned in  ● An old process held the GPU") != 1 {
 		t.Errorf("the experiment's page:\n%s", page)
 	}
 	// Esc, with nothing typed, leaves a search on the file it started from.
@@ -95,6 +99,11 @@ func TestMemoryView(t *testing.T) {
 	v.screen("evidence      ● Batch 24", "evidence      ● An old process")
 	v.send("q")
 	v.screen("!evidence      ●")
+	// A link to a missing file opens nothing.
+	v.send("l")
+	v.screen("evidence      ○ missing EXP-20261201T070000.000000Z-0000000d")
+	v.send("\x1b[B\x1b[B\r")
+	v.screen("Batch 24 is the largest that fits", "!evidence      ○")
 	// In a search, enter keeps the file chosen among the matches.
 	v.send("/batch")
 	v.screen("2 files match")
@@ -114,7 +123,8 @@ func TestMemoryView(t *testing.T) {
 	v.send("/needle\r")
 	page = strings.Join(v.screen("before ·]52;c;aGk=· after ·[2J and ·gnirts·."), "\n")
 	// Combining marks stay with the character before them.
-	if !strings.Contains(page, "needle 中文 cafe\u0301 か\u3099") || !strings.Contains(page, "1 file") {
+	if !strings.Contains(page, "needle 中文 cafe\u0301 か\u3099") || !strings.Contains(page, "1 file") ||
+		strings.Count(page, "mentions  ● Batch 24") != 1 || !strings.Contains(page, "mentions  ○ missing NOTE-20261201T050000.000000Z-0000000f") {
 		t.Errorf("the search's page:\n%s", page)
 	}
 	v.send("\x1b")

@@ -276,8 +276,9 @@ while `om memory sync` is on ([Sync](#sync)).
 - `om memory view` reads the store in a terminal: its folders on the left,
   closed at first; on the right the chosen file's title, how it stands in color,
   its properties, its text and its links, to the files it names and from the
-  files that name it. A click or `l` follows a link and backspace comes back;
-  `?` lists the keys. While a project is in a group, the first row, `Groups`,
+  files that name it, in a key or as an ID in their text; a link to a file
+  that is missing says `missing`. A click or `l` follows a link and backspace
+  comes back; `?` lists the keys. While a project is in a group, the first row, `Groups`,
   opens a page that lists each group and its projects as `groups` does, and
   the page of a project's folder names its groups with their other projects,
   or says `no group` or `alone`. A drag on the right copies the text it

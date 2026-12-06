@@ -707,6 +707,11 @@ func TestMemoryRetestAndEvidence(t *testing.T) {
 	if got := m.ok("", "get", note); !strings.HasSuffix(got, "---\nThe body.\n"+event+" archive claude: the bug is fixed\n") {
 		t.Errorf("get of an archived record printed %q", got)
 	}
+	// An ID in a file's text names that file once, as get prints it.
+	mention := m.new(strings.Replace(memDoc(memNote), "The body.", "Tried _"+failed+"_, then _"+failed+"_ again.", 1), "record")
+	if got := m.ok("", "get", failed); !strings.HasSuffix(got, "---\nThe body.\nreplaced by "+again+"\nmentioned in "+mention+"\n") {
+		t.Errorf("get of a mentioned record printed %q", got)
+	}
 
 	// A conclusion has the software of its newest experiment, and says what became of its evidence.
 	propose := func(changes ...string) string {
@@ -1128,7 +1133,7 @@ what your task relies on, and leave the rest to the tasks that need it.
   what to run.
 
 LOOKING FURTHER (when brief is not enough)
-  om memory get ID                                    one file, and what names it
+  om memory get ID                                    one file, what names or mentions it
   om memory query knowledge --text "batch size"       conclusions with every word
   om memory query knowledge project= machine=gpu-a    before your task uses gpu-a
   om memory query records project=NAME status=failed  runs that did not work
