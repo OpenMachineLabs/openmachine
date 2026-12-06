@@ -143,7 +143,9 @@ deletes the queue's oldest file, and Cloud records the gap as lost records.
   commands are recorded.
 - A command that is exactly `om skills export NAME@sha256:ID`, on a machine
   that syncs skills, has that `NAME@sha256:ID` as `skill` in its start or
-  block, whether or not commands are recorded.
+  block; one that is exactly `om memory export`, on a machine that syncs
+  memory, has `memory` `export`. Both hold whether or not commands are
+  recorded.
 - [`test/vectors/logs.json`](../test/vectors/logs.json) is the record format
   both sides test against. `node scripts/verify-logs.mjs <export>` checks the
   chain and signatures of an account's log export on your own computer.
@@ -238,7 +240,8 @@ has `huggingface`, each shell or exec session gets:
 `om memory` keeps what an agent tried and learned on this computer, in files,
 and reads it back before the next task. It is local: it opens no network
 connection, never asks the daemon and works signed out, with only the `om`
-program.
+program. The daemon shares the files with the person's other machines only
+while `om memory sync` is on ([Sync](#sync)).
 
 - The store is `~/.openmachine/memory/<folder>/`, one folder for each project,
   which `om` picks: the project's name, or the name with a code when another
@@ -267,9 +270,9 @@ program.
   store. A folder made again there starts empty, and the next new one removes
   the memory of folders that are gone. `view` reads the person's store.
 - The files are the person's. `om` holds no other copy and no state about
-  them: read, edit, move or delete any of them, and back them up as any other
-  file. The folder opens in Obsidian to read; editing a property there can save
-  the file in a form `om` skips.
+  them but the IDs [sync](#sync) brought: read, edit, move or delete any of
+  them, and back them up as any other file. The folder opens in Obsidian to
+  read; editing a property there can save the file in a form `om` skips.
 - `om memory view` reads the store in a terminal: its folders on the left,
   closed at first; on the right the chosen file's title, how it stands in color,
   its properties, its text and its links, to the files it names and from the
@@ -301,10 +304,11 @@ program.
   standard error, and is never reported as missing. What a later `om` wrote is
   read in part and marked `(later om)`, with how to update.
 - How a file stands is computed from the files at every read, never stored.
-  Nothing in `~/.openmachine/memory` is deleted, and only `forget` rewrites a
-  file: a default read shows only what stands, and what was replaced,
-  superseded or archived shows with `--history`, so what an agent reads does
-  not grow with what it no longer needs.
+  Nothing in `~/.openmachine/memory` is deleted but by
+  `om memory sync off --remove`, and only `forget` rewrites a file, on each
+  machine that syncs: a default read shows only what stands, and what was
+  replaced, superseded or archived shows with `--history`, so what an agent
+  reads does not grow with what it no longer needs.
 - `om memory forget ID --author NAME --reason TEXT` erases what must not be
   kept, such as a password or personal data, when the person asks. It archives
   a record or a conclusion, then rewrites the file, an event's too, as a stub:
@@ -314,11 +318,12 @@ program.
   and a conclusion that cites one says `evidence forgotten`. A reason that
   repeats what the stub leaves out is refused. One forget runs at a time.
   `forget` prints the files that name it, which are unchanged, and the copies
-  `om` cannot reach: another name of the file, an open `om memory view`,
-  backups such as Time Machine, a tool's transcript of a command that printed
-  it, an editor's or Obsidian's history, and what a model already read. It is
-  no secure erase: a disk's old blocks may keep the text, and a password,
-  key or token it held is to be changed.
+  `om` cannot reach: the person's machines that do not sync memory, another
+  name of the file, an open `om memory view`, backups such as Time Machine, a
+  tool's transcript of a command that printed it, an editor's or Obsidian's
+  history, and what a model already read. It is no secure erase: a disk's old
+  blocks may keep the text, and a password, key or token it held is to be
+  changed.
 - `om memory restore ID --author NAME --reason TEXT` brings back an archived
   record or conclusion when the person asks: one event that lists each
   archive of it that counts, after which it stands as it did before them, an
@@ -371,8 +376,9 @@ program.
   reuse; `outcome`, one of `verified`, `failed`, `corrected` (by the person)
   and `unverified`; and `skill`, the skill the task followed when it went
   wrong or was corrected, which an experiment takes too. A workload spelled
-  close to one already noted is refused, naming it. An older `om` reads such
-  a note like any other.
+  close to one already noted is refused, naming the spelling of the oldest
+  note among them, so machines that sync settle on one. An older `om` reads
+  such a note like any other.
 - A task note, `kind: "task"` with an ID `TASK-…`, is what one task did, kept
   for a search to find: a `title`, an `author`, a body of at most 4 KiB, and a
   note's `workload`, `outcome` and `skill`. A later turn of the task records
@@ -410,7 +416,7 @@ than one, the others come out as with `--remove`. On Linux, run
 
 | Agent | Folder | The line goes in | Runs without asking | Asks first |
 | --- | --- | --- | --- | --- |
-| Claude Code | `$CLAUDE_CONFIG_DIR`, else `~/.claude` | `CLAUDE.md` | `settings.json` gains `Bash(<om> memory C *)` and `Bash(<om> skills C *)` in `permissions.allow`, and `~/.openmachine/memory`, `~/.openmachine/scratch` and `~/.openmachine/drafts` in `sandbox.filesystem.allowWrite` | `Bash(<om> memory forget *)`, `Bash(<om> memory restore *)` and the same with bare `om`, in `permissions.ask` |
+| Claude Code | `$CLAUDE_CONFIG_DIR`, else `~/.claude` | `CLAUDE.md` | `settings.json` gains `Bash(<om> memory C *)` and `Bash(<om> skills C *)` in `permissions.allow`, and `~/.openmachine/memory`, `~/.openmachine/scratch` and `~/.openmachine/drafts` in `sandbox.filesystem.allowWrite` | `Bash(<om> memory forget *)`, `Bash(<om> memory restore *)`, `Bash(<om> memory sync *)` and the same with bare `om`, in `permissions.ask` |
 | Codex | `$CODEX_HOME`, else `~/.codex` | `AGENTS.override.md` while it holds text, else `AGENTS.md` | `om`'s own `rules/om-memory.rules`: `allow` | the same file: `prompt` |
 | Gemini CLI | `$GEMINI_CLI_HOME/.gemini`, else `~/.gemini` | `GEMINI.md` | `om`'s own `policies/om-memory.toml`: `allow`, priority 100 | the same file: `ask_user`, priority 200 |
 | Antigravity CLI | `~/.gemini/antigravity-cli` | `~/.gemini/GEMINI.md`, Gemini CLI's too unless `GEMINI_CLI_HOME` is set | | |
@@ -426,14 +432,14 @@ than one, the others come out as with `--remove`. On Linux, run
 | Auggie | `~/.augment` | `om`'s own `rules/om-memory.md` | | |
 
 - Runs without asking: `brief`, `guide`, `get`, `query`, `record`, `propose`,
-  `mark`, `groups` and `group`, by `om`'s full path. Asks first: `forget` and
-  `restore`, by `om`'s full path and as bare `om`. `setup`, `view` and any
-  later command follow the agent's own default. So `forget` and `restore`
-  ask in Claude Code in every mode, `bypassPermissions` too, and are denied
-  where nothing can ask (`dontAsk`, `-p`); in Codex they ask under `untrusted`
-  and `on-request`, and are refused under `never`, where the person runs the
-  command in a terminal; in Gemini CLI they ask in its default and `--yolo`
-  modes.
+  `mark`, `groups` and `group`, by `om`'s full path. Asks first: `forget`,
+  `restore` and `sync`, by `om`'s full path and as bare `om`. `setup`, `view`,
+  `export` and any later command follow the agent's own default. So those that
+  ask first ask in Claude Code in every mode, `bypassPermissions` too, and are
+  denied where nothing can ask (`dontAsk`, `-p`); in Codex they ask under
+  `untrusted` and `on-request`, and are refused under `never`, where the person
+  runs the command in a terminal; in Gemini CLI they ask in its default and
+  `--yolo` modes.
 - These rules are not a boundary. Another path to `om` (a copy, `$HOME/...`,
   `sh -c`) escapes them, and any program running as the person can edit the
   files. The other agents have no rule. Bypass and yolo modes run `setup` and
@@ -507,6 +513,55 @@ message. The other agents have the line alone.
 - Kiro CLI reads `brief` at a new session and after a compaction, not on a
   resume or a clear. Factory Droid takes an event's hooks from the
   person's `~/.factory/hooks.json` alone while that file names the event.
+
+### Sync
+
+`om memory sync on` shares this computer's memory with the person's other
+machines whose sync is on, signed in to the same personal account; a team's
+machine never syncs. The daemon does it.
+
+| Command | What it does |
+| --- | --- |
+| `om memory sync` | Prints `on` or `off` |
+| `om memory sync on` | Turns sync on; the daemon binds it to the account signed in |
+| `om memory sync off` | Turns sync off and keeps every file |
+| `om memory sync off --remove` | Turns sync off, then deletes each file sync brought and prints `removed N`; ended part way, it is off, and running it again removes the rest |
+| `om memory export` | What another machine runs here to copy; exits 1, printing nothing, unless sync is on |
+
+- **What syncs:** each file `<folder>/<records|knowledge|events>/<id>.md` of
+  `~/.openmachine/memory` that `om memory` reads, byte for byte, at the same
+  path. Never a file with the shape of a password, key or token, a link, a
+  file in a folder that is a link, a name starting with `.`, or anything in
+  `~/.openmachine/scratch`. Both commands use `~/.openmachine/memory` in any
+  folder.
+- **The report:** every 10 seconds the daemon reads the switch, what
+  `setup --status` says and the store; when something changed it tells the
+  account whether memory is on, off or finds no AI tool, whether sync is on,
+  the store's digest (the SHA-256 of its sorted lines of path and SHA-256),
+  the digest it last copied from each machine and why a copy failed; never a
+  file's name or text. The account answers with its other machines whose
+  memory and sync are on, and their digests.
+- **The copy:** a machine whose digest differs from this one's has
+  `om memory export` run on it over OM SSH as the app `Memory`, so
+  Connections and that machine's rules decide, and its Activity shows the
+  export. This machine sends its own lines and gets back what it lacks, at
+  most 64 MiB a time. Each file is checked as `om memory` reads one, and
+  written only where no file is, never through a link; its ID goes into
+  `~/.openmachine/memory-received` first. A file that differs on two machines
+  stays as each has it. The stub `forget` writes replaces the file it erased
+  on every machine that syncs, and nothing else replaces a file. A machine
+  that cannot be reached is tried again after 30 seconds, doubling to 15
+  minutes; one whose rules stop the export, or whose `om` has none, after a
+  day or once sync is turned on again.
+- **What changes:** each machine names skills worth drafting only from its
+  own notes. A conclusion that names no `machine` holds on every machine that
+  syncs.
+- **Not synced:** a signed-out machine, or one that cannot reach Cloud, whose
+  memory works as before; a deactivated one. Signed in to another account, or
+  moved into a team, a machine turns its sync off and keeps what it has.
+- On Linux the Console may turn memory and sync on or off: the daemon runs
+  `om memory setup` with `~/.local/bin/om`, or `/usr/local/bin/om` for root,
+  and `om memory sync`, as the account's user.
 
 ## Skills
 

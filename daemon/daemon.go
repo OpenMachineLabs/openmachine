@@ -59,6 +59,7 @@ type daemon struct {
 	log       *Log
 	authority *Authority
 	skills    *SkillsSync // keeps this machine's skills with the account
+	memory    *MemorySync // shares this machine's memory with the person's other machines
 	node      atomic.Pointer[connector.Node]
 	netlog    *netLog                         // the network node's, over every start
 	allowed   atomic.Pointer[map[string]bool] // node keys of the sources and hosts applied last
@@ -190,6 +191,8 @@ func run(ctx context.Context, core Core, id *Identity, st *state) error {
 	d.authority = NewAuthority(id.Origin, id.DeviceID, id.Key, d, d.log, CloudClient)
 	d.skills = NewSkillsSync(core.Home, id.DeviceID, skillsMachine{d}, SkillsTimes{})
 	go d.skills.Run(ctx)
+	d.memory = NewMemorySync(core.Home, id.DeviceID, skillsMachine{d}, SkillsTimes{})
+	go d.memory.Run(ctx)
 	go d.keepNames(ctx)
 	sock, err := d.listenProxy()
 	if err != nil {

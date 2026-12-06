@@ -11,7 +11,7 @@ import (
 )
 
 // memForgotten is what forget prints after the files that name the file.
-const memForgotten = "Its text is gone from this store; the files above that name it are unchanged. om cannot reach other copies: an open om memory view, backups such as Time Machine, a tool's transcript of a command that printed it, an editor's or Obsidian's history, or what a model already read. If it held a password, key or token, change it now.\n"
+const memForgotten = "Its text is gone from this store; the files above that name it are unchanged. om cannot reach other copies: your machines that do not sync memory, an open om memory view, backups such as Time Machine, a tool's transcript of a command that printed it, an editor's or Obsidian's history, or what a model already read. If it held a password, key or token, change it now.\n"
 
 // history is each line query --history prints, of records and of conclusions, by ID.
 func (m *mem) history() map[string]string {

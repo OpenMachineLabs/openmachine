@@ -26,6 +26,8 @@ const usage = `usage: om memory brief                                    what ho
        om memory group --undo CHANGE [--author NAME]
        om memory forget ID --author NAME --reason TEXT    only when the person asks: erase a file's text for good
        om memory restore ID --author NAME --reason TEXT   only when the person asks: bring back an archived file
+       om memory sync [on | off [--remove]]               for a person: share memory with your other machines
+       om memory export                                   run by your other machines over Open Machine
        om memory view                                     for a person, in a terminal
        om memory setup [--remove | --status]              for a person
        om memory hook start|prompt                        run by an agent's hooks`
@@ -63,9 +65,10 @@ var (
 // Main runs om memory in the folder dir on the store in home, and returns its exit status: 0;
 // 1 with one line on stderr and nothing written; 2 with the usage for a command line it does
 // not have. self is the name om was started by, which the commands it prints start with, as
-// one shell word; tool and version say what writes, in each file written. setup alone writes
+// one shell word; tool and version say what writes, in each file written. setup writes
 // outside the store, in the agents' folders in home, and exits 1 after one line for each file
-// it could not write; group may stop part way, and says how to finish; hook always exits 0.
+// it could not write; sync writes beside the store; group may stop part way, and says how to
+// finish; export exits 1 with nothing printed when it does not answer; hook always exits 0.
 // tty is the terminal view draws on, or nil; grown reads what om skills holds, which brief
 // counts candidates against.
 func Main(self, home, dir, tool, version string, args []string, stdin io.Reader, stdout, stderr io.Writer, tty *Terminal, grown func() Grown) int {
@@ -95,9 +98,9 @@ func Main(self, home, dir, tool, version string, args []string, stdin io.Reader,
 	c := &command{self: word(self), started: self, home: home, tool: tool, args: args, place: locate(dir, home), stdin: stdin, stdout: stdout, stderr: stderr, tty: tty, grown: grown}
 	c.by = "om_tool: " + quote(tool) + "\nom_version: " + quote(version) + "\n"
 	// The store's folder is chosen here and nowhere else: a temporary folder's own, but for a
-	// person's view and setup.
+	// person's view, setup and sync, and the export the person's other machines run.
 	c.root = filepath.Join(home, ".openmachine", "memory")
-	if len(args) > 0 && c.place.key != "" && args[0] != "view" && args[0] != "setup" {
+	if len(args) > 0 && c.place.key != "" && !oneOf("view|setup|sync|export", args[0]) {
 		c.root = filepath.Join(home, ".openmachine", "scratch", c.place.key)
 	}
 	switch err := c.run(args); {
@@ -203,6 +206,10 @@ func (c *command) run(args []string) error {
 		return c.group(words[0], words[1:], *also, o.newNames, *author, *why)
 	case command == "setup" && has(0, nil, "remove", "status") && !(*remove && *status):
 		return c.setup(*remove, *status)
+	case command == "sync" && (has(0, nil) || has(1, nil, "remove") && (words[0] == "on" && !*remove || words[0] == "off")):
+		return c.sync(words, *remove)
+	case command == "export" && has(0, nil):
+		return c.export()
 	}
 	return errUsage
 }

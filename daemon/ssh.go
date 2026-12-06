@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/OpenMachineLabs/openmachine/connector"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/skills"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/sys/unix"
@@ -586,11 +587,21 @@ func ExportedSkill(kind, command, home string) string {
 	return m[1]
 }
 
+// ExportedMemory is "export" for a session of kind exec whose command is
+// exactly om memory export, on a machine that shares its memory, whose home is
+// home. Any other session's is "".
+func ExportedMemory(kind, command, home string) string {
+	if kind != "exec" || command != "om memory export" || !memory.Syncs(home) {
+		return ""
+	}
+	return "export"
+}
+
 // launch starts the session's command through Core and records it: a
 // refusal, a block, or its start, on disk before Core runs it, and then its
 // end if it did not start. Where the account records
 // commands, the session is told so first, and the records hold its text; its
-// start or block names the skill version it exports either way. A
+// start or block names the skill version, or the memory, it exports either way. A
 // terminal's shell is told with the card of the lease's machine, where it has
 // one, recorded or not.
 func (s *session) launch(kind, command string) (err error) {
@@ -618,7 +629,7 @@ func (s *session) launch(kind, command string) (err error) {
 	}
 	io.WriteString(s.ch.Stderr(), line)
 	script, err := s.check(adm, kind, command)
-	r := Record{Type: "start", Session: s.id, Kind: kind, Skill: ExportedSkill(kind, command, d.core.Home)}
+	r := Record{Type: "start", Session: s.id, Kind: kind, Skill: ExportedSkill(kind, command, d.core.Home), Memory: ExportedMemory(kind, command, d.core.Home)}
 	if notice != "" {
 		r.Command, r.Script = command, string(script)
 	}

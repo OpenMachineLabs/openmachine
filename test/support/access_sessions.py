@@ -229,6 +229,38 @@ class SessionFixture(object):
         self.assertFalse((home / ".claude/skills/pdf").is_symlink())
         self.assertEqual((os.readlink(home / ".agents"), os.listdir(home / "elsewhere")), (str(home / "elsewhere"), []))
 
+    def memory_export_serves(self):
+        """om memory export reads the account's store from Read only and Workspace sessions, and answers only
+        while its sync is on, to a manifest of at most 16 MiB whose every line is a path and a hash."""
+        account, om, project = self.root / "account-memory", self.root / "om", self.root / "project"
+        records = account / ".openmachine/memory/app/records"
+        records.mkdir(parents=True)
+        project.mkdir()
+        note = "NOTE-20261201T000000.000000Z-0000000a"
+        (records / f"{note}.md").write_text(f'---\nid: "{note}"\nkind: "note"\nauthor: "claude"\ntitle: "A run"\n'
+                                            'source: "agent"\n---\nThe body.\n')
+        switch = account / ".openmachine/memory-sync.json"
+        switch.write_text('{"v":1,"on":true,"account":"","removed":false}\n')
+        # This om takes the test's folder for the account's home.
+        subprocess.run(["go", "build", "-o", str(om), "-ldflags", f"-X main.accountHome={account}", "./cmd/om"],
+                       cwd=Path(__file__).resolve().parents[2], check=True, capture_output=True, timeout=600)
+        export = f"{om} memory export"
+        for policy, extra in (("read_only", {}), ("workspace", {"folders": [str(project)]})):
+            with self.subTest(policy=policy):
+                reply, code, out, err = self.admit(self.request(self.lifetime(), policy, "exec", export, **extra))
+                self.assertEqual((reply["status"], code, err), ("admitted", 0, ""), out)
+                self.assertTrue(out.startswith(f"app/records/{note}.md\0"), out[:100])
+                self.assertIn("\nThe body.\n", out)
+        line = f"app/records/{note}.md\t{'0' * 64}\n".encode()
+        for name, stdin in (("a line with no hash", f"app/records/{note}.md\n".encode()),
+                            ("over 16 MiB", line * ((16 << 20) // len(line) + 1))):
+            with self.subTest(name):
+                reply, code, out, err = self.admit(self.request(self.lifetime(), "read_only", "exec", export), stdin)
+                self.assertEqual((reply["status"], code, out, err), ("admitted", 1, "", ""))
+        switch.write_text('{"v":1,"on":false,"account":"","removed":false}\n')
+        reply, code, out, err = self.admit(self.request(self.lifetime(), "read_only", "exec", export))
+        self.assertEqual((reply["status"], code, out, err), ("admitted", 1, "", ""))
+
     def a_changed_home_is_refused(self, default):
         """A lifetime keeps the home it started with, the default one or the one of a key, and a request
         that names another makes none."""
