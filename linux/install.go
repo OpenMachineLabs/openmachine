@@ -86,6 +86,13 @@ func (m *machine) install(server, channel, downloads, key, name string, noUp boo
 		if err := service(); err != nil {
 			return fail("the service could not be set up (%v). Run the install command again.", err)
 		}
+		dir := filepath.Dir(m.link())
+		onPath := slices.Contains(filepath.SplitList(os.Getenv("PATH")), dir)
+		if !onPath {
+			if err := m.shellLine(pathMark, "export PATH="+quote(dir)+`:"$PATH"`); err != nil {
+				return fail("%s could not be put on PATH (%v). Run the install command again.", dir, err)
+			}
+		}
 		m.rec.Release.Version = rel.Version
 		if err := m.save(); err != nil {
 			return err
@@ -95,8 +102,8 @@ func (m *machine) install(server, channel, downloads, key, name string, noUp boo
 			boot = "It starts when you open a shell: this machine has no service manager."
 		}
 		fmt.Fprintf(m.out, "Open Machine %s installed for %s. %s\n", rel.Version, m.user, boot)
-		if dir := filepath.Dir(m.link()); !slices.Contains(filepath.SplitList(os.Getenv("PATH")), dir) {
-			fmt.Fprintf(m.out, "om is %s: %s is not on PATH.\n", m.link(), dir)
+		if !onPath {
+			fmt.Fprintln(m.out, "Open a new shell to use om.")
 		}
 	} else if target, err := filepath.EvalSymlinks(m.link()); err == nil {
 		m.bundle = filepath.Dir(target) // installed, and this release is not newer: only om up
@@ -328,7 +335,7 @@ func (m *machine) relink() error {
 }
 
 // uninstall revokes this machine's devices, removes the service, the link
-// and the shell line, then deletes Open Machine's directories. The sandbox
+// and the shell lines, then deletes Open Machine's directories. The sandbox
 // home and running jobs are kept.
 func (m *machine) uninstall() error {
 	if err := m.take(); err != nil {
@@ -360,6 +367,9 @@ func (m *machine) uninstall() error {
 		if err := os.RemoveAll(dir); err != nil {
 			return fail("%s could not be deleted (%v). Delete it to finish.", dir, err)
 		}
+	}
+	if err := m.shellLine(pathMark, ""); err != nil {
+		return fail("the PATH line could not be removed from your shell start file (%v). Delete it to finish.", err)
 	}
 	fmt.Fprintln(m.out, "Open Machine was removed. Running jobs were kept.")
 	if m.rec.Service == "user" {
