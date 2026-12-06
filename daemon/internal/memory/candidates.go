@@ -169,12 +169,20 @@ func (c *command) stands(id string) (held, stands bool) {
 }
 
 // candidates are the skills worth drafting now, those for a skill installed first: counted
-// over the standing records of the last 90 days against what om skills holds.
+// over the standing records of the last 90 days against what om skills holds. A record this
+// machine got from the person's other machines counts toward none: each proposes from its own
+// work.
 func (c *command) candidates(g Grown) []Candidate {
-	if g.Unread {
+	got, err := received(c.home)
+	if g.Unread || err != nil {
 		return nil
 	}
-	recent := after(c.counts(), g.Now.Add(-Window))
+	var recent []tally
+	for _, r := range after(c.counts(), g.Now.Add(-Window)) {
+		if !got[r.d.id] {
+			recent = append(recent, r)
+		}
+	}
 	of := func(keep func(tally) bool) []tally {
 		var records []tally
 		for _, r := range recent {

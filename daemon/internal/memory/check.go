@@ -260,8 +260,8 @@ func (c *command) record(o options) error {
 
 // taskChecked refuses a record whose task keys are not of their form: a note's or a task
 // note's workload, 1 to 64 of a-z, 0-9, _ and -, and a skill's name. A workload has one
-// spelling: one near a standing note's, with the same letters and digits, is refused naming
-// that one, and no --new-name admits it.
+// spelling, that of the oldest standing note among those near it, with the same letters and
+// digits: another is refused naming that one, and no --new-name admits it.
 func (c *command) taskChecked(d *doc) error {
 	if skill := d.str("skill"); skill != "" && (len(skill) > 64 || !skillName.MatchString(skill)) {
 		return errors.New("skill must be a skill's name: 1 to 64 of a-z, 0-9 and -")
@@ -272,11 +272,15 @@ func (c *command) taskChecked(d *doc) error {
 	} else if !workloadName.MatchString(workload) {
 		return errors.New("workload must be 1 to 64 of a-z, 0-9, _ and -")
 	}
+	var oldest *doc
 	for _, n := range c.docs {
 		if stored := n.str("workload"); n.folder == "records" && n.str("kind") == "note" && n.standing == "standing" &&
-			stored != workload && workloadName.MatchString(stored) && nearProject(stored, workload) {
-			return fmt.Errorf("workload %q is written %q here: write that", workload, stored)
+			workloadName.MatchString(stored) && nearProject(stored, workload) && (oldest == nil || n.stamp() < oldest.stamp()) {
+			oldest = n
 		}
+	}
+	if oldest != nil && oldest.str("workload") != workload {
+		return fmt.Errorf("workload %q is written %q here: write that", workload, oldest.str("workload"))
 	}
 	return nil
 }

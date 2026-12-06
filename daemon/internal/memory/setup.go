@@ -21,8 +21,9 @@ var lineTexts = [][2]string{
 }
 
 // The commands an agent runs unasked, and those it asks the person about first: forget
-// erases a file's text for good, and restore brings back what the person archived.
-var allowed, asked = []string{"brief", "guide", "get", "query", "record", "propose", "mark", "groups", "group"}, []string{"forget", "restore"}
+// erases a file's text for good, restore brings back what the person archived, and sync
+// shares memory with the person's other machines.
+var allowed, asked = []string{"brief", "guide", "get", "query", "record", "propose", "mark", "groups", "group"}, []string{"forget", "restore", "sync"}
 
 // The commands of om skills an agent runs unasked: those that read skills, and those that
 // write only drafts. Every other falls to the agent's own default: approve installs a skill.
@@ -36,8 +37,8 @@ var drafting = []string{"draft", "list", "show", "reject"}
 const (
 	codexRules = `prefix_rule(pattern = [<om>, "memory", [<allowed>]], decision = "allow", justification = "Open Machine memory: reads and writes only ~/.openmachine")
 prefix_rule(pattern = [<om>, "skills", [<drafting>]], decision = "allow", justification = "Open Machine skills: reads skills and writes only drafts in ~/.openmachine/drafts")
-prefix_rule(pattern = [<om>, "memory", [<asked>]], decision = "prompt", justification = "Open Machine memory: forget erases a memory for good and restore brings one back, so the person says yes first")
-prefix_rule(pattern = ["om", "memory", [<asked>]], decision = "prompt", justification = "Open Machine memory: forget erases a memory for good and restore brings one back, so the person says yes first")
+prefix_rule(pattern = [<om>, "memory", [<asked>]], decision = "prompt", justification = "Open Machine memory: forget erases a memory for good, restore brings one back and sync shares memory with the person's other machines, so the person says yes first")
+prefix_rule(pattern = ["om", "memory", [<asked>]], decision = "prompt", justification = "Open Machine memory: forget erases a memory for good, restore brings one back and sync shares memory with the person's other machines, so the person says yes first")
 `
 	geminiPolicy = `[[rule]]
 toolName = "run_shell_command"

@@ -42,8 +42,8 @@ const (
 	memOld  = "At the start of every task, and when I ask you to remember something, run /x/bin/om memory brief and follow it."
 	memRule = `prefix_rule(pattern = ["/x/bin/om", "memory", ["brief", "guide", "get", "query", "record", "propose", "mark", "groups", "group"]], decision = "allow", justification = "Open Machine memory: reads and writes only ~/.openmachine")
 prefix_rule(pattern = ["/x/bin/om", "skills", ["draft", "list", "show", "reject"]], decision = "allow", justification = "Open Machine skills: reads skills and writes only drafts in ~/.openmachine/drafts")
-prefix_rule(pattern = ["/x/bin/om", "memory", ["forget", "restore"]], decision = "prompt", justification = "Open Machine memory: forget erases a memory for good and restore brings one back, so the person says yes first")
-prefix_rule(pattern = ["om", "memory", ["forget", "restore"]], decision = "prompt", justification = "Open Machine memory: forget erases a memory for good and restore brings one back, so the person says yes first")
+prefix_rule(pattern = ["/x/bin/om", "memory", ["forget", "restore", "sync"]], decision = "prompt", justification = "Open Machine memory: forget erases a memory for good, restore brings one back and sync shares memory with the person's other machines, so the person says yes first")
+prefix_rule(pattern = ["om", "memory", ["forget", "restore", "sync"]], decision = "prompt", justification = "Open Machine memory: forget erases a memory for good, restore brings one back and sync shares memory with the person's other machines, so the person says yes first")
 `
 	memPolicy = `[[rule]]
 toolName = "run_shell_command"
@@ -53,7 +53,7 @@ priority = 100
 
 [[rule]]
 toolName = "run_shell_command"
-commandPrefix = ["/x/bin/om memory forget", "/x/bin/om memory restore", "om memory forget", "om memory restore"]
+commandPrefix = ["/x/bin/om memory forget", "/x/bin/om memory restore", "/x/bin/om memory sync", "om memory forget", "om memory restore", "om memory sync"]
 decision = "ask_user"
 priority = 200
 `
@@ -73,8 +73,10 @@ priority = 200
       "Bash(/x/bin/om skills reject *)"`
 	memAsk = `"Bash(/x/bin/om memory forget *)",
       "Bash(/x/bin/om memory restore *)",
+      "Bash(/x/bin/om memory sync *)",
       "Bash(om memory forget *)",
-      "Bash(om memory restore *)"`
+      "Bash(om memory restore *)",
+      "Bash(om memory sync *)"`
 	memWrite = `"~/.openmachine/memory",
         "~/.openmachine/scratch",
         "~/.openmachine/drafts"`

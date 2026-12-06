@@ -1031,8 +1031,9 @@ here-document is asked about where the plain one is not.
   om memory propose --file conclusion.md   what holds, for later tasks to rely on
 om fills in your tool, and the project of the folder it runs in: run it in the
 task's folder, wherever the file is. Write project: "NAME" only to keep it for
-another project, and run with --no-project for what holds in every project,
-most often a fact about one machine.
+another project, and run with --no-project for what holds in every project.
+A fact about one machine gives machine, its name (NAMES): what you keep may
+reach the person's other machines.
 
   ---
   kind: "note"
@@ -1603,7 +1604,7 @@ func TestMemoryBrief(t *testing.T) {
 	propose(none, `topic: "g"`, `basis: "inferred"`)
 	propose(nil, `topic: "g"`, `basis: "inferred"`)
 	propose(nil, `topic: "g"`, `basis: "inferred"`, `project: "dungeon"`)
-	// An older om named this computer by its host name.
+	// A host name is another machine's, though this computer has it: rented servers often share one.
 	older := "K-20260101T000000.000000Z-00000001"
 	memPut(t, m.store, "coding", "knowledge", older, "topic: \"h\"\nclaim: \"An older fact.\"\nbasis: \"user_stated\"\nmachine: \""+host+".local\"\n")
 	note := m.new(memDoc(memNote), "record")
@@ -1615,7 +1616,12 @@ func TestMemoryBrief(t *testing.T) {
 		t.Helper()
 		return m.ok("", append([]string{"query"}, args...)...)
 	}
-	others := "facts about other machines: gpu-a 2, gpu-b 1 (om memory query knowledge project= machine=NAME, when your task uses one)\n"
+	machines := map[string]string{"gpu-a": "gpu-a 2", "gpu-b": "gpu-b 1", host: host + " 1"}
+	var each []string
+	for _, name := range slices.Sorted(maps.Keys(machines)) {
+		each = append(each, machines[name])
+	}
+	others := "facts about other machines: " + strings.Join(each, ", ") + " (om memory query knowledge project= machine=NAME, when your task uses one)\n"
 
 	// A task note is kept to be searched for: brief neither lists nor counts it.
 	m.new(memDoc(memNote, `kind: "task"`, "source"), "record")
@@ -1623,7 +1629,7 @@ func TestMemoryBrief(t *testing.T) {
 	// The person's decisions: the project's, this computer's, then what holds on any. Then the
 	// group's other projects', which are theirs; other machines counted.
 	want := "om memory: project inference (group openmachine, with cloud, core), this computer mac-1.\n" +
-		memDecided + line("knowledge", "id="+here) + line("knowledge", "id="+mine) + line("knowledge", "id="+older) + line("knowledge", "id="+everywhere) +
+		memDecided + line("knowledge", "id="+here) + line("knowledge", "id="+mine) + line("knowledge", "id="+everywhere) +
 		memFound + line("knowledge", "id="+cloud) + line("knowledge", "id="+core) + others +
 		line("records", "id="+failed) + line("records", "id="+note) +
 		"1 runs here were rejected or failed (om memory query records project=inference status=rejected,failed): check them before you try a similar change; one on other software or hardware may be worth trying again.\n" +
@@ -1643,7 +1649,7 @@ func TestMemoryBrief(t *testing.T) {
 	// In a no-project place, what names no project, and project= in each command.
 	m.dir = m.home
 	want = "om memory: no project, this computer mac-1.\n" +
-		memDecided + line("knowledge", "id="+mine) + line("knowledge", "id="+older) + line("knowledge", "id="+everywhere) + memFound + others +
+		memDecided + line("knowledge", "id="+mine) + line("knowledge", "id="+everywhere) + memFound + others +
 		line("records", "id="+loose) +
 		"1 conclusions here wait for the person's yes (om memory query knowledge project= standing=pending): ask about one only when your task relies on it.\n" + memLast
 	if out := m.ok("", "brief"); out != want {
@@ -1657,10 +1663,10 @@ func TestMemoryBrief(t *testing.T) {
 	m.dir = inference
 	m.names("")
 	os.MkdirAll(filepath.Join(m.home, ".local", "state", "openmachine-om"), 0o700)
-	count := map[string]string{"gpu-a": "gpu-a 2", "gpu-b": "gpu-b 1", "mac-1": "mac-1 1", host: host + " 1"}
-	var each []string
-	for _, name := range slices.Sorted(maps.Keys(count)) {
-		each = append(each, count[name])
+	machines["mac-1"] = "mac-1 1"
+	each = nil
+	for _, name := range slices.Sorted(maps.Keys(machines)) {
+		each = append(each, machines[name])
 	}
 	want = "om memory: project inference (group openmachine, with cloud, core), this computer (its Open Machine name cannot be read here).\n" +
 		memDecided + line("knowledge", "id="+here) + line("knowledge", "id="+everywhere) + memFound + line("knowledge", "id="+cloud) + line("knowledge", "id="+core) +
@@ -1701,9 +1707,9 @@ func TestMemoryBrief(t *testing.T) {
 		}
 		return listed, len(out), more
 	}
-	// Its 20, core's, this computer's 2 and the one that holds on any.
+	// Its 20, core's, this computer's and the one that holds on any.
 	listed, size, more := counted(m.ok("", "brief"))
-	if size > 8192 || more == 0 || listed+more != 24 {
+	if size > 8192 || more == 0 || listed+more != 23 {
 		t.Errorf("past 8,192 bytes brief listed %d in %d bytes, and %d more", listed, size, more)
 	}
 	vast := propose(nil, `topic: "vast"`, `task: "`+strings.Repeat("flood ", 3000)+`"`)
@@ -1987,6 +1993,8 @@ const memUsage = `usage: om memory brief                                    what
        om memory group --undo CHANGE [--author NAME]
        om memory forget ID --author NAME --reason TEXT    only when the person asks: erase a file's text for good
        om memory restore ID --author NAME --reason TEXT   only when the person asks: bring back an archived file
+       om memory sync [on | off [--remove]]               for a person: share memory with your other machines
+       om memory export                                   run by your other machines over Open Machine
        om memory view                                     for a person, in a terminal
        om memory setup [--remove | --status]              for a person
        om memory hook start|prompt                        run by an agent's hooks

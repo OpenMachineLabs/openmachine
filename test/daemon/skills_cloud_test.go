@@ -1,8 +1,8 @@
 package daemon
 
-// A stub Cloud for skills sync: it takes a machine's signed reports strictly, as the device
-// route's JSON is written down, keeps the account's skills as the report rules say, and
-// answers. A test plays the Console on it.
+// A stub Cloud for skills sync and memory sync: it takes a machine's signed reports strictly,
+// as the device routes' JSON is written down, keeps the account's skills as the report rules
+// say, and answers. A test plays the Console on it.
 
 import (
 	"bytes"
@@ -35,7 +35,7 @@ var (
 	scImport  = regexp.MustCompile(`^im_[0-9a-f]{24}$`)
 	scRead    = regexp.MustCompile(`^rd_[0-9a-f]{24}$`)
 	scBase64  = regexp.MustCompile(`^[A-Za-z0-9+/]*={0,2}$`)
-	scRoute   = regexp.MustCompile(`^/api/devices/([A-Za-z0-9_-]{1,128})/(challenge|skills|skills/upload|skills/reads|skills/file)$`)
+	scRoute   = regexp.MustCompile(`^/api/devices/([A-Za-z0-9_-]{1,128})/(challenge|skills|skills/upload|skills/reads|skills/file|memory)$`)
 	scRules   = []string{"script", "run-on-load", "permissions", "pipe-to-shell", "decode-run", "secrets", "send-out", "override", "hidden", "secret"}
 	scStates  = []string{"failed", "conflict", "review", "waiting", "edited", "off", "installed"}
 	scSources = []string{"dir", "file", "archive", "upload", "promoted"}
@@ -498,6 +498,7 @@ type scMachine struct {
 	results                    map[string]map[string]any // their results
 	reads                      []map[string]any
 	keep                       []string
+	memory                     scMemory
 }
 
 // A stubCloud is the account: its skills and its machines.
@@ -518,6 +519,8 @@ type stubCloud struct {
 	answers  map[string]map[string]any
 	times    []time.Time // when each signed skills request came
 	refusing bool        // answer no report at all
+	memTag   string      // the account's memory tag
+	memTags  int
 }
 
 func newStubCloud(t *testing.T) *stubCloud {
@@ -570,11 +573,19 @@ func (c *stubCloud) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	c.times = append(c.times, time.Now())
 	m := c.machine(route[1])
-	if m.team {
+	if route[2] == "memory" {
+		m.memory.at = append(m.memory.at, time.Now())
+	}
+	if m.team && route[2] == "memory" {
+		c.refuse(w, 403, "memory_person_required")
+		return
+	} else if m.team {
 		c.refuse(w, 403, "skills_person_required")
 		return
 	}
 	switch route[2] {
+	case "memory":
+		c.memoryReport(w, route[1], m, body)
 	case "skills/reads":
 		if string(body) != `{"v":1}` {
 			c.t.Errorf("a reads call of %s", body)

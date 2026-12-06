@@ -296,7 +296,7 @@ func (c *command) brief() error {
 	}
 	mine := func(machine string) bool {
 		machine = readMachine(machine)
-		return c.names.self != "" && (machine == readMachine(c.names.self) || machine == c.names.host)
+		return c.names.self != "" && machine == readMachine(c.names.self)
 	}
 	tier := func(d *doc) int {
 		switch project, machine := d.str("project"), d.str("machine"); {

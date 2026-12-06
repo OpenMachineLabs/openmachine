@@ -347,7 +347,7 @@ func TestSkillsCrossingACommand(t *testing.T) {
 	crossed := false
 	b.set(func() {
 		b.posted = func(route string) {
-			if route == "" && !crossed && n.cloud.accountVersion("pdf") == v2 {
+			if route == "skills" && !crossed && n.cloud.accountVersion("pdf") == v2 {
 				crossed = true
 				b.ok("", "disable", "pdf")
 			}

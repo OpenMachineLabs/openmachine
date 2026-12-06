@@ -1,12 +1,13 @@
 package daemon
 
-// Skills across machines: each machine is a home under /tmp with its own skills sync, as the
-// daemon runs it, signing its requests to a stub Cloud; a machine reaches another over OM
-// SSH to an SSH server in this process, which runs om skills export on the holder's home
-// and writes the holder's records.
+// Skills and memory across machines: each machine is a home under /tmp with its own skills
+// sync and memory sync, as the daemon runs them, signing its requests to a stub Cloud; a
+// machine reaches another over OM SSH to an SSH server in this process, which runs om skills
+// export or om memory export on the holder's home and writes the holder's records.
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
@@ -53,22 +54,30 @@ type skMachine struct {
 	times  daemon.SkillsTimes
 
 	// Under n.mu.
-	sync     *daemon.SkillsSync
-	stop     func()
-	leased   bool                     // it holds a current lease
-	offline  bool                     // set offline: its frames come, and its lease is not used
-	signedIn bool                     // whose target is set
-	account  string                   // the account its lease is of
-	tagless  bool                     // its frames carry no skills, as a team's presence's
-	cut      map[string]bool          // the machines Connections does not let it reach
-	down     bool                     // its OM SSH answers nobody
-	mode     string                   // how its export answers: "", old, blocked, silent, wrong, forged or read-only
-	wrong    string                   // the version a wrong holder gives instead
-	record   bool                     // its account records commands
-	ran      []string                 // the commands run on it over OM SSH
-	posts    func(route string) error // before each signed request: an error is Cloud not reached
-	posted   func(route string)       // after each, before the daemon acts on its answer
-	gate     chan struct{}            // its export waits for this to close
+	sync      *daemon.SkillsSync
+	stop      func()
+	memory    *daemon.MemorySync
+	memStop   func()
+	leased    bool                     // it holds a current lease
+	offline   bool                     // set offline: its frames come, and its lease is not used
+	signedIn  bool                     // whose target is set
+	account   string                   // the account its lease is of
+	team      bool                     // that account is a team's
+	hidden    bool                     // the account view shows it offline
+	tagless   bool                     // its frames carry no skills, as a team's presence's
+	cut       map[string]bool          // the machines Connections does not let it reach
+	down      bool                     // its OM SSH answers nobody
+	mode      string                   // how its export answers: "", old, blocked, silent, wrong, forged, read-only or dropped
+	wrong     string                   // the version a wrong holder gives instead
+	tar       []byte                   // what a forged om memory export prints
+	manifests [][]byte                 // what each om memory export read
+	printed   []int64                  // and how many bytes it printed
+	record    bool                     // its account records commands
+	ran       []string                 // the commands run on it over OM SSH
+	ranAt     []time.Time              // when each began
+	posts     func(route string) error // before each signed request: an error is Cloud not reached
+	posted    func(route string)       // after each, before the daemon acts on its answer
+	gate      chan struct{}            // its export waits for this to close
 }
 
 // skNetwork returns an account with one machine, dev_1, signed in and syncing.
@@ -138,10 +147,12 @@ func (n *skNet) machine(s *sk, id string) *skMachine {
 	n.t.Cleanup(func() {
 		ln.Close()
 		n.mu.Lock()
-		stop := m.stop
+		stop, memStop := m.stop, m.memStop
 		n.mu.Unlock()
-		if stop != nil {
-			stop()
+		for _, stop := range []func(){stop, memStop} {
+			if stop != nil {
+				stop()
+			}
 		}
 	})
 	return m
@@ -206,6 +217,18 @@ func (m *skMachine) Account() string {
 	return m.account
 }
 
+func (m *skMachine) Person() bool {
+	m.n.mu.Lock()
+	defer m.n.mu.Unlock()
+	return !m.team
+}
+
+func (m *skMachine) Online(device string) bool {
+	m.n.mu.Lock()
+	defer m.n.mu.Unlock()
+	return slices.ContainsFunc(m.n.machines, func(o *skMachine) bool { return o.id == device && !o.hidden })
+}
+
 func (m *skMachine) Name(device string) string {
 	return map[string]string{"dev_1": "mac-1", "dev_2": "linux-2", "dev_3": "linux-3"}[device]
 }
@@ -219,7 +242,7 @@ func (m *skMachine) Post(ctx context.Context, route string, body []byte, limit i
 			return 0, nil, nil, err
 		}
 	}
-	status, header, answer, err := daemon.SkillsPost(m.n.cloud.Client(), m.n.cloud.URL, m.id, m.key)(ctx, route, body, limit)
+	status, header, answer, err := daemon.DevicePost(m.n.cloud.Client(), m.n.cloud.URL, m.id, m.key)(ctx, route, body, limit)
 	m.n.mu.Lock()
 	posted := m.posted
 	m.n.mu.Unlock()
@@ -320,18 +343,20 @@ func (m *skMachine) session(ch ssh.Channel, reqs <-chan *ssh.Request, visit *dae
 		ssh.Unmarshal(req.Payload, &exec)
 		req.Reply(true, nil)
 		m.n.mu.Lock()
-		m.ran = append(m.ran, exec.Command)
+		m.ran, m.ranAt = append(m.ran, exec.Command), append(m.ranAt, time.Now())
 		record, wrong, gate := m.record, m.wrong, m.gate
 		m.n.mu.Unlock()
 		if gate != nil {
 			<-gate
 		}
-		start := daemon.Record{Type: "start", Session: fmt.Sprint("s", len(exec.Command)), Kind: "exec", Skill: daemon.ExportedSkill("exec", exec.Command, m.home)}
+		start := daemon.Record{Type: "start", Session: fmt.Sprint("s", len(exec.Command)), Kind: "exec", Skill: daemon.ExportedSkill("exec", exec.Command, m.home),
+			Memory: daemon.ExportedMemory("exec", exec.Command, m.home)}
 		if record {
 			start.Command = exec.Command
 		}
 		status := 0
 		spec, export := strings.CutPrefix(exec.Command, "om skills export ")
+		memory := exec.Command == "om memory export"
 		switch {
 		case mode == "blocked":
 			start.Type, start.Rule = "block", "no-om"
@@ -339,11 +364,26 @@ func (m *skMachine) session(ch ssh.Channel, reqs <-chan *ssh.Request, visit *dae
 		case mode == "old":
 			io.WriteString(ch.Stderr(), "usage: om skills add|list|show|update|rollback|remove|enable|disable|sync|recover\n")
 			status = 2
-		case !export:
+		case !export && !memory:
 			status = 127
 		}
 		visit.Write(start)
-		if status == 0 && mode == "forged" {
+		if status == 0 && memory {
+			var read bytes.Buffer
+			out := &memCounted{Writer: ch}
+			switch mode {
+			case "dropped":
+				return // no exit status: the connection drops
+			case "forged":
+				io.Copy(&read, ch)
+				out.Write(m.tar)
+			default:
+				status = daemon.Memory("/x/bin/om", m.home, m.home, []string{"export"}, io.TeeReader(ch, &read), out, ch.Stderr())
+			}
+			m.n.mu.Lock()
+			m.manifests, m.printed = append(m.manifests, read.Bytes()), append(m.printed, out.n)
+			m.n.mu.Unlock()
+		} else if status == 0 && mode == "forged" {
 			ch.Write(m.forged(spec))
 		} else if status == 0 {
 			if mode == "wrong" {
@@ -393,37 +433,45 @@ func (m *skMachine) records() []daemon.Record {
 	return records
 }
 
-// frame sends the machine's sync a lease frame with the account's tag, as a renewal brings.
+// frame sends the machine's syncs a lease frame with the account's tags, as a renewal brings.
 func (m *skMachine) frame(first bool) {
 	m.n.mu.Lock()
-	s, leased, tagless := m.sync, m.leased, m.tagless
+	s, memory, leased, tagless := m.sync, m.memory, m.leased, m.tagless
 	m.n.mu.Unlock()
-	if s == nil || !leased {
+	if !leased {
 		return
 	}
 	f := daemon.SkillsFrame{Lease: true, First: first}
 	if !tagless {
-		tag := m.n.cloud.tagNow()
-		f.Tag = &tag
+		tag, memoryTag := m.n.cloud.tagNow(), m.n.cloud.memoryTag()
+		f.Tag, f.Memory = &tag, &memoryTag
 	}
-	s.Frame(f)
+	m.tell(s, memory, f)
 }
 
-// presence tells the machine's sync that device came Online.
+// tell tells the machine's syncs, those started, of the frame f.
+func (m *skMachine) tell(s *daemon.SkillsSync, memory *daemon.MemorySync, f daemon.SkillsFrame) {
+	if s != nil {
+		s.Frame(f)
+	}
+	if memory != nil {
+		memory.Frame(f)
+	}
+}
+
+// presence tells the machine's syncs that device came Online.
 func (m *skMachine) presence(device string) {
 	m.n.mu.Lock()
-	s := m.sync
+	s, memory := m.sync, m.memory
 	m.n.mu.Unlock()
-	if s != nil {
-		s.Frame(daemon.SkillsFrame{Presence: device})
-	}
+	m.tell(s, memory, daemon.SkillsFrame{Presence: device})
 }
 
 func (m *skMachine) idle() bool {
 	m.n.mu.Lock()
-	s := m.sync
+	s, memory := m.sync, m.memory
 	m.n.mu.Unlock()
-	return s == nil || s.Idle()
+	return (s == nil || s.Idle()) && (memory == nil || memory.Idle())
 }
 
 // settle gives every machine with a lease the account's tag, as its renewal after a changed
@@ -433,9 +481,9 @@ func (n *skNet) settle() {
 	deadline := time.Now().Add(30 * time.Second)
 	for quiet := 0; quiet < 8; {
 		if time.Now().After(deadline) {
-			n.t.Fatal("the machines' skills did not settle")
+			n.t.Fatal("the machines' skills and memory did not settle")
 		}
-		tag := n.cloud.tagNow()
+		tag := n.cloud.tagNow() + " " + n.cloud.memoryTag()
 		n.mu.Lock()
 		machines := slices.Clone(n.machines)
 		n.mu.Unlock()
@@ -444,7 +492,7 @@ func (n *skNet) settle() {
 			m.frame(false)
 			busy = busy || !m.idle()
 		}
-		if quiet++; busy || tag != n.cloud.tagNow() {
+		if quiet++; busy || tag != n.cloud.tagNow()+" "+n.cloud.memoryTag() {
 			quiet = 0
 		}
 		time.Sleep(10 * time.Millisecond)

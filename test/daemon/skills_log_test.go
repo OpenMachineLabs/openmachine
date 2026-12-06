@@ -162,19 +162,19 @@ func TestLogNamesAnExportedSkill(t *testing.T) {
 	})
 }
 
-func TestRecordSignsSkillBetweenCutAndExit(t *testing.T) {
+func TestRecordSignsSkillAndMemoryBetweenCutAndExit(t *testing.T) {
 	t.Parallel()
 	_, key := readLogVectors(t)
 	exit := 0
 	r := daemon.Record{Queue: "q", N: 1, At: "2026-11-16T08:40:00.000Z", Type: "start", Device: "dev_target", Kind: "exec",
-		Command: "c", Cut: 1, Skill: "pdf@sha256:" + strings.Repeat("0", 64), Exit: &exit, Rule: "lock"}
+		Command: "c", Cut: 1, Skill: "pdf@sha256:" + strings.Repeat("0", 64), Memory: "export", Exit: &exit, Rule: "lock"}
 	signed := "om-log-v1\nqueue:1:q\nn:1:1\nat:24:2026-11-16T08:40:00.000Z\ntype:5:start\ndevice:10:dev_target\nkind:4:exec\ncommand:1:c\ncut:1:1\n" +
-		"skill:75:" + r.Skill + "\nexit:1:0\nrule:4:lock\n"
+		"skill:75:" + r.Skill + "\nmemory:6:export\nexit:1:0\nrule:4:lock\n"
 	if sig, _ := base64.RawURLEncoding.DecodeString(r.Sign(key)); !ed25519.Verify(key.Public().(ed25519.PublicKey), []byte(signed), sig) {
 		t.Errorf("the record does not sign %q", signed)
 	}
 	line, _ := json.Marshal(r)
-	if !strings.Contains(string(line), `"cut":1,"skill":"`+r.Skill+`","exit":0,`) {
+	if !strings.Contains(string(line), `"cut":1,"skill":"`+r.Skill+`","memory":"export","exit":0,`) {
 		t.Errorf("the record is written as %s", line)
 	}
 }

@@ -568,6 +568,10 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
     def test_sessions_read_the_accounts_skills_and_cannot_change_them(self):
         self.skills_are_read_and_not_changed(self.account, self.home, READ_ONLY)
 
+    @unittest.skipUnless(shutil.which("go"), "builds om with Go")
+    def test_om_memory_export_serves_read_only_and_workspace_sessions(self):
+        self.memory_export_serves()
+
     def test_a_home_keeps_its_own_skills_and_gains_none_through_a_link(self):
         self.a_home_keeps_its_own_skills(self.account, self.home)
 

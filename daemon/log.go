@@ -63,7 +63,8 @@ type Record struct {
 	Command     string `json:"command,omitempty"` // only where the account records commands
 	Script      string `json:"script,omitempty"`  // as Command
 	Cut         int    `json:"cut,omitempty"`
-	Skill       string `json:"skill,omitempty"` // the skill version an exec exports, recorded or not
+	Skill       string `json:"skill,omitempty"`  // the skill version an exec exports, recorded or not
+	Memory      string `json:"memory,omitempty"` // export, for an exec that exports memory, recorded or not
 	Exit        *int   `json:"exit,omitempty"`
 	Signal      string `json:"signal,omitempty"`
 	Error       string `json:"error,omitempty"`

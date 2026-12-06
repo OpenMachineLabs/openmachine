@@ -33,74 +33,105 @@ const (
 	skillsOther  = 10        // of them, those that are neither a file's answer nor a reads call
 )
 
-// SkillsMachine is the daemon side of a SkillsSync: this machine's lease, the account it is
-// of, Cloud's skills routes and the OM SSH streams out of it.
+// SkillsMachine is the daemon side of a SkillsSync and a MemorySync: this machine's lease,
+// the account it is of, Cloud's device routes and the OM SSH streams out of it.
 type SkillsMachine interface {
 	// Lease returns the lease held now, its Target nil for a device with no Code authority;
 	// nil without a current one.
 	Lease() *Lease
 	// Account identifies the lease's account.
 	Account() string
+	// Person reports whether the lease's account is a person's, not a team's.
+	Person() bool
 	// Name is a device's name as the account view lists it, its ID when it lists none.
 	Name(deviceID string) string
-	// Post makes one signed request of this device's to a skills route: "" the report's,
-	// /upload, /reads or /file. It returns the status, the headers and at most limit bytes.
+	// Online reports whether the account view shows a device Online.
+	Online(deviceID string) bool
+	// Post makes one signed request of this device's to a device route: skills, the skills
+	// report's, skills/upload, skills/reads, skills/file or memory. It returns the status, the
+	// headers and at most limit bytes.
 	Post(ctx context.Context, route string, body []byte, limit int64) (status int, header http.Header, answer []byte, err error)
 	// Dial opens an OM SSH stream to the machine alias names, for the app named.
 	Dial(alias, app string) (net.Conn, error)
 }
 
-// SkillsTimes are how long a SkillsSync waits; a zero one is replaced by the time the design gives.
+// SkillsTimes are how long a SkillsSync or a MemorySync waits; a zero one is replaced by the
+// time the design gives.
 type SkillsTimes struct {
-	Between  time.Duration // between two reports: 6 seconds
-	Poll     time.Duration // between two looks at skills.lock: 10 seconds
+	Between  time.Duration // between two reports: 6 seconds for skills, 10 for memory
+	Poll     time.Duration // between two looks at skills.lock, or at memory: 10 seconds
 	Local    time.Duration // between two passes that only reconcile: 15 minutes
 	Retry    time.Duration // before the first retry: 30 seconds, doubling each time
 	RetryMax time.Duration // up to 15 minutes
-	Minute   time.Duration // the time 12 signed requests may be made in: a minute
+	Minute   time.Duration // the time a sync's signed requests are counted in: a minute
 	Day      time.Duration // between two daily passes: 24 hours
+	Export   time.Duration // what one export another machine runs may take: 60 seconds for a skill's, 10 minutes for memory's
 }
 
-// A SkillsSync keeps this machine's skills with the person's account: it reports what the
-// machine has when something changed, and makes the machine what the reply says. It syncs
-// only on a change. One pass runs at a time, and a trigger during a pass runs one more
-// after it; a trigger never waits.
+// filled is t with each zero time the design's: between and export are the sync's own.
+func (t SkillsTimes) filled(between, export time.Duration) SkillsTimes {
+	for _, d := range []struct {
+		at *time.Duration
+		to time.Duration
+	}{{&t.Between, between}, {&t.Poll, 10 * time.Second}, {&t.Local, 15 * time.Minute}, {&t.Retry, 30 * time.Second},
+		{&t.RetryMax, 15 * time.Minute}, {&t.Minute, time.Minute}, {&t.Day, 24 * time.Hour}, {&t.Export, export}} {
+		if *d.at == 0 {
+			*d.at = d.to
+		}
+	}
+	return t
+}
+
+// A reporter is what the syncs of skills and memory share: when a report to the account goes,
+// and the passes that send it. One pass runs at a time, and a trigger during a pass runs one
+// more after it; a trigger never waits.
 //
 // One rule says when a report goes: when the account and this machine have not heard each
 // other's latest (behind) and one may go now (open). What was answered is all it keeps; a
 // report that got no answer changes none of it, so the same rule sends it again.
-type SkillsSync struct {
-	sync   *skills.Sync
+type reporter struct {
 	m      SkillsMachine
 	device string
 	t      SkillsTimes
 	wake   chan struct{}
 
-	mu      sync.Mutex
-	wants   skillsWant
-	reading bool // a reads call runs
-	reread  bool // one more follows it
-	made    []time.Time
-	waited  []string        // the machines a skill here waits for
-	run     context.Context // Run's, which reads calls end with
+	mu    sync.Mutex
+	wants skillsWant
+	made  []time.Time
 
 	// What the rule reads.
-	seen      string    // the account's latest tag, by a frame or an answer: "" before any, "-" for none
-	known     string    // the tag of the account's last whole answer, "" when it was cut
-	ahead     bool      // the last report made is not the last one answered, or was cut
-	dailyAt   time.Time // when the account last answered the day's report
-	retryAt   time.Time // a report that got no answer goes again then, or with news
-	refused   string    // device and account of a 403 skills_person_required
-	refusedAt time.Time
+	seen        string    // the account's latest tag, by a frame or an answer: "" before any, "-" for none
+	known       string    // the tag of the account's last whole answer, "" when it was cut
+	ahead       bool      // the last report made is not the last one answered, or was cut
+	dailyAt     time.Time // when the account last answered the day's report
+	retryAt     time.Time // a report that got no answer goes again then, or with news
+	refused     string    // device and account of a refusal
+	refusedTill time.Time // which stands until then
 
 	// The pass's own.
-	last     []byte   // the last reply
 	lastSum  [32]byte // the SHA-256 of the last report answered, zero for none since start or signing in
 	reported time.Time
 	backoff  time.Duration // of a report that got no answer
+	busy     atomic.Bool   // a pass runs
+}
+
+// A SkillsSync keeps this machine's skills with the person's account: it reports what the
+// machine has when something changed, and makes the machine what the reply says. It syncs
+// only on a change.
+type SkillsSync struct {
+	reporter
+	sync *skills.Sync
+
+	// Under mu.
+	reading bool            // a reads call runs
+	reread  bool            // one more follows it
+	waited  []string        // the machines a skill here waits for
+	run     context.Context // Run's, which reads calls end with
+
+	// The pass's own.
+	last     []byte        // the last reply
 	fetchAt  time.Time     // a skill that waits for a holder asks again then
 	fetchOff time.Duration // its backoff
-	busy     atomic.Bool   // a pass runs
 }
 
 // A skillsWant is what the next pass was asked for.
@@ -112,19 +143,7 @@ type skillsWant struct {
 // NewSkillsSync returns the skills sync of the machine m, whose device is deviceID, on the
 // store of home.
 func NewSkillsSync(home, deviceID string, m SkillsMachine, t SkillsTimes) *SkillsSync {
-	def := func(d *time.Duration, to time.Duration) {
-		if *d == 0 {
-			*d = to
-		}
-	}
-	def(&t.Between, 6*time.Second)
-	def(&t.Poll, 10*time.Second)
-	def(&t.Local, 15*time.Minute)
-	def(&t.Retry, 30*time.Second)
-	def(&t.RetryMax, 15*time.Minute)
-	def(&t.Minute, time.Minute)
-	def(&t.Day, 24*time.Hour)
-	s := &SkillsSync{m: m, device: deviceID, t: t, wake: make(chan struct{}, 1), run: context.Background()}
+	s := &SkillsSync{reporter: reporter{m: m, device: deviceID, t: t.filled(6*time.Second, 60*time.Second), wake: make(chan struct{}, 1)}, run: context.Background()}
 	host := SkillsHost()
 	s.sync = skills.NewSync(home, skills.System{Git: host.Git, XcodeSelect: host.XcodeSelect, Transport: host.Transport, Now: host.Now}, skills.Machine{
 		Device: deviceID, Reach: func(holder string) bool { return s.host(holder) != nil }, Export: s.export, Name: m.Name, Upload: s.upload,
@@ -133,7 +152,7 @@ func NewSkillsSync(home, deviceID string, m SkillsMachine, t SkillsTimes) *Skill
 }
 
 // want asks for a pass.
-func (s *SkillsSync) want(news bool) {
+func (s *reporter) want(news bool) {
 	s.mu.Lock()
 	s.wants.any, s.wants.news = true, s.wants.news || news
 	s.mu.Unlock()
@@ -154,18 +173,18 @@ func tagOf(tag *string) string {
 // behind reports, under mu, whether the account and this machine have not heard each
 // other's latest: a tag no report was answered with, a report other than the last one
 // answered, or the day's report.
-func (s *SkillsSync) behind(now time.Time) bool {
+func (s *reporter) behind(now time.Time) bool {
 	return s.seen != s.known || s.ahead || s.dailyAt.Before(s.due(now))
 }
 
 // open reports, under mu, whether a report may go now: under a lease with a target, with no
-// team's refusal standing, past the retry of one that got no answer unless news came.
-func (s *SkillsSync) open(now time.Time, news bool, lease *Lease, who string) bool {
-	return lease != nil && lease.Target != nil && (s.refused != who || now.Sub(s.refusedAt) >= s.t.Day) && (news || !now.Before(s.retryAt))
+// refusal standing, past the retry of one that got no answer unless news came.
+func (s *reporter) open(now time.Time, news bool, lease *Lease, who string) bool {
+	return lease != nil && lease.Target != nil && (s.refused != who || !now.Before(s.refusedTill)) && (news || !now.Before(s.retryAt))
 }
 
 // ready reports whether a report is due and may go now. The lease is read only then.
-func (s *SkillsSync) ready(news bool) bool {
+func (s *reporter) ready(news bool) bool {
 	now := time.Now()
 	s.mu.Lock()
 	behind := s.behind(now)
@@ -204,13 +223,13 @@ func (s *SkillsSync) Frame(f SkillsFrame) {
 }
 
 // minute is the minute of the day, UTC, the device's daily pass runs at.
-func (s *SkillsSync) minute() time.Duration {
+func (s *reporter) minute() time.Duration {
 	sum := sha256.Sum256([]byte(s.device))
 	return s.t.Day / 1440 * time.Duration(binary.BigEndian.Uint16(sum[:2])%1440)
 }
 
 // due is the last time the day's minute came, at or before now.
-func (s *SkillsSync) due(now time.Time) time.Time {
+func (s *reporter) due(now time.Time) time.Time {
 	at := now.UTC().Truncate(s.t.Day).Add(s.minute())
 	if at.After(now) {
 		at = at.Add(-s.t.Day)
@@ -247,17 +266,49 @@ func (s *SkillsSync) Run(ctx context.Context) {
 		case <-local.C:
 			s.want(false)
 		}
-		for ctx.Err() == nil {
-			s.mu.Lock()
-			w := s.wants
-			s.wants = skillsWant{}
-			s.busy.Store(w.any)
-			s.mu.Unlock()
-			if !w.any {
-				break
-			}
-			s.pass(ctx, w)
+		s.passes(ctx, s.pass)
+	}
+}
+
+// passes runs pass for what was asked, again while more was asked meanwhile, until ctx ends.
+func (s *reporter) passes(ctx context.Context, pass func(context.Context, skillsWant)) {
+	for ctx.Err() == nil {
+		s.mu.Lock()
+		w := s.wants
+		s.wants = skillsWant{}
+		s.busy.Store(w.any)
+		s.mu.Unlock()
+		if !w.any {
+			return
 		}
+		pass(ctx, w)
+	}
+}
+
+// later has what failed go again after 30 seconds, doubling up to 15 minutes, with news, or
+// at a connection's first lease; what was answered stays as it was, so the rule still says so.
+func (s *reporter) later() {
+	s.backoff = min(max(s.backoff*2, s.t.Retry), s.t.RetryMax)
+	s.mu.Lock()
+	s.retryAt = time.Now().Add(s.backoff)
+	s.mu.Unlock()
+}
+
+// answered keeps what the account answered the report of sum with, sent when its tag was seen:
+// the answer's tag, "" as known for a cut answer; ahead when the report was cut; and whether
+// it answered the day's report.
+func (s *reporter) answered(sum [32]byte, seen, tag string, cut, ahead, daily bool) {
+	s.lastSum, s.backoff = sum, 0
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.seen == seen {
+		s.seen = tag // newer than the frames before the report, not one during it
+	}
+	if s.known, s.ahead, s.retryAt = tag, ahead, (time.Time{}); cut {
+		s.known = "" // the rest of a cut answer is asked for
+	}
+	if daily {
+		s.dailyAt = time.Now()
 	}
 }
 
@@ -267,14 +318,6 @@ func (s *SkillsSync) Run(ctx context.Context) {
 func (s *SkillsSync) pass(ctx context.Context, w skillsWant) {
 	if !s.fetchAt.IsZero() && !time.Now().Before(s.fetchAt) {
 		s.fetchAt = time.Time{}
-	}
-	later := func() {
-		// What failed goes again after 30 seconds, doubling up to 15 minutes, with news, or at a
-		// connection's first lease; what was answered stays as it was, so the rule still says so.
-		s.backoff = min(max(s.backoff*2, s.t.Retry), s.t.RetryMax)
-		s.mu.Lock()
-		s.retryAt = time.Now().Add(s.backoff)
-		s.mu.Unlock()
 	}
 	fetchLater := func() {
 		// A skill that waits for a holder asks again after 30 seconds, doubling up to 15 minutes.
@@ -291,7 +334,7 @@ func (s *SkillsSync) pass(ctx context.Context, w skillsWant) {
 		report, err := s.sync.Prepare(daily)
 		if err != nil {
 			log.Printf("native: skills: %v", err)
-			later()
+			s.later()
 			return
 		}
 		lease, who := s.m.Lease(), s.device+" "+s.m.Account()
@@ -336,37 +379,26 @@ func (s *SkillsSync) pass(ctx context.Context, w skillsWant) {
 		}
 		s.reported = time.Now()
 		rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		status, _, body, err := s.m.Post(rctx, "", report.Body, skillsReply)
+		status, _, body, err := s.m.Post(rctx, "skills", report.Body, skillsReply)
 		cancel()
 		var refusal struct {
 			Code string `json:"error"`
 		}
 		json.Unmarshal(body, &refusal)
+		// Findings are sent only with a 200: a cut report answered otherwise waits for news.
 		answered := func(tag string, cut bool) {
-			s.lastSum, s.backoff = report.Sum, 0
-			s.mu.Lock()
-			if s.seen == seen {
-				s.seen = tag // newer than the frames before the report, not one during it
-			}
-			if s.known, s.ahead, s.retryAt = tag, report.Cut && status == http.StatusOK, (time.Time{}); cut {
-				// Findings are sent only with a 200: a cut report answered otherwise waits for news.
-				s.known = "" // the rest of a cut answer is asked for
-			}
-			if daily {
-				s.dailyAt = time.Now()
-			}
-			s.mu.Unlock()
+			s.answered(report.Sum, seen, tag, cut, report.Cut && status == http.StatusOK, daily)
 		}
 		switch {
 		case err != nil || status == http.StatusConflict || status == http.StatusTooManyRequests || status >= 500:
-			later() // no answer
+			s.later() // no answer
 			s.mu.Lock()
 			s.wants.news = false // news that came before the answer goes with the retry, not sooner
 			s.mu.Unlock()
 			return
 		case status == http.StatusForbidden && refusal.Code == "skills_person_required":
 			s.mu.Lock()
-			s.refused, s.refusedAt, s.dailyAt = who, time.Now(), time.Now()
+			s.refused, s.refusedTill, s.dailyAt = who, time.Now().Add(s.t.Day), time.Now()
 			s.mu.Unlock()
 			s.last = nil
 			if err := s.sync.Note("skills_person_required"); err != nil {
@@ -381,7 +413,7 @@ func (s *SkillsSync) pass(ctx context.Context, w skillsWant) {
 		out, err := s.sync.Apply(report, body, true, daily)
 		if err != nil {
 			log.Printf("native: skills: %v", err)
-			later()
+			s.later()
 			return
 		}
 		s.sync.Answered(report)
@@ -394,7 +426,7 @@ func (s *SkillsSync) pass(ctx context.Context, w skillsWant) {
 			s.fetchOff = 0
 		}
 		if round == 2 && (out.Cut || report.Cut) {
-			later() // what a cut report or reply left after three rounds
+			s.later() // what a cut report or reply left after three rounds
 		}
 		// The next round reports what the reply changed, an import's result or what was cut.
 	}
@@ -415,11 +447,11 @@ func (s *SkillsSync) noteWaiting() {
 	s.mu.Unlock()
 }
 
-// spend waits for one of the signed skills requests this device makes in any minute, at
-// most limit of them, and takes it: reads calls and file answers may take all 12, the rest
-// only 10, so two are always left for a read. It also waits until not before. It reports
-// false when ctx ended first.
-func (s *SkillsSync) spend(ctx context.Context, limit int, not time.Time) bool {
+// spend waits for one of the signed requests this sync makes in any minute, at most limit
+// of them, and takes it: skills' reads calls and file answers may take all 12, the rest only
+// 10, so two are always left for a read; memory's reports, 6. It also waits until not before.
+// It reports false when ctx ended first.
+func (s *reporter) spend(ctx context.Context, limit int, not time.Time) bool {
 	for {
 		now := time.Now()
 		s.mu.Lock()
@@ -475,7 +507,7 @@ func (s *SkillsSync) read(ctx context.Context) {
 		return
 	}
 	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	status, _, body, err := s.m.Post(rctx, "/reads", []byte(`{"v":1}`), skillsReply)
+	status, _, body, err := s.m.Post(rctx, "skills/reads", []byte(`{"v":1}`), skillsReply)
 	cancel()
 	var asked struct {
 		Reads []struct {
@@ -508,7 +540,7 @@ func (s *SkillsSync) read(ctx context.Context) {
 			return
 		}
 		rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		s.m.Post(rctx, "/file", raw, 1024)
+		s.m.Post(rctx, "skills/file", raw, 1024)
 		cancel()
 	}
 }
@@ -521,7 +553,7 @@ func (s *SkillsSync) upload(id string) (data []byte, name string, gone bool, err
 	ctx, cancel := context.WithTimeout(s.run, 60*time.Second)
 	defer cancel()
 	raw, _ := json.Marshal(map[string]any{"v": 1, "id": id})
-	status, header, body, err := s.m.Post(ctx, "/upload", raw, skillsUpload+1)
+	status, header, body, err := s.m.Post(ctx, "skills/upload", raw, skillsUpload+1)
 	switch {
 	case err != nil:
 		return nil, "", false, err
@@ -537,7 +569,7 @@ func (s *SkillsSync) upload(id string) (data []byte, name string, gone bool, err
 }
 
 // host is the lease's host of a device, nil when the lease lists none.
-func (s *SkillsSync) host(deviceID string) *Host {
+func (s *reporter) host(deviceID string) *Host {
 	lease := s.m.Lease()
 	if lease == nil || lease.Target == nil {
 		return nil
@@ -557,59 +589,86 @@ func (s *SkillsSync) export(holder, spec string) ([]byte, int, error) {
 	if h == nil {
 		return nil, 0, ErrUnreachable
 	}
+	var out bytes.Buffer
+	status, err := s.remote(s.run, h, "Skills", "om skills export "+spec, nil, &limited{w: &out, left: skillsExport})
+	if err != nil || status != 0 {
+		return nil, status, err
+	}
+	return out.Bytes(), 0, nil
+}
+
+// remote runs command on the machine h over OM SSH, as the app named, with stdin on its
+// standard input, within the sync's time for an export, writing what it prints to stdout: its
+// exit status, or why it did not run or end. A write to stdout that fails ends the
+// connection, and so does the end of ctx.
+func (s *reporter) remote(ctx context.Context, h *Host, app, command string, stdin io.Reader, stdout io.Writer) (int, error) {
 	key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(h.Key))
 	if err != nil {
-		return nil, 0, err
+		return 0, err
 	}
-	nc, err := s.m.Dial(h.Aliases[0], "Skills")
+	nc, err := s.m.Dial(h.Aliases[0], app)
 	if err != nil {
-		return nil, 0, err
+		return 0, err
 	}
 	defer nc.Close()
-	nc.SetDeadline(time.Now().Add(60 * time.Second))
+	stop := context.AfterFunc(ctx, func() { nc.Close() })
+	defer stop()
+	nc.SetDeadline(time.Now().Add(s.t.Export))
 	conn, chans, reqs, err := ssh.NewClientConn(nc, h.Aliases[0], &ssh.ClientConfig{User: h.User, HostKeyCallback: ssh.FixedHostKey(key)})
 	if err != nil {
-		return nil, 0, err
+		return 0, err
 	}
 	client := ssh.NewClient(conn, chans, reqs)
 	defer client.Close()
 	session, err := client.NewSession()
 	if err != nil {
-		return nil, 0, err
+		return 0, err
 	}
 	defer session.Close()
-	var out bytes.Buffer
-	session.Stdout = &limited{w: &out, left: skillsExport}
-	err = session.Run("om skills export " + spec)
+	session.Stdin, session.Stdout = stdin, failing{stdout, func() { nc.Close() }}
+	err = session.Run(command)
 	var exit *ssh.ExitError
-	switch {
-	case errors.As(err, &exit):
-		return nil, exit.ExitStatus(), nil
-	case err != nil:
-		return nil, 0, err
+	if errors.As(err, &exit) {
+		return exit.ExitStatus(), nil
 	}
-	return out.Bytes(), 0, nil
+	return 0, err
 }
 
-// limited writes at most left bytes, and fails past them.
+// failing is a writer whose failed write runs stop.
+type failing struct {
+	io.Writer
+	stop func()
+}
+
+func (f failing) Write(p []byte) (int, error) {
+	n, err := f.Writer.Write(p)
+	if err != nil {
+		f.stop()
+	}
+	return n, err
+}
+
+// limited writes at most left bytes, and fails past them, which over then says.
 type limited struct {
 	w    io.Writer
 	left int
+	over bool
 }
 
 func (l *limited) Write(p []byte) (int, error) {
 	if len(p) > l.left {
-		return 0, errors.New("more than one skill may hold")
+		l.over = true
+		return 0, errors.New("more than it may print")
 	}
 	l.left -= len(p)
 	return l.w.Write(p)
 }
 
-// SkillsPost returns a SkillsMachine's Post for the device registered under deviceID at
+// DevicePost returns a SkillsMachine's Post for the device registered under deviceID at
 // origin: one signed om-device-v1 request under a fresh challenge.
-func SkillsPost(client *http.Client, origin, deviceID string, key ed25519.PrivateKey) func(ctx context.Context, route string, body []byte, limit int64) (int, http.Header, []byte, error) {
+func DevicePost(client *http.Client, origin, deviceID string, key ed25519.PrivateKey) func(ctx context.Context, route string, body []byte, limit int64) (int, http.Header, []byte, error) {
 	return func(ctx context.Context, route string, body []byte, limit int64) (int, http.Header, []byte, error) {
-		path := "/api/devices/" + deviceID + "/skills" + route
+		path := "/api/devices/" + deviceID + "/" + route
 		h, err := proof(ctx, client, origin, deviceID, key, "POST", path, body)
 		if err != nil {
 			return 0, nil, nil, err
@@ -645,6 +704,12 @@ func (m skillsMachine) Lease() *Lease {
 
 func (m skillsMachine) Account() string { return m.d.authority.Principal() }
 
+func (m skillsMachine) Person() bool { return m.d.authority.Person() }
+
+func (m skillsMachine) Online(deviceID string) bool {
+	return slices.ContainsFunc(m.d.authority.Devices(), func(device ViewDevice) bool { return device.DeviceID == deviceID && device.State == "online" })
+}
+
 func (m skillsMachine) Name(deviceID string) string {
 	for _, device := range m.d.authority.Devices() {
 		if device.DeviceID == deviceID && device.Name != "" {
@@ -655,14 +720,17 @@ func (m skillsMachine) Name(deviceID string) string {
 }
 
 func (m skillsMachine) Post(ctx context.Context, route string, body []byte, limit int64) (int, http.Header, []byte, error) {
-	return SkillsPost(CloudClient, m.d.id.Origin, m.d.id.DeviceID, m.d.id.Key)(ctx, route, body, limit)
+	return DevicePost(CloudClient, m.d.id.Origin, m.d.id.DeviceID, m.d.id.Key)(ctx, route, body, limit)
 }
 
 func (m skillsMachine) Dial(alias, app string) (net.Conn, error) { return m.d.dialAs(alias, app) }
 
-// Skills is told what a frame says of the account's skills.
+// Skills is told what a frame says of the account's skills and memory.
 func (d *daemon) Skills(f SkillsFrame) {
 	if d.skills != nil {
 		d.skills.Frame(f)
+	}
+	if d.memory != nil {
+		d.memory.Frame(f)
 	}
 }

@@ -99,7 +99,7 @@ func (c *command) forget(id, author, why string) error {
 	if others > 0 {
 		fmt.Fprintf(c.stdout, "%d other names of the file still hold its old text, such as a backup that links files; om cannot find them.\n", others)
 	}
-	fmt.Fprintln(c.stdout, "Its text is gone from this store; the files above that name it are unchanged. om cannot reach other copies: an open om memory view, backups such as Time Machine, a tool's transcript of a command that printed it, an editor's or Obsidian's history, or what a model already read. If it held a password, key or token, change it now.")
+	fmt.Fprintln(c.stdout, "Its text is gone from this store; the files above that name it are unchanged. om cannot reach other copies: your machines that do not sync memory, an open om memory view, backups such as Time Machine, a tool's transcript of a command that printed it, an editor's or Obsidian's history, or what a model already read. If it held a password, key or token, change it now.")
 	return nil
 }
 
