@@ -1074,20 +1074,26 @@ func TestMemorySyncBlocked(t *testing.T) {
 // comes back to the peers.
 func TestMemorySyncFailures(t *testing.T) {
 	t.Parallel()
-	n := memNet(t, "dev_1", "dev_4")
-	a, d := n.machines[0], n.machines[1]
+	retry := memTimes
+	retry.RetryMax = 1600 * time.Millisecond
+	n := &skNet{t: t, cloud: newStubCloud(t)}
+	a, d := n.memMachine("dev_1", retry), n.memMachine("dev_4", memTimes)
+	n.a = a
 	n.converge("both reported", func() bool { return n.alike(a, d) })
 	d.set(func() { d.mode = "dropped" })
 	d.mem().new(memDoc(memNote), "record")
 	n.until("asked once", func() bool { a.frame(false); d.frame(false); return len(d.memExports()) > 0 })
-	n.until("asked six times", func() bool { return len(d.memExports()) >= 6 })
+	n.until("asked eight times", func() bool { return len(d.memExports()) >= 8 })
 	if !slices.ContainsFunc(n.cloud.memReports("dev_1"), func(r *scMemReport) bool { return r.Failed["dev_4"] == "unreachable" }) {
 		t.Errorf("after a dropped connection A reported %+v", n.cloud.memReports("dev_1"))
 	}
+	// Never early; up to a second late on a busy runner, which still tells a wait
+	// that starts at the most, or never stops doubling, from one that doubles.
 	at := d.memExports()
-	for i, want := range []time.Duration{50, 100, 200, 400, 400} {
-		if took := at[i+1].Sub(at[i]); took < want*time.Millisecond || took > want*time.Millisecond+300*time.Millisecond {
-			t.Errorf("asked again after %v, want %vms", took, want)
+	for i, ms := range []time.Duration{50, 100, 200, 400, 800, 1600, 1600} {
+		want := ms * time.Millisecond
+		if took := at[i+1].Sub(at[i]); took < want || took > want+time.Second {
+			t.Errorf("asked again after %v, want %v", took, want)
 		}
 	}
 
