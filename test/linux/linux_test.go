@@ -211,7 +211,7 @@ func TestInstall(t *testing.T) {
 		out, errOut, code := h.install(r, "--no-up")
 		selected := filepath.Join(h.home, ".local/share/openmachine/connector/versions", r.connector)
 		want(t, "install", fmt.Sprint(code, out, errOut), fmt.Sprint(0, "Open Machine 0.0.16 installed for tester. "+
-			"It starts when you open a shell: this machine has no service manager.\nom is "+h.link()+": "+filepath.Dir(h.link())+" is not on PATH.\n"))
+			"It starts when you open a shell: this machine has no service manager.\nOpen a new shell to use om.\n"))
 		python := filepath.Join(h.home, ".local/state/openmachine/service/payloads", r.core, "python/bin/python3")
 		daemon := h.daemon()
 		calls := h.calls()
@@ -228,7 +228,8 @@ func TestInstall(t *testing.T) {
 		record := h.record()
 		want(t, "headless.json", fmt.Sprint(record.Release, " ", record.Service, " ", record.AutoUpdate, " ", len(record.Operations)),
 			"{0.0.16 staging http://127.0.0.1:1/linux} shell true 0")
-		line := "'" + h.link() + "' start >/dev/null 2>&1 # Open Machine: start at login\n"
+		line := "'" + h.link() + "' start >/dev/null 2>&1 # Open Machine: start at login\n" +
+			"export PATH='" + filepath.Dir(h.link()) + "':\"$PATH\" # Open Machine: om on PATH\n"
 		rc, _ := os.ReadFile(filepath.Join(h.home, ".bashrc"))
 		want(t, ".bashrc", string(rc), "alias ll='ls -l'\n"+line)
 		if fi, _ := os.Stat(filepath.Join(h.home, ".bashrc")); fi.Mode().Perm() != 0o600 {
@@ -257,7 +258,7 @@ func TestInstall(t *testing.T) {
 		_, errOut, code = h.om("uninstall")
 		want(t, "uninstall without Cloud", fmt.Sprint(code, errOut), "1om: this machine could not be removed from the account (cloud_unavailable); "+
 			"its service is stopped. Check the network and run: om uninstall\n")
-		// The line is removed whatever shell uninstalls.
+		// The lines are removed whatever shell uninstalls.
 		t.Setenv("SHELL", "/bin/zsh")
 		os.WriteFile(filepath.Join(h.home, ".bashrc"), rc, 0o600)
 		out, errOut, code = h.om("uninstall")

@@ -746,6 +746,9 @@ On Linux `om` is the product, as the app is on a Mac. Its commands are
 `configure`, `inspect`, `setup`, `companion`, `upgrade` and `remove`, and the
 daemon's socket; only `om uninstall` deletes their files.
 
+- **PATH.** When the folder of `om`'s link is not on `PATH`, `om install` adds
+  one marked line that puts it there to the shell start file; `om uninstall`
+  removes it.
 - **State.** `headless.json`, which `om`'s commands write, and the connection
   intent `remote-access.json`, which only `om up` and `om down` write, are in
   the daemon's state directory.

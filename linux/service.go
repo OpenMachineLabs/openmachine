@@ -16,8 +16,9 @@ import (
 
 const (
 	unitName = "openmachine.service"
-	// shellMark ends the line om adds to a shell start file, so that it is added once and removed whole.
+	// shellMark and pathMark end the lines om adds to a shell start file, so that each is added once and removed whole.
 	shellMark = "# Open Machine: start at login"
+	pathMark  = "# Open Machine: om on PATH"
 )
 
 // daemonArgs is the daemon as every service kind runs it, as Desktop does on macOS.
@@ -121,7 +122,7 @@ func (m *machine) serve() error {
 	argv := m.daemonArgs()
 	current := slices.Equal(argv, m.rec.Daemon)
 	if m.rec.Service == "shell" {
-		if err := m.shellLine(true); err != nil {
+		if err := m.shellLine(shellMark, quote(m.link())+" start >/dev/null 2>&1"); err != nil {
 			return err
 		}
 		if current && m.daemonPID() != 0 {
@@ -210,10 +211,9 @@ func (m *machine) stop() error {
 	return nil
 }
 
-// shellLine adds to the user's shell start file the one marked line that
-// starts the daemon again when it is not running, or removes it from every
-// file it may be in.
-func (m *machine) shellLine(add bool) error {
+// shellLine puts line, ended by mark, once in the user's shell start file, or,
+// with no line, removes the line mark ends from every file it may be in.
+func (m *machine) shellLine(mark, line string) error {
 	file := ".profile"
 	switch filepath.Base(os.Getenv("SHELL")) {
 	case "zsh":
@@ -228,17 +228,17 @@ func (m *machine) shellLine(add bool) error {
 			return err
 		}
 		var lines []string
-		for _, line := range strings.SplitAfter(string(old), "\n") {
-			if !strings.Contains(line, shellMark) {
-				lines = append(lines, line)
+		for _, kept := range strings.SplitAfter(string(old), "\n") {
+			if !strings.Contains(kept, mark) {
+				lines = append(lines, kept)
 			}
 		}
 		text := strings.Join(lines, "")
-		if add && name == file {
+		if line != "" && name == file {
 			if text != "" && !strings.HasSuffix(text, "\n") {
 				text += "\n"
 			}
-			text += fmt.Sprintf("'%s' start >/dev/null 2>&1 %s\n", strings.ReplaceAll(m.link(), "'", `'\''`), shellMark)
+			text += line + " " + mark + "\n"
 		}
 		if text == string(old) {
 			continue
@@ -260,13 +260,16 @@ func (m *machine) shellLine(add bool) error {
 // ends them. It removes all it can and returns the first failure.
 func (m *machine) unserve() error {
 	if m.rec.Service == "shell" || m.rec.Service == "" {
-		return errors.Join(m.shellLine(false), m.stop())
+		return errors.Join(m.shellLine(shellMark, ""), m.stop())
 	}
 	if _, err := os.Stat(m.unitPath()); err != nil {
 		return nil
 	}
 	return errors.Join(m.systemctl("disable", "--now", unitName), os.Remove(m.unitPath()), m.systemctl("daemon-reload"))
 }
+
+// quote is s as one shell word.
+func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // link is where om is found: a link to the selected bundle's om.
 func (m *machine) link() string {
