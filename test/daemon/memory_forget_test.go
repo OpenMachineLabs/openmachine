@@ -53,11 +53,12 @@ func TestMemoryForget(t *testing.T) {
 	m := memHome(t)
 	note := m.new(strings.Replace(memDoc(memNote), "The body.", "The cluster is moonbeam-4471.", 1), "record")
 	cited := m.new(memDoc(memConclusion, `evidence: ["`+note+`"]`), "propose")
+	mention := m.new(strings.Replace(memDoc(memNote), "The body.", "As "+note+" says.", 1), "record")
 	before := m.history()
 	out := m.ok("", "forget", note, "--author", "person", "--reason", "it named a private host")
 	lines := memLines(out)
-	if len(lines) != 4 || strings.Join(lines[0], "\t") != note+"\tforgotten" || strings.Join(lines[1], "\t") != "evidence for "+cited ||
-		!strings.HasSuffix(lines[2][0], " archive person: forgotten") || !strings.HasSuffix(out, "\n"+memForgotten) {
+	if len(lines) != 5 || strings.Join(lines[0], "\t") != note+"\tforgotten" || strings.Join(lines[1], "\t") != "evidence for "+cited ||
+		strings.Join(lines[2], "\t") != "mentioned in "+mention || !strings.HasSuffix(lines[3][0], " archive person: forgotten") || !strings.HasSuffix(out, "\n"+memForgotten) {
 		t.Errorf("forget printed %q", out)
 	}
 	// The stub: the keys that stay, in order, provenance, the forget, and no body; 0600.

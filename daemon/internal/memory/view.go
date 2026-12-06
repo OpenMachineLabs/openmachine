@@ -231,7 +231,16 @@ func (r row) id() string {
 
 type link struct {
 	rel string
-	doc *doc
+	doc *doc   // nil when no file of id is read
+	id  string // the file it leads to
+}
+
+// file draws where l leads: the file's color and label in style, or the ID of a file that is missing.
+func (l link) file(style string) []span {
+	if l.doc == nil {
+		return []span{{"○ ", fg(240)}, {"missing " + l.id, fg(243)}}
+	}
+	return []span{{"● ", fg(hue(l.doc))}, {label(l.doc), style}}
 }
 
 var (
@@ -259,8 +268,11 @@ func newShelf(root string) shelf {
 		v.lower[d] = strings.ToLower(d.text)
 		for _, key := range naming {
 			for _, id := range d.names(key) {
-				v.back[id] = append(v.back[id], link{backName[key], d})
+				v.back[id] = append(v.back[id], link{backName[key], d, id})
 			}
+		}
+		for _, id := range d.mentions() {
+			v.back[id] = append(v.back[id], link{"mentioned in", d, id})
 		}
 	}
 	v.table, v.many = s.table()
@@ -926,7 +938,11 @@ func (v *viewer) toClipboard(s, what string) {
 }
 
 // follow opens d from a link, so that backspace returns to the file it was followed from.
+// A link to a missing file opens nothing.
 func (v *viewer) follow(d *doc) {
+	if d == nil {
+		return
+	}
 	if from := v.doc(); from != nil && from != d {
 		v.history = append(v.history, from.id)
 	}
@@ -948,15 +964,24 @@ func (v *viewer) jump(d *doc) {
 	}
 }
 
-// linksOf lists the files d names, then the files that name it.
+// linksOf lists the files d names, under a key and then in its text, and then the files that
+// name it. A file that is missing is listed by its ID.
 func (v *viewer) linksOf(d *doc) []link {
 	var links []link
+	add := func(rel, id string) {
+		if to := v.byID[id]; to != nil && !to.bare {
+			links = append(links, link{rel, to, id})
+		} else if !v.store.exists(id) {
+			links = append(links, link{rel, nil, id})
+		}
+	}
 	for _, key := range naming {
 		for _, id := range d.names(key) {
-			if to := v.byID[id]; to != nil && !to.bare {
-				links = append(links, link{key, to})
-			}
+			add(key, id)
 		}
+	}
+	for _, id := range d.mentions() {
+		add("mentions", id)
 	}
 	return append(links, v.back[d.id]...)
 }
@@ -1114,7 +1139,7 @@ func (v *viewer) draw() string {
 			if v.pickTop+i == v.pick {
 				s.fill(x-1, y+1+i, w+2, 1, bg(239))
 			}
-			s.put(x, y+1+i, w, span{fmt.Sprintf("%-14s", l.rel), fg(245)}, span{"● ", fg(hue(l.doc))}, span{label(l.doc), fg(253)})
+			s.put(x, y+1+i, w, append([]span{{fmt.Sprintf("%-14s", l.rel), fg(245)}}, l.file(fg(253))...)...)
 		}
 	}
 	return s.String()
@@ -1284,7 +1309,7 @@ func (v *viewer) page(t *text, d *doc, w int) {
 		t.gap()
 		t.add(nil, []span{{"Links", bold + fg(245)}, {"   click one, or press l", fg(240)}})
 		for _, l := range links {
-			t.add(l.doc, wrap([]span{{l.rel + "  ", fg(243)}, {"● ", fg(hue(l.doc))}, {label(l.doc), underline + fg(111)}}, w)...)
+			t.add(l.doc, wrap(append([]span{{l.rel + "  ", fg(243)}}, l.file(underline+fg(111))...), w)...)
 		}
 	}
 }
@@ -1451,7 +1476,7 @@ func (s *screen) box(w, h, y int, name string) (int, int, int, int) {
 var (
 	headingLine = regexp.MustCompile(`^#{1,6}\s+`)
 	itemLine    = regexp.MustCompile(`^(\s*)([-*+]|\d+[.)])\s+(.*)$`)
-	inlineForm  = regexp.MustCompile("\\*\\*[^*]+\\*\\*|`[^`]+`|\\[[^\\]]+\\]\\([^)]+\\)|https?://[^\\s)>\\]]+")
+	inlineForm  = regexp.MustCompile("\\*\\*[^*]+\\*\\*|`[^`]+`|\\[[^\\]]+\\]\\([^)]+\\)|https?://[^\\s)>\\]]+|" + mentionForm.String())
 )
 
 func markdown(body string, w int) [][]span {
@@ -1503,7 +1528,7 @@ func markdown(body string, w int) [][]span {
 	return lines
 }
 
-// inline styles **bold**, `code`, [links](...) and bare URLs.
+// inline styles **bold**, `code`, [links](...), bare URLs and IDs, which the page's links list.
 func inline(s, base string) []span {
 	var out []span
 	last := 0
@@ -1516,6 +1541,8 @@ func inline(s, base string) []span {
 			out = append(out, span{t[1 : len(t)-1], fg(180)})
 		case t[0] == '[':
 			out = append(out, span{t[1:strings.Index(t, "](")], underline + fg(111)})
+		case idForm.MatchString(t):
+			out = append(out, span{t, fg(111)})
 		default:
 			out = append(out, span{t, underline + fg(111)})
 		}

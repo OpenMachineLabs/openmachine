@@ -46,7 +46,7 @@ func (c *command) forget(id, author, why string) error {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return unwritable(c.root, err)
 	}
-	c.load(func(name string) bool { return name == id }, io.Discard)
+	c.load(func(string) bool { return true }, io.Discard) // the other files' text may mention id
 	d := c.byID[id]
 	if d == nil || d.later || d.standing == "unknown" {
 		_, err := c.ref(id)

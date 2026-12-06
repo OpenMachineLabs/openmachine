@@ -34,6 +34,8 @@ var (
 	scopeKeys = []string{"gpu", "machine", "workload", "task", "project"}
 	// naming are the keys whose values are the IDs of other files.
 	naming = []string{"baseline", "evidence", "replaces", "supersedes", "target", "by", "archives"}
+	// mentionForm finds an ID in a file's text.
+	mentionForm = regexp.MustCompile(`\b[A-Z]+-\d{8}T\d{6}\.\d{6}Z-[0-9a-f]{8}\b`)
 )
 
 // workloadName is a note's workload, the kind of task that comes back, and skillName a
@@ -158,6 +160,22 @@ func (d *doc) names(key string) []string {
 		return []string{id}
 	}
 	return d.list(key)
+}
+
+// mentions returns the IDs d's body names, each once: not its own, nor one it names under a
+// key of naming.
+func (d *doc) mentions() []string {
+	var ids []string
+	if d.bare || d.forgotten() {
+		return nil
+	}
+	for _, id := range mentionForm.FindAllString(d.body, -1) {
+		named := slices.ContainsFunc(naming, func(key string) bool { return slices.Contains(d.names(key), id) })
+		if id != d.id && !named && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // stamp is the instant and the random part of d's ID: a later document's is greater, unless

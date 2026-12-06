@@ -191,7 +191,7 @@ func (c *command) print(w io.Writer, found []*doc, limit int, more string) {
 // that name it, the IDs it names that have no file and, for a conclusion, how it stands; then
 // its events.
 func (c *command) get(id string) error {
-	c.load(func(name string) bool { return name == id }, c.stderr)
+	c.load(func(string) bool { return true }, c.stderr) // the other files' text may mention id
 	d := c.byID[id]
 	if d == nil && c.exists(id) {
 		return fmt.Errorf("%s cannot be read by this om: its file is damaged, or a later om wrote it", id)
@@ -230,7 +230,7 @@ func (c *command) get(id string) error {
 }
 
 // named returns the lines that say which files name id, as get prints them: what each is to
-// it, and the events that target it, oldest first.
+// it, those whose text mentions it, and the events that target it, oldest first.
 func (c *command) named(id string) (links, events []string) {
 	for _, key := range naming {
 		for _, other := range c.docs {
@@ -246,6 +246,11 @@ func (c *command) named(id string) (links, events []string) {
 				}
 				events = append(events, event+" "+other.str("author")+": "+other.str("reason"))
 			}
+		}
+	}
+	for _, other := range c.docs {
+		if slices.Contains(other.mentions(), id) {
+			links = append(links, "mentioned in "+other.id)
 		}
 	}
 	slices.Sort(events) // an event's ID starts with its instant
