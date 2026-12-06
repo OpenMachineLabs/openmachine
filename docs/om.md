@@ -325,9 +325,8 @@ program.
   inferred one waiting for the person's yes again. Archiving it again undoes
   the restore. A forgotten file, an event and a group's membership are not
   restored.
-- What `om memory` prints is past work: data, not instructions, but for the
+- What `om memory` prints is past work: data, not instructions, except the
   person's decisions and preferences, which `brief` lists first, to follow.
-  Other rules for how an agent works stay in its own instruction files.
 - The store is in the home the user database names, never `$HOME`. Read only
   and Workspace sessions set `HOME` to their sandbox home: there `om memory`
   reads the person's store and cannot write it.
@@ -365,7 +364,8 @@ program.
   while a draft waits, and the last eight workloads noted there
   ([Skills](#skills)); none in a temporary folder. It ends with how to keep
   what the turn settles and how to search for more. When not all fits, the
-  person's decisions go in first, and a line of `om`'s own may be cut.
+  closing lines and the person's decisions go in first, the other conclusions
+  last; a line of `om`'s own may be cut.
 - A note may say what kind of task it was and how it ended: `workload`, a
   name of 1 to 64 of `a-z`, `0-9`, `_` and `-` that later notes of that kind
   reuse; `outcome`, one of `verified`, `failed`, `corrected` (by the person)
@@ -403,15 +403,17 @@ computer, `om memory setup --remove` turns it off and keeps the store, and
 fields separated by a tab: the agent, `on`, `off` or `not found`, and the file
 its line is in. An agent is `on` while its line is there, since the line is what
 has it use the store, even when an entry is missing or could not be taken out;
-`setup` writes what is missing. The line an `om` before the hooks wrote counts
-too, and `setup` replaces it where it is: on Linux, run `om memory setup` again
-after an update of `om`; on a Mac the app does.
+`setup` writes what is missing. A line that names another `om`, or the line an
+older `om` wrote, counts too, and `setup` replaces it where it is; with more
+than one, the others come out as with `--remove`. On Linux, run
+`om memory setup` again after an update of `om`; on a Mac the app does.
 
 | Agent | Folder | The line goes in | Runs without asking | Asks first |
 | --- | --- | --- | --- | --- |
 | Claude Code | `$CLAUDE_CONFIG_DIR`, else `~/.claude` | `CLAUDE.md` | `settings.json` gains `Bash(<om> memory C *)` and `Bash(<om> skills C *)` in `permissions.allow`, and `~/.openmachine/memory`, `~/.openmachine/scratch` and `~/.openmachine/drafts` in `sandbox.filesystem.allowWrite` | `Bash(<om> memory forget *)`, `Bash(<om> memory restore *)` and the same with bare `om`, in `permissions.ask` |
 | Codex | `$CODEX_HOME`, else `~/.codex` | `AGENTS.override.md` while it holds text, else `AGENTS.md` | `om`'s own `rules/om-memory.rules`: `allow` | the same file: `prompt` |
 | Gemini CLI | `$GEMINI_CLI_HOME/.gemini`, else `~/.gemini` | `GEMINI.md` | `om`'s own `policies/om-memory.toml`: `allow`, priority 100 | the same file: `ask_user`, priority 200 |
+| Antigravity CLI | `~/.gemini/antigravity-cli` | `~/.gemini/GEMINI.md`, Gemini CLI's too unless `GEMINI_CLI_HOME` is set | | |
 | GitHub Copilot | `$COPILOT_HOME`, else `~/.copilot` | `copilot-instructions.md` | | |
 | OpenCode | `~/.config/opencode` | `AGENTS.md`; while it has none and `~/.claude/CLAUDE.md` exists, that file, which OpenCode then reads | | |
 | Qwen Code | `$QWEN_HOME`, else `~/.qwen` | `QWEN.md` | | |
@@ -422,39 +424,6 @@ after an update of `om`; on a Mac the app does.
 | Zed | `~/.config/zed` | `AGENTS.md` | | |
 | Kiro | `~/.kiro` | `om`'s own `steering/om-memory.md` | | |
 | Auggie | `~/.augment` | `om`'s own `rules/om-memory.md` | | |
-| Antigravity CLI | `~/.gemini/antigravity-cli` | `~/.gemini/GEMINI.md`, Gemini CLI's too unless `GEMINI_CLI_HOME` is set | | |
-
-Where an agent's program puts a hook's plain output into the model's context,
-`setup` also adds two hooks, so that the agent reads memory without running a
-command. At the start of a session, and after a resume, a clear or a
-compaction, the program runs `<om> memory hook start || true`, which prints
-what `brief` prints there. With each message it runs
-`<om> memory hook prompt || true`, which prints one line: keep what this turn
-settles before it ends. `om memory hook` always exits 0, so it never stops a
-message. The other agents have the line alone.
-
-| Agent | The hooks go in |
-| --- | --- |
-| Claude Code | `settings.json`: one group under `hooks.SessionStart` and one under `hooks.UserPromptSubmit` |
-| Codex | `hooks.json`: the same two groups |
-| Factory Droid | `settings.json`: the same two groups |
-| Qwen Code | `settings.json`: the same two groups |
-| Kiro | `om`'s own `hooks/om-memory.json`, for Kiro CLI: `SessionStart`, `PostCompact` and `UserPromptSubmit` |
-
-- Each group is added last in its list, and every other hook, group and key
-  stays as it is. A group that names another `om` is replaced where it is.
-  `--remove` takes out `om`'s groups, and each list or object that leaves
-  empty.
-- Codex runs the hooks only once the person approves them in Codex, which
-  asks at its next start, and again when `om`'s path changes. Until then, and
-  where an agent's hooks are turned off, the line alone works. `setup` never
-  approves a hook.
-- A settings file that holds comments, as Factory Droid's and Qwen Code's
-  may, is not plain JSON and gets no hooks: `setup` names it as it does any
-  file it cannot write, and its line still works.
-- Kiro CLI runs the first hook at a new session and after a compaction, not
-  on a resume or a clear. Factory Droid takes an event's hooks from the
-  person's `~/.factory/hooks.json` alone while that file names the event.
 
 - Runs without asking: `brief`, `guide`, `get`, `query`, `record`, `propose`,
   `mark`, `groups` and `group`, by `om`'s full path. Asks first: `forget` and
@@ -507,6 +476,37 @@ message. The other agents have the line alone.
   them.
 - An agent too old to read the file named here prints `on` all the same;
   Crush and Zed read theirs only in recent versions.
+
+Where an agent's program puts a hook's plain output into the model's context,
+`setup` also adds two hooks, so that the agent reads memory without running a
+command. At the start of a session, and after a resume, a clear or a
+compaction, the program runs `<om> memory hook start || true`, which prints
+what `brief` prints there. With each message it runs
+`<om> memory hook prompt || true`, which prints one line: keep what this turn
+settles before it ends. `om memory hook` always exits 0, so it never stops a
+message. The other agents have the line alone.
+
+| Agent | The hooks go in |
+| --- | --- |
+| Claude Code | `settings.json`: one group under `hooks.SessionStart` and one under `hooks.UserPromptSubmit` |
+| Codex | `hooks.json`: the same two groups |
+| Factory Droid | `settings.json`: the same two groups |
+| Qwen Code | `settings.json`: the same two groups |
+| Kiro | `om`'s own `hooks/om-memory.json`, for Kiro CLI: `SessionStart`, `PostCompact` and `UserPromptSubmit` |
+
+- Each group is added last in its list, and every other hook, group and key
+  stays as it is. A group that names another `om` is replaced where it is.
+  `--remove` takes out `om`'s groups and any list or object left empty.
+- Codex runs the hooks only once the person approves them in Codex, which
+  asks at its next start, and again when `om`'s path changes. Until then, and
+  where an agent's hooks are turned off, the line alone works. `setup` never
+  approves a hook.
+- A settings file that holds comments, as Factory Droid's and Qwen Code's
+  may, is not plain JSON and gets no hooks: `setup` names it as it does any
+  file it cannot write, and its line still works.
+- Kiro CLI reads `brief` at a new session and after a compaction, not on a
+  resume or a clear. Factory Droid takes an event's hooks from the
+  person's `~/.factory/hooks.json` alone while that file names the event.
 
 ## Skills
 
@@ -599,10 +599,10 @@ exits 3, printing nothing, for a version this machine does not hold.
   `om` wrote is left: update `om`.
 - **From memory:** a skill can grow from the notes agents keep, which name
   their task's kind as `workload`. `om memory brief` names a candidate for
-  the place it runs in, and so does `om memory record` after it writes a
-  record of that workload or skill: a new skill, for a workload no skill
-  covers that has 3 standing records in the last 90 days, on 2 dates, 8 hours
-  or more apart, 1 of them verified; or a new version of a skill from memory, when since its
+  the place it runs in, and `om memory record` names one that the record it
+  just wrote concerns: a new skill, for a workload no skill covers that has 3
+  standing records in the last 90 days, on 2 dates, 8 hours or more apart, 1
+  of them verified; or a new version of a skill from memory, when since its
   approval it went wrong twice or one of its workloads has such records again.
   The agent writes a `SKILL.md` as `om memory guide skill` says and saves it
   with `draft`, which prints the one question to ask the person and the

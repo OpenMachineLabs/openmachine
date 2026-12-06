@@ -197,7 +197,7 @@ func (c *command) setup(remove, status bool) error {
 		// when an entry is missing or could not be taken out. The line an older om wrote, or one
 		// that names another om, has it on too: setup run again then writes this om's.
 		state := "off"
-		if text, _, err := contents(files[0].path); err == nil && slices.ContainsFunc(strings.SplitAfter(string(text), "\n"), func(piece string) bool { return setups(unbroken(piece)) }) {
+		if text, _, err := contents(files[0].path); err == nil && holdsLine(string(text)) {
 			state = "on"
 		}
 		fmt.Fprintf(c.stdout, "%s\t%s\t%s\n", a.name, state, oneLine(files[0].path))
@@ -286,7 +286,7 @@ func (f kept) turned(old []byte, was, on bool) ([]byte, bool, error) {
 	case f.kind == theirs && on:
 		return []byte(lined(string(old), f.text)), true, nil
 	case f.kind == theirs:
-		return []byte(unlined(string(old))), true, nil
+		return []byte(unlined(string(old), "")), true, nil
 	case was && !json.Valid(old):
 		return nil, false, errors.New("not a JSON object")
 	}
@@ -417,26 +417,19 @@ func spelled(om string) (string, bool) {
 	return name, word(name) == om
 }
 
-// lined returns a person's text with the line in it: as it is when it has the line, with
-// each line that names another om replaced, or else with the line added at the end after
-// an empty line. Every other byte stays, and the text ends in a line break only if it did.
+// lined returns a person's text with the line in it once: setup's first line there, of any
+// om and either text, becomes the line where it is, and any later one comes out as with
+// unlined; with none, the line is added at the end after an empty line. Every other byte
+// stays, and the text ends in a line break only if it did.
 func lined(text, line string) string {
-	pieces, replaced := strings.SplitAfter(text, "\n"), false
-	for i, piece := range pieces {
-		switch was := unbroken(piece); {
-		case was == line:
-			return text
-		case setups(was):
-			pieces[i], replaced = line+piece[len(was):], true
-		}
+	if holdsLine(text) {
+		return unlined(text, line)
 	}
 	end := "\n"
 	if strings.Contains(text, "\r\n") {
 		end = "\r\n"
 	}
 	switch {
-	case replaced:
-		return strings.Join(pieces, "")
 	case text == "":
 		return line + end
 	case strings.HasSuffix(text, "\n"):
@@ -445,13 +438,23 @@ func lined(text, line string) string {
 	return text + end + end + line
 }
 
+// holdsLine reports whether text holds one of setup's lines, of any om and either text.
+func holdsLine(text string) bool {
+	return slices.ContainsFunc(strings.SplitAfter(text, "\n"), func(piece string) bool { return setups(unbroken(piece)) })
+}
+
 // unlined returns a person's text without setup's lines, each with an empty line just
-// before it: what lined added to a text comes out to the byte.
-func unlined(text string) string {
+// before it: what lined added to a text comes out to the byte. With keep, the first of them
+// becomes keep where it is.
+func unlined(text, keep string) string {
 	var pieces []string
 	for _, piece := range strings.SplitAfter(text, "\n") {
-		if !setups(unbroken(piece)) {
+		switch was := unbroken(piece); {
+		case !setups(was):
 			pieces = append(pieces, piece)
+			continue
+		case keep != "":
+			pieces, keep = append(pieces, keep+piece[len(was):]), ""
 			continue
 		}
 		empty := ""

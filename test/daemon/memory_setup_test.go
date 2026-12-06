@@ -432,9 +432,15 @@ func TestMemorySetupLine(t *testing.T) {
 		{"a\r\n" + other + "\r\n", "a\r\n" + memLine + "\r\n", "a\r\n"},
 		{strings.Replace(memLine, "/x/bin/om", "om", 1) + "\n", memLine + "\n", ""},
 		{"a\n" + spaced, "a\n" + memLine, "a"},
-		{other + "\n" + other + "\n", memLine + "\n" + memLine + "\n", ""},
 		// So is the line an older om wrote, whatever om it names; --remove takes out either.
 		{"a\n\n" + memOld + "\nb\n", "a\n\n" + memLine + "\nb\n", "a\nb\n"},
+		// With more than one, the first becomes the line and the others come out.
+		{other + "\n" + other + "\n", memLine + "\n", ""},
+		{"Mine.\n\n" + memOld + "\n" + memLine + "\n", "Mine.\n\n" + memLine + "\n", "Mine.\n"},
+		{"a\n" + memLine + "\n\n" + memOld + "\nb\n", "a\n" + memLine + "\nb\n", "a\nb\n"},
+		// A last one with no line break takes the break before it, as --remove does.
+		{"a\n\n" + memOld + "\n\n" + memLine, "a\n\n" + memLine, "a"},
+		{"a\r\n" + other + "\r\n" + memLine, "a\r\n" + memLine, "a"},
 		{strings.Replace(memOld, "/x/bin/om", "om", 1), memLine, ""},
 		{"a\n" + strings.Replace(memOld, "/x/bin/om", `'/Users/a/Library/Application Support/Bob'\''s/om'`, 1) + "\r\n", "a\n" + memLine + "\r\n", "a\n"},
 		// A carriage return that ends the person's text is theirs, and comes back.

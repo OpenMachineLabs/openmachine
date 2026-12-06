@@ -1765,9 +1765,12 @@ func TestMemoryBriefBound(t *testing.T) {
 		len(notes) != 6 || len(notes[4]) >= len(notes[3]) || !strings.HasSuffix(notes[4], "\U0001D11E\n") {
 		t.Errorf("with 12 decisions brief printed\n%s", rest)
 	}
-	// With more than fit, those that fit are listed first and the rest counted, in a whole line.
+	// With more than fit, those that fit are listed first and the rest counted, in a whole line
+	// under the second head, also whole; om's next line is cut where the bytes end.
 	rest, listed = brief(500)
-	if !strings.HasPrefix(rest, "K-20260105T000000.000499Z-00000000\t") || listed < 20 || !strings.HasSuffix(rest, "\n"+more(520-listed)) || strings.Contains(rest, "NOTE-") {
+	_, cut, counted := strings.Cut(rest, "\n"+memFound+more(520-listed))
+	if !strings.HasPrefix(rest, "K-20260105T000000.000499Z-00000000\t") || listed < 20 || !counted ||
+		!strings.HasPrefix("facts about other machines: "+machines[2:], strings.TrimSuffix(cut, "\n")) || strings.Contains(rest, "NOTE-") {
 		t.Errorf("with 500 decisions brief listed %d and printed\n%s", listed, rest)
 	}
 
