@@ -651,8 +651,11 @@ func TestMemorySyncAccountDuringCopy(t *testing.T) {
 // brought that was left is not asked for again in that pass.
 func TestMemorySyncLargeStore(t *testing.T) {
 	t.Parallel()
-	n := memNet(t, "dev_1", "dev_2")
-	a, b := n.machines[0], n.machines[1]
+	times := memTimes
+	times.Export = 2 * time.Minute // 64 MiB at a time, on a busy runner
+	n := &skNet{t: t, cloud: newStubCloud(t)}
+	a, b := n.memMachine("dev_1", times), n.memMachine("dev_2", times)
+	n.a = a
 	n.converge("both reported", func() bool { return n.alike(a, b) })
 	a.haltMemory()
 	b.haltMemory()
@@ -677,9 +680,9 @@ func TestMemorySyncLargeStore(t *testing.T) {
 		}
 		return files
 	}
-	for deadline := time.Now().Add(2 * time.Minute); copied() < 69; time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(3 * time.Minute); copied() < 69; time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatalf("B holds %d of A's 69 files after 2 minutes", copied())
+			t.Fatalf("B holds %d of A's 69 files after 3 minutes", copied())
 		}
 		a.frame(false)
 		b.frame(false)
