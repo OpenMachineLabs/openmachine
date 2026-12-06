@@ -36,8 +36,9 @@ const (
 )
 
 var (
-	// syncPath is where a file that syncs lies in the store, relative to its root.
-	syncPath = regexp.MustCompile(`^([a-z0-9][a-z0-9-]{0,31})/(records|knowledge|events)/([A-Z]+-\d{8}T\d{6}\.\d{6}Z-[0-9a-f]{8})\.md$`)
+	// syncPath is where a file that syncs lies in the store, relative to its root, with a name
+	// a ustar header holds: at most 100 bytes after its last /.
+	syncPath = regexp.MustCompile(`^([a-z0-9][a-z0-9-]{0,31})/(records|knowledge|events)/([A-Z]{1,64}-\d{8}T\d{6}\.\d{6}Z-[0-9a-f]{8})\.md$`)
 	// manifestLine is one line of a manifest: a path and the SHA-256 of its file's bytes.
 	manifestLine = regexp.MustCompile(`^([^\t\n]+)\t([0-9a-f]{64})$`)
 	// errRefused is an export that holds what a pull never writes.
@@ -226,7 +227,8 @@ func receive(home, id string) error {
 }
 
 // unreceive deletes each regular file of the store under root whose ID ids holds, in whatever
-// folder it lies, through no link, and returns how many it deleted.
+// folder it lies, through no link, and returns how many it deleted. A file it cannot look at
+// stops it, so the list keeps that ID.
 func unreceive(root string, ids map[string]bool) (int, error) {
 	r, err := os.OpenRoot(root)
 	if err != nil {
@@ -237,11 +239,17 @@ func unreceive(root string, ids map[string]bool) (int, error) {
 	for _, dir := range folderPaths(r) {
 		for id, ok := range ids {
 			path := dir + "/" + id + ".md"
-			if info, err := r.Lstat(path); ok && err == nil && info.Mode().IsRegular() {
-				if err := r.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-					return removed, cannotWrite(filepath.Join(root, path), err)
+			if !ok {
+				continue
+			}
+			info, err := r.Lstat(path)
+			if err == nil && info.Mode().IsRegular() {
+				if err = r.Remove(path); err == nil {
+					removed++
 				}
-				removed++
+			}
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return removed, cannotWrite(filepath.Join(root, path), err)
 			}
 		}
 	}
@@ -305,7 +313,8 @@ type syncFile struct {
 	mod               time.Time
 	sum, id           string
 	loaded, forgotten bool // load reads it; it is a stub
-	shared            bool // it syncs
+	secret            bool // it holds a secret's shape
+	shared            bool // it syncs: load reads it, of no ID read before it, with no secret
 }
 
 // NewListing returns the listing of the person's store in home, not yet read.
@@ -353,14 +362,14 @@ func (l *Listing) list() {
 					if data, err := readRegular(r, path); err == nil {
 						sum := sha256.Sum256(data)
 						d, secretShape, err := synced(path, data)
-						file.sum, file.loaded, file.shared = hex.EncodeToString(sum[:]), err == nil, err == nil && !secretShape
+						file.sum, file.loaded, file.secret = hex.EncodeToString(sum[:]), err == nil, secretShape
 						if err == nil {
 							file.id, file.forgotten = d.id, d.forgotten()
 						}
 					}
 				}
-				// load skips a second file of an ID it read.
-				file.shared = file.shared && !ids[file.id]
+				// load skips a second file of an ID it read: judged at each listing.
+				file.shared = file.loaded && !file.secret && !ids[file.id]
 				ids[file.id] = ids[file.id] || file.loaded
 				files[path] = file
 				if file.shared {
@@ -466,12 +475,15 @@ func (c *command) export() error {
 // export: what it wrote or left, so that the next export is asked for only what is new.
 type Pull struct {
 	home  string
-	taken map[string]bool // <path>\t<sum> of each entry written or left
-	left  []byte          // a manifest line for each entry left
+	lease func() (account string, person bool) // the lease held now, "" without one
+	taken map[string]bool                      // <path>\t<sum> of each entry written or left
+	left  []byte                               // a manifest line for each entry left
 }
 
-// NewPull starts a pull into the person's store in home.
-func NewPull(home string) *Pull { return &Pull{home: home, taken: map[string]bool{}} }
+// NewPull starts a pull into the person's store in home, under the lease that lease reads.
+func NewPull(home string, lease func() (string, bool)) *Pull {
+	return &Pull{home: home, lease: lease, taken: map[string]bool{}}
+}
 
 // Manifest is what the next export is asked with: this store's listing, and a line for each
 // entry the pull left, so that no export brings one again.
@@ -482,7 +494,8 @@ func (p *Pull) Manifest(listing []byte) []byte { return slices.Concat(listing, p
 // entry refuses the whole tar, which then writes nothing. Then, each under its own hold of the
 // lock, with the switch read again there, it writes a new path, or a stub over the file it is
 // the stub of, and leaves anything else. more reports the .more; brought, an entry not written
-// or left before; stopped, that the switch was found off. A write that fails ends it.
+// or left before; stopped, that the switch was found off, or not bound to the person's lease
+// held now, which the daemon's next read turns off. A write that fails ends it.
 func (p *Pull) Take(path string) (more, brought, stopped bool, err error) {
 	type entry struct {
 		path, sum string
@@ -522,7 +535,9 @@ func (p *Pull) Take(path string) (more, brought, stopped bool, err error) {
 		var wrote bool
 		if !e.skip {
 			err := locked(p.home, func() error {
-				if stopped = !readSwitch(p.home).On; stopped {
+				s := readSwitch(p.home)
+				account, person := p.lease()
+				if stopped = !s.On || !person || s.Account != account; stopped {
 					return nil
 				}
 				var err error

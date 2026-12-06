@@ -23,6 +23,7 @@ import (
 const (
 	memoryAnswer = 64 << 10 // a reply's bytes read
 	memorySigned = 6        // signed memory requests in any minute
+	memoryPeers  = 20       // the entries of pulled, and of failed, a report holds
 )
 
 var memoryDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -41,10 +42,11 @@ type MemorySync struct {
 	denied string       // device and account of a 403 memory_person_required, under mu
 
 	// The pass's own.
-	state   memoryState
-	pulled  map[string]string         // the digest last pulled from each peer
-	failed  map[string]*memoryFailure // each peer's last failure
-	applied *string                   // the id of the last change tried
+	state      memoryState
+	pulled     map[string]string         // the digest last pulled from each peer
+	failed     map[string]*memoryFailure // each peer's last failure
+	applied    *string                   // the id of the last change tried
+	unanswered [32]byte                  // the SHA-256 of the last report that got no answer
 }
 
 // memoryState is what the last read found.
@@ -170,11 +172,8 @@ func (s *MemorySync) Idle() bool {
 // read reads the switch, bound to the lease's account, what setup --status says and the
 // store's listing, and reports whether they changed.
 func (s *MemorySync) read() bool {
-	account := ""
-	if lease := s.m.Lease(); lease != nil && lease.Target != nil {
-		account = s.m.Account()
-	}
-	sw, started, err := memory.Bind(s.home, account, s.m.Person())
+	account, person := s.lease()
+	sw, started, err := memory.Bind(s.home, account, person)
 	if err != nil {
 		log.Printf("native: memory: %v", err)
 		sw.On = false
@@ -191,6 +190,14 @@ func (s *MemorySync) read() bool {
 	changed := state != s.state || started
 	s.state = state
 	return changed
+}
+
+// lease is the account of the lease held, "" without one, and whether it is a person's.
+func (s *MemorySync) lease() (string, bool) {
+	if lease := s.m.Lease(); lease == nil || lease.Target == nil {
+		return "", false
+	}
+	return s.m.Account(), s.m.Person()
 }
 
 // setup is memory's switch as setup --status says it: on while any agent's line is there,
@@ -234,7 +241,8 @@ func (s *MemorySync) pass(ctx context.Context, w skillsWant) {
 	}
 }
 
-// body is the report, and its SHA-256: pulled and failed hold the last reply's peers.
+// body is the report, and its SHA-256: pulled and failed hold the last reply's peers, at most
+// 20 of each.
 func (s *MemorySync) body() ([]byte, [32]byte) {
 	s.mu.Lock()
 	reply := s.reply
@@ -242,10 +250,10 @@ func (s *MemorySync) body() ([]byte, [32]byte) {
 	pulled, failed := map[string]string{}, map[string]string{}
 	if reply != nil {
 		for _, p := range reply.Peers {
-			if digest, ok := s.pulled[p.Device]; ok {
+			if digest, ok := s.pulled[p.Device]; ok && len(pulled) < memoryPeers {
 				pulled[p.Device] = digest
 			}
-			if s.waiting(p) {
+			if s.waiting(p) && len(failed) < memoryPeers {
 				failed[p.Device] = s.failed[p.Device].code
 			}
 		}
@@ -255,8 +263,9 @@ func (s *MemorySync) body() ([]byte, [32]byte) {
 	return body, sha256.Sum256(body)
 }
 
-// report sends the report where the rule says one goes, and keeps the reply. It reports false
-// when nothing may follow it: ctx ended, or Cloud refused this account or has no memory.
+// report sends the report where the rule says one goes, and keeps the reply. A report other
+// than the last that got no answer is news. It reports false when nothing may follow it: ctx
+// ended, or Cloud refused this account or has no memory.
 func (s *MemorySync) report(ctx context.Context, news bool) bool {
 	now := time.Now()
 	body, sum := s.body()
@@ -265,7 +274,7 @@ func (s *MemorySync) report(ctx context.Context, news bool) bool {
 	s.ahead = sum != s.lastSum
 	daily := s.dailyAt.Before(s.due(now))
 	allowed := person && s.denied != who
-	send := allowed && s.behind(now) && s.open(now, news, lease, who)
+	send := allowed && s.behind(now) && s.open(now, news || sum != s.unanswered, lease, who)
 	seen := s.seen
 	s.mu.Unlock()
 	if !send {
@@ -274,10 +283,10 @@ func (s *MemorySync) report(ctx context.Context, news bool) bool {
 	if !s.spend(ctx, memorySigned, s.reported.Add(s.t.Between)) {
 		return false
 	}
-	s.reported = time.Now()
 	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	status, _, answer, err := s.m.Post(rctx, "memory", body, memoryAnswer)
 	cancel()
+	s.reported = time.Now() // from its end, so Cloud never sees two closer
 	var refusal struct {
 		Code string `json:"error"`
 	}
@@ -286,6 +295,7 @@ func (s *MemorySync) report(ctx context.Context, news bool) bool {
 	switch {
 	case err != nil || status == http.StatusConflict || status == http.StatusTooManyRequests || status >= 500:
 		s.later() // no answer
+		s.unanswered = sum
 		s.mu.Lock()
 		s.wants.news = false // news that came before the answer goes with the retry, not sooner
 		s.mu.Unlock()
@@ -305,6 +315,7 @@ func (s *MemorySync) report(ctx context.Context, news bool) bool {
 		return true
 	case json.Unmarshal(answer, &reply) != nil || !reply.valid():
 		s.later()
+		s.unanswered = sum
 		return true
 	}
 	s.answered(sum, seen, tagOf(&reply.Tag), false, false, daily)
@@ -429,7 +440,7 @@ func (s *MemorySync) copy(ctx context.Context, p memoryPeer, passed map[string]b
 	}
 	defer os.RemoveAll(dir)
 	path := filepath.Join(dir, "export.tar")
-	pull := memory.NewPull(s.home)
+	pull := memory.NewPull(s.home, s.lease)
 	for {
 		if s.list.Read() {
 			clear(s.pulled)
@@ -447,7 +458,7 @@ func (s *MemorySync) copy(ctx context.Context, p memoryPeer, passed map[string]b
 		switch {
 		case ctx.Err() != nil:
 			return "", true
-		case out.over || err != nil && time.Since(start) >= s.t.Export:
+		case out.over || out.lost || err != nil && time.Since(start) >= s.t.Export:
 			return "other", false
 		case err != nil:
 			return "unreachable", false

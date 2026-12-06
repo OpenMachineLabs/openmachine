@@ -652,7 +652,8 @@ func (f failing) Write(p []byte) (int, error) {
 type limited struct {
 	w    io.Writer
 	left int
-	over bool
+	over bool // it was given more than left
+	lost bool // a write to w failed
 }
 
 func (l *limited) Write(p []byte) (int, error) {
@@ -661,7 +662,9 @@ func (l *limited) Write(p []byte) (int, error) {
 		return 0, errors.New("more than it may print")
 	}
 	l.left -= len(p)
-	return l.w.Write(p)
+	n, err := l.w.Write(p)
+	l.lost = l.lost || err != nil
+	return n, err
 }
 
 // DevicePost returns a SkillsMachine's Post for the device registered under deviceID at

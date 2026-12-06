@@ -42,6 +42,7 @@ type scMemory struct {
 	reports []*scMemReport // each report it took
 	want    map[string]any // the Console's change, until a report echoes it
 	keep    bool           // the change stays in replies once echoed
+	down    bool           // its reports get a 503
 }
 
 // An scMemReport is a device's memory report.
@@ -79,9 +80,9 @@ func scMemoryCheck(raw []byte) (*scMemReport, error) {
 	return &r, nil
 }
 
-// memoryReport takes a device's memory report and answers it. Its peers are the account's
-// other machines whose last report has memory and sync on, in the order of their IDs; a
-// report that changes what they see sets a new tag, and no frame says so.
+// memoryReport takes a device's memory report and answers it, with the tag read before it. Its
+// peers are the account's other machines whose last report has memory and sync on, in the
+// order of their IDs; a report that changes what they see sets a new tag, and no frame says so.
 func (c *stubCloud) memoryReport(w http.ResponseWriter, device string, m *scMachine, body []byte) {
 	if c.refusing {
 		panic(http.ErrAbortHandler)
@@ -93,12 +94,17 @@ func (c *stubCloud) memoryReport(w http.ResponseWriter, device string, m *scMach
 			return
 		}
 	}
+	if m.memory.down {
+		c.refuse(w, 503, "unavailable")
+		return
+	}
 	r, err := scMemoryCheck(body)
 	if err != nil {
 		c.t.Errorf("a report the route refuses: %v", err)
 		c.refuse(w, 400, "invalid_fields")
 		return
 	}
+	tag := c.memTag
 	shown := func(r *scMemReport) string { return fmt.Sprint(r.Memory, r.Sync, r.Digest) }
 	if last := m.memory.last(); last == nil || shown(last) != shown(r) {
 		c.memChanged()
@@ -114,7 +120,7 @@ func (c *stubCloud) memoryReport(w http.ResponseWriter, device string, m *scMach
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"v": 1, "tag": c.memTag, "peers": peers, "want": m.memory.want})
+	json.NewEncoder(w).Encode(map[string]any{"v": 1, "tag": tag, "peers": peers, "want": m.memory.want})
 }
 
 func (m *scMemory) last() *scMemReport {
@@ -558,8 +564,9 @@ func TestMemorySyncRefuses(t *testing.T) {
 	}
 }
 
-// A file with a token's shape, a link, and a file in a linked folder, written into a store by
-// hand, are in neither its manifest nor another machine's store.
+// A file with a token's shape, a link, a file in a linked folder, and one whose name no ustar
+// header holds, written into a store by hand, are in neither its manifest nor another
+// machine's store.
 func TestMemorySyncSkipsHandWritten(t *testing.T) {
 	t.Parallel()
 	n := memNet(t, "dev_1", "dev_2")
@@ -575,17 +582,62 @@ func TestMemorySyncSkipsHandWritten(t *testing.T) {
 	os.MkdirAll(filepath.Join(elsewhere, "records"), 0o700)
 	os.WriteFile(filepath.Join(elsewhere, "records", memNoteID(at, 4)+".md"), []byte(memNoteText(memNoteID(at, 4))), 0o600)
 	os.Symlink(elsewhere, a.path(".openmachine/memory/linked"))
+	long := strings.Repeat("X", 65) + strings.TrimPrefix(memNoteID(at, 5), "NOTE")
+	a.write(".openmachine/memory/app/records/"+long+".md", memNoteText(long))
 	n.converge("A's own record on B", func() bool { return n.cloud.memLast("dev_2").Digest == n.cloud.memLast("dev_1").Digest })
 	if _, ok := b.stored()["app/records/"+kept+".md"]; !ok {
 		t.Fatalf("B holds %v", b.stored())
 	}
-	b.mem().new(memDoc(memNote, `title: "B's own"`), "record")
+	own := b.mem().new(memDoc(memNote, `title: "B's own"`), "record")
 	n.converge("A asked B", func() bool { return len(b.memExports()) == 1 })
 	b.n.mu.Lock()
 	manifest := string(b.manifests[0])
 	b.n.mu.Unlock()
 	if lines := strings.Split(strings.TrimSuffix(manifest, "\n"), "\n"); len(lines) != 1 || !strings.HasPrefix(lines[0], "app/records/"+kept+".md\t") {
 		t.Errorf("A's manifest is %q", manifest)
+	}
+	if got, want := slices.Sorted(maps.Keys(b.stored())), []string{"app/records/" + kept + ".md", "app/records/" + own + ".md"}; !slices.Equal(got, slices.Sorted(slices.Values(want))) {
+		t.Errorf("B holds %v", got)
+	}
+}
+
+// A file load skipped as a second one of its ID syncs once the first is gone.
+func TestMemorySyncSecondOfAnID(t *testing.T) {
+	t.Parallel()
+	n := memNet(t, "dev_1", "dev_2")
+	a, b := n.machines[0], n.machines[1]
+	n.converge("both reported", func() bool { return n.alike(a, b) })
+	id := memNoteID(time.Now().Add(-time.Hour), 1)
+	a.write(".openmachine/memory/app/records/"+id+".md", memNoteText(id))
+	a.write(".openmachine/memory/zed/records/"+id+".md", memNoteText(id))
+	n.converge("the first on B", func() bool { _, ok := b.stored()["app/records/"+id+".md"]; return ok })
+	os.Remove(a.path(".openmachine/memory/app/records/" + id + ".md"))
+	b.mem().new(memDoc(memNote, `title: "B's own"`), "record")
+	n.until("the second in A's manifest", func() bool {
+		a.frame(false)
+		b.frame(false)
+		b.n.mu.Lock()
+		defer b.n.mu.Unlock()
+		return len(b.manifests) > 0 && strings.Contains(string(b.manifests[len(b.manifests)-1]), "zed/records/"+id+".md\t")
+	})
+}
+
+// A lease of another account that comes while a copy is under way stops it before it writes.
+func TestMemorySyncAccountDuringCopy(t *testing.T) {
+	t.Parallel()
+	n := memNet(t, "dev_1", "dev_2")
+	a, b := n.machines[0], n.machines[1]
+	n.converge("both reported", func() bool { return n.alike(a, b) })
+	gate := make(chan struct{})
+	a.set(func() { a.gate = gate })
+	note := a.mem().new(memDoc(memNote), "record")
+	n.until("B asked A", func() bool { a.frame(false); b.frame(false); return len(a.memExports()) > 0 })
+	b.set(func() { b.account = "carol" })
+	a.set(func() { a.gate = nil })
+	close(gate)
+	n.converge("B off", func() bool { return b.switched()["on"] == false })
+	if _, ok := b.stored()["app/records/"+note+".md"]; ok {
+		t.Error("B copied under another account's lease")
 	}
 }
 
@@ -696,11 +748,13 @@ func TestMemorySyncRemove(t *testing.T) {
 	n.converge("all back on B", func() bool { return maps.Equal(b.stored(), a.stored()) })
 	if os.Getuid() != 0 {
 		folder := b.path(".openmachine/memory/app/records")
-		os.Chmod(folder, 0o500)
-		code, out, errs := b.mem().run("", "sync", "off", "--remove")
-		os.Chmod(folder, 0o700)
-		if code != 1 || out != "" || !strings.HasPrefix(errs, "om: cannot write "+folder+"/") || !strings.HasSuffix(errs, ": permission denied\n") {
-			t.Errorf("a removal stopped part way: %d %q %q", code, out, errs)
+		for _, mode := range []os.FileMode{0o600, 0o500} { // a file it cannot look at, or delete
+			os.Chmod(folder, mode)
+			code, out, errs := b.mem().run("", "sync", "off", "--remove")
+			os.Chmod(folder, 0o700)
+			if code != 1 || out != "" || !strings.HasPrefix(errs, "om: cannot write "+folder+"/") || !strings.HasSuffix(errs, ": permission denied\n") {
+				t.Errorf("a removal stopped part way in a folder of mode %o: %d %q %q", mode, code, out, errs)
+			}
 		}
 		if got := b.mem().ok("", "sync"); got != "off\n" {
 			t.Errorf("after a removal stopped part way, sync is %q", got)
@@ -1142,6 +1196,26 @@ func TestMemorySyncReports(t *testing.T) {
 			t.Errorf("a report went again after %v, want %vms", took, want)
 		}
 	}
+}
+
+// A report that differs from one that got no answer goes at once, not after the retry: here
+// the copy the pass made once the answer failed.
+func TestMemorySyncChangedReportAfterNoAnswer(t *testing.T) {
+	t.Parallel()
+	times := memTimes
+	times.Day, times.Retry, times.RetryMax = 2*time.Second, time.Hour, time.Hour
+	n := &skNet{t: t, cloud: newStubCloud(t)}
+	a, d := n.memMachine("dev_1", times), n.memMachine("dev_4", times)
+	n.a = a
+	n.converge("both reported", func() bool { return n.alike(a, d) })
+	d.set(func() { d.mode = "blocked" })
+	d.mem().new(memDoc(memNote), "record")
+	n.converge("blocked", func() bool { return n.cloud.memLast("dev_1").Failed["dev_4"] == "blocked" })
+	before := len(n.cloud.memAt("dev_1"))
+	n.cloud.set(func() { n.cloud.machine("dev_1").memory.down = true })
+	d.set(func() { d.mode = "" })
+	n.until("copied after the day", func() bool { a.frame(false); d.frame(false); return maps.Equal(a.stored(), d.stored()) })
+	n.until("the changed report sent", func() bool { a.frame(false); d.frame(false); return len(n.cloud.memAt("dev_1")) >= before+2 })
 }
 
 // The day's report goes once a day with nothing new.
