@@ -748,12 +748,16 @@ func TestMemorySyncRemove(t *testing.T) {
 	n.converge("all back on B", func() bool { return maps.Equal(b.stored(), a.stored()) })
 	if os.Getuid() != 0 {
 		folder := b.path(".openmachine/memory/app/records")
-		for _, mode := range []os.FileMode{0o600, 0o500} { // a file it cannot look at, or delete
-			os.Chmod(folder, mode)
+		// A file or a folder it cannot look at, or a file it cannot delete.
+		for _, c := range []struct {
+			path string
+			mode os.FileMode
+		}{{folder, 0o600}, {filepath.Dir(folder), 0o600}, {folder, 0o500}} {
+			os.Chmod(c.path, c.mode)
 			code, out, errs := b.mem().run("", "sync", "off", "--remove")
-			os.Chmod(folder, 0o700)
-			if code != 1 || out != "" || !strings.HasPrefix(errs, "om: cannot write "+folder+"/") || !strings.HasSuffix(errs, ": permission denied\n") {
-				t.Errorf("a removal stopped part way in a folder of mode %o: %d %q %q", mode, code, out, errs)
+			os.Chmod(c.path, 0o700)
+			if code != 1 || out != "" || !strings.HasPrefix(errs, "om: cannot write "+folder) || !strings.HasSuffix(errs, ": permission denied\n") {
+				t.Errorf("a removal stopped part way at %s of mode %o: %d %q %q", c.path, c.mode, code, out, errs)
 			}
 		}
 		if got := b.mem().ok("", "sync"); got != "off\n" {

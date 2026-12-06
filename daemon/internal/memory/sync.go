@@ -235,8 +235,12 @@ func unreceive(root string, ids map[string]bool) (int, error) {
 		return 0, cannotWrite(root, err)
 	}
 	defer r.Close()
+	dirs, err := folderPaths(r)
+	if err != nil {
+		return 0, err
+	}
 	removed := 0
-	for _, dir := range folderPaths(r) {
+	for _, dir := range dirs {
 		for id, ok := range ids {
 			path := dir + "/" + id + ".md"
 			if !ok {
@@ -257,26 +261,33 @@ func unreceive(root string, ids map[string]bool) (int, error) {
 }
 
 // folderPaths are the folders of the store under r that hold its files, each
-// <folder>/<records|knowledge|events> and neither a link: in the order load reads them.
-func folderPaths(r *os.Root) []string {
+// <folder>/<records|knowledge|events> and neither a link, in the order load reads them, up to
+// one it cannot look at, with that error.
+func folderPaths(r *os.Root) ([]string, error) {
 	top, err := r.Open(".")
 	if err != nil {
-		return nil
+		return nil, cannotWrite(r.Name(), err)
 	}
-	names, _ := top.Readdirnames(-1)
+	names, err := top.Readdirnames(-1)
 	top.Close()
+	if err != nil {
+		return nil, cannotWrite(r.Name(), err)
+	}
 	slices.Sort(names)
 	var dirs []string
 	for _, name := range names {
 		for _, folder := range []string{"records", "knowledge", "events"} {
+			path := name + "/" + folder
 			if domain, err := r.Lstat(name); err != nil || !domain.IsDir() || !domainName.MatchString(name) {
 				break
-			} else if info, err := r.Lstat(name + "/" + folder); err == nil && info.IsDir() {
-				dirs = append(dirs, name+"/"+folder)
+			} else if info, err := r.Lstat(path); err == nil && info.IsDir() {
+				dirs = append(dirs, path)
+			} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return dirs, cannotWrite(filepath.Join(r.Name(), path), err)
 			}
 		}
 	}
-	return dirs
+	return dirs, nil
 }
 
 // synced reads the bytes of a file at path, relative to the store root, as load does: its
@@ -342,7 +353,8 @@ func (l *Listing) list() {
 	files, ids := map[string]syncFile{}, map[string]bool{}
 	var lines []string
 	if r, err := os.OpenRoot(l.root); err == nil {
-		for _, dir := range folderPaths(r) {
+		dirs, _ := folderPaths(r) // what it can look at
+		for _, dir := range dirs {
 			f, err := r.Open(dir)
 			if err != nil {
 				continue
@@ -611,7 +623,11 @@ func (p *Pull) write(path string, data []byte) (bool, error) {
 	info, err := r.Lstat(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		for _, dir := range folderPaths(r) {
+		folders, err := folderPaths(r)
+		if err != nil {
+			return false, nil // a folder it cannot look at may hold the ID
+		}
+		for _, dir := range folders {
 			if _, err := r.Lstat(dir + "/" + id + ".md"); err == nil {
 				return false, nil
 			}
