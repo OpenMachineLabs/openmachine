@@ -268,11 +268,11 @@ func newShelf(root string) shelf {
 		v.lower[d] = strings.ToLower(d.text)
 		for _, key := range naming {
 			for _, id := range d.names(key) {
-				v.back[id] = append(v.back[id], link{backName[key], d, id})
+				v.back[id] = append(v.back[id], link{backName[key], d, d.id})
 			}
 		}
 		for _, id := range d.mentions() {
-			v.back[id] = append(v.back[id], link{"mentioned in", d, id})
+			v.back[id] = append(v.back[id], link{"mentioned in", d, d.id})
 		}
 	}
 	v.table, v.many = s.table()

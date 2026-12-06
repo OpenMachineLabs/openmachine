@@ -203,15 +203,15 @@ func (c *command) get(id string) error {
 		fmt.Fprintln(c.stdout)
 	}
 	links, events := c.named(id)
+	if len(links) > 50 {
+		links = append(links[:50], fmt.Sprintf("(%d more)", len(links)-50))
+	}
 	for _, key := range naming {
 		for _, named := range d.names(key) {
 			if !c.exists(named) {
 				links = append(links, "missing: "+named)
 			}
 		}
-	}
-	if len(links) > 50 {
-		links = append(links[:50], fmt.Sprintf("(%d more)", len(links)-50))
 	}
 	if d.folder == "knowledge" {
 		links = append(links, "standing: "+d.standing)
@@ -249,7 +249,7 @@ func (c *command) named(id string) (links, events []string) {
 		}
 	}
 	for _, other := range c.docs {
-		if slices.Contains(other.mentions(), id) {
+		if strings.Contains(other.body, id) && slices.Contains(other.mentions(), id) {
 			links = append(links, "mentioned in "+other.id)
 		}
 	}

@@ -708,7 +708,7 @@ func TestMemoryRetestAndEvidence(t *testing.T) {
 		t.Errorf("get of an archived record printed %q", got)
 	}
 	// An ID in a file's text names that file once, as get prints it.
-	mention := m.new(strings.Replace(memDoc(memNote), "The body.", "Tried "+failed+", then "+failed+" again.", 1), "record")
+	mention := m.new(strings.Replace(memDoc(memNote), "The body.", "Tried _"+failed+"_, then _"+failed+"_ again.", 1), "record")
 	if got := m.ok("", "get", failed); !strings.HasSuffix(got, "---\nThe body.\nreplaced by "+again+"\nmentioned in "+mention+"\n") {
 		t.Errorf("get of a mentioned record printed %q", got)
 	}

@@ -165,13 +165,20 @@ func (d *doc) names(key string) []string {
 // mentions returns the IDs d's body names, each once: not its own, nor one it names under a
 // key of naming.
 func (d *doc) mentions() []string {
-	var ids []string
 	if d.bare || d.forgotten() {
 		return nil
 	}
-	for _, id := range mentionForm.FindAllString(d.body, -1) {
-		named := slices.ContainsFunc(naming, func(key string) bool { return slices.Contains(d.names(key), id) })
-		if id != d.id && !named && !slices.Contains(ids, id) {
+	var ids []string
+	seen := map[string]bool{d.id: true}
+	for _, key := range naming {
+		for _, id := range d.names(key) {
+			seen[id] = true
+		}
+	}
+	// An ID holds no _, which \b takes for a letter, as in _ID_.
+	for _, id := range mentionForm.FindAllString(strings.ReplaceAll(d.body, "_", " "), -1) {
+		if !seen[id] {
+			seen[id] = true
 			ids = append(ids, id)
 		}
 	}
