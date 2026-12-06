@@ -629,8 +629,8 @@ func (p *Pull) write(path string, data []byte) (bool, error) {
 			return false, nil // a folder it cannot look at may hold the ID
 		}
 		for _, dir := range folders {
-			if _, err := r.Lstat(dir + "/" + id + ".md"); err == nil {
-				return false, nil
+			if _, err := r.Lstat(dir + "/" + id + ".md"); !errors.Is(err, fs.ErrNotExist) {
+				return false, nil // there, or in a folder it cannot look in
 			}
 		}
 		if err := receive(p.home, id); err != nil {
