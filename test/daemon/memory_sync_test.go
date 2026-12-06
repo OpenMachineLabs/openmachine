@@ -584,6 +584,12 @@ func TestMemorySyncSkipsHandWritten(t *testing.T) {
 	os.Symlink(elsewhere, a.path(".openmachine/memory/linked"))
 	long := strings.Repeat("X", 65) + strings.TrimPrefix(memNoteID(at, 5), "NOTE")
 	a.write(".openmachine/memory/app/records/"+long+".md", memNoteText(long))
+	if os.Getuid() != 0 { // a project before A's own that it cannot look at hides no other
+		shut := a.path(".openmachine/memory/aaa")
+		os.MkdirAll(filepath.Join(shut, "records"), 0o700)
+		os.Chmod(shut, 0o600)
+		t.Cleanup(func() { os.Chmod(shut, 0o700) })
+	}
 	n.converge("A's own record on B", func() bool { return n.cloud.memLast("dev_2").Digest == n.cloud.memLast("dev_1").Digest })
 	if _, ok := b.stored()["app/records/"+kept+".md"]; !ok {
 		t.Fatalf("B holds %v", b.stored())
@@ -765,6 +771,12 @@ func TestMemorySyncRemove(t *testing.T) {
 		}
 		if got := b.mem().ok("", "sync", "off", "--remove"); got != "off\nremoved 2\n" || !maps.Equal(b.stored(), own) {
 			t.Errorf("a second run printed %q and left %v", got, b.stored())
+		}
+		os.Chmod(filepath.Dir(folder), 0o600)
+		code, out, errs := b.mem().run("", "sync", "off", "--remove")
+		os.Chmod(filepath.Dir(folder), 0o700)
+		if code != 0 || out != "off\nremoved 0\n" || b.switched()["removed"] != true {
+			t.Errorf("with nothing to remove: %d %q %q", code, out, errs)
 		}
 	}
 }

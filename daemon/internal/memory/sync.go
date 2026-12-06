@@ -200,7 +200,9 @@ func received(home string) (map[string]bool, error) {
 	}
 	ids := map[string]bool{}
 	for _, id := range strings.Split(string(data), "\n") {
-		ids[id] = idForm.MatchString(id)
+		if idForm.MatchString(id) {
+			ids[id] = true
+		}
 	}
 	return ids, nil
 }
@@ -227,9 +229,12 @@ func receive(home, id string) error {
 }
 
 // unreceive deletes each regular file of the store under root whose ID ids holds, in whatever
-// folder it lies, through no link, and returns how many it deleted. A file it cannot look at
-// stops it, so the list keeps that ID.
+// folder it lies, through no link, and returns how many it deleted. A file or folder it cannot
+// look at stops it, so the list keeps those IDs.
 func unreceive(root string, ids map[string]bool) (int, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
 	r, err := os.OpenRoot(root)
 	if err != nil {
 		return 0, cannotWrite(root, err)
@@ -241,11 +246,8 @@ func unreceive(root string, ids map[string]bool) (int, error) {
 	}
 	removed := 0
 	for _, dir := range dirs {
-		for id, ok := range ids {
+		for id := range ids {
 			path := dir + "/" + id + ".md"
-			if !ok {
-				continue
-			}
 			info, err := r.Lstat(path)
 			if err == nil && info.Mode().IsRegular() {
 				if err = r.Remove(path); err == nil {
@@ -261,9 +263,9 @@ func unreceive(root string, ids map[string]bool) (int, error) {
 }
 
 // folderPaths are the folders of the store under r that hold its files, each
-// <folder>/<records|knowledge|events> and neither a link, in the order load reads them, up to
-// one it cannot look at, with that error.
-func folderPaths(r *os.Root) ([]string, error) {
+// <folder>/<records|knowledge|events> and neither a link, in the order load reads them, but
+// those it cannot look at: the error of the first is returned with them.
+func folderPaths(r *os.Root) (dirs []string, bad error) {
 	top, err := r.Open(".")
 	if err != nil {
 		return nil, cannotWrite(r.Name(), err)
@@ -274,7 +276,6 @@ func folderPaths(r *os.Root) ([]string, error) {
 		return nil, cannotWrite(r.Name(), err)
 	}
 	slices.Sort(names)
-	var dirs []string
 	for _, name := range names {
 		for _, folder := range []string{"records", "knowledge", "events"} {
 			path := name + "/" + folder
@@ -282,12 +283,12 @@ func folderPaths(r *os.Root) ([]string, error) {
 				break
 			} else if info, err := r.Lstat(path); err == nil && info.IsDir() {
 				dirs = append(dirs, path)
-			} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return dirs, cannotWrite(filepath.Join(r.Name(), path), err)
+			} else if err != nil && !errors.Is(err, fs.ErrNotExist) && bad == nil {
+				bad = cannotWrite(filepath.Join(r.Name(), path), err)
 			}
 		}
 	}
-	return dirs, nil
+	return dirs, bad
 }
 
 // synced reads the bytes of a file at path, relative to the store root, as load does: its
