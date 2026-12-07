@@ -1271,7 +1271,7 @@ func (v *viewer) page(t *text, d *doc, w int) {
 	if d.mark != "" {
 		meta = append(meta, span{"  ·  ", fg(239)}, span{"evidence " + d.mark, fg(221)})
 	}
-	for _, m := range []string{d.domain + " › " + d.folder, when(d, true), d.str("author"), d.str("project")} {
+	for _, m := range []string{d.domain + " › " + d.folder, when(d, true), d.str("author"), d.str("om_machine"), d.str("project")} {
 		if m != "" {
 			meta = append(meta, span{"  ·  ", fg(239)}, span{m, fg(246)})
 		}
@@ -1338,7 +1338,7 @@ func lead(d *doc) string {
 func shownKeys(d *doc) []string {
 	var keys []string
 	for _, k := range d.keys {
-		if !slices.Contains(naming, k) && !oneOf("id|created|kind|author|project|title|topic|claim|change|status|type|metric|value|direction|correctness", k) {
+		if !slices.Contains(naming, k) && !oneOf("id|created|kind|author|om_machine|om_machine_id|project|title|topic|claim|change|status|type|metric|value|direction|correctness", k) {
 			keys = append(keys, k)
 		}
 	}

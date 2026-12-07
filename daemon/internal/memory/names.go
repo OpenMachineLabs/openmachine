@@ -12,20 +12,26 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 var (
 	// omName is an Open Machine name; machineName, the name of any machine a document names.
 	omName      = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)?$`)
 	machineName = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]{0,251}[a-z0-9])?$`)
+	// deviceID is a device's ID in Cloud, which never changes.
+	deviceID = regexp.MustCompile(`^dev_[0-9a-f]{1,59}$`)
 )
 
 // A computer is what om knows of machines' names: this computer's, which is its Open Machine
 // name, else its host name, or "" when Open Machine is installed but its name cannot be read;
-// its host name; and the aliases of each host Open Machine reaches, the canonical one first.
+// its host name; the aliases of each host Open Machine reaches, the canonical one first; and,
+// for the files it writes, its name in Console and its device ID, each "" when it cannot be read.
 type computer struct {
 	self, host string
 	hosts      [][]string
+	name, id   string
 }
 
 // readComputer reads the names the daemon keeps in names.json, and never asks the daemon.
@@ -34,8 +40,10 @@ func readComputer(home string) computer {
 	c := computer{host: strings.TrimSuffix(strings.TrimSuffix(strings.ToLower(strings.TrimSpace(h)), "."), ".local")}
 	dir := filepath.Join(home, ".local", "state", "openmachine-om")
 	var file struct {
-		Self  string     `json:"self"`
-		Hosts [][]string `json:"hosts"`
+		DeviceID string     `json:"device_id"`
+		Self     string     `json:"self"`
+		Name     string     `json:"name"`
+		Hosts    [][]string `json:"hosts"`
 	}
 	if f, err := os.Open(filepath.Join(dir, "names.json")); err == nil {
 		b, _ := io.ReadAll(io.LimitReader(f, 64<<10+1))
@@ -45,6 +53,12 @@ func readComputer(home string) computer {
 				if aliases = slices.DeleteFunc(aliases, func(a string) bool { return !omName.MatchString(a) }); len(aliases) > 0 {
 					c.hosts = append(c.hosts, aliases)
 				}
+			}
+			if consoleName(file.Name) {
+				c.name = file.Name
+			}
+			if deviceID.MatchString(file.DeviceID) {
+				c.id = file.DeviceID
 			}
 			if omName.MatchString(file.Self) {
 				c.self = file.Self
@@ -56,6 +70,13 @@ func readComputer(home string) computer {
 		c.self = c.host // Open Machine was never installed here
 	}
 	return c
+}
+
+// consoleName reports whether name is one Console gives a machine: 1 to 80 characters, trimmed,
+// without control characters.
+func consoleName(name string) bool {
+	n := utf8.RuneCountInString(name)
+	return n > 0 && n <= 80 && name == strings.TrimSpace(name) && !strings.ContainsFunc(name, unicode.IsControl)
 }
 
 // foldMachine is a machine's name as om writes it: trimmed, in lower case, without a trailing

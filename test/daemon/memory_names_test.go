@@ -437,7 +437,7 @@ func TestMemoryNamesDaemon(t *testing.T) {
 			t.Errorf("%s: names.json %v, %v", what, info, err)
 		}
 	}
-	want := `{"device_id":"dev_names","self":"mac-1.acme","hosts":[["dev-gpu","gpu-01.acme"],["dev-x"]]}` + "\n"
+	want := `{"device_id":"dev_names","self":"mac-1.acme","name":"Alice's Mac","hosts":[["dev-gpu","gpu-01.acme"],["dev-x"]]}` + "\n"
 	t.Run("a lease", func(t *testing.T) {
 		home := runDaemon(t, srv.URL, "dev_names", "exit 1")
 		path := filepath.Join(daemon.StateDir(home), "names.json")

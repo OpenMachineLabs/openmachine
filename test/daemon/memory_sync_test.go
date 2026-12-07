@@ -43,6 +43,7 @@ type scMemory struct {
 	want    map[string]any // the Console's change, until a report echoes it
 	keep    bool           // the change stays in replies once echoed
 	down    bool           // its reports get a 503
+	blocked []string       // the names its replies say Connections keep it from
 }
 
 // An scMemReport is a device's memory report.
@@ -120,7 +121,7 @@ func (c *stubCloud) memoryReport(w http.ResponseWriter, device string, m *scMach
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"v": 1, "tag": tag, "peers": peers, "want": m.memory.want})
+	json.NewEncoder(w).Encode(map[string]any{"v": 1, "tag": tag, "peers": peers, "blocked": m.memory.blocked, "want": m.memory.want})
 }
 
 func (m *scMemory) last() *scMemReport {
@@ -936,10 +937,19 @@ func TestMemorySyncAccount(t *testing.T) {
 	if s := b.switched(); s["v"] != 1.0 || s["on"] != true || s["removed"] != false || len(s) != 4 {
 		t.Errorf("the switch is %v", s)
 	}
+	// The machines Connections keep it from, as Console names them, kept for its account and printed.
+	n.cloud.set(func() {
+		n.cloud.machine("dev_2").memory.blocked = []string{"Alice's Mac", "two\nlines", "gpu-a"}
+		n.cloud.memChanged()
+	})
+	n.converge("B's blocked machines", func() bool { return b.mem().ok("", "sync") == "on\nblocked Alice's Mac\nblocked gpu-a\n" })
 	reported := len(n.cloud.memReports("dev_2"))
 	b.set(func() { b.account = "carol" })
 	b.frame(true)
 	n.converge("B off", func() bool { return b.switched()["on"] == false })
+	if s, got := b.switched(), b.mem().ok("", "sync"); s["blocked"] != nil || got != "off\n" {
+		t.Errorf("off in another account: the switch is %v, sync prints %q", s, got)
+	}
 	for _, r := range n.cloud.memReports("dev_2")[reported:] {
 		if r.Sync {
 			t.Errorf("a report under another account with sync on: %+v", r)

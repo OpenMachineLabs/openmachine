@@ -50,7 +50,7 @@ gpu: "NVIDIA GeForce RTX 5090, 32607 MiB"`
 	// memGPU is the GPU the fixtures' tool line names, as stored.
 	memGPU = "NVIDIA GeForce RTX 5090 [32GB]"
 	// memNames is what the daemon keeps of this computer's name and the machines it reaches.
-	memNames = `{"device_id":"dev_1","self":"mac-1","hosts":[["dev-2","gpu-a"],["dev-3","gpu-b"]]}`
+	memNames = `{"device_id":"dev_1","self":"mac-1","name":"Alice's Mac","hosts":[["dev-2","gpu-a"],["dev-3","gpu-b"]]}`
 )
 
 func init() {
@@ -264,7 +264,7 @@ func TestMemoryRecord(t *testing.T) {
 	front := strings.Join(lines[1:slices.Index(lines[1:], "---")+1], "\n")
 	front = strings.Replace(front, `"NVIDIA GeForce RTX 5090, 32607 MiB"`, `"`+memGPU+`"`, 1) + "\nproject: \"inference\""
 	created := id[4:8] + "-" + id[8:10] + "-" + id[10:15] + ":" + id[15:17] + ":" + id[17:27]
-	if want := "---\nid: \"" + id + "\"\ncreated: \"" + created + "\"\nom_tool: \"test-tool\"\nom_version: \"0.0.0\"\n" + front + "\nbaseline_value: 0.153\nchange_pct: 24.84\n---\n" + body; string(got) != want {
+	if want := "---\nid: \"" + id + "\"\ncreated: \"" + created + "\"\nom_tool: \"test-tool\"\nom_version: \"0.0.0\"\nom_machine: \"Alice's Mac\"\nom_machine_id: \"dev_1\"\n" + front + "\nbaseline_value: 0.153\nchange_pct: 24.84\n---\n" + body; string(got) != want {
 		t.Errorf("stored %q, want %q", got, want)
 	}
 	for path, mode := range map[string]fs.FileMode{path: 0o600, filepath.Dir(path): 0o700, filepath.Dir(filepath.Dir(path)): 0o700, store: 0o700} {

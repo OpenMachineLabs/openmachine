@@ -230,12 +230,12 @@ func TestMemoryViewCopy(t *testing.T) {
 		t.Errorf("c copied %q; want %q", got, want)
 	}
 	v.screen("copied the file")
-	// With 10 rows of page, a wheel turned before the drag moves no part of the selection,
+	// With 11 rows of page, a wheel turned before the drag moves no part of the selection,
 	// and the button let go on the bar below scrolls no further: the copy runs from the
 	// press to the last row the drag showed, the one under gpu.
-	v.resize(80, 12)
+	v.resize(80, 13)
 	v.screen("!Short.")
-	v.send("\x1b[<0;35;2M\x1b[<65;50;5M\x1b[<32;80;12M\x1b[<0;80;12m")
+	v.send("\x1b[<0;35;2M\x1b[<65;50;5M\x1b[<32;80;13M\x1b[<0;80;13m")
 	if got := v.copied(6); !strings.HasPrefix(got, "asr-batch-size\n") || !strings.HasSuffix(got, "[32GB]\n") {
 		t.Errorf("a drag past the page's foot copied %q; want it from asr-batch-size to the row under gpu", got)
 	}

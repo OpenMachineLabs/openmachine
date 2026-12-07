@@ -9,12 +9,13 @@ import (
 )
 
 // nameFile is names.json in the daemon's state, which om memory reads to name machines and never
-// asks the daemon for: this device, its alias in the authority view, and the aliases of each
-// host the applied lease reaches, the canonical one first. A reader ignores a field it does not
-// know; a change of meaning takes a new file name.
+// asks the daemon for: this device, its alias and its name in the authority view, and the
+// aliases of each host the applied lease reaches, the canonical one first. A reader ignores a
+// field it does not know; a change of meaning takes a new file name.
 type nameFile struct {
 	DeviceID string     `json:"device_id"`
 	Self     string     `json:"self"`
+	Name     string     `json:"name,omitempty"`
 	Hosts    [][]string `json:"hosts"`
 }
 
@@ -43,8 +44,12 @@ func (d *daemon) writeNames() error {
 		n = nameFile{DeviceID: d.id.DeviceID, Hosts: [][]string{}}
 	}
 	view := d.authority.Devices()
-	if i := slices.IndexFunc(view, func(v ViewDevice) bool { return v.DeviceID == d.id.DeviceID }); i >= 0 && view[i].Alias != nil && display.MatchString(*view[i].Alias) {
+	i := slices.IndexFunc(view, func(v ViewDevice) bool { return v.DeviceID == d.id.DeviceID })
+	if i >= 0 && view[i].Alias != nil && display.MatchString(*view[i].Alias) {
 		n.Self = *view[i].Alias
+	}
+	if i >= 0 && view[i].Name != "" {
+		n.Name = view[i].Name
 	}
 	d.mu.Lock()
 	if d.applied != nil {

@@ -349,8 +349,11 @@ while `om memory sync` is on ([Sync](#sync)).
   `NAME [NGB]`. A name `om` does not know yet is refused, naming the spelling
   it knows when one is close; for one that is new, the write is run again with
   `--new-name NAME`, and a new GPU is given as its tool's line. A query finds
-  every spelling of a machine, GPU or project. Each file says which agent and
-  which `om` wrote it, as `om_tool` and `om_version`.
+  every spelling of a machine, GPU or project. Each file says which agent,
+  which `om` and which machine wrote it, as `om_tool`, `om_version`,
+  `om_machine`, the machine's name in Console when it wrote the file, and
+  `om_machine_id`, its device ID, which never changes; each is left out when it
+  cannot be read.
 - The projects of one product share their conclusions as a group, on the
   person's word: `om memory group GROUP PROJECT...` sets one, `group alone`
   keeps a project apart, `groups` lists them, and `group --undo` takes a change
@@ -523,7 +526,7 @@ machine never syncs. The daemon does it.
 
 | Command | What it does |
 | --- | --- |
-| `om memory sync` | Prints `on` or `off` |
+| `om memory sync` | Prints `on` or `off`, then `blocked NAME` for each machine Connections keep this one from copying |
 | `om memory sync on` | Turns sync on; the daemon binds it to the account signed in |
 | `om memory sync off` | Turns sync off and keeps every file |
 | `om memory sync off --remove` | Turns sync off, then deletes each file sync brought and prints `removed N`; ended part way, it is off, and running it again removes the rest |
@@ -541,7 +544,9 @@ machine never syncs. The daemon does it.
   the store's digest (the SHA-256 of its sorted lines of path and SHA-256),
   the digest it last copied from each machine and why a copy failed; never a
   file's name or text. The account answers with its other machines whose
-  memory and sync are on, and their digests.
+  memory and sync are on, and their digests, and names those Connections keep
+  this one from; the names are kept in the switch until sync is off, the
+  account changes or the machine signs out.
 - **The copy:** a machine whose digest differs from this one's has
   `om memory export` run on it over OM SSH as the app `Memory`, so
   Connections and that machine's rules decide, and its Activity shows the
