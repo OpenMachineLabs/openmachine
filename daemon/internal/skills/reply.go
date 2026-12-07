@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -102,7 +103,7 @@ func readReply(body []byte) (*reply, error) {
 type Outcome struct {
 	Tag     string // the account's tag as the reply gives it
 	Cut     bool   // the reply left something for a later one
-	Waiting bool   // a skill waits for a holder or the team space that may yet give it, or a version to send: a later pass asks again
+	Waiting bool   // a skill waits for a holder or the team space that may yet give it: a later pass asks again
 	Changed bool   // skills.lock is not as the report read it: the next report differs
 }
 
@@ -162,7 +163,7 @@ func (s *Sync) Apply(r *Report, body []byte, fresh, daily bool) (*Outcome, error
 	leaving := func(key string) bool {
 		return slices.ContainsFunc(r.lock.Proposals, func(p pending) bool { return p.Key == key && p.Kind == "remove" && !answered[p.ID] })
 	}
-	s.send(R, out)
+	s.send(R)
 	var steps []*step
 	bySkill := map[string]*replySkill{}
 	for i := range R.Skills {
@@ -247,7 +248,7 @@ func (s *Sync) Apply(r *Report, body []byte, fresh, daily bool) (*Outcome, error
 		return nil, err
 	}
 	out.Changed = !bytes.Equal(read, s.seen)
-	out.Waiting = out.Waiting || slices.ContainsFunc(steps, func(st *step) bool { return st.waiting != "" && st.waiting != "connections" })
+	out.Waiting = slices.ContainsFunc(steps, func(st *step) bool { return st.waiting != "" && st.waiting != "connections" })
 	return out, nil
 }
 
@@ -585,10 +586,11 @@ func (s *Sync) fetch(name, digest string, holders []string, space bool) (*versio
 // send gives the team space, one at a time, each version the account asks this machine for
 // that it holds whole, kept or staged and hashed first, never the working copy: the tar
 // export prints. One the space took or no longer wants is not sent again for that reply's
-// tag, one it refused not that day; one that got no answer, or that the minute's signed
-// requests leave, waits for a later pass.
-func (s *Sync) send(R *reply, out *Outcome) {
+// tag, one it refused not that day. Once one gets another answer or none, or the minute's
+// signed requests leave none, the rest wait with it for the daemon's retry.
+func (s *Sync) send(R *reply) {
 	now := s.sys.Now()
+	maps.DeleteFunc(s.stored, func(_, tag string) bool { return tag != R.Tag })
 	for _, asked := range R.Send {
 		name, _ := keyed(asked.Key)
 		mark := asked.Key + " " + asked.Version
@@ -602,16 +604,13 @@ func (s *Sync) send(R *reply, out *Outcome) {
 		if !held || writeExport(&tar, name, files) != nil {
 			continue
 		}
-		switch status := s.m.Store(tar.Bytes()); status {
+		switch s.m.Store(tar.Bytes()) {
 		case 204, 409:
 			s.stored[mark] = R.Tag
 		case 400:
 			s.asked["store "+mark] = holderFailure{at: now}
-		case 0:
-			out.Waiting = true
-			return // the rest waits too
 		default:
-			out.Waiting = true
+			return
 		}
 	}
 }

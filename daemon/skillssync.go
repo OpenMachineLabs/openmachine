@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -134,7 +135,8 @@ type SkillsSync struct {
 	fetchAt  time.Time         // a skill that waits for a holder or the team space asks again then
 	fetchOff time.Duration     // its backoff
 	spaced   map[string]string // a key and version the team space gave none of: the tag seen then
-	unsent   bool              // a store the space neither took nor refused: stores wait for the backoff
+	storeAt  time.Time         // a store waits till then: one the space neither took nor refused, or the minute's requests left
+	storeOff time.Duration     // the backoff of a store the space neither took nor refused, as a report's
 }
 
 // A skillsWant is what the next pass was asked for.
@@ -274,6 +276,9 @@ func (s *SkillsSync) Run(ctx context.Context) {
 			case changed || s.ready(false):
 				s.want(changed)
 			case !s.fetchAt.IsZero() && !time.Now().Before(s.fetchAt):
+				s.want(false)
+			case !s.storeAt.IsZero() && !time.Now().Before(s.storeAt):
+				s.storeAt = time.Time{}
 				s.want(false)
 			default:
 				continue
@@ -578,6 +583,7 @@ func (s *SkillsSync) version(key, digest, tag string) ([]byte, bool) {
 	if was, asked := s.spaced[mark]; asked && was == tag && !s.fetchAt.IsZero() {
 		return nil, false
 	}
+	maps.DeleteFunc(s.spaced, func(_, was string) bool { return was != tag })
 	s.spaced[mark] = tag
 	if !s.spend(s.run, skillsOther, time.Time{}) {
 		return nil, false
@@ -595,21 +601,32 @@ func (s *SkillsSync) version(key, digest, tag string) ([]byte, bool) {
 
 // store sends the team space a version's tar, when the minute's signed requests leave one
 // for it, and returns the status: 0 for none, or no answer. After a store the space neither
-// took nor refused, stores wait for the backoff.
+// took nor refused, stores wait for a backoff that doubles as a report's does; what the
+// minute's requests leave, for the next pass a retry starts.
 func (s *SkillsSync) store(tar []byte) int {
+	if time.Now().Before(s.storeAt) {
+		return 0
+	}
 	// Under an ended context spend takes a request left now, and waits for none.
 	ended, end := context.WithCancel(s.run)
 	end()
-	if s.unsent && !s.fetchAt.IsZero() || !s.spend(ended, skillsOther, time.Time{}) {
+	if !s.spend(ended, skillsOther, time.Time{}) {
+		s.storeAt = time.Now().Add(s.t.Retry)
 		return 0
 	}
 	ctx, cancel := context.WithTimeout(s.run, 60*time.Second)
 	defer cancel()
 	status, _, _, err := s.m.Post(ctx, "skills/store", "application/x-tar", tar, 1024)
-	if err != nil {
-		status = 0
+	switch {
+	case err == nil && (status == http.StatusNoContent || status == http.StatusConflict || status == http.StatusBadRequest):
+		s.storeOff = 0
+	default:
+		s.storeOff = min(max(s.storeOff*2, s.t.Retry), s.t.RetryMax)
+		s.storeAt = time.Now().Add(s.storeOff)
+		if err != nil {
+			status = 0
+		}
 	}
-	s.unsent = status != http.StatusNoContent && status != http.StatusConflict && status != http.StatusBadRequest
 	return status
 }
 

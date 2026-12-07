@@ -314,7 +314,10 @@ func TestSkillsJoiningATeam(t *testing.T) {
 	n := skNetwork(t)
 	a := n.a
 	pdf := a.added("pdf", "# PDF\n")
+	a.write("src/held/SKILL.md", skMD("held", skFinding1))
+	a.ok("", "add", a.path("src/held"), "--yes", "--version", a.version(a.ok("", "add", a.path("src/held"))))
 	n.settle()
+	a.says("held", "waiting for review in the Console")
 	// Moved into a team: the same home, a device of the team's account.
 	a.halt()
 	n.cloud = newStubCloud(t)
@@ -326,6 +329,10 @@ func TestSkillsJoiningATeam(t *testing.T) {
 		t.Fatalf("B after joining:\n%s", b.tree())
 	}
 	b.says("pdf", "active", "not synced: here before this machine joined the team")
+	// Nobody reviews what the team is never offered.
+	if line := b.line("held"); !strings.Contains(line, "  not synced: here before this machine joined the team  ") || strings.Contains(line, "review") {
+		t.Fatalf("B lists held as %q", line)
+	}
 	b.times.Day = 0
 	b.start()
 
@@ -373,6 +380,12 @@ func TestSkillsJoiningATeam(t *testing.T) {
 	n.settle()
 	if !n.cloud.skill("notes").wanted("dev_7") || n.cloud.offers("dev_7", "pdf", 0) != 0 || !b.has("notes", notes) {
 		t.Fatalf("B as a new device:\n%s", b.read(".openmachine/skills.lock"))
+	}
+	// A command that changes it makes it the team's too.
+	pdf = b.added("pdf", "# PDF 2\n")
+	n.settle()
+	if n.cloud.offers("dev_7", "pdf", 0) == 0 || n.cloud.accountVersion("pdf") != pdf {
+		t.Fatalf("B after pdf changed:\n%s", b.read(".openmachine/skills.lock"))
 	}
 
 	t.Run("a lock recover wrote is not marked", func(t *testing.T) {

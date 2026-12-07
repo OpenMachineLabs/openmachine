@@ -111,7 +111,11 @@ func (c *command) states(l *lock, name string, e *entry) []string {
 		said = append(said, "paused until you review it in the Console")
 	}
 	arriving := l.confirmed(e) && e.Pin == nil && e.Found == nil && e.Cloud.Version != nil && (e.Digest == nil || *e.Digest != *e.Cloud.Version)
-	if e.Digest == nil && e.Review != nil {
+	// One here before this machine joined its team is never offered: nothing reviews it.
+	joined := e.Cloud != nil && e.Cloud.Refused == "joined_team"
+	if e.Digest == nil && e.Review != nil && joined {
+		return said
+	} else if e.Digest == nil && e.Review != nil {
 		return append([]string{waiting}, said...)
 	} else if e.Digest == nil {
 		return append([]string{e.Cloud.sentence()}, said...)
@@ -123,7 +127,7 @@ func (c *command) states(l *lock, name string, e *entry) []string {
 	if e.Pin != nil {
 		said = append([]string{"own version"}, said...)
 	}
-	if e.Found != nil {
+	if e.Found != nil && !joined {
 		said = append(said, "its new version waits for review in the Console")
 	}
 	base := c.version(name, *e.Digest)
