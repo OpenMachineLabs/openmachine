@@ -153,8 +153,8 @@ func (c *command) states(l *lock, name string, e *entry) []string {
 			}
 		}
 	}
-	// For a skill synced with the account, the Console offers its updates.
-	if e.Upstream != nil && e.Upstream.Newer != nil && e.Upstream.Newer.Digest != *e.Digest && !l.confirmed(e) {
+	// While this machine syncs a skill with the account, the Console offers its updates.
+	if e.Upstream != nil && e.Upstream.Newer != nil && e.Upstream.Newer.Digest != *e.Digest && (l.standing() != synced || !l.confirmed(e)) {
 		states = append(states, "newer version available")
 	}
 	return append(states, said...)

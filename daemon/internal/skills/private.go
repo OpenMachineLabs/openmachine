@@ -86,7 +86,6 @@ func publicAddress(a netip.Addr) bool {
 	return world.Contains(a)
 }
 
-// The ends of names that are not the Internet's.
 var internalEnds = []string{".local", ".localhost", ".internal", ".lan", ".home.arpa"}
 
 // dial connects to address, a host and port, at the first of the host's addresses that is
