@@ -535,11 +535,12 @@ type stubCloud struct {
 	space    map[string][]byte // the team space: each stored version's tar, by key and version
 	shares   map[string]string // a version of a skill the person shared with their team, by key
 	says     map[string][]int  // what the next requests to a team space route are answered with: 0 as the route does
+	admin    bool              // a team's admin approves at once each version with no findings a team's device offers
 }
 
 func newStubCloud(t *testing.T) *stubCloud {
 	c := &stubCloud{t: t, skills: map[string]*scSkill{}, machines: map[string]*scMachine{}, limit: 100, uploads: map[string][2][]byte{}, answers: map[string]map[string]any{},
-		keys: map[string]ed25519.PublicKey{}, space: map[string][]byte{}, shares: map[string]string{}, says: map[string][]int{}}
+		keys: map[string]ed25519.PublicKey{}, space: map[string][]byte{}, shares: map[string]string{}, says: map[string][]int{}, admin: true}
 	c.Server = httptest.NewServer(http.HandlerFunc(c.serve))
 	t.Cleanup(c.Close)
 	return c
@@ -816,7 +817,7 @@ func (c *stubCloud) report(device string, m *scMachine, r *scReport) map[string]
 				s = &scSkill{key: e.Key, records: map[string]*scVersion{}, proposed: map[string]string{}, drop: map[string]string{}, source: v.Source}
 				c.skills[e.Key] = s
 				take(s)
-				if len(v.Flags) == 0 {
+				if len(v.Flags) == 0 && !m.team {
 					at := "2026-12-02T08:15:00Z"
 					if e.Offer.At != nil {
 						at = *e.Offer.At
@@ -830,8 +831,12 @@ func (c *stubCloud) report(device string, m *scMachine, r *scReport) map[string]
 					s.approved = map[string]any{"via": e.Offer.Via, "by": by, "at": at, "flags": []skFinding{}}
 					answer("created", nil)
 				} else {
+					// A team's device's new key waits for an admin, one with no findings too.
 					s.proposed[device] = v.Digest
 					answer("review", nil)
+					if m.team && len(v.Flags) == 0 && c.admin {
+						c.approve(s, v.Digest)
+					}
 				}
 			default:
 				known := func(digest string) bool { return slices.Contains(s.versions, digest) }
@@ -1053,21 +1058,27 @@ func (c *stubCloud) install(name, digest string, machines ...string) {
 	c.t.Helper()
 	s := c.skill(name)
 	c.do(func() {
-		v := s.records[digest]
-		if v == nil {
+		if s.records[digest] == nil {
 			c.t.Fatalf("the account was told of no version %s of %s", digest, name)
 		}
-		s.version, s.versions, s.paused = &digest, append(slices.DeleteFunc(s.versions, func(d string) bool { return d == digest }), digest), nil
-		s.change++
-		s.approved = map[string]any{"via": "web", "by": "bella-chai", "at": "2026-12-03T08:15:00Z", "flags": append([]skFinding{}, v.Flags...)}
-		s.source = v.Source
-		for device, proposed := range s.proposed {
-			if proposed == digest {
-				delete(s.proposed, device)
-			}
-		}
+		c.approve(s, digest)
 		c.aim(s, machines)
 	})
+}
+
+// approve makes a version the account was told of its version, approved in the Console with
+// its findings.
+func (c *stubCloud) approve(s *scSkill, digest string) {
+	v := s.records[digest]
+	s.version, s.versions, s.paused = &digest, append(slices.DeleteFunc(s.versions, func(d string) bool { return d == digest }), digest), nil
+	s.change++
+	s.approved = map[string]any{"via": "web", "by": "bella-chai", "at": "2026-12-03T08:15:00Z", "flags": append([]skFinding{}, v.Flags...)}
+	s.source = v.Source
+	for device, proposed := range s.proposed {
+		if proposed == digest {
+			delete(s.proposed, device)
+		}
+	}
 }
 
 func (c *stubCloud) aim(s *scSkill, machines []string) {

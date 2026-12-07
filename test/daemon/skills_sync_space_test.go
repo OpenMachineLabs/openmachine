@@ -458,3 +458,29 @@ func TestSkillsAPersonAndTheTeamSpace(t *testing.T) {
 		}
 	})
 }
+
+// TestSkillsATeamReviewsWhatItsMachineAdds: Cloud answers a team's device's new skill with
+// review and no version, one with no findings too; the machine keeps it installed and in use.
+func TestSkillsATeamReviewsWhatItsMachineAdds(t *testing.T) {
+	n := skTeam(t)
+	a := n.a
+	n.cloud.set(func() { n.cloud.admin = false })
+	notes := a.added("notes", "# Notes\n")
+	n.settle()
+	var proposed string
+	n.cloud.set(func() { proposed = n.cloud.skills["personal/notes"].proposed["dev_1"] })
+	if proposed != notes || n.cloud.accountVersion("notes") != "" || !a.has("notes", notes) {
+		t.Fatalf("A after the team took notes for review:\n%s", a.read(".openmachine/skills.lock"))
+	}
+	if e := n.cloud.last("dev_1", "notes"); e == nil || e.State != "installed" {
+		t.Fatalf("A reported notes as %+v", e)
+	}
+	a.says("notes", "notes  active  version "+strings.TrimPrefix(notes, "sha256:")[:7]+"  from a folder on this machine  approved on this machine ")
+
+	// The admin approves it: it stays, and the space asks for it.
+	n.cloud.install("notes", notes)
+	n.settle()
+	if n.cloud.stored("notes", notes) == nil || !a.has("notes", notes) {
+		t.Fatalf("A after the team approved notes:\n%s", a.tree())
+	}
+}
