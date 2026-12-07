@@ -405,6 +405,23 @@ func TestSkillsJoiningATeam(t *testing.T) {
 		}
 	})
 
+	t.Run("a lock that lost its team keeps the team's skills", func(t *testing.T) {
+		// As an om that knows no team writes it.
+		b.halt()
+		var l map[string]any
+		if err := json.Unmarshal([]byte(b.read(".openmachine/skills.lock")), &l); err != nil {
+			t.Fatal(err)
+		}
+		delete(l, "team")
+		raw, _ := json.Marshal(l)
+		b.write(".openmachine/skills.lock", string(raw))
+		b.start()
+		n.settle()
+		if e := b.entry("pdf"); e.Cloud == nil || e.Cloud.Device != "dev_7" || e.Cloud.Refused != "" || b.lock().Team != "lab" {
+			t.Fatalf("B after its lock lost its team:\n%s", b.read(".openmachine/skills.lock"))
+		}
+	})
+
 	t.Run("a person's lease clears the team", func(t *testing.T) {
 		p := n.registered(b, "dev_6")
 		p.start()

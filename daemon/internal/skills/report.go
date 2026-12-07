@@ -262,8 +262,9 @@ type wireReport struct {
 //
 // On the first lease of a team other than the lock's team, every entry then in the lock
 // stays on this machine only: the account refused it as joined_team, and it is never offered
-// until a command changes it. A lock recover made is not marked on the pass that finds its
-// team unknown.
+// until a command changes it. An entry the account synced with this device is the team's,
+// since a device never changes account, and is not marked; nor is a lock recover made, on
+// the pass that finds its team unknown.
 func (s *Sync) Prepare(daily bool) (*Report, error) {
 	c := s.command()
 	links, err := c.commit(func(l *lock) error {
@@ -271,7 +272,9 @@ func (s *Sync) Prepare(daily bool) (*Report, error) {
 		if team, ok := s.m.Team(); ok {
 			if team != "" && team != l.Team && (l.Recovered == nil || l.Team != "") {
 				for _, e := range l.Skills {
-					e.Cloud = &cloud{Refused: "joined_team"}
+					if !s.mine(e) {
+						e.Cloud = &cloud{Refused: "joined_team"}
+					}
 				}
 			}
 			l.Team = team
