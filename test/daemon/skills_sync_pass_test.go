@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -470,9 +471,9 @@ func TestSkillsWaitOnBackoff(t *testing.T) {
 	})
 }
 
-// TestSkillsSignedOutAndTeams is acceptance 10's change made while signed out and the machine
-// moved from a team, with 12's sentences for them.
-func TestSkillsSignedOutAndTeams(t *testing.T) {
+// TestSkillsSignedOut is acceptance 10's change made while signed out, with 12's sentences
+// for it.
+func TestSkillsSignedOut(t *testing.T) {
 	t.Run("a change made while signed out is reported at the first lease after signing in", func(t *testing.T) {
 		n := skNetwork(t)
 		a := n.a
@@ -525,46 +526,6 @@ func TestSkillsSignedOutAndTeams(t *testing.T) {
 		}
 	})
 
-	t.Run("a team's machine syncs none, and passes at once when moved into a person's account", func(t *testing.T) {
-		n := skNetwork(t)
-		a := n.a
-		a.set(func() { a.account, a.tagless = "team", true })
-		n.cloud.set(func() { n.cloud.machine("dev_1").team = true })
-		pdf := a.added("pdf", "# PDF\n")
-		a.frame(true)
-		n.until("A to note that it is a team's", func() bool {
-			l := a.lock()
-			return l.Account != nil && l.Account.Code != nil && *l.Account.Code == "skills_person_required"
-		})
-		a.says("pdf", "active", "not synced: a team's machine syncs no personal skill")
-		if !a.has("pdf", pdf) {
-			t.Fatal("a team's machine unlinked a skill")
-		}
-		// A skill with findings cannot be reviewed there.
-		a.write("src/risky/SKILL.md", skMD("risky", skFinding1))
-		_, out, _ := a.run("", "add", a.path("src/risky"))
-		if !strings.Contains(out, "team") {
-			t.Fatalf("add of a skill with findings on a team's machine printed:\n%s", out)
-		}
-		// None until the device or the account changes, or a day passes.
-		from := a.sent()
-		n.quiet(200*time.Millisecond, func() {
-			a.ok("", "disable", "pdf")
-			a.frame(true)
-		})
-		if a.sent() != from {
-			t.Fatal("a team's machine reported again")
-		}
-		a.set(func() { a.account, a.tagless = "bella", false })
-		n.cloud.do(func() { n.cloud.machine("dev_1").team = false })
-		a.frame(false)
-		n.until("the account to have pdf", func() bool { return n.cloud.last("dev_1", "pdf") != nil })
-		n.settle()
-		if n.cloud.accountVersion("pdf") != pdf || a.lock().Account.Code != nil {
-			t.Fatalf("A after it moved into a person's account:\n%s", a.read(".openmachine/skills.lock"))
-		}
-	})
-
 	t.Run("Cloud not reached keeps the skills as they are", func(t *testing.T) {
 		n := skNetwork(t)
 		a := n.a
@@ -611,6 +572,56 @@ func TestSkillsSignedRequestsAreLimited(t *testing.T) {
 			t.Fatalf("13 signed requests within %v", times[j].Sub(times[i]))
 		}
 	}
+
+	t.Run("the team space's requests count with the reports", func(t *testing.T) {
+		n := skTeam(t)
+		a, b := n.a, n.addTeam("dev_2")
+		a.halt()
+		names := map[string]string{}
+		for i := range 12 {
+			name := fmt.Sprintf("skill-%d", i)
+			names[name] = a.added(name, fmt.Sprintf("# %d\n", i))
+		}
+		b.halt()
+		since := time.Now()
+		for _, m := range []*skMachine{a, b} {
+			m.times.Minute = 1200 * time.Millisecond
+			m.start()
+		}
+		n.until("the space to hold each", func() bool {
+			return !slices.ContainsFunc(slices.Collect(maps.Keys(names)), func(name string) bool { return n.cloud.stored(name, names[name]) == nil })
+		})
+		n.cloud.do(func() {
+			for _, s := range n.cloud.skills {
+				s.all = true
+			}
+		})
+		n.settle()
+		for name, version := range names {
+			if !b.has(name, version) {
+				t.Fatalf("B did not install %s", name)
+			}
+		}
+		for _, m := range []*skMachine{a, b} {
+			var times []time.Time
+			n.cloud.set(func() {
+				times = slices.Clone(n.cloud.machine(m.id).at)
+				for _, p := range n.cloud.machine(m.id).space {
+					times = append(times, p.at)
+				}
+			})
+			times = slices.DeleteFunc(times, func(at time.Time) bool { return at.Before(since) })
+			slices.SortFunc(times, time.Time.Compare)
+			if len(times) < 12 {
+				t.Fatalf("%s made %d reports and requests to the space", m.id, len(times))
+			}
+			for i := range times {
+				if j := i + 10; j < len(times) && times[j].Sub(times[i]) < m.times.Minute-50*time.Millisecond {
+					t.Fatalf("%s made 11 reports and requests to the space within %v", m.id, times[j].Sub(times[i]))
+				}
+			}
+		}
+	})
 }
 
 // TestSkillsOverAHundred is acceptance 10's 101st entry.

@@ -237,6 +237,10 @@ func (s source) label() string {
 		return "a file uploaded in the Console"
 	case "promoted":
 		return "this machine's memory"
+	case "team":
+		return "your team"
+	case "shared":
+		return "a team member"
 	}
 	return "an unknown source"
 }

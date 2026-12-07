@@ -51,7 +51,7 @@ def environment(base: dict, private: Path) -> dict:
                    "npm_config_cache": str(private / "cache" / "npm")}
 
 
-def persistent_home(default: Path, key: str | None) -> tuple[Path, list[Path]]:
+def persistent_home(default: Path, key: str | None, team: bool = False) -> tuple[Path, list[Path]]:
     """Create or check this OS user's persistent sandbox homes. Returns the session's, the default one or
     that of its key, and where every other one is: the default home and the directory of the keyed ones,
     which may hold the session's own.
@@ -60,7 +60,7 @@ def persistent_home(default: Path, key: str | None) -> tuple[Path, list[Path]]:
     may run what an earlier one left there, such as shell startup files or cached packages, but only
     inside its own sandbox, which reads and writes no other home. The others exist before any sandbox
     starts, so that a mount can hide them; what the default home's sessions made of it refuses no session
-    of a key. Only the default home links to the account's skills.
+    of a key. The default home links to the account's skills, and on a team's machine a keyed one too.
     """
     keyed = sessions.keyed_homes(default)
     _owner_only(keyed)
@@ -72,7 +72,10 @@ def persistent_home(default: Path, key: str | None) -> tuple[Path, list[Path]]:
         default.mkdir(mode=0o700)
     except FileExistsError:
         pass
-    return private_home(keyed / key), [default, keyed]
+    home = private_home(keyed / key)
+    if team:
+        link_skills(home)
+    return home, [default, keyed]
 
 
 def _owner_only(path: Path) -> bool:

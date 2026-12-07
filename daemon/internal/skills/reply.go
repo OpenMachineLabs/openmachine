@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -25,6 +26,7 @@ type reply struct {
 	Active bool         `json:"active"`
 	Skills []replySkill `json:"skills"`
 	Keep   []string     `json:"keep"`
+	Send   []sendItem   `json:"send"`
 	Offers []struct {
 		Key    string  `json:"key"`
 		Result string  `json:"result"`
@@ -40,6 +42,7 @@ type reply struct {
 
 // A replySkill is a skill this device is wanted for. Approved, Source and Holders come only
 // for a key the report does not have in use at Version, and may wait for a later reply.
+// Space says its versions come from the team space, never a holder.
 type replySkill struct {
 	Key      string      `json:"key"`
 	Version  *string     `json:"version"`
@@ -49,7 +52,14 @@ type replySkill struct {
 	Approved *approval   `json:"approved"`
 	Source   *wireSource `json:"source"`
 	Holders  *[]string   `json:"holders"`
+	Space    bool        `json:"space"`
 	Drop     *string     `json:"drop"`
+}
+
+// A sendItem is a version the account asks this machine to send the team space.
+type sendItem struct {
+	Key     string `json:"key"`
+	Version string `json:"version"`
 }
 
 // A job is an import the account asks this machine to check.
@@ -82,6 +92,10 @@ func readReply(body []byte) (*reply, error) {
 	if r.Keep == nil {
 		r.Keep = []string{}
 	}
+	r.Send = slices.DeleteFunc(r.Send, func(asked sendItem) bool {
+		_, ok := keyed(asked.Key)
+		return !ok || !digestForm.MatchString(asked.Version)
+	})
 	return r, nil
 }
 
@@ -89,7 +103,7 @@ func readReply(body []byte) (*reply, error) {
 type Outcome struct {
 	Tag     string // the account's tag as the reply gives it
 	Cut     bool   // the reply left something for a later one
-	Waiting bool   // a skill waits for a holder that may yet give it: a later pass asks again
+	Waiting bool   // a skill waits for a holder or the team space that may yet give it: a later pass asks again
 	Changed bool   // skills.lock is not as the report read it: the next report differs
 }
 
@@ -127,6 +141,7 @@ func (s *Sync) Apply(r *Report, body []byte, fresh, daily bool) (*Outcome, error
 	}
 	c, read := s.command(), s.seen
 	out := &Outcome{Tag: R.Tag}
+	s.tag = R.Tag
 	offers, refusals, answered := map[string]string{}, map[string]string{}, map[string]bool{}
 	if fresh {
 		for _, o := range R.Offers {
@@ -148,6 +163,7 @@ func (s *Sync) Apply(r *Report, body []byte, fresh, daily bool) (*Outcome, error
 	leaving := func(key string) bool {
 		return slices.ContainsFunc(r.lock.Proposals, func(p pending) bool { return p.Key == key && p.Kind == "remove" && !answered[p.ID] })
 	}
+	s.send(R)
 	var steps []*step
 	bySkill := map[string]*replySkill{}
 	for i := range R.Skills {
@@ -212,6 +228,9 @@ func (s *Sync) Apply(r *Report, body []byte, fresh, daily bool) (*Outcome, error
 		}
 		for k, e := range l.Skills {
 			switch {
+			case e.Cloud != nil && e.Cloud.Refused == "joined_team" && !returned[k]:
+				// The team no longer has a skill of that name for this machine.
+				e.Cloud.Status = ""
 			case !s.mine(e) || returned[k]:
 			case !R.Active:
 				// A deactivated machine deletes nothing: the skill only comes off.
@@ -281,10 +300,10 @@ func (s *Sync) plan(c *command, r *Report, st *step, out *Outcome) {
 		return
 	} else {
 		st.fetched = true
-		if v, st.failed, st.waiting = s.fetch(st.name, want, *sk.Holders); v == nil {
+		if v, st.failed, st.waiting = s.fetch(st.name, want, *sk.Holders, sk.Space); v == nil {
 			if st.failed != nil && st.failed.Holder != nil {
 				st.holder = s.m.Name(*st.failed.Holder)
-			} else if st.waiting != "" && st.waiting != "connections" {
+			} else if st.waiting != "" && st.waiting != "connections" && st.waiting != "space" {
 				st.holder = s.m.Name(st.waiting)
 			}
 			return
@@ -469,14 +488,17 @@ func (s *Sync) leave(c *command, l *lock, k string, e *entry, keep []string) {
 	})
 }
 
-// fetch asks each holder the lease lets this machine reach, in order, for the version: its
-// export's tar, whose content must be that ID, then this machine's checks. A holder that
-// answered with a failure is asked for that version again once a day; one that only could
-// not be reached, or does not hold it, on the next pass. A version the checks refuse is
-// refused whoever sends it. With none left it returns why: the holder waited for,
-// connections when the lease lists none of them, or the failure.
-func (s *Sync) fetch(name, digest string, holders []string) (*version, *failure, string) {
-	if len(holders) == 0 {
+// fetch asks for the version each holder the lease lets this machine reach, in order, or,
+// for a key whose versions come from the team space, that space alone: an export's tar,
+// whose content must be that ID, then this machine's checks. A holder that answered with a
+// failure is asked for that version again once a day; one that only could not be reached, or
+// does not hold it, on the next pass, and the team space once the daemon's waiting ends. A
+// version the checks refuse is refused whoever sends it. With none left it returns why: the
+// holder waited for, space, connections when the lease lists none of them, or the failure.
+func (s *Sync) fetch(name, digest string, holders []string, space bool) (*version, *failure, string) {
+	if space {
+		holders = []string{"space"}
+	} else if len(holders) == 0 {
 		return nil, &failure{Code: "no_holder"}, ""
 	}
 	now := s.sys.Now()
@@ -486,7 +508,7 @@ func (s *Sync) fetch(name, digest string, holders []string) (*version, *failure,
 	var last *failure
 	waiting, reachable := "", false
 	for _, holder := range holders {
-		if !deviceForm.MatchString(holder) || !s.m.Reach(holder) {
+		if !space && (!deviceForm.MatchString(holder) || !s.m.Reach(holder)) {
 			continue
 		}
 		reachable = true
@@ -496,14 +518,34 @@ func (s *Sync) fetch(name, digest string, holders []string) (*version, *failure,
 			continue
 		}
 		fail := func(code, reason string) {
-			h := holder
-			last = &failure{Code: code, Holder: &h, Reason: reason}
+			last = &failure{Code: code, Reason: reason}
+			if !space {
+				h := holder
+				last.Holder = &h
+			}
 			s.asked[mark] = holderFailure{at: now, failed: last}
 		}
-		data, exit, err := s.m.Export(holder, name+"@"+digest)
+		wrong := func() {
+			if space {
+				fail("other", "the team space sent another version")
+			} else {
+				fail("wrong_version", "")
+			}
+		}
+		var data []byte
+		var exit int
+		var err error
+		if space {
+			var given bool
+			if data, given = s.m.Version(key(name), digest, s.tag); !given {
+				exit = 3
+			}
+		} else {
+			data, exit, err = s.m.Export(holder, name+"@"+digest)
+		}
 		switch {
 		case err != nil || exit == 3:
-			// Unreachable, or it holds no copy now: asked again on the next pass.
+			// Unreachable, or it holds no copy now: asked again later.
 			if waiting == "" {
 				waiting = holder
 			}
@@ -516,7 +558,7 @@ func (s *Sync) fetch(name, digest string, holders []string) (*version, *failure,
 		default:
 			files, refused := exported(name, digest, data)
 			if refused != nil {
-				fail("wrong_version", "")
+				wrong()
 				continue
 			}
 			v, refused := check(name, files)
@@ -526,7 +568,7 @@ func (s *Sync) fetch(name, digest string, holders []string) (*version, *failure,
 				s.asked[digest] = holderFailure{at: now, failed: failureOf(refused)}
 				return nil, s.asked[digest].failed, ""
 			case v.digest != digest:
-				fail("wrong_version", "")
+				wrong()
 				continue
 			}
 			return v, nil, ""
@@ -539,6 +581,38 @@ func (s *Sync) fetch(name, digest string, holders []string) (*version, *failure,
 		return nil, nil, "connections"
 	}
 	return nil, last, ""
+}
+
+// send gives the team space, one at a time, each version the account asks this machine for
+// that it holds whole, kept or staged and hashed first, never the working copy: the tar
+// export prints. One the space took or no longer wants is not sent again for that reply's
+// tag, one it refused not that day. Once one gets another answer or none, or the minute's
+// signed requests leave none, the rest wait with it for the daemon's retry.
+func (s *Sync) send(R *reply) {
+	now := s.sys.Now()
+	maps.DeleteFunc(s.stored, func(_, tag string) bool { return tag != R.Tag })
+	for _, asked := range R.Send {
+		name, _ := keyed(asked.Key)
+		mark := asked.Key + " " + asked.Version
+		if tag, took := s.stored[mark]; took && tag == R.Tag {
+			continue
+		} else if was, refused := s.asked["store "+mark]; refused && now.Sub(was.at) < 24*time.Hour {
+			continue
+		}
+		files, held := s.store.held(name, asked.Version)
+		var tar bytes.Buffer
+		if !held || writeExport(&tar, name, files) != nil {
+			continue
+		}
+		switch s.m.Store(tar.Bytes()) {
+		case 204, 409:
+			s.stored[mark] = R.Tag
+		case 400:
+			s.asked["store "+mark] = holderFailure{at: now}
+		default:
+			return
+		}
+	}
 }
 
 // check reads a skill's source for a version newer than the account's, as the day's pass
@@ -727,7 +801,7 @@ func (s *Sync) run(c *command, l *lock, j job, skills map[string]*replySkill) {
 				if files, held := c.held(v.name, *sk.Version); held {
 					base = &version{name: v.name, files: files, digest: *sk.Version}
 				} else if sk.Holders != nil {
-					base, _, _ = s.fetch(v.name, *sk.Version, *sk.Holders)
+					base, _, _ = s.fetch(v.name, *sk.Version, *sk.Holders, sk.Space)
 				}
 			}
 			if j.Source.Commit != nil {

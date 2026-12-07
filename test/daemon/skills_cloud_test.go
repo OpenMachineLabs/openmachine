@@ -5,6 +5,7 @@ package daemon
 // say, and answers. A test plays the Console on it.
 
 import (
+	"archive/tar"
 	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -35,7 +36,7 @@ var (
 	scImport  = regexp.MustCompile(`^im_[0-9a-f]{24}$`)
 	scRead    = regexp.MustCompile(`^rd_[0-9a-f]{24}$`)
 	scBase64  = regexp.MustCompile(`^[A-Za-z0-9+/]*={0,2}$`)
-	scRoute   = regexp.MustCompile(`^/api/devices/([A-Za-z0-9_-]{1,128})/(challenge|skills|skills/upload|skills/reads|skills/file|memory)$`)
+	scRoute   = regexp.MustCompile(`^/api/devices/([A-Za-z0-9_-]{1,128})/(challenge|skills|skills/upload|skills/reads|skills/file|skills/version|skills/store|memory)$`)
 	scRules   = []string{"script", "run-on-load", "permissions", "pipe-to-shell", "decode-run", "secrets", "send-out", "override", "hidden", "secret"}
 	scStates  = []string{"failed", "conflict", "review", "waiting", "edited", "off", "installed"}
 	scSources = []string{"dir", "file", "archive", "upload", "promoted"}
@@ -303,8 +304,9 @@ func scCheck(raw []byte) (*scReport, error) {
 				}
 			}
 		case "waiting":
-			var holder string
-			if json.Unmarshal(detail, &holder) != nil || holder != "connections" && !scDevice.MatchString(holder) {
+			// A holder, connections, or null for the team space.
+			var holder *string
+			if json.Unmarshal(detail, &holder) != nil || holder != nil && *holder != "connections" && !scDevice.MatchString(*holder) {
 				return nil, fmt.Errorf("a waiting entry's detail is %s", detail)
 			}
 		case "conflict":
@@ -485,6 +487,7 @@ type scSkill struct {
 	proposed map[string]string     // each device's version waiting for review
 	drop     map[string]string     // each device's own version the Console undid
 	check    bool                  // its source is checked for newer versions
+	copy     bool                  // a person's copy of a team's skill: its version comes from the team space once stored
 }
 
 // An scMachine is one device as the account knows it.
@@ -499,6 +502,14 @@ type scMachine struct {
 	reads                      []map[string]any
 	keep                       []string
 	memory                     scMemory
+	space                      []scPost // its requests to the team space's routes
+}
+
+// An scPost is one request a machine made to the team space.
+type scPost struct {
+	route, kind string // the route, and the body's content type
+	body        []byte
+	at          time.Time
 }
 
 // A stubCloud is the account: its skills and its machines.
@@ -521,11 +532,15 @@ type stubCloud struct {
 	refusing bool        // answer no report at all
 	memTag   string      // the account's memory tag
 	memTags  int
+	space    map[string][]byte // the team space: each stored version's tar, by key and version
+	shares   map[string]string // a version of a skill the person shared with their team, by key
+	says     map[string][]int  // what the next requests to a team space route are answered with: 0 as the route does
+	admin    bool              // a team's admin approves at once each version with no findings a team's device offers
 }
 
 func newStubCloud(t *testing.T) *stubCloud {
 	c := &stubCloud{t: t, skills: map[string]*scSkill{}, machines: map[string]*scMachine{}, limit: 100, uploads: map[string][2][]byte{}, answers: map[string]map[string]any{},
-		keys: map[string]ed25519.PublicKey{}}
+		keys: map[string]ed25519.PublicKey{}, space: map[string][]byte{}, shares: map[string]string{}, says: map[string][]int{}, admin: true}
 	c.Server = httptest.NewServer(http.HandlerFunc(c.serve))
 	t.Cleanup(c.Close)
 	return c
@@ -579,11 +594,21 @@ func (c *stubCloud) serve(w http.ResponseWriter, r *http.Request) {
 	if m.team && route[2] == "memory" {
 		c.refuse(w, 403, "memory_person_required")
 		return
-	} else if m.team {
-		c.refuse(w, 403, "skills_person_required")
-		return
 	}
 	switch route[2] {
+	case "skills/store", "skills/version":
+		m.space = append(m.space, scPost{route: route[2], kind: r.Header.Get("Content-Type"), body: body, at: time.Now()})
+		if says := c.says[route[2]]; len(says) > 0 {
+			if c.says[route[2]] = says[1:]; says[0] != 0 {
+				c.refuse(w, says[0], map[int]string{400: "invalid_fields", 404: "not_stored", 429: "rate_limited", 503: "unavailable"}[says[0]])
+				return
+			}
+		}
+		if route[2] == "skills/store" {
+			c.store(w, m, body)
+		} else {
+			c.version(w, route[1], m, body)
+		}
 	case "memory":
 		c.memoryReport(w, route[1], m, body)
 	case "skills/reads":
@@ -655,6 +680,87 @@ func (c *stubCloud) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// scExport reads a tar as the store route takes it, the tar om skills export writes: regular
+// files of mode 644 or 755, with no owner and no time, named <name>/<path> with one name for
+// all, the paths strictly increasing, a long one in a USTAR prefix or a PAX path record alone.
+// It returns the name and the files' ID.
+func scExport(body []byte) (name, digest string, err error) {
+	r := tar.NewReader(bytes.NewReader(body))
+	lines := sha256.New()
+	last := ""
+	for {
+		h, err := r.Next()
+		if err == io.EOF && name != "" {
+			return name, "sha256:" + hex.EncodeToString(lines.Sum(nil)), nil
+		} else if err != nil {
+			return "", "", err
+		}
+		skill, path, _ := strings.Cut(h.Name, "/")
+		records := slices.Collect(mapKeys(h.PAXRecords))
+		if h.Typeflag != tar.TypeReg || h.Mode != 0o644 && h.Mode != 0o755 || h.Uid != 0 || h.Gid != 0 || h.Uname != "" || h.Gname != "" || h.ModTime.Unix() != 0 ||
+			h.Format == tar.FormatGNU || len(records) > 1 || len(records) == 1 && records[0] != "path" || !scName.MatchString(skill) || name != "" && skill != name ||
+			path <= last || !scPortable(path) {
+			return "", "", fmt.Errorf("not an export's entry: %+v", h)
+		}
+		data, _ := io.ReadAll(r)
+		sum := sha256.Sum256(data)
+		fmt.Fprintf(lines, "%o %x %s\n", h.Mode, sum, path)
+		name, last = skill, path
+	}
+}
+
+// scPortable reports whether a path is one the store route takes: at most 255 characters,
+// with no empty, . or .. part and no control character.
+func scPortable(path string) bool {
+	if !utf8.ValidString(path) || utf8.RuneCountInString(path) > 255 || strings.ContainsFunc(path, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return false
+	}
+	return !slices.ContainsFunc(strings.Split(path, "/"), func(part string) bool { return part == "" || part == "." || part == ".." })
+}
+
+// store is the store route: a version the device is asked for is kept in the team space once.
+func (c *stubCloud) store(w http.ResponseWriter, m *scMachine, body []byte) {
+	name, digest, err := scExport(body)
+	if err != nil {
+		c.t.Errorf("a store the route refuses: %v", err)
+		c.refuse(w, 400, "invalid_fields")
+		return
+	}
+	key := "personal/" + name
+	s := c.skills[key]
+	switch {
+	case !(m.team && s != nil && s.version != nil && *s.version == digest) && c.shares[key] != digest:
+		c.refuse(w, 409, "skill_changed")
+		return
+	case c.space[key+" "+digest] == nil:
+		c.space[key+" "+digest] = body
+		c.changed()
+	}
+	w.WriteHeader(204)
+}
+
+// version is the version route: the team space's tar of a version in use, to a device wanted
+// for it whose versions of that key come from the space.
+func (c *stubCloud) version(w http.ResponseWriter, device string, m *scMachine, body []byte) {
+	var asked struct {
+		V            int
+		Key, Version string
+	}
+	if f, err := scFields(body, []string{"v", "key", "version"}); err != nil || len(body) > 1024 || json.Unmarshal(body, &asked) != nil || asked.V != 1 ||
+		scMatch(f["key"], scKey, false) != nil || scMatch(f["version"], scDigest, false) != nil {
+		c.t.Errorf("a version call of %s", body)
+		c.refuse(w, 400, "invalid_fields")
+		return
+	}
+	s, tar := c.skills[asked.Key], c.space[asked.Key+" "+asked.Version]
+	if s == nil || !s.wanted(device) || m.deactivated || s.version == nil || *s.version != asked.Version || tar == nil || !m.team && !s.copy {
+		c.refuse(w, 404, "not_stored")
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-tar")
+	w.Write(tar)
+}
+
 // wanted reports whether the skill's target reaches the device.
 func (s *scSkill) wanted(device string) bool {
 	return (s.all || slices.Contains(s.target, device)) && !slices.Contains(s.except, device)
@@ -711,7 +817,7 @@ func (c *stubCloud) report(device string, m *scMachine, r *scReport) map[string]
 				s = &scSkill{key: e.Key, records: map[string]*scVersion{}, proposed: map[string]string{}, drop: map[string]string{}, source: v.Source}
 				c.skills[e.Key] = s
 				take(s)
-				if len(v.Flags) == 0 {
+				if len(v.Flags) == 0 && !m.team {
 					at := "2026-12-02T08:15:00Z"
 					if e.Offer.At != nil {
 						at = *e.Offer.At
@@ -725,8 +831,12 @@ func (c *stubCloud) report(device string, m *scMachine, r *scReport) map[string]
 					s.approved = map[string]any{"via": e.Offer.Via, "by": by, "at": at, "flags": []skFinding{}}
 					answer("created", nil)
 				} else {
+					// A team's device's new key waits for an admin, one with no findings too.
 					s.proposed[device] = v.Digest
 					answer("review", nil)
+					if m.team && len(v.Flags) == 0 && c.admin {
+						c.approve(s, v.Digest)
+					}
 				}
 			default:
 				known := func(digest string) bool { return slices.Contains(s.versions, digest) }
@@ -840,19 +950,30 @@ func (c *stubCloud) report(device string, m *scMachine, r *scReport) map[string]
 	m.last = r
 	m.reports = append(m.reports, r)
 
-	list := []map[string]any{}
+	list, send := []map[string]any{}, []map[string]any{}
 	keep := slices.Clone(m.keep)
 	given := 0
+	// A team's machine is asked for a version in use the space has not stored, and keeps it
+	// until then; a person's, for a version they shared.
+	for _, key := range slices.Sorted(mapKeys(c.shares)) {
+		if version := c.shares[key]; active && !m.team && m.holds(key, version) && c.space[key+" "+version] == nil {
+			send, keep = append(send, map[string]any{"key": key, "version": version}), append(keep, version)
+		}
+	}
 	for _, key := range slices.Sorted(mapKeys(c.skills)) {
 		s := c.skills[key]
+		if m.team && active && s.version != nil && m.holds(key, *s.version) && c.space[key+" "+*s.version] == nil {
+			send, keep = append(send, map[string]any{"key": key, "version": *s.version}), append(keep, *s.version)
+		}
 		if !s.wanted(device) {
 			// A machine the target no longer reaches keeps the account version while no wanted machine has it.
-			if s.version != nil && m.holds(key, *s.version) && !c.held(s, device) {
+			if !m.team && s.version != nil && m.holds(key, *s.version) && !c.held(s, device) {
 				keep = append(keep, *s.version)
 			}
 			continue
 		}
-		item := map[string]any{"key": key, "version": s.version, "change": s.change, "status": s.status(), "check": s.check, "drop": nil}
+		space := m.team || s.copy && s.version != nil && c.space[key+" "+*s.version] != nil
+		item := map[string]any{"key": key, "version": s.version, "change": s.change, "status": s.status(), "check": s.check, "drop": nil, "space": space}
 		if d := s.drop[device]; d != "" {
 			item["drop"] = d
 		}
@@ -863,7 +984,7 @@ func (c *stubCloud) report(device string, m *scMachine, r *scReport) map[string]
 				holders := []string{}
 				for _, online := range []bool{true, false} {
 					for _, id := range slices.Sorted(mapKeys(c.machines)) {
-						if o := c.machines[id]; id != device && !o.deactivated && o.offline != online && o.holds(key, *s.version) {
+						if o := c.machines[id]; !space && id != device && !o.deactivated && o.offline != online && o.holds(key, *s.version) {
 							holders = append(holders, id)
 						}
 					}
@@ -874,7 +995,7 @@ func (c *stubCloud) report(device string, m *scMachine, r *scReport) map[string]
 		if s.version != nil && (joined[key] || s.check) {
 			item["source"] = s.source
 		}
-		if s.version != nil && m.holds(key, *s.version) && !c.held(s, device) {
+		if !m.team && s.version != nil && m.holds(key, *s.version) && !c.held(s, device) {
 			keep = append(keep, *s.version)
 		}
 		list = append(list, item)
@@ -885,7 +1006,7 @@ func (c *stubCloud) report(device string, m *scMachine, r *scReport) map[string]
 			jobs = append(jobs, j)
 		}
 	}
-	return map[string]any{"v": 1, "tag": tag, "active": active, "skills": list, "keep": keep, "offers": offers, "results": results, "imports": jobs}
+	return map[string]any{"v": 1, "tag": tag, "active": active, "skills": list, "keep": keep, "offers": offers, "results": results, "imports": jobs, "send": send}
 }
 
 // held reports whether a wanted, active device other than device has the account version in use or held.
@@ -937,21 +1058,27 @@ func (c *stubCloud) install(name, digest string, machines ...string) {
 	c.t.Helper()
 	s := c.skill(name)
 	c.do(func() {
-		v := s.records[digest]
-		if v == nil {
+		if s.records[digest] == nil {
 			c.t.Fatalf("the account was told of no version %s of %s", digest, name)
 		}
-		s.version, s.versions, s.paused = &digest, append(slices.DeleteFunc(s.versions, func(d string) bool { return d == digest }), digest), nil
-		s.change++
-		s.approved = map[string]any{"via": "web", "by": "bella-chai", "at": "2026-12-03T08:15:00Z", "flags": append([]skFinding{}, v.Flags...)}
-		s.source = v.Source
-		for device, proposed := range s.proposed {
-			if proposed == digest {
-				delete(s.proposed, device)
-			}
-		}
+		c.approve(s, digest)
 		c.aim(s, machines)
 	})
+}
+
+// approve makes a version the account was told of its version, approved in the Console with
+// its findings.
+func (c *stubCloud) approve(s *scSkill, digest string) {
+	v := s.records[digest]
+	s.version, s.versions, s.paused = &digest, append(slices.DeleteFunc(s.versions, func(d string) bool { return d == digest }), digest), nil
+	s.change++
+	s.approved = map[string]any{"via": "web", "by": "bella-chai", "at": "2026-12-03T08:15:00Z", "flags": append([]skFinding{}, v.Flags...)}
+	s.source = v.Source
+	for device, proposed := range s.proposed {
+		if proposed == digest {
+			delete(s.proposed, device)
+		}
+	}
 }
 
 func (c *stubCloud) aim(s *scSkill, machines []string) {

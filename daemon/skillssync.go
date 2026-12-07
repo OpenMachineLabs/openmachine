@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -48,9 +49,10 @@ type SkillsMachine interface {
 	// Online reports whether the account view shows a device Online.
 	Online(deviceID string) bool
 	// Post makes one signed request of this device's to a device route: skills, the skills
-	// report's, skills/upload, skills/reads, skills/file or memory. It returns the status, the
-	// headers and at most limit bytes.
-	Post(ctx context.Context, route string, body []byte, limit int64) (status int, header http.Header, answer []byte, err error)
+	// report's, skills/upload, skills/reads, skills/file, skills/version, skills/store or
+	// memory, with a body of contentType. It returns the status, the headers and at most
+	// limit bytes.
+	Post(ctx context.Context, route, contentType string, body []byte, limit int64) (status int, header http.Header, answer []byte, err error)
 	// Dial opens an OM SSH stream to the machine alias names, for the app named.
 	Dial(alias, app string) (net.Conn, error)
 }
@@ -129,9 +131,12 @@ type SkillsSync struct {
 	run     context.Context // Run's, which reads calls end with
 
 	// The pass's own.
-	last     []byte        // the last reply
-	fetchAt  time.Time     // a skill that waits for a holder asks again then
-	fetchOff time.Duration // its backoff
+	last     []byte            // the last reply
+	fetchAt  time.Time         // a skill that waits for a holder or the team space asks again then
+	fetchOff time.Duration     // its backoff
+	spaced   map[string]string // a key and version the team space gave none of: the tag seen then
+	storeAt  time.Time         // a store waits till then: one the space neither took nor refused, or the minute's requests left
+	storeOff time.Duration     // the backoff of a store the space neither took nor refused, as a report's
 }
 
 // A skillsWant is what the next pass was asked for.
@@ -143,12 +148,24 @@ type skillsWant struct {
 // NewSkillsSync returns the skills sync of the machine m, whose device is deviceID, on the
 // store of home.
 func NewSkillsSync(home, deviceID string, m SkillsMachine, t SkillsTimes) *SkillsSync {
-	s := &SkillsSync{reporter: reporter{m: m, device: deviceID, t: t.filled(6*time.Second, 60*time.Second), wake: make(chan struct{}, 1)}, run: context.Background()}
+	s := &SkillsSync{reporter: reporter{m: m, device: deviceID, t: t.filled(6*time.Second, 60*time.Second), wake: make(chan struct{}, 1)}, run: context.Background(),
+		spaced: map[string]string{}}
 	host := SkillsHost()
 	s.sync = skills.NewSync(home, skills.System{Git: host.Git, XcodeSelect: host.XcodeSelect, Transport: host.Transport, Now: host.Now}, skills.Machine{
-		Device: deviceID, Reach: func(holder string) bool { return s.host(holder) != nil }, Export: s.export, Name: m.Name, Upload: s.upload,
-		Public: host.Public, Resolve: host.Resolve})
+		Device: deviceID, Team: s.team, Reach: func(holder string) bool { return s.host(holder) != nil }, Export: s.export, Version: s.version,
+		Store: s.store, Name: m.Name, Upload: s.upload, Public: host.Public, Resolve: host.Resolve})
 	return s
+}
+
+// team is the team account the current lease is of, "" for a person's; ok is false without
+// a current lease with a target.
+func (s *SkillsSync) team() (string, bool) {
+	if lease := s.m.Lease(); lease == nil || lease.Target == nil {
+		return "", false
+	} else if s.m.Person() {
+		return "", true
+	}
+	return s.m.Account(), true
 }
 
 // want asks for a pass.
@@ -259,6 +276,9 @@ func (s *SkillsSync) Run(ctx context.Context) {
 			case changed || s.ready(false):
 				s.want(changed)
 			case !s.fetchAt.IsZero() && !time.Now().Before(s.fetchAt):
+				s.want(false)
+			case !s.storeAt.IsZero() && !time.Now().Before(s.storeAt):
+				s.storeAt = time.Time{}
 				s.want(false)
 			default:
 				continue
@@ -379,12 +399,8 @@ func (s *SkillsSync) pass(ctx context.Context, w skillsWant) {
 		}
 		s.reported = time.Now()
 		rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		status, _, body, err := s.m.Post(rctx, "skills", report.Body, skillsReply)
+		status, _, body, err := s.m.Post(rctx, "skills", "application/json", report.Body, skillsReply)
 		cancel()
-		var refusal struct {
-			Code string `json:"error"`
-		}
-		json.Unmarshal(body, &refusal)
 		// Findings are sent only with a 200: a cut report answered otherwise waits for news.
 		answered := func(tag string, cut bool) {
 			s.answered(report.Sum, seen, tag, cut, report.Cut && status == http.StatusOK, daily)
@@ -395,15 +411,6 @@ func (s *SkillsSync) pass(ctx context.Context, w skillsWant) {
 			s.mu.Lock()
 			s.wants.news = false // news that came before the answer goes with the retry, not sooner
 			s.mu.Unlock()
-			return
-		case status == http.StatusForbidden && refusal.Code == "skills_person_required":
-			s.mu.Lock()
-			s.refused, s.refusedTill, s.dailyAt = who, time.Now().Add(s.t.Day), time.Now()
-			s.mu.Unlock()
-			s.last = nil
-			if err := s.sync.Note("skills_person_required"); err != nil {
-				log.Printf("native: skills: %v", err)
-			}
 			return
 		case status != http.StatusOK:
 			// Any other status counts as answered, a Cloud without skills yet included.
@@ -507,7 +514,7 @@ func (s *SkillsSync) read(ctx context.Context) {
 		return
 	}
 	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	status, _, body, err := s.m.Post(rctx, "skills/reads", []byte(`{"v":1}`), skillsReply)
+	status, _, body, err := s.m.Post(rctx, "skills/reads", "application/json", []byte(`{"v":1}`), skillsReply)
 	cancel()
 	var asked struct {
 		Reads []struct {
@@ -540,7 +547,7 @@ func (s *SkillsSync) read(ctx context.Context) {
 			return
 		}
 		rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		s.m.Post(rctx, "skills/file", raw, 1024)
+		s.m.Post(rctx, "skills/file", "application/json", raw, 1024)
 		cancel()
 	}
 }
@@ -553,7 +560,7 @@ func (s *SkillsSync) upload(id string) (data []byte, name string, gone bool, err
 	ctx, cancel := context.WithTimeout(s.run, 60*time.Second)
 	defer cancel()
 	raw, _ := json.Marshal(map[string]any{"v": 1, "id": id})
-	status, header, body, err := s.m.Post(ctx, "skills/upload", raw, skillsUpload+1)
+	status, header, body, err := s.m.Post(ctx, "skills/upload", "application/json", raw, skillsUpload+1)
 	switch {
 	case err != nil:
 		return nil, "", false, err
@@ -566,6 +573,61 @@ func (s *SkillsSync) upload(id string) (data []byte, name string, gone bool, err
 	}
 	name, _ = url.PathUnescape(header.Get("OM-Skill-Name"))
 	return body, name, false, nil
+}
+
+// version reads a version of the skill key from the team space: its tar, within one
+// version's limit and 60 seconds. A key and version the space gave none of, not stored yet
+// or with no answer, is asked again only once the waiting ends or a reply has a new tag.
+func (s *SkillsSync) version(key, digest, tag string) ([]byte, bool) {
+	mark := key + " " + digest
+	if was, asked := s.spaced[mark]; asked && was == tag && !s.fetchAt.IsZero() {
+		return nil, false
+	}
+	maps.DeleteFunc(s.spaced, func(_, was string) bool { return was != tag })
+	s.spaced[mark] = tag
+	if !s.spend(s.run, skillsOther, time.Time{}) {
+		return nil, false
+	}
+	ctx, cancel := context.WithTimeout(s.run, 60*time.Second)
+	defer cancel()
+	raw, _ := json.Marshal(map[string]any{"v": 1, "key": key, "version": digest})
+	status, _, body, err := s.m.Post(ctx, "skills/version", "application/json", raw, skillsExport)
+	if err != nil || status != http.StatusOK {
+		return nil, false
+	}
+	delete(s.spaced, mark)
+	return body, true
+}
+
+// store sends the team space a version's tar, when the minute's signed requests leave one
+// for it, and returns the status: 0 for none, or no answer. After a store the space neither
+// took nor refused, stores wait for a backoff that doubles as a report's does; what the
+// minute's requests leave, for the next pass a retry starts.
+func (s *SkillsSync) store(tar []byte) int {
+	if time.Now().Before(s.storeAt) {
+		return 0
+	}
+	// Under an ended context spend takes a request left now, and waits for none.
+	ended, end := context.WithCancel(s.run)
+	end()
+	if !s.spend(ended, skillsOther, time.Time{}) {
+		s.storeAt = time.Now().Add(s.t.Retry)
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(s.run, 60*time.Second)
+	defer cancel()
+	status, _, _, err := s.m.Post(ctx, "skills/store", "application/x-tar", tar, 1024)
+	switch {
+	case err == nil && (status == http.StatusNoContent || status == http.StatusConflict || status == http.StatusBadRequest):
+		s.storeOff = 0
+	default:
+		s.storeOff = min(max(s.storeOff*2, s.t.Retry), s.t.RetryMax)
+		s.storeAt = time.Now().Add(s.storeOff)
+		if err != nil {
+			status = 0
+		}
+	}
+	return status
 }
 
 // host is the lease's host of a device, nil when the lease lists none.
@@ -669,8 +731,8 @@ func (l *limited) Write(p []byte) (int, error) {
 
 // DevicePost returns a SkillsMachine's Post for the device registered under deviceID at
 // origin: one signed om-device-v1 request under a fresh challenge.
-func DevicePost(client *http.Client, origin, deviceID string, key ed25519.PrivateKey) func(ctx context.Context, route string, body []byte, limit int64) (int, http.Header, []byte, error) {
-	return func(ctx context.Context, route string, body []byte, limit int64) (int, http.Header, []byte, error) {
+func DevicePost(client *http.Client, origin, deviceID string, key ed25519.PrivateKey) func(ctx context.Context, route, contentType string, body []byte, limit int64) (int, http.Header, []byte, error) {
+	return func(ctx context.Context, route, contentType string, body []byte, limit int64) (int, http.Header, []byte, error) {
 		path := "/api/devices/" + deviceID + "/" + route
 		h, err := proof(ctx, client, origin, deviceID, key, "POST", path, body)
 		if err != nil {
@@ -681,7 +743,7 @@ func DevicePost(client *http.Client, origin, deviceID string, key ed25519.Privat
 			return 0, nil, nil, err
 		}
 		req.Header = h
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Type", contentType)
 		res, err := client.Do(req)
 		if err != nil {
 			return 0, nil, nil, err
@@ -722,8 +784,8 @@ func (m skillsMachine) Name(deviceID string) string {
 	return deviceID
 }
 
-func (m skillsMachine) Post(ctx context.Context, route string, body []byte, limit int64) (int, http.Header, []byte, error) {
-	return DevicePost(CloudClient, m.d.id.Origin, m.d.id.DeviceID, m.d.id.Key)(ctx, route, body, limit)
+func (m skillsMachine) Post(ctx context.Context, route, contentType string, body []byte, limit int64) (int, http.Header, []byte, error) {
+	return DevicePost(CloudClient, m.d.id.Origin, m.d.id.DeviceID, m.d.id.Key)(ctx, route, contentType, body, limit)
 }
 
 func (m skillsMachine) Dial(alias, app string) (net.Conn, error) { return m.d.dialAs(alias, app) }

@@ -25,15 +25,24 @@ const (
 	maxFound   = 20        // the skills one import may find
 )
 
-// A Machine is what a pass takes from the daemon that runs it: this device, the machines
-// its lease lets it reach, and Cloud's upload route.
+// A Machine is what a pass takes from the daemon that runs it: this device, the account its
+// lease is of, the machines that lease lets it reach, and Cloud's upload route and team space.
 type Machine struct {
 	Device string // this machine's device ID
+	// Team is the team account the lease is of, "" for a person's; ok is false without a
+	// current lease.
+	Team func() (team string, ok bool)
 	// Reach reports whether the lease lists holder among the machines this one may connect to.
 	Reach func(holder string) bool
 	// Export runs om skills export SPEC on holder over OM SSH, and returns what it printed and
 	// its exit status; an error for a holder that could not be reached or did not answer.
 	Export func(holder, spec string) (out []byte, exit int, err error)
+	// Version reads a version of the skill key from the team space for a reply of tag: ok is
+	// false when the space gave none, for a version it does not hold yet or with no answer.
+	Version func(key, digest, tag string) (tar []byte, ok bool)
+	// Store sends the team space a version's tar, and returns its status: 0 for no answer, or
+	// when the daemon sends none now.
+	Store func(tar []byte) int
 	// Name is a holder's name as list shows it.
 	Name func(holder string) string
 	// Upload reads an uploaded file's bytes and its name from Cloud, once. gone reports an
@@ -44,9 +53,10 @@ type Machine struct {
 	Resolve func(host string) ([]netip.Addr, error)
 }
 
-// A Sync is the skills of one home as the daemon keeps them with the person's account. Its
-// passes run one at a time. It holds in memory what waits between passes: import results
-// not yet reported, the imports run, and the holders that answered with a failure.
+// A Sync is the skills of one home as the daemon keeps them with its account. Its passes run
+// one at a time. It holds in memory what waits between passes: import results not yet
+// reported, the imports run, the holders that answered with a failure, and the team space's
+// answers to the versions sent.
 type Sync struct {
 	store *store
 	sys   System
@@ -57,7 +67,9 @@ type Sync struct {
 	results []map[string]any         // import results waiting for a report to carry them
 	sent    map[string]int64         // when an entry's findings were last sent, by key and versions
 	clock   int64                    // counts answered reports
-	asked   map[string]holderFailure // holders that answered with a failure, by holder and version
+	asked   map[string]holderFailure // holders, the team space too, that answered with a failure, by holder and version
+	stored  map[string]string        // versions the team space took or no longer wants, by key and version: the reply's tag then
+	tag     string                   // the tag of the reply Apply acts on
 	heads   map[string]string        // within one check: a repository and ref's head
 }
 
@@ -73,7 +85,8 @@ func NewSync(home string, sys System, m Machine) *Sync {
 		home = real
 	}
 	sys.Device = m.Device
-	return &Sync{store: newStore(home), sys: sys, m: m, ran: map[string]bool{}, sent: map[string]int64{}, asked: map[string]holderFailure{}}
+	return &Sync{store: newStore(home), sys: sys, m: m, ran: map[string]bool{}, sent: map[string]int64{}, asked: map[string]holderFailure{},
+		stored: map[string]string{}}
 }
 
 // command is a writer on this home that prints nothing and asks nobody.
@@ -135,15 +148,15 @@ func (s *Sync) Waiting() []string {
 	}
 	var holders []string
 	for _, e := range l.Skills {
-		if s.mine(e) && e.Cloud.Waiting != "" && e.Cloud.Waiting != "connections" {
+		if s.mine(e) && e.Cloud.Waiting != "" && e.Cloud.Waiting != "connections" && e.Cloud.Waiting != "space" {
 			holders = append(holders, e.Cloud.Waiting)
 		}
 	}
 	return holders
 }
 
-// Note writes to the lock's account why this machine does not sync: skills_person_required
-// on a team's machine, or signed_out for a lease with no target.
+// Note writes to the lock's account why this machine does not sync: signed_out for a lease
+// with no target.
 func (s *Sync) Note(code string) error {
 	c := s.command()
 	_, err := c.commit(func(l *lock) error {
@@ -246,10 +259,26 @@ type wireReport struct {
 // Prepare begins a pass: it reconciles the store with the lock, under the lock, and makes
 // the report of what this machine has. daily is the day's pass, which offers again what the
 // account refused. A lock no command may write gives no report.
+//
+// On the first lease of a team other than the lock's team, every entry then in the lock
+// stays on this machine only: the account refused it as joined_team, and it is never offered
+// until a command changes it. An entry the account synced with this device is the team's,
+// since a device never changes account, and is not marked; nor is a lock recover made, on
+// the pass that finds its team unknown.
 func (s *Sync) Prepare(daily bool) (*Report, error) {
 	c := s.command()
 	links, err := c.commit(func(l *lock) error {
 		s.tidy(l)
+		if team, ok := s.m.Team(); ok {
+			if team != "" && team != l.Team && (l.Recovered == nil || l.Team != "") {
+				for _, e := range l.Skills {
+					if !s.mine(e) {
+						e.Cloud = &cloud{Refused: "joined_team"}
+					}
+				}
+			}
+			l.Team = team
+		}
 		return nil
 	})
 	if err != nil {
@@ -423,7 +452,7 @@ func (c *command) described(name, digest string, from source) *version {
 
 // state is the first of a report's states that applies to e, and its detail: for failed,
 // the code of the case and what its sentence names; for a link's conflict, the path another
-// program has; for waiting, the holder waited for, or connections.
+// program has; for waiting, the holder waited for, connections, or null for the team space.
 func (s *Sync) state(c *command, l *lock, name string, e *entry, links []linked) (string, any) {
 	failed := func(f *failure) (string, any) {
 		w := &wireFailure{Code: f.Code}
@@ -459,6 +488,8 @@ func (s *Sync) state(c *command, l *lock, name string, e *entry, links []linked)
 		return "conflict", nil
 	case e.Review != nil || e.Found != nil:
 		return "review", nil
+	case s.mine(e) && e.Cloud.Waiting == "space" && !arrived && e.Pin == nil:
+		return "waiting", nil
 	case s.mine(e) && e.Cloud.Waiting != "" && !arrived && e.Pin == nil:
 		return "waiting", e.Cloud.Waiting
 	case e.Digest == nil:
@@ -473,7 +504,8 @@ func (s *Sync) state(c *command, l *lock, name string, e *entry, links []linked)
 
 // offer is what an entry the account has not confirmed for this device offers it: its
 // version in use, or the one held for review when none is. An entry the account removed
-// offers nothing until a command changes it or the account has its key again, and one the
+// offers nothing until a command changes it or the account has its key again, one here
+// before this machine joined its team nothing until a command changes it, and one the
 // account refused offers again once it changes, or with the day's pass. It returns the
 // offer and its changes' base.
 func (s *Sync) offer(c *command, l *lock, name string, e *entry, daily bool) (*wireOffer, *string) {
@@ -482,7 +514,7 @@ func (s *Sync) offer(c *command, l *lock, name string, e *entry, daily bool) (*w
 		return nil, nil
 	case e.Cloud != nil && e.Cloud.Removed && e.Cloud.Status == "":
 		return nil, nil
-	case e.Cloud != nil && e.Cloud.Device == "" && e.Cloud.Refused != "" && !daily:
+	case e.Cloud != nil && e.Cloud.Device == "" && e.Cloud.Refused != "" && (!daily || e.Cloud.Refused == "joined_team"):
 		return nil, nil
 	}
 	offer := &wireOffer{Via: "local"}

@@ -31,13 +31,16 @@ type lock struct {
 	// Proposals are what this machine asks of the account and has no answer to yet, in the
 	// order made.
 	Proposals []pending `json:"proposals"`
-	// Keep are the staged versions the account last said to keep past their day; the daemon
-	// writes it, so that a command's prune keeps them too.
+	// Keep are the versions the account last said to keep, staged past their day or kept
+	// past the ten last used; the daemon writes it, so that a command's prune keeps them too.
 	Keep []string `json:"keep"`
 	// Account is the daemon's: the device and time of its last answered report, whether the
 	// device is active, and a code. It is absent until this machine syncs skills.
-	Account   *account `json:"account,omitempty"`
-	Recovered *string  `json:"recovered"` // when recover made this lock; while set, nothing is pruned
+	Account *account `json:"account,omitempty"`
+	// Team is the daemon's too: the team account this machine last synced with, absent on a
+	// person's machine.
+	Team      string  `json:"team,omitempty"`
+	Recovered *string `json:"recovered"` // when recover made this lock; while set, nothing is pruned
 }
 
 // A pending is one thing this machine asks of the account: to review a version of its own,
@@ -74,9 +77,10 @@ type lacked struct {
 
 // A cloud is what the account last said of an entry. Confirmed for a device, it holds the
 // account's version, the number raised each time that version is set, and its status there.
-// Refused is the code of an offer the account did not take, and Status beside it says the
-// account has a skill of that name for this machine. Removed marks a copy edited here that
-// the account left out. Failed and Waiting are why the account's version is not here yet.
+// Refused is the code of an offer the account did not take, or joined_team for an entry here
+// before this machine joined its team, and Status beside it says the account has a skill of
+// that name for this machine. Removed marks a copy edited here that the account left out.
+// Failed and Waiting are why the account's version is not here yet.
 type cloud struct {
 	Device  string   `json:"device,omitempty"`
 	Version *string  `json:"version,omitempty"`
@@ -85,7 +89,7 @@ type cloud struct {
 	Refused string   `json:"refused,omitempty"`
 	Removed bool     `json:"removed,omitempty"`
 	Failed  *failure `json:"failed,omitempty"`
-	Waiting string   `json:"waiting,omitempty"` // the holder waited for, or connections
+	Waiting string   `json:"waiting,omitempty"` // the holder waited for, connections, or space for the team space
 	Holder  string   `json:"holder,omitempty"`  // the name of the machine Failed or Waiting names
 }
 
@@ -108,6 +112,8 @@ func (c *cloud) sentence() string {
 			return "waiting for a machine that has it"
 		case "connections":
 			return "waiting: Connections does not let this machine reach one that has it."
+		case "space":
+			return "waiting: not in the team space yet"
 		}
 		return "waiting for " + holder
 	}
@@ -137,7 +143,7 @@ type pin struct {
 
 // A source is where a skill's content came from. A local path stays on this machine.
 type source struct {
-	Type   string `json:"type"` // dir, file, archive, git, url, upload or promoted
+	Type   string `json:"type"` // dir, file, archive, git, url, upload, promoted, or a team's: team or shared
 	URL    string `json:"url,omitempty"`
 	Ref    string `json:"ref,omitempty"`
 	Commit string `json:"commit,omitempty"`
@@ -362,9 +368,9 @@ func exclusive(path string) (func(), error) {
 	return func() { f.Close() }, nil
 }
 
-// An account is what the daemon last learned of this machine's place in the person's
-// account: the device and the time of its last answered report, whether the device is
-// active, and a code: null, skills_person_required on a team's machine, or signed_out.
+// An account is what the daemon last learned of this machine's place in its account: the
+// device and the time of its last answered report, whether the device is active, and a
+// code: null, or signed_out.
 type account struct {
 	Device string  `json:"device"`
 	At     string  `json:"at"`
@@ -375,20 +381,15 @@ type account struct {
 // Where a skill with findings stands, from the lock's account.
 const (
 	unsynced    = iota // this machine has never synced skills, or is signed out
-	synced             // it syncs: the person reviews the skill in the Console
+	synced             // it syncs: the skill is reviewed in the Console
 	deactivated        // the machine is deactivated
-	teamMachine        // it is a team's machine
 )
 
 // standing reads where this machine stands from the lock's account.
 func (l *lock) standing() int {
 	a := l.Account
 	switch {
-	case a == nil:
-		return unsynced
-	case a.Code != nil && *a.Code == "skills_person_required":
-		return teamMachine
-	case a.Code != nil:
+	case a == nil, a.Code != nil:
 		return unsynced
 	case !a.Active:
 		return deactivated

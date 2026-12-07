@@ -90,7 +90,6 @@ func TestLogNamesAnExportedSkill(t *testing.T) {
 			"no account":         `{"format":1,"skills":{},"recovered":null}`,
 			"a null account":     `{"format":1,"skills":{},"account":null,"recovered":null}`,
 			"signed out":         `{"format":1,"skills":{},"account":{"code":"signed_out"},"recovered":null}`,
-			"not a person's":     `{"format":1,"skills":{},"account":{"code":"skills_person_required"},"recovered":null}`,
 			"an empty code":      `{"format":1,"skills":{},"account":{"code":""},"recovered":null}`,
 			"no code":            `{"format":1,"skills":{},"account":{"active":true},"recovered":null}`,
 			"an account of text": `{"format":1,"skills":{},"account":"code","recovered":null}`,

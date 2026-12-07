@@ -224,6 +224,7 @@ type skLock struct {
 	Proposals []skProposal        `json:"proposals"`
 	Keep      []string            `json:"keep"`
 	Account   *skAccount          `json:"account"`
+	Team      string              `json:"team"`
 	Recovered *string             `json:"recovered"`
 }
 

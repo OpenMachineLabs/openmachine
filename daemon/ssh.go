@@ -662,7 +662,7 @@ func (s *session) launch(kind, command string) (err error) {
 		}
 	}()
 	req := coreRequest{Protocol: 4, Connection: s.c.address, User: d.user, Policy: adm.policy.Mode, Folders: adm.policy.Folders,
-		Home: adm.source.Home, Kind: kind, Environment: s.env}
+		Home: adm.source.Home, Team: d.teamHomes(), Kind: kind, Environment: s.env}
 	if kind == "exec" {
 		req.Command = &command
 	}

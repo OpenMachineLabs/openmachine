@@ -127,9 +127,9 @@ class SkillLinkTests(unittest.TestCase):
             (copy / "SKILL.md").write_text(f"SKILL-{name}\n")
             (self.linked / name).symlink_to(copy)
 
-    def start(self, key=None):
+    def start(self, key=None, team=False):
         """What Core does to the homes when it starts a session; returns the session's own."""
-        return restricted.persistent_home(self.default, key)[0] / "home"
+        return restricted.persistent_home(self.default, key, team)[0] / "home"
 
     def tree(self, path):
         """Every entry below path by name, with a link's target; no link is followed."""
@@ -226,6 +226,21 @@ class SkillLinkTests(unittest.TestCase):
         self.assertEqual(home, sessions.keyed_homes(self.default) / key / "home")
         self.assertEqual(self.tree(home), {})
         self.assertEqual(sorted(os.listdir(self.default)), [])  # The default home, made to be hidden, is still empty.
+
+    def test_on_a_teams_machine_a_home_of_a_key_links_the_skills_too(self):
+        self.activate("pdf")
+        key = "0123456789abcdef" * 2
+        home = self.start(key, team=True)
+        self.assertEqual(self.tree(home), {".agents": None, ".agents/skills": str(self.linked),
+                                           ".claude": None, ".claude/skills": str(self.linked)})
+        self.assertEqual((home / ".claude/skills/pdf/SKILL.md").read_text(), "SKILL-pdf\n")
+        # Nothing is made through a .claude that is a link.
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        shutil.rmtree(home / ".claude")
+        (home / ".claude").symlink_to(elsewhere)
+        self.start(key, team=True)
+        self.assertEqual(self.tree(elsewhere), {})
 
     def test_a_link_that_cannot_be_made_refuses_no_session(self):
         self.activate("pdf")

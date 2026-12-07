@@ -33,6 +33,7 @@ type coreRequest struct {
 	Policy      string            `json:"policy"`
 	Folders     []string          `json:"folders,omitempty"` // exactly for workspace
 	Home        string            `json:"home,omitempty"`    // the source's, whose sandbox home a restricted session then uses
+	Team        bool              `json:"team,omitempty"`    // on a team's machine, where every sandbox home links the skills; only to a launcher that lists team
 	Kind        string            `json:"kind"`              // shell, exec or sftp
 	Command     *string           `json:"command,omitempty"`
 	Terminal    *coreTerminal     `json:"terminal,omitempty"`
@@ -85,6 +86,7 @@ type coreCapabilities struct {
 	GitHub      string            `json:"github"`        // include: it takes a session's Git routing to a TLS broker as a file in GitHubRouting
 	Client      string            `json:"github_client"` // its own copy of om, which restricted sessions run
 	HuggingFace string            `json:"huggingface"`   // include: it takes a session's Hugging Face environment
+	Team        string            `json:"team"`          // include: it takes whether this is a team's machine
 	Version     string            `json:"version"`       // Core's version
 	Policies    map[string]string `json:"policies"`      // each mode: available, or why Core cannot enforce it
 }

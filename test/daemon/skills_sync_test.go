@@ -233,7 +233,7 @@ func (m *skMachine) Name(device string) string {
 	return map[string]string{"dev_1": "mac-1", "dev_2": "linux-2", "dev_3": "linux-3"}[device]
 }
 
-func (m *skMachine) Post(ctx context.Context, route string, body []byte, limit int64) (int, http.Header, []byte, error) {
+func (m *skMachine) Post(ctx context.Context, route, kind string, body []byte, limit int64) (int, http.Header, []byte, error) {
 	m.n.mu.Lock()
 	posts := m.posts
 	m.n.mu.Unlock()
@@ -242,7 +242,7 @@ func (m *skMachine) Post(ctx context.Context, route string, body []byte, limit i
 			return 0, nil, nil, err
 		}
 	}
-	status, header, answer, err := daemon.DevicePost(m.n.cloud.Client(), m.n.cloud.URL, m.id, m.key)(ctx, route, body, limit)
+	status, header, answer, err := daemon.DevicePost(m.n.cloud.Client(), m.n.cloud.URL, m.id, m.key)(ctx, route, kind, body, limit)
 	m.n.mu.Lock()
 	posted := m.posted
 	m.n.mu.Unlock()
@@ -678,14 +678,21 @@ func (m *skMachine) keeps(name, digest string) bool {
 // same home under a new device ID, its sync started.
 func (n *skNet) renamed(m *skMachine, id string) *skMachine {
 	n.t.Helper()
+	next := n.registered(m, id)
+	next.start()
+	return next
+}
+
+// registered is the machine's home under a new device ID, its sync not started, as signing in
+// again or moving it into a team leaves it.
+func (n *skNet) registered(m *skMachine, id string) *skMachine {
+	n.t.Helper()
 	m.halt()
 	n.mu.Lock()
 	n.machines = slices.DeleteFunc(n.machines, func(o *skMachine) bool { return o == m })
 	n.mu.Unlock()
 	m.write(".local/state/openmachine-om/names.json", `{"device_id":"`+id+`","self":"`+id+`","hosts":[]}`)
-	next := n.machine(m.sk, id)
-	next.start()
-	return next
+	return n.machine(m.sk, id)
 }
 
 // requests is how many signed skills requests the account's machines have made.

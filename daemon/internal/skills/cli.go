@@ -240,11 +240,9 @@ func (c *command) findings(found, approved []finding) {
 func (c *command) waits(l *lock) {
 	switch l.standing() {
 	case synced:
-		fmt.Fprintln(c.stdout, "Not installed: a skill with findings is installed only after you review it in the Console,\nunder Knowledge › Review. --yes does not apply to it.")
+		fmt.Fprintln(c.stdout, "Not installed: a skill with findings is installed only after it is reviewed in the Console,\nunder Knowledge › Review. --yes does not apply to it.")
 	case deactivated:
 		fmt.Fprintln(c.stdout, "This machine is deactivated, so it waits here until it is turned on again.")
-	case teamMachine:
-		fmt.Fprintln(c.stdout, "Not installed: a skill with findings cannot be installed on a team's machine yet.")
 	default:
 		fmt.Fprintln(c.stdout, "This machine does not sync skills with your account yet, so it waits here until it does.")
 	}

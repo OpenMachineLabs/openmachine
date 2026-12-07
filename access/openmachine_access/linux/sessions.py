@@ -19,7 +19,7 @@ from openmachine_access.foundation.state import lease, private_directory, save_j
 SPAWNER = "from openmachine_access.linux import sessions; sessions._spawner()"
 
 
-def persistent_home(key: str | None) -> tuple[Path, list[Path]]:
+def persistent_home(key: str | None, team: bool = False) -> tuple[Path, list[Path]]:
     """This OS user's sandbox home for a session and where every other one is (restricted.persistent_home)."""
     home = sandbox.home(rules.account_home())
     try:
@@ -27,7 +27,7 @@ def persistent_home(key: str | None) -> tuple[Path, list[Path]]:
     except OSError as error:
         raise Fault("persistent_home_unsafe", f"{home.parent} cannot be created; nothing was launched.",
                     effect="known_no_effect") from error
-    return restricted.persistent_home(home, key)
+    return restricted.persistent_home(home, key, team)
 
 
 def _admit_restricted(request: sessions.SessionRequest, account, state: Path) -> tuple:
@@ -41,7 +41,7 @@ def _admit_restricted(request: sessions.SessionRequest, account, state: Path) ->
     lifetime = sessions.Lifetime(state, request.lifetime)
     with lifetime.lock():
         record = restricted._record(lifetime, request)
-        home, others = persistent_home(request.home)  # Made only for a request its lifetime takes.
+        home, others = persistent_home(request.home, request.team)  # Made only for a request its lifetime takes.
         # The lifetime's directory in the runtime tree, bound into its instance: the spawner listens in it. The
         # tree is made private first, as the client's copy, made later in it, requires.
         private = private_directory(private_directory(sandbox.runtime(rules.account_home())) / restricted.digest(request.lifetime)[:12])

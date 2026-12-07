@@ -3,6 +3,7 @@ package skills
 import (
 	"archive/tar"
 	"bufio"
+	"io"
 	"path/filepath"
 	"strings"
 )
@@ -24,8 +25,17 @@ func (c *command) export(spec string) error {
 		return errNotHeld
 	}
 	out := bufio.NewWriter(c.stdout)
+	if err := writeExport(out, name, files); err != nil {
+		return err
+	}
+	return out.Flush()
+}
+
+// writeExport writes a version's files as export prints them, and the team space keeps them:
+// a tar of <name>/<path> regular files, sorted by path as the ID has them, mode 644 or 755,
+// with no owner and no time.
+func writeExport(out io.Writer, name string, files []file) error {
 	w := tar.NewWriter(out)
-	// The files are sorted by path, as the ID has them; no owner and no time.
 	for _, f := range files {
 		mode := int64(0o644)
 		if f.exec {
@@ -38,10 +48,7 @@ func (c *command) export(spec string) error {
 			return err
 		}
 	}
-	if err := w.Close(); err != nil {
-		return err
-	}
-	return out.Flush()
+	return w.Close()
 }
 
 // exported reads what a holder's export printed as the version digest of name: a tar of

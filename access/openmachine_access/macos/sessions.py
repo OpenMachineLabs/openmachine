@@ -16,7 +16,7 @@ from openmachine_access.foundation.sanitize import Fault
 from openmachine_access.foundation.state import private_directory
 
 
-def persistent_home(key: str | None) -> tuple[Path, list[Path]]:
+def persistent_home(key: str | None, team: bool = False) -> tuple[Path, list[Path]]:
     """This OS user's sandbox home for a session and where every other one is (restricted.persistent_home)."""
     root = sessions.SHARED
     try:
@@ -26,7 +26,7 @@ def persistent_home(key: str | None) -> tuple[Path, list[Path]]:
     if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != 0 or parent.st_mode & 0o022 and not parent.st_mode & stat.S_ISVTX:
         raise Fault("persistent_home_unsafe", "The shared parent must be root-owned and protect its entries.",
                     effect="known_no_effect")
-    return restricted.persistent_home(root / sessions.HOME_NAME.format(uid=os.getuid()), key)
+    return restricted.persistent_home(root / sessions.HOME_NAME.format(uid=os.getuid()), key, team)
 
 
 def _runtime(lifetime: str) -> Path:
@@ -61,7 +61,7 @@ def _admit_restricted(request: sessions.SessionRequest, account, state: Path) ->
     lifetime = sessions.Lifetime(state, request.lifetime)
     with lifetime.lock():
         record = restricted._record(lifetime, request)
-        home, others = persistent_home(request.home)  # Made only for a request its lifetime takes.
+        home, others = persistent_home(request.home, request.team)  # Made only for a request its lifetime takes.
         # Every instance binds the lifetime's one spawner socket, so only the newest is reachable. Each
         # instance may run Core's copy of om and read the routing folders it records, except instances started
         # before: a routed session starts a new instance once there, which cannot see the earlier one's jobs.
