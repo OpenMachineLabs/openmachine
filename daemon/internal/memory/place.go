@@ -296,11 +296,11 @@ func (c *command) here(name string) (string, error) {
 	return slug(name, 23) + "-" + c.place.coded, nil
 }
 
-// folder is the top folder a new file of project p goes in: no-project for none; else its
+// folder is the top folder a new file of project p goes in: global for none; else its
 // name, or the name with its code, whichever p founded, or its name while no project has.
 func (c *command) folder(p string) string {
 	if p == "" {
-		return "no-project"
+		return "global"
 	}
 	base, code := p, hash8(p)
 	if m := codedName.FindStringSubmatch(p); m != nil {
@@ -322,11 +322,11 @@ func (c *command) folder(p string) string {
 		return f != nil && (strings.EqualFold(f.str("project"), p) || p == c.project && c.holds(f))
 	}
 	switch {
-	case clean != "no-project" && founded(clean):
+	case clean != "global" && founded(clean):
 		return clean
 	case founded(withCode):
 		return withCode
-	case clean != "no-project" && founder[clean] == nil:
+	case clean != "global" && founder[clean] == nil:
 		return clean
 	}
 	return withCode

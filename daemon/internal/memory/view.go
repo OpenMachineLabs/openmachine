@@ -1352,7 +1352,7 @@ func (v *viewer) folder(t *text, r row, w int) {
 		return
 	}
 	t.add(nil, []span{{strings.ReplaceAll(r.key, "/", " › "), bold + fg(255)}}, []span{{plural(r.n, "file"), fg(246)}})
-	if r.depth == 0 && len(v.in) > 0 && r.key != "no-project" {
+	if r.depth == 0 && len(v.in) > 0 && r.key != "global" {
 		m := v.member[r.key]
 		if len(groupsIn(m)) == 0 {
 			t.add(nil, []span{{shownGroups(groupsIn(m)), fg(243)}})

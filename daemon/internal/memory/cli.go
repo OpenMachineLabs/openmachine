@@ -15,8 +15,8 @@ import (
 
 const usage = `usage: om memory brief                                    what holds here, at the start of a task
        om memory guide [experiment|skill]                 how to keep what a task learned
-       om memory record [--no-project | --english NAME] [--new-name NAME]... [--file FILE]
-       om memory propose [--no-project | --english NAME] [--new-name NAME]... [--file FILE] [--supersede ID --reason TEXT | --dispute]
+       om memory record [--global | --english NAME] [--new-name NAME]... [--file FILE]
+       om memory propose [--global | --english NAME] [--new-name NAME]... [--file FILE] [--supersede ID --reason TEXT | --dispute]
        om memory mark confirm|archive ID --author NAME --reason TEXT
        om memory mark supersede ID --by ID --author NAME --reason TEXT
        om memory get ID
@@ -129,7 +129,7 @@ func (c *command) run(args []string) error {
 	remove, status := flags.Bool("remove", false, ""), flags.Bool("status", false, "")
 	var o options
 	flags.String("domain", "", "") // an older om's, ignored
-	flags.BoolVar(&o.noProject, "no-project", false, "")
+	flags.BoolVar(&o.global, "global", false, "")
 	flags.StringVar(&o.english, "english", "", "")
 	flags.Func("new-name", "", func(v string) error { o.newNames = append(o.newNames, v); return nil })
 	// Flags and words may come in any order.
@@ -154,9 +154,9 @@ func (c *command) run(args []string) error {
 		return ok
 	}
 	switch command := args[0]; {
-	case given["no-project"] && given["english"]:
+	case given["global"] && given["english"]:
 		return errUsage
-	case command == "record" && has(0, nil, "domain", "file", "no-project", "english", "new-name"), command == "propose" && has(0, nil, "domain", "file", "no-project", "english", "new-name", "supersede", "reason", "dispute") && (*supersede == "") == (*why == "") && !(*dispute && *supersede != ""):
+	case command == "record" && has(0, nil, "domain", "file", "global", "english", "new-name"), command == "propose" && has(0, nil, "domain", "file", "global", "english", "new-name", "supersede", "reason", "dispute") && (*supersede == "") == (*why == "") && !(*dispute && *supersede != ""):
 		// The document is the file --file names, so the command is plain words: one with
 		// < is asked about, or kept in the sandbox, by an agent that allows om memory.
 		if given["file"] {
