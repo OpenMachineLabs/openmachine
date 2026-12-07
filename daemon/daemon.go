@@ -68,6 +68,7 @@ type daemon struct {
 	githubMu  sync.Mutex
 	github    *githubRouting // the broker, or nil until Core answers and without its support
 	hf        *HuggingFace   // the Hugging Face broker, or nil until Core answers and without its support
+	team      bool           // Core takes whether this is a team's machine
 	foldersMu sync.Mutex     // folder checks run one at a time
 	keyMu     sync.Mutex     // open_key is made once
 	holds     *Holds         // the person's holds on the machines dialed
@@ -302,10 +303,12 @@ func (d *daemon) readCore(ctx context.Context) {
 
 // route starts the GitHub broker once, for a Core that takes Git routing, and
 // then follows the om Core names for restricted sessions. It starts the
-// Hugging Face broker once, for a Core that takes its environment.
+// Hugging Face broker once, for a Core that takes its environment, and follows
+// whether Core takes a team's machine.
 func (d *daemon) route(caps coreCapabilities) {
 	d.githubMu.Lock()
 	defer d.githubMu.Unlock()
+	d.team = caps.Team == "include"
 	if caps.HuggingFace == "include" && d.hf == nil {
 		hf, err := NewHuggingFace(d.id.Origin, d.id.DeviceID, d.id.Key, CloudClient, d.device.Dir, d.state.path("huggingface-routing"),
 			d.state.path("huggingface-proofs"), d.passBinding)
@@ -354,6 +357,16 @@ func (d *daemon) huggingFace() *HuggingFace {
 	d.githubMu.Lock()
 	defer d.githubMu.Unlock()
 	return d.hf
+}
+
+// teamHomes reports whether a session's request tells Core this is a team's machine: on one,
+// once Core said it takes that. A session started while Core is first asked waits for its answer.
+func (d *daemon) teamHomes() bool {
+	<-d.coreRead
+	d.githubMu.Lock()
+	team := d.team
+	d.githubMu.Unlock()
+	return team && !d.authority.Person()
 }
 
 // Admission reports whether this computer is online.

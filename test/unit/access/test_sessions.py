@@ -34,6 +34,10 @@ class RequestTests(unittest.TestCase):
         request = self.parse(VALID | {"terminal": {"term": "xterm-256color"}, "environment": {"LANG": "en_US.UTF-8"}})
         self.assertEqual((request.kind, request.terminal.term, request.environment), ("exec", "xterm-256color",
                                                                                       {"LANG": "en_US.UTF-8"}))
+        # Whether this is a team's machine: false unless the host says so, and only as a boolean.
+        self.assertEqual((request.team, self.parse(VALID | {"team": True}).team), (False, True))
+        with self.assertRaises(Fault):
+            self.parse(VALID | {"team": "true"})
         self.assertEqual(self.parse(VALID | {"policy": "workspace", "folders": FOLDERS}).folders, FOLDERS)
         self.assertEqual(self.parse(VALID | {"home": "0123456789abcdef" * 2}).home, "0123456789abcdef" * 2)
 
@@ -141,6 +145,7 @@ class RequestTests(unittest.TestCase):
                                     "workspace": "platform_unsupported"})
         self.assertEqual(capabilities()["protocol"], 4)
         self.assertEqual(capabilities()["github"], "include")
+        self.assertEqual(capabilities()["team"], "include")
         with patch.object(macos, "lifetime_unavailable_reason", return_value="platform_unsupported"):
             self.assertNotIn("github_client", capabilities())
         with patch.object(macos, "lifetime_unavailable_reason", return_value=None), \

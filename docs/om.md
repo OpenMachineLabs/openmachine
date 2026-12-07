@@ -697,9 +697,9 @@ exits 3, printing nothing, for a version this machine does not hold.
   `cannot write ~/.openmachine/skills here: run this command outside the sandbox`.
   `~/.openmachine/skills/.linked/` holds one link per skill in use. Core
   links it as `.agents/skills` and `.claude/skills` in the sandbox home of a
-  person's own machine, or, where a session keeps a real folder there, links
-  each skill whose name is free in it; what the session keeps is never
-  changed. A team's machine's sandbox home gets no link. On a Mac, as on
+  person's own machine, and in every sandbox home of a team's machine, or,
+  where a session keeps a real folder there, links each skill whose name is
+  free in it; what the session keeps is never changed. On a Mac, as on
   Linux, a Workspace folder inside or holding `~/.openmachine` is refused.
 
 ### Across machines

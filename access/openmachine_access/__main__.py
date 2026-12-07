@@ -45,9 +45,10 @@ def capabilities() -> dict:
     else:
         reason = seatbelt.lifetime_unavailable_reason()
     confined = "available" if reason is None else reason
-    # github and huggingface name the routing forms Core takes, so a host and Core that disagree on one route nothing.
+    # github and huggingface name the routing forms Core takes, so a host and Core that disagree on one route nothing;
+    # team, that it takes whether this is a team's machine.
     value = {"version": __version__, "protocol": sessions.PROTOCOL, "kinds": ["shell", "exec", "sftp"], "github": "include",
-             "huggingface": "include",
+             "huggingface": "include", "team": "include",
              "policies": {"full_access": "available", "read_only": confined, "workspace": confined}}
     if reason is None:
         value["github_client"] = str(restricted._stable_client())  # what restricted sessions' Git routing runs

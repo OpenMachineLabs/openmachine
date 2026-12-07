@@ -108,6 +108,7 @@ class SessionRequest(BaseModel):
     folders: rules.Folders | None = None
     # The sandbox home a restricted session uses instead of the default one; a Full Access session uses none.
     home: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")] | None = None
+    team: bool = False  # A team's machine, where every sandbox home links the account's skills.
     kind: Literal["shell", "exec", "sftp"]
     # SSH_CONNECTION: "<client> <port> <server> <port>", literal addresses.
     connection: Annotated[str, Field(max_length=128)]

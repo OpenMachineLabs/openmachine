@@ -186,20 +186,24 @@ class SessionFixture(object):
             self.addCleanup(lambda path=path: path.unlink() if path.is_symlink() else shutil.rmtree(path, ignore_errors=True))
 
     def skills_are_read_and_not_changed(self, account, home, denied):
-        """Read only and Workspace sessions of the default home read the account's active skills through both
-        agents' folders and change nothing of them; no folder grants them, and a home of a key links none."""
+        """Read only and Workspace sessions of the default home, and on a team's machine of a key's too, read the
+        account's active skills through both agents' folders and change nothing of them; no folder grants them,
+        and on a person's machine a home of a key links none."""
+        key = "d" * 32
         self.forget(home, ".agents", ".claude")
+        self.forget(sessions.keyed_homes(home.parent) / key / "home", ".agents", ".claude")
         linked = self.skills(account, "pdf")
         project = self.root / "project"
         project.mkdir()
         for policy, extra in (("read_only", {}), ("workspace", {"folders": [str(project)]})):
-            with self.subTest(policy=policy):
-                reply, code, out, err = self.session(self.lifetime(), policy, (
-                    "cat $HOME/.agents/skills/pdf/SKILL.md $HOME/.claude/skills/pdf/SKILL.md; "
-                    "echo x >> $HOME/.claude/skills/pdf/SKILL.md; rm $HOME/.claude/skills/pdf/SKILL.md; "
-                    "mkdir $HOME/.agents/skills/new; ln -s /dev/null $HOME/.agents/skills/pdf/new; true"), **extra)
-                self.assertEqual((reply["status"], code, out), ("admitted", 0, "SKILL-pdf\n" * 2), err)
-                self.assertGreaterEqual(err.count(denied), 4, err)
+            for team in ({}, {"home": key, "team": True}):
+                with self.subTest(policy=policy, **team):
+                    reply, code, out, err = self.session(self.lifetime(), policy, (
+                        "cat $HOME/.agents/skills/pdf/SKILL.md $HOME/.claude/skills/pdf/SKILL.md; "
+                        "echo x >> $HOME/.claude/skills/pdf/SKILL.md; rm $HOME/.claude/skills/pdf/SKILL.md; "
+                        "mkdir $HOME/.agents/skills/new; ln -s /dev/null $HOME/.agents/skills/pdf/new; true"), **extra, **team)
+                    self.assertEqual((reply["status"], code, out), ("admitted", 0, "SKILL-pdf\n" * 2), err)
+                    self.assertGreaterEqual(err.count(denied), 4, err)
         self.assertEqual(sorted(os.path.relpath(os.path.join(directory, name), linked.parent)
                                 for directory, folders, files in os.walk(linked.parent) for name in (*folders, *files)),
                          [".linked", ".linked/pdf", "personal", "personal/pdf", "personal/pdf/SKILL.md"])
