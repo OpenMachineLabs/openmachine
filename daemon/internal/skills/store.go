@@ -283,9 +283,9 @@ func (s *store) folders() []string {
 }
 
 // prune removes what the store no longer keeps: of each skill, the versions past the ten
-// last used, but never the one in use, this machine's own, the account's or one waiting for
-// review; staged versions the lock does not hold, a day after they were written; and what
-// an interrupted write left.
+// last used, but never the one in use, this machine's own, the account's, one waiting for
+// review or one the account says to keep; staged versions the lock does not hold, a day
+// after they were written; and what an interrupted write left.
 func (s *store) prune(l *lock, now time.Time) {
 	stale := func(path string) bool {
 		info, err := os.Lstat(path)
@@ -296,7 +296,7 @@ func (s *store) prune(l *lock, now time.Time) {
 		name, _ := keyed(key)
 		exempt := func(digest string) bool {
 			return e.Digest != nil && digest == *e.Digest || e.Review != nil && digest == e.Review.Digest || e.Pin != nil && digest == e.Pin.Digest ||
-				e.Cloud != nil && e.Cloud.Version != nil && digest == *e.Cloud.Version
+				e.Cloud != nil && e.Cloud.Version != nil && digest == *e.Cloud.Version || slices.Contains(l.Keep, digest)
 		}
 		var held []kept
 		for i, k := range e.Versions {

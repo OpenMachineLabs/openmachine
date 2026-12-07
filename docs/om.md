@@ -704,8 +704,9 @@ exits 3, printing nothing, for a version this machine does not hold.
 
 ### Across machines
 
-A signed-in machine of a person syncs its skills with their account; the
-daemon does it, and `om skills list` shows where each skill stands.
+A signed-in machine syncs its skills with its account, a person's or a
+team's; the daemon does it, and `om skills list` shows where each skill
+stands.
 
 - **When:** as the lease says the account's skills changed; within 15
   seconds of a command that changed `skills.lock`; every 15 minutes, which
@@ -741,10 +742,13 @@ daemon does it, and `om skills list` shows where each skill stands.
   proxy such as Surge or Clash resolves into its fake range `198.18.0.0/15`
   is trusted to that proxy. Git needs 2.29 or later. A private repository is
   added with `om skills add` instead.
+- **Teams:** a team's machine gets a version's files from Cloud's team space,
+  not from another machine, as a person's machine does for its copy of a team
+  skill; either sends the space a version it holds when Cloud asks. Skills a
+  machine had before joining its team stay on it only.
 - **Not synced:** a signed-out machine; a deactivated one, whose skills stay
-  as they are; and a team's machine, which syncs no personal skill. `list`
-  says which. Past 100 skills on a machine, or in the account, the rest stay
-  on that machine only.
+  as they are. `list` says which. Past 100 skills on a machine, or in the
+  account, the rest stay on that machine only.
 
 ## Linux
 

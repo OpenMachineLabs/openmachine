@@ -221,16 +221,14 @@ func TestSkillsFindingsAreHeld(t *testing.T) {
 		t.Errorf("show printed:\n%s", out)
 	}
 
-	// The four endings, by the account the daemon last wrote.
+	// The three endings, by the account the daemon last wrote.
 	for _, c := range []struct {
 		account, ending, listed string
 	}{
 		{`{"device":"dev_1","at":"2026-12-02T08:16:00Z","active":true,"code":null}`,
-			"Not installed: a skill with findings is installed only after you review it in the Console,\nunder Knowledge › Review. --yes does not apply to it.\n", "waiting for review in the Console"},
+			"Not installed: a skill with findings is installed only after it is reviewed in the Console,\nunder Knowledge › Review. --yes does not apply to it.\n", "waiting for review in the Console"},
 		{`{"device":"dev_1","at":"2026-12-02T08:16:00Z","active":false,"code":null}`,
 			"This machine is deactivated, so it waits here until it is turned on again.\n", "waiting for review: this machine is deactivated"},
-		{`{"device":"dev_1","at":"2026-12-02T08:16:00Z","active":true,"code":"skills_person_required"}`,
-			"Not installed: a skill with findings cannot be installed on a team's machine yet.\n", "waiting for review: not installable on a team's machine yet"},
 		{`{"device":"dev_1","at":"2026-12-02T08:16:00Z","active":true,"code":"signed_out"}`,
 			unsynced, "waiting for review: this machine does not sync skills with your account yet"},
 	} {

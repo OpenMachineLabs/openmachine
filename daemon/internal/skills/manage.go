@@ -79,8 +79,6 @@ func (c *command) states(l *lock, name string, e *entry) []string {
 		waiting += " in the Console"
 	case deactivated:
 		waiting += ": this machine is deactivated"
-	case teamMachine:
-		waiting += ": not installable on a team's machine yet"
 	default:
 		waiting += ": this machine does not sync skills with your account yet"
 	}
@@ -93,12 +91,12 @@ func (c *command) states(l *lock, name string, e *entry) []string {
 		said = append(said, "here only: your account has 100 skills")
 	case cloud != nil && cloud.Device == "" && cloud.Refused != "" && cloud.Status != "":
 		said = append(said, "conflict: a skill named "+name+" from "+shown(e.Source.label())+" is already here; remove it first")
+	case cloud != nil && cloud.Refused == "joined_team":
+		said = append(said, "not synced: here before this machine joined the team")
 	case cloud != nil && cloud.Device == "" && cloud.Refused != "":
 		said = append(said, "here only: your account has another skill named "+name)
 	case l.Account == nil, e.Digest == nil && e.Review != nil:
 		// A first version that waits for review says where it stands itself.
-	case l.Account.Code != nil && *l.Account.Code == "skills_person_required":
-		said = append(said, "not synced: a team's machine syncs no personal skill")
 	case l.Account.Code != nil:
 		said = append(said, "not synced: this machine is signed out")
 	case !l.Account.Active:
@@ -281,7 +279,7 @@ func (c *command) remove(name string, yes bool) error {
 	}
 	// On a machine that has synced, signed out now too, the account may have the skill here: it is
 	// asked to take this machine off it, or its next reply would bring the skill back.
-	asks := e != nil && l.Account != nil && l.standing() != teamMachine && (e.Cloud == nil || e.Cloud.Refused == "" && !e.Cloud.Removed)
+	asks := e != nil && l.Account != nil && (e.Cloud == nil || e.Cloud.Refused == "" && !e.Cloud.Removed)
 	switch {
 	case e == nil:
 		fmt.Fprintf(c.stdout, "%s is a folder skills.lock does not hold: the folder and om's links to it go from this machine.\n", name)

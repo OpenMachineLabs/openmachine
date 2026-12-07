@@ -286,7 +286,7 @@ func (s *MemorySync) report(ctx context.Context, news bool) bool {
 		return false
 	}
 	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	status, _, answer, err := s.m.Post(rctx, "memory", body, memoryAnswer)
+	status, _, answer, err := s.m.Post(rctx, "memory", "application/json", body, memoryAnswer)
 	cancel()
 	s.reported = time.Now() // from its end, so Cloud never sees two closer
 	var refusal struct {
