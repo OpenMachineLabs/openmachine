@@ -316,8 +316,11 @@ func TestSkillsJoiningATeam(t *testing.T) {
 	pdf := a.added("pdf", "# PDF\n")
 	a.write("src/held/SKILL.md", skMD("held", skFinding1))
 	a.ok("", "add", a.path("src/held"), "--yes", "--version", a.version(a.ok("", "add", a.path("src/held"))))
+	a.write("src/pdf/SKILL.md", skMD("pdf", skFinding1))
+	a.ok("", "add", a.path("src/pdf"), "--yes", "--version", a.version(a.ok("", "add", a.path("src/pdf"))))
 	n.settle()
 	a.says("held", "waiting for review in the Console")
+	a.says("pdf", "active", "waiting for review in the Console")
 	// Moved into a team: the same home, a device of the team's account.
 	a.halt()
 	n.cloud = newStubCloud(t)
@@ -332,6 +335,9 @@ func TestSkillsJoiningATeam(t *testing.T) {
 	// Nobody reviews what the team is never offered.
 	if line := b.line("held"); !strings.Contains(line, "  not synced: here before this machine joined the team  ") || strings.Contains(line, "review") {
 		t.Fatalf("B lists held as %q", line)
+	}
+	if line := b.line("pdf"); strings.Contains(line, "review") {
+		t.Fatalf("B lists pdf as %q", line)
 	}
 	b.times.Day = 0
 	b.start()

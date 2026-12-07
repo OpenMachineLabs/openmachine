@@ -143,7 +143,7 @@ func (c *command) states(l *lock, name string, e *entry) []string {
 	if arriving {
 		said = append(said, "new version: "+e.Cloud.sentence())
 	}
-	if e.Review != nil {
+	if e.Review != nil && !joined {
 		states = append(states, waiting)
 	}
 	if !e.Off && isDir(c.work(name)) {
