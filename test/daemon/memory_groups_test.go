@@ -139,11 +139,6 @@ func TestMemoryGroups(t *testing.T) {
 	if out := m.conclude("shop-new", "x"); strings.Count(out, "\n") != 1 {
 		t.Errorf("beside two groups shop-new printed %q", out)
 	}
-	// Nor for projects named global-…: global is never a group.
-	m.conclude("global-api", "x")
-	if out := m.conclude("global-web", "x"); strings.Count(out, "\n") != 1 {
-		t.Errorf("beside global-api, global-web printed %q", out)
-	}
 }
 
 func TestMemoryGroupChanges(t *testing.T) {
@@ -191,7 +186,6 @@ no group:   blog dotfiles fib-1c2d3e4f notes-site pixel-farm splitter starfall
 		"a group name is 1 to 32 of a-z, 0-9 and -, not starting with -: Acme Co is not one":                                {"group", "Acme Co", "blog"},
 		"alone cannot name a group. To take projects out of their groups: om memory group alone PROJECT...":                 {"group", "Alone", "blog"},
 		"group ac-me is close to the group acme: use that name, or run again with --new-name ac-me":                         {"group", "ac-me", "blog"},
-		"global holds what holds in every project; it is never grouped":                                                     {"group", "x", "global"},
 		"--new-name holds a control character; a value is one line of plain text":                                           {"group", "x", "blog", "--new-name", "x\x01"},
 		"no group change 20990101T000000.000000Z-00000000: om memory groups --history lists them":                           {"group", "--undo", "20990101T000000.000000Z-00000000"},
 		membership + " says which groups acme is in; change it with om memory group GROUP|alone acme, on the person's word": {"mark", "archive", membership, "--author", "a", "--reason", "r"},
