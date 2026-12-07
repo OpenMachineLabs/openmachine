@@ -603,6 +603,7 @@ func TestSkillsReachAnotherMachine(t *testing.T) {
 	if e := b.entry("pdf"); e.Approved == nil || e.Approved.Via != "local" || e.Cloud == nil || e.Cloud.Device != "dev_2" || e.Source["type"] != "dir" {
 		t.Fatalf("B's entry: %s", b.read(".openmachine/skills.lock"))
 	}
+	b.says("pdf", "approved on another machine")
 	if got, want := a.exports(), []string{"pdf@" + version}; !slices.Equal(got, want) {
 		t.Fatalf("A exported %v, want %v", got, want)
 	}

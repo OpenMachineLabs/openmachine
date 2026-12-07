@@ -212,7 +212,7 @@ func TestSkillsEditedCopiesAreKept(t *testing.T) {
 		if !e.Off || b.linked("pdf") || e.Cloud == nil || e.Cloud.Refused != "skill_name_taken" || b.read(".openmachine/skills/personal/pdf/SKILL.md") != edit || b.digest("pdf") == other {
 			t.Fatalf("B's edited copy after the account's other pdf was wanted there:\n%s", b.tree())
 		}
-		b.says("pdf", "conflict: a skill named pdf from a folder on this machine is already here; remove it first")
+		b.says("pdf", "conflict: a skill named pdf from a folder on another machine is already here; remove it first")
 		if e := n.cloud.last("dev_2", "pdf"); e == nil || e.State != "conflict" || e.detail() != "null" {
 			t.Fatalf("B reported pdf as %+v", e)
 		}
