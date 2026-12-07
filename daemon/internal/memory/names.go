@@ -120,9 +120,9 @@ func (c *command) stored(keys ...string) []string {
 
 // options are a write's flags for the names it gives.
 type options struct {
-	noProject bool
-	english   string
-	newNames  []string
+	global   bool
+	english  string
+	newNames []string
 }
 
 // settle gives a document's project, machines and GPUs their one spelling here, or refuses it
@@ -144,16 +144,16 @@ func (c *command) settle(d *doc, o options) error {
 	project := d.str("project")
 	admitted := project != "" && named(strings.ToLower, project)
 	switch {
-	case o.noProject && project != "":
-		say("--no-project keeps it for every project, but the document names project %s. Remove one and run again", project)
-	case o.noProject:
+	case o.global && project != "":
+		say("--global keeps it for every project, but the document names project %s. Remove one and run again", project)
+	case o.global:
 		d.set("project", nil)
 	case project == "" && c.place.none:
 		recent := ""
 		if projects := c.recent(5); len(projects) > 0 {
 			recent = " (recent: " + strings.Join(projects, ", ") + ")"
 		}
-		say(`this folder belongs to no project. Add "project": "NAME" for the project this work was for%s, or run again with --no-project for a fact about a machine or one that holds in every project`, recent)
+		say(`this folder belongs to no project. Add "project": "NAME" for the project this work was for%s, or run again with --global for a fact about a machine or one that holds in every project`, recent)
 	case project == "" || c.ours(project, false):
 		if p, err := c.here(o.english); err != nil {
 			problems = append(problems, err.Error())

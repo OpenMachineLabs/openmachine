@@ -878,10 +878,10 @@ func TestMemoryQuery(t *testing.T) {
 		t.Helper()
 		return m.new(memDoc(memConclusion, changes...), "propose")
 	}
-	everywhere := m.new(memDoc(memConclusion, `topic: "a"`, "gpu"), "propose", "--no-project")
+	everywhere := m.new(memDoc(memConclusion, `topic: "a"`, "gpu"), "propose", "--global")
 	here := propose(`topic: "b"`, `project: "voicebench"`)
 	dungeon := propose(`topic: "c"`, `project: "dungeon"`)
-	h100 := m.new(memDoc(memConclusion, `topic: "d"`, `gpu: "NVIDIA H100 80GB HBM3, 81559 MiB"`, `machine: "office"`), "propose", "--no-project")
+	h100 := m.new(memDoc(memConclusion, `topic: "d"`, `gpu: "NVIDIA H100 80GB HBM3, 81559 MiB"`, `machine: "office"`), "propose", "--global")
 	for filters, want := range map[string][]string{
 		"project=voicebench": {everywhere, h100, here},
 		"project=voicebench|gpu=NVIDIA H100 80GB HBM3 [80GB]":         {everywhere, h100},
@@ -1021,7 +1021,7 @@ should know and could not see in the code, its history or its docs. Keep it
 in the turn that settles it, in your own words: never a transcript, never a
 secret. Your own memory may keep it too; keep it here as well.
 - What the person decides or prefers beyond this task, or asks you to
-  remember: a conclusion with basis user_stated; --no-project when it holds
+  remember: a conclusion with basis user_stated; --global when it holds
   for all their work. A choice for this task only goes in its task note.
 - A cause, a limit, a trap, the reason behind a fix: a note, or an inferred
   conclusion when later tasks should rely on it.
@@ -1036,7 +1036,7 @@ here-document is asked about where the plain one is not.
   om memory propose --file conclusion.md   what holds, for later tasks to rely on
 om fills in your tool, and the project of the folder it runs in: run it in the
 task's folder, wherever the file is. Write project: "NAME" only to keep it for
-another project, and run with --no-project for what holds in every project.
+another project, and run with --global for what holds in every project.
 A fact about one machine gives machine, its name (NAMES): what you keep may
 reach the person's other machines.
 
@@ -1596,7 +1596,7 @@ func TestMemoryBrief(t *testing.T) {
 		t.Helper()
 		return m.new(memDoc(memConclusion, changes...), append([]string{"propose"}, args...)...)
 	}
-	none := []string{"--no-project"}
+	none := []string{"--global"}
 	everywhere := propose(none, `topic: "a"`)
 	here := propose(nil, `topic: "b"`)
 	propose(nil, `topic: "c"`, `project: "dungeon"`)
@@ -1614,7 +1614,7 @@ func TestMemoryBrief(t *testing.T) {
 	memPut(t, m.store, "coding", "knowledge", older, "topic: \"h\"\nclaim: \"An older fact.\"\nbasis: \"user_stated\"\nmachine: \""+host+".local\"\n")
 	note := m.new(memDoc(memNote), "record")
 	m.new(memDoc(memNote, `project: "dungeon"`), "record")
-	loose := m.new(memDoc(memNote), "record", "--no-project")
+	loose := m.new(memDoc(memNote), "record", "--global")
 	failed := m.new(memDoc(memExperiment, "value", `status: "failed"`), "record")
 	m.ok("", "group", "openmachine", "inference", "core", "cloud")
 	line := func(args ...string) string {
@@ -1951,7 +1951,7 @@ func TestMemoryUsage(t *testing.T) {
 	store := m.store
 	for _, args := range [][]string{
 		nil, {"remember"}, {"record", "--domain"}, {"record", "--domain", "a", "extra"}, {"record", "--domain", "a", "--history"},
-		{"record", "--no-project", "--english", "x"}, {"propose", "--english", "x", "--no-project"}, {"record", "--also"}, {"record", "--undo", "x"},
+		{"record", "--global", "--english", "x"}, {"propose", "--english", "x", "--global"}, {"record", "--also"}, {"record", "--undo", "x"},
 		{"propose", "--domain", "a", "--supersede", "K-1"}, {"propose", "--domain", "a", "--reason", "r"},
 		{"propose", "--domain", "a", "--supersede", "K-1", "--reason", "r", "--dispute"}, {"propose", "--domain", "a", "--by", "K-1"},
 		{"mark"}, {"mark", "archive"}, {"mark", "archive", "K-1"}, {"mark", "archive", "K-1", "--author", "a"}, {"mark", "retire", "K-1", "--author", "a", "--reason", "r"},
@@ -1964,7 +1964,7 @@ func TestMemoryUsage(t *testing.T) {
 		{"view", "now"}, {"view", "--history"}, {"view", "--text", "x"}, {"guide", "other"}, {"guide", "experiment", "x"}, {"guide", "--history"},
 		{"groups", "x"}, {"groups", "--also"}, {"groups", "--undo", "x"}, {"group"}, {"group", "g"}, {"group", "alone", "p", "--also"},
 		{"group", "--undo", "T", "x"}, {"group", "--undo", "T", "--also"}, {"group", "--undo", "T", "--reason", "r"}, {"group", "g", "p", "--history"},
-		{"query", "records", "--new-name", "x"}, {"mark", "archive", "K-1", "--author", "a", "--reason", "r", "--no-project"},
+		{"query", "records", "--new-name", "x"}, {"mark", "archive", "K-1", "--author", "a", "--reason", "r", "--global"},
 		{"forget"}, {"forget", "K-1"}, {"forget", "K-1", "--author", "a"}, {"forget", "K-1", "--reason", "r"}, {"forget", "K-1", "--author", "", "--reason", "r"},
 		{"forget", "K-1", "--author", "a", "--reason", ""}, {"forget", "K-1", "K-2", "--author", "a", "--reason", "r"}, {"forget", "K-1", "--author", "a", "--reason", "r", "--by", "K-2"},
 		{"restore", "K-1", "--author", "a"}, {"restore", "--author", "a", "--reason", "r"}, {"restore", "K-1", "--author", "a", "--reason", "r", "--history"},
@@ -1987,8 +1987,8 @@ func TestMemoryUsage(t *testing.T) {
 // memUsage is what om memory prints for a command line it does not have.
 const memUsage = `usage: om memory brief                                    what holds here, at the start of a task
        om memory guide [experiment|skill]                 how to keep what a task learned
-       om memory record [--no-project | --english NAME] [--new-name NAME]... [--file FILE]
-       om memory propose [--no-project | --english NAME] [--new-name NAME]... [--file FILE] [--supersede ID --reason TEXT | --dispute]
+       om memory record [--global | --english NAME] [--new-name NAME]... [--file FILE]
+       om memory propose [--global | --english NAME] [--new-name NAME]... [--file FILE] [--supersede ID --reason TEXT | --dispute]
        om memory mark confirm|archive ID --author NAME --reason TEXT
        om memory mark supersede ID --by ID --author NAME --reason TEXT
        om memory get ID

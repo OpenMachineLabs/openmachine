@@ -135,10 +135,10 @@ func TestMemoryMachines(t *testing.T) {
 	// In a no-project place, and while this computer's name cannot be read.
 	m.dir = m.home
 	m.refused(`machine "node9" is new here. This computer is mac-1; Open Machine reaches gpu-a, dev-3, node5.t; this store names `+strings.Join(slices.Sorted(slices.Values([]string{"gpu-b", host, "node5", "node7"})), ", ")+`. If the work ran on it, named as hostname prints it there, run again with --new-name node9`,
-		memDoc(memConclusion, `gpu: "none"`, `machine: "node9"`), "propose", "--no-project")
+		memDoc(memConclusion, `gpu: "none"`, `machine: "node9"`), "propose", "--global")
 	m.names("{}")
 	m.refused(`machine "node9" is new here. This computer's Open Machine name cannot be read here; this store names `+strings.Join(slices.Sorted(slices.Values([]string{"dev-3", "gpu-a", "gpu-b", host, "mac-1", "node5", "node5.t", "node7"})), ", ")+`. If the work ran on it, named as hostname prints it there, run again with --new-name node9`,
-		memDoc(memConclusion, `gpu: "none"`, `machine: "node9"`), "propose", "--no-project")
+		memDoc(memConclusion, `gpu: "none"`, `machine: "node9"`), "propose", "--global")
 }
 
 func TestMemoryProjectNames(t *testing.T) {

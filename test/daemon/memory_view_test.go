@@ -256,7 +256,7 @@ func TestMemoryViewNeedsATerminal(t *testing.T) {
 
 // The Groups row comes first and is chosen at start; its page is the rows om memory groups
 // prints, wrapped at the page's width, and read as a file's page. A project's page names its
-// groups with their other projects; no-project's names none. A search hides the row.
+// groups with their other projects; global's names none. A search hides the row.
 func TestMemoryViewGroups(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
@@ -311,16 +311,16 @@ func TestMemoryViewGroups(t *testing.T) {
 	// Blog alone in a group, and a file of no project.
 	m.ok("", "group", "journal", "blog")
 	m.dir = m.home
-	m.ok(memDoc(memNote), "record", "--no-project")
+	m.ok(memDoc(memNote), "record", "--global")
 	v = memView(t, m, 140, 50)
 	v.screen("13 projects · 4 groups", "◆ Groups")
 	for name, want := range map[string][]string{
-		"acme-api":   {"group acme, with acme-cloud, acme-desktop, acme-web"},
-		"ui-kit":     {"group admin, with admin-api, admin-web", "group storefront, with shop-api, shop-web"},
-		"blog":       {"group journal"},
-		"dotfiles":   {"no group"},
-		"voice-app":  {"alone"},
-		"no-project": nil,
+		"acme-api":  {"group acme, with acme-cloud, acme-desktop, acme-web"},
+		"ui-kit":    {"group admin, with admin-api, admin-web", "group storefront, with shop-api, shop-web"},
+		"blog":      {"group journal"},
+		"dotfiles":  {"no group"},
+		"voice-app": {"alone"},
+		"global":    nil,
 	} {
 		// A click on a top folder opens it, and shows its page from column 48.
 		for y, row := range v.screen() {

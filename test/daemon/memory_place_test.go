@@ -216,7 +216,7 @@ func TestMemoryNoProject(t *testing.T) {
 	for _, dir := range none[1:4] {
 		os.MkdirAll(dir, 0o700)
 	}
-	p1 := `this folder belongs to no project. Add "project": "NAME" for the project this work was for%s, or run again with --no-project for a fact about a machine or one that holds in every project`
+	p1 := `this folder belongs to no project. Add "project": "NAME" for the project this work was for%s, or run again with --global for a fact about a machine or one that holds in every project`
 	m.dir = m.home
 	m.refused(fmt.Sprintf(p1, ""), memDoc(memNote), "record")
 	m.dir = filepath.Join(m.home, "inference")
@@ -230,13 +230,13 @@ func TestMemoryNoProject(t *testing.T) {
 	for _, dir := range none {
 		m.dir = dir
 		m.refused(fmt.Sprintf(p1, " (recent: inference, foxtrot, echo, delta, charlie)"), memDoc(memNote), "record")
-		m.refused("--no-project keeps it for every project, but the document names project alpha. Remove one and run again", memDoc(memNote, `project: "alpha"`), "record", "--no-project")
-		if code, _, errs := m.run(memDoc(memNote), "record", "--no-project", "--english", "x"); code != 2 || !strings.HasPrefix(errs, "usage: ") {
-			t.Errorf("--no-project --english: exit %d, %q", code, errs)
+		m.refused("--global keeps it for every project, but the document names project alpha. Remove one and run again", memDoc(memNote, `project: "alpha"`), "record", "--global")
+		if code, _, errs := m.run(memDoc(memNote), "record", "--global", "--english", "x"); code != 2 || !strings.HasPrefix(errs, "usage: ") {
+			t.Errorf("--global --english: exit %d, %q", code, errs)
 		}
-		id := m.new(memDoc(memNote), "record", "--no-project")
-		if m.folderOf(id) != "no-project" || m.stored(id, "project") != "" {
-			t.Errorf("in %s --no-project wrote %s in %s", dir, m.stored(id, "project"), m.folderOf(id))
+		id := m.new(memDoc(memNote), "record", "--global")
+		if m.folderOf(id) != "global" || m.stored(id, "project") != "" {
+			t.Errorf("in %s --global wrote %s in %s", dir, m.stored(id, "project"), m.folderOf(id))
 		}
 		if got := m.project(); got != "" {
 			t.Errorf("in %s the project is %q", dir, got)
@@ -299,7 +299,7 @@ func TestMemoryFolders(t *testing.T) {
 	m := memHome(t)
 	// A folder an older om made, founded by another project, is not chosen for a project of its name.
 	memPut(t, m.store, "coding", "records", "NOTE-20260101T000000.000000Z-00000001", "kind: \"note\"\ntitle: \"Older.\"\nproject: \"alpha\"\n")
-	for name, want := range map[string]string{"coding": "coding-" + memCode("coding"), "研究": "p-" + memCode("研究"), "No Project": "no-project-" + memCode("No Project"), "alpha": "alpha"} {
+	for name, want := range map[string]string{"coding": "coding-" + memCode("coding"), "研究": "p-" + memCode("研究"), "Global": "global-" + memCode("Global"), "alpha": "alpha"} {
 		if got := m.folderOf(m.new(memDoc(memNote, `project: "`+name+`"`), "record")); got != want {
 			t.Errorf("project %q was written in %s, want %s", name, got, want)
 		}
@@ -333,7 +333,7 @@ func TestMemoryFolders(t *testing.T) {
 			}
 		}
 		folder, project := filepath.Base(filepath.Dir(filepath.Dir(path))), strings.ToLower(project)
-		if !valid.MatchString(folder) || folder == "no-project" && project != "" {
+		if !valid.MatchString(folder) || folder == "global" && project != "" {
 			t.Errorf("project %s was written in %s", project, folder)
 		}
 		if was, ok := folders[folder]; ok && was != project {
@@ -453,7 +453,7 @@ func TestMemoryTemporaryNamesKept(t *testing.T) {
 func TestMemoryTemporary(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
-	fact := m.new(memDoc(memConclusion, `gpu: "none"`, `machine: "mac-1"`), "propose", "--no-project")
+	fact := m.new(memDoc(memConclusion, `gpu: "none"`, `machine: "mac-1"`), "propose", "--global")
 	m.new(memDoc(memNote), "record")
 	files := func() []string {
 		var names []string

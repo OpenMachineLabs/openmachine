@@ -14,7 +14,7 @@ should know and could not see in the code, its history or its docs. Keep it
 in the turn that settles it, in your own words: never a transcript, never a
 secret. Your own memory may keep it too; keep it here as well.
 - What the person decides or prefers beyond this task, or asks you to
-  remember: a conclusion with basis user_stated; --no-project when it holds
+  remember: a conclusion with basis user_stated; --global when it holds
   for all their work. A choice for this task only goes in its task note.
 - A cause, a limit, a trap, the reason behind a fix: a note, or an inferred
   conclusion when later tasks should rely on it.
@@ -29,7 +29,7 @@ here-document is asked about where the plain one is not.
   om memory propose --file conclusion.md   what holds, for later tasks to rely on
 om fills in your tool, and the project of the folder it runs in: run it in the
 task's folder, wherever the file is. Write project: "NAME" only to keep it for
-another project, and run with --no-project for what holds in every project.
+another project, and run with --global for what holds in every project.
 A fact about one machine gives machine, its name (NAMES): what you keep may
 reach the person's other machines.
 

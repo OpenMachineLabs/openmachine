@@ -56,7 +56,7 @@ func (s *store) projects() []string {
 	var projects []string
 	for _, d := range s.docs {
 		p := d.str("project")
-		if d.folder != "events" && p != "" && !strings.EqualFold(p, "no-project") && !slices.ContainsFunc(projects, func(q string) bool { return strings.EqualFold(p, q) }) {
+		if d.folder != "events" && p != "" && !strings.EqualFold(p, "global") && !slices.ContainsFunc(projects, func(q string) bool { return strings.EqualFold(p, q) }) {
 			projects = append(projects, p)
 		}
 	}
@@ -241,8 +241,8 @@ func (c *command) group(name string, projects []string, also bool, newNames []st
 	switch {
 	case !alone && g == "alone":
 		return fmt.Errorf("alone cannot name a group. To take projects out of their groups: %s memory group alone PROJECT...", c.self)
-	case g == "no-project" || slices.ContainsFunc(projects, func(p string) bool { return strings.EqualFold(p, "no-project") }):
-		return errors.New("no-project holds what belongs to no project; it is never grouped")
+	case g == "global" || slices.ContainsFunc(projects, func(p string) bool { return strings.EqualFold(p, "global") }):
+		return errors.New("global holds what holds in every project; it is never grouped")
 	case !alone && !domainName.MatchString(g):
 		return fmt.Errorf("a group name is 1 to 32 of a-z, 0-9 and -, not starting with -: %s is not one", name)
 	}
@@ -510,7 +510,7 @@ func (c *command) join(written *doc) {
 			fmt.Fprintf(c.stdout, "%s's name starts like %s, of group %s. In your final message, ask the person once whether to add %s to group %s. For yes: %s memory group %s %s; for no: %s memory group alone %s\n",
 				p, and(members), h, and(add), h, c.self, h, asWords(add), c.self, word(p))
 		}
-	case len(in) == 0 && domainName.MatchString(w) && w != "alone": // w holds no -, so it is never no-project
+	case len(in) == 0 && domainName.MatchString(w) && w != "alone" && w != "global":
 		all := append([]string{p}, like...)
 		slices.SortFunc(all, byName)
 		fmt.Fprintf(c.stdout, "%s's name starts like %s. In your final message, ask the person once whether to keep their memory together as group %s; later projects named %s-… then join it by themselves. For yes: %s memory group %s %s; for no: %s memory group alone %s\n",
