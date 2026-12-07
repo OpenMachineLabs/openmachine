@@ -31,7 +31,7 @@ func (c *command) list() error {
 			}
 		}
 		if e.Approved != nil {
-			row[4] = "approved " + via(e.Approved.Via) + " " + strings.Split(e.Approved.At, "T")[0]
+			row[4] = "approved " + c.via(e.Approved) + " " + strings.Split(e.Approved.At, "T")[0]
 		}
 		rows = append(rows, row)
 	}
@@ -56,16 +56,19 @@ func (c *command) list() error {
 }
 
 // via is how an approval was given, as a person reads it.
-func via(how string) string {
-	switch how {
+func (c *command) via(a *approval) string {
+	switch a.Via {
 	case "local":
+		if a.By != nil && *a.By != c.sys.Device {
+			return "on another machine"
+		}
 		return "on this machine"
 	case "web":
 		return "in the Console"
 	case "draft":
 		return "from a draft"
 	}
-	return "by " + shown(how)
+	return "by " + shown(a.Via)
 }
 
 // states are what list says of a skill, as its files, its links and the lock stand now.
@@ -150,7 +153,8 @@ func (c *command) states(l *lock, name string, e *entry) []string {
 			}
 		}
 	}
-	if e.Upstream != nil && e.Upstream.Newer != nil && e.Upstream.Newer.Digest != *e.Digest {
+	// For a skill synced with the account, the Console offers its updates.
+	if e.Upstream != nil && e.Upstream.Newer != nil && e.Upstream.Newer.Digest != *e.Digest && !l.confirmed(e) {
 		states = append(states, "newer version available")
 	}
 	return append(states, said...)
@@ -232,7 +236,7 @@ func (c *command) show(which, name string) error {
 		if e.Approved.By != nil {
 			by = " by " + shown(*e.Approved.By)
 		}
-		fmt.Fprintf(c.stdout, "approved: version %s %s%s at %s\n", short(*e.Digest, 7), via(e.Approved.Via), by, shown(e.Approved.At))
+		fmt.Fprintf(c.stdout, "approved: version %s %s%s at %s\n", short(*e.Digest, 7), c.via(e.Approved), by, shown(e.Approved.At))
 	}
 	switch {
 	case found == nil:

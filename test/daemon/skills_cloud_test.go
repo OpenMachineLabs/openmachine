@@ -717,7 +717,12 @@ func (c *stubCloud) report(device string, m *scMachine, r *scReport) map[string]
 						at = *e.Offer.At
 					}
 					s.version, s.change, s.versions = &v.Digest, 1, []string{v.Digest}
-					s.approved = map[string]any{"via": e.Offer.Via, "by": e.Offer.By, "at": at, "flags": []skFinding{}}
+					// As Cloud records it: a local approval by the device that offered it.
+					by := e.Offer.By
+					if e.Offer.Via == "local" {
+						by = &device
+					}
+					s.approved = map[string]any{"via": e.Offer.Via, "by": by, "at": at, "flags": []skFinding{}}
 					answer("created", nil)
 				} else {
 					s.proposed[device] = v.Digest

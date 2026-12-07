@@ -54,9 +54,12 @@ var refusedNets = func() []netip.Prefix {
 }()
 
 var (
-	nat64 = netip.MustParsePrefix("64:ff9b::/96")
-	sixTo = netip.MustParsePrefix("2002::/16")
-	world = netip.MustParsePrefix("2000::/3")
+	// A proxy in fake-IP or TUN mode, such as Surge or Clash, resolves every name into this range
+	// and maps each address back to its name.
+	fakeIP = netip.MustParsePrefix("198.18.0.0/15")
+	nat64  = netip.MustParsePrefix("64:ff9b::/96")
+	sixTo  = netip.MustParsePrefix("2002::/16")
+	world  = netip.MustParsePrefix("2000::/3")
 )
 
 // publicAddress reports whether a is an address of the Internet: global unicast, after an
@@ -83,9 +86,14 @@ func publicAddress(a netip.Addr) bool {
 	return world.Contains(a)
 }
 
+// The ends of names that are not the Internet's.
+var internalEnds = []string{".local", ".localhost", ".internal", ".lan", ".home.arpa"}
+
 // dial connects to address, a host and port, at the first of the host's addresses that is
 // public and answers, within 15 seconds. Each connection is checked as it is made, a
-// redirect's too.
+// redirect's too. A proxy's fake address counts as public when a name resolved to it that
+// the proxy can look up on the Internet: one with a dot, that ends neither as an internal
+// name nor in a number, as an address does.
 func (p *private) dial(ctx context.Context, _, address string) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -94,14 +102,19 @@ func (p *private) dial(ctx context.Context, _, address string) (net.Conn, error)
 		return nil, err
 	}
 	var addresses []netip.Addr
-	if literal, err := netip.ParseAddr(host); err == nil {
+	literal, err := netip.ParseAddr(host)
+	if err == nil {
 		addresses = []netip.Addr{literal}
 	} else if addresses, err = p.resolve(host); err != nil || len(addresses) == 0 {
 		return nil, errors.New("its host has no address")
 	}
+	name := strings.TrimRight(strings.ToLower(host), ".")
+	last := name[strings.LastIndex(name, ".")+1:]
+	proxied := !literal.IsValid() && strings.Contains(name, ".") && (last[0] < '0' || last[0] > '9') &&
+		!slices.ContainsFunc(internalEnds, func(end string) bool { return strings.HasSuffix("."+name, end) })
 	err = notPublic
 	for _, a := range addresses {
-		if a = a.Unmap(); p.public(a) {
+		if a = a.Unmap(); p.public(a) || proxied && fakeIP.Contains(a) {
 			conn, failed := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", net.JoinHostPort(a.String(), port))
 			if failed == nil {
 				return conn, nil

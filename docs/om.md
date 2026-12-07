@@ -732,8 +732,9 @@ daemon does it, and `om skills list` shows where each skill stands.
   installed before the account names it. For these, and the daily check of a
   source, the daemon's Git and downloads use `https` only, with no Git
   configuration, credentials or prompt, and connect only to public
-  addresses, checked at each connection and redirect; Git needs 2.29 or
-  later. A private repository is added with `om skills add` instead.
+  addresses, checked at each connection and redirect; a public name that a
+  proxy such as Surge or Clash resolves into its fake range `198.18.0.0/15`
+  is trusted to that proxy. Git needs 2.29 or later. A private repository is added with `om skills add` instead.
 - **Not synced:** a signed-out machine; a deactivated one, whose skills stay
   as they are; and a team's machine, which syncs no personal skill. `list`
   says which. Past 100 skills on a machine, or in the account, the rest stay

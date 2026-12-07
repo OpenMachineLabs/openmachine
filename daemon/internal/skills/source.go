@@ -212,8 +212,13 @@ func refName(name string, tag bool, heads, tags map[string]bool) string {
 	return ""
 }
 
-// label is how om names where a skill came from.
+// label is how om names where a skill came from. A local source's path stays on the machine
+// it was added on, so one without a path is another machine's.
 func (s source) label() string {
+	here := "this machine"
+	if s.Path == "" {
+		here = "another machine"
+	}
 	switch s.Type {
 	case "git":
 		if rest, ok := strings.CutPrefix(s.URL, "https://github.com/"); ok {
@@ -223,11 +228,13 @@ func (s source) label() string {
 	case "url":
 		return s.URL
 	case "dir":
-		return "a folder on this machine"
+		return "a folder on " + here
 	case "file":
-		return "a file on this machine"
+		return "a file on " + here
 	case "archive":
-		return "an archive on this machine"
+		return "an archive on " + here
+	case "upload":
+		return "a file uploaded in the Console"
 	case "promoted":
 		return "this machine's memory"
 	}

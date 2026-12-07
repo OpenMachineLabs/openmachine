@@ -115,6 +115,7 @@ func TestSkillsConsoleImports(t *testing.T) {
 				if e := a.entry(name); !a.has(name, found.Digest) || e.Source["type"] != "upload" || a.read(".claude/skills/xlsx/ref.md") != "ref\n" {
 					t.Fatalf("%s after Install:\n%s", name, a.read(".openmachine/skills.lock"))
 				}
+				a.says(name, "from a file uploaded in the Console")
 			}
 		}
 		_, result := a.imported(map[string]any{"kind": "upload"}, []byte("notes.txt"), []byte("not a skill"))
@@ -142,7 +143,8 @@ func TestSkillsDaemonFetchRules(t *testing.T) {
 		n := skNetwork(t)
 		a := n.a
 		a.resolve = func(host string) ([]netip.Addr, error) {
-			if address, ok := map[string]string{"inside.example": "10.0.0.1", "mapped.example": "::ffff:127.0.0.1", "local.example": "127.0.0.1"}[host]; ok {
+			if address, ok := map[string]string{"inside.example": "10.0.0.1", "mapped.example": "::ffff:127.0.0.1", "local.example": "127.0.0.1",
+				"printer.local": "198.18.0.2", "intranet": "198.18.0.3", "proxied.example": "198.18.0.4"}[host]; ok {
 				return []netip.Addr{netip.MustParseAddr(address)}, nil
 			}
 			return nil, errors.New("no such host")
@@ -150,9 +152,14 @@ func TestSkillsDaemonFetchRules(t *testing.T) {
 		a.start()
 		for _, link := range []string{"https://127.0.0.1/x.git", "https://10.0.0.1/x.git", "https://0.0.0.0/x.git", "https://[::ffff:127.0.0.1]/x.git", "https://[::1]/x.git",
 			"https://169.254.169.254/x.git", "https://100.64.0.1/x.git", "https://192.168.1.1/skill.zip", "https://[fd00::1]/x.git", "https://[64:ff9b::7f00:1]/x.git",
-			"https://inside.example/x.git", "https://mapped.example/x.git", "https://local.example/skill.zip"} {
+			"https://inside.example/x.git", "https://mapped.example/x.git", "https://local.example/skill.zip",
+			"https://198.18.0.1/skill.zip", "https://printer.local/skill.zip", "https://intranet/skill.zip"} {
 			_, result := a.imported(map[string]any{"kind": "link", "link": link})
 			failedWith(t, link, result, "not_public")
+		}
+		// A proxy's fake address, resolved from a public name, is tried: the proxy connects to the name.
+		if _, result := a.imported(map[string]any{"kind": "link", "link": "https://proxied.example/skill.zip"}); result["code"] == "not_public" {
+			t.Errorf("a public name at a proxy's fake address: the import's result is %v", result)
 		}
 		for _, link := range []string{"/Users/someone/skills", "~/skills", "file:///Users/someone/skills", "git@github.com:example/skills.git", "ssh://git@github.com/example/skills.git",
 			"http://github.com/example/skills"} {
@@ -415,7 +422,10 @@ func TestSkillsDailySourceCheck(t *testing.T) {
 	if newer.Commit == nil || *newer.Commit != second || newer.Digest == docs || !a.has("docs", docs) {
 		t.Fatalf("newer is %+v", newer)
 	}
-	a.says("docs", "newer version available")
+	// The Console offers it as an update: list does not.
+	if strings.Contains(a.line("docs"), "newer version") {
+		t.Fatalf("list offers the newer version of a synced skill: %s", a.line("docs"))
+	}
 
 	// The account checks it as an update: fetched into .staged, with its changes against the account's version.
 	var source map[string]any
