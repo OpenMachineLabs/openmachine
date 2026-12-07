@@ -511,7 +511,7 @@ func TestSkillsAnUpdatesBaseFromTheTeamSpace(t *testing.T) {
 	n := skNetwork(t)
 	a := n.teamed(n.a)
 	v, origin := n.hosted()
-	n.until("A to sync with the team", func() bool { return a.lock().Team == "lab" })
+	n.until("A to sync with the team", func() bool { return a.exists(".openmachine/skills.lock") && a.lock().Team == "lab" })
 	const repo = "git.example.com/team/skills.git"
 	v.commit(repo, "main", "skills/docs/SKILL.md", skMD("docs", "# Docs 3\n"))
 	first := n.cloud.put("docs", skTar(t, false, skEntry{name: "docs/SKILL.md", text: skMD("docs", "# Docs 1\n")}), "dev_1")
