@@ -61,7 +61,7 @@ func TestMemoryForget(t *testing.T) {
 		strings.Join(lines[2], "\t") != "mentioned in "+mention || !strings.HasSuffix(lines[3][0], " archive person: forgotten") || !strings.HasSuffix(out, "\n"+memForgotten) {
 		t.Errorf("forget printed %q", out)
 	}
-	// The stub: the keys that stay, in order, provenance, the forget, and no body; 0600.
+	// The stub: the keys that stay, in order, provenance without the machine's name, the forget, and no body; 0600.
 	keys := func(id string, stay ...string) bool {
 		b, _ := os.ReadFile(m.path(id))
 		var got []string
@@ -70,7 +70,7 @@ func TestMemoryForget(t *testing.T) {
 				got = append(got, key)
 			}
 		}
-		return slices.Equal(got, append(append([]string{"id", "created"}, stay...), "om_tool", "om_version", "om_forgotten", "om_forgotten_by", "om_forgotten_reason"))
+		return slices.Equal(got, append(append([]string{"id", "created"}, stay...), "om_tool", "om_version", "om_machine_id", "om_forgotten", "om_forgotten_by", "om_forgotten_reason"))
 	}
 	b, _ := os.ReadFile(m.path(note))
 	if !keys(note, "kind") || !strings.HasSuffix(string(b), "\nom_forgotten_reason: \"it named a private host\"\n---\n") ||

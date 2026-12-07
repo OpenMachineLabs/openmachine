@@ -48,12 +48,14 @@ var (
 )
 
 // A Switch is ~/.openmachine/memory-sync.json: whether this machine syncs; the account it was
-// turned on in, "" until the daemon fills it in; and whether stopping removed what it got.
+// turned on in, "" until the daemon fills it in; whether stopping removed what it got; and the
+// names of the machines the account last said Connections keep it from copying, while it is on.
 type Switch struct {
-	V       int    `json:"v"`
-	On      bool   `json:"on"`
-	Account string `json:"account"`
-	Removed bool   `json:"removed"`
+	V       int      `json:"v"`
+	On      bool     `json:"on"`
+	Account string   `json:"account"`
+	Removed bool     `json:"removed"`
+	Blocked []string `json:"blocked,omitempty"`
 }
 
 // readSwitch reads the switch of the store in home: missing or unreadable is off.
@@ -122,12 +124,13 @@ func locked(home string, f func() error) error {
 }
 
 // Bind reads the switch and binds it to the account of the lease held, given as "" without
-// one: under the lock, it fills in a switch turned on since, under a person's account, and
-// turns off, written so, one of another account or under a team's. started reports that it
-// filled the account in, which is how the daemon knows sync was turned on. A switch that needs
-// neither is read without the lock, so a machine that never synced gets no store folder.
+// one: under the lock, it fills in a switch turned on since, under a person's account, turns
+// off, written so, one of another account or under a team's, and drops the blocked names
+// without a lease. started reports that it filled the account in, which is how the daemon
+// knows sync was turned on. A switch that needs none of them is read without the lock, so a
+// machine that never synced gets no store folder.
 func Bind(home, account string, person bool) (s Switch, started bool, err error) {
-	bound := func() bool { return !s.On || account == "" || person && s.Account == account }
+	bound := func() bool { return !s.On || account == "" && len(s.Blocked) == 0 || person && s.Account == account }
 	if s = readSwitch(home); bound() {
 		return s, false, nil
 	}
@@ -135,21 +138,47 @@ func Bind(home, account string, person bool) (s Switch, started bool, err error)
 		switch s = readSwitch(home); {
 		case bound():
 			return nil
+		case account == "":
+			s.Blocked = nil
 		case person && s.Account == "":
 			s.Account, started = account, true
 		default:
-			s.On = false
+			s.On, s.Blocked = false, nil
 		}
 		return s.write(home)
 	})
 	return s, started, err
 }
 
+// Block keeps the names of the machines the account says Connections keep this one from
+// copying, each one Console gives, while the switch is on in that account; it writes only a
+// change.
+func Block(home, account string, names []string) error {
+	names = slices.DeleteFunc(slices.Clone(names), func(name string) bool { return !consoleName(name) })
+	keep := func(s Switch) bool { return s.On && s.Account == account && !slices.Equal(s.Blocked, names) }
+	if !keep(readSwitch(home)) {
+		return nil
+	}
+	return locked(home, func() error {
+		s := readSwitch(home)
+		if !keep(s) {
+			return nil
+		}
+		s.Blocked = names
+		return s.write(home)
+	})
+}
+
 // sync is om memory sync: on; off, which with remove also deletes what this machine got from
-// the person's other machines; with no word, how it stands, read without the lock.
+// the person's other machines; with no word, how it stands, read without the lock, and the
+// machines Connections keep it from copying, one a line.
 func (c *command) sync(words []string, remove bool) error {
 	if len(words) == 0 {
-		fmt.Fprintln(c.stdout, map[bool]string{true: "on", false: "off"}[readSwitch(c.home).On])
+		s := readSwitch(c.home)
+		fmt.Fprintln(c.stdout, map[bool]string{true: "on", false: "off"}[s.On])
+		for _, name := range s.Blocked {
+			fmt.Fprintln(c.stdout, "blocked "+name)
+		}
 		return nil
 	}
 	if words[0] == "on" {

@@ -62,12 +62,14 @@ type memoryPeer struct {
 	Digest string `json:"digest"`
 }
 
-// A memoryReply is the account's answer to a report.
+// A memoryReply is the account's answer to a report: Blocked names the machines that would be
+// peers but Connections keep this one from copying.
 type memoryReply struct {
-	V     int          `json:"v"`
-	Tag   string       `json:"tag"`
-	Peers []memoryPeer `json:"peers"`
-	Want  *struct {
+	V       int          `json:"v"`
+	Tag     string       `json:"tag"`
+	Peers   []memoryPeer `json:"peers"`
+	Blocked []string     `json:"blocked"`
+	Want    *struct {
 		ID     string `json:"id"`
 		Memory *bool  `json:"memory"`
 		Sync   *bool  `json:"sync"`
@@ -327,6 +329,9 @@ func (s *MemorySync) report(ctx context.Context, news bool) bool {
 	s.mu.Lock()
 	s.reply = &reply
 	s.mu.Unlock()
+	if err := memory.Block(s.home, s.m.Account(), reply.Blocked); err != nil {
+		log.Printf("native: memory: %v", err)
+	}
 	return true
 }
 

@@ -221,10 +221,19 @@ func (c *command) load(whole func(name string) bool, warn io.Writer) {
 	c.names = readComputer(c.home)
 }
 
-// write creates one file in folder, as the store's write does, and says in it what wrote it.
-// The first write of a temporary folder makes its own store, once nothing refuses the file.
+// write creates one file in folder, as the store's write does, and says in it what wrote it:
+// the agent, the om and this computer, by its name in Console for the person and its device ID,
+// which never changes, for agents; each that cannot be read is left out. The first write of a
+// temporary folder makes its own store, once nothing refuses the file.
 func (c *command) write(folder, prefix, front, body string) (*doc, error) {
-	return c.store.write(folder, prefix, c.by+front, body, c.claim)
+	by := c.by
+	if c.names.name != "" {
+		by += "om_machine: " + quote(c.names.name) + "\n"
+	}
+	if c.names.id != "" {
+		by += "om_machine_id: " + quote(c.names.id) + "\n"
+	}
+	return c.store.write(folder, prefix, by+front, body, c.claim)
 }
 
 // how says how to update Open Machine on this computer.

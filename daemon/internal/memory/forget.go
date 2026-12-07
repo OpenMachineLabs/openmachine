@@ -123,6 +123,10 @@ func (d *doc) kept() string {
 	if toolName.MatchString(d.str("om_tool")) && release.MatchString(d.str("om_version")) {
 		text += "om_tool: " + quote(d.str("om_tool")) + "\nom_version: " + quote(d.str("om_version")) + "\n"
 	}
+	// The machine's name may hold a person's name: only its device ID stays.
+	if deviceID.MatchString(d.str("om_machine_id")) {
+		text += "om_machine_id: " + quote(d.str("om_machine_id")) + "\n"
+	}
 	return text
 }
 
