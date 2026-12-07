@@ -503,3 +503,56 @@ func TestSkillsATeamReviewsWhatItsMachineAdds(t *testing.T) {
 		t.Fatalf("A after the team approved notes:\n%s", a.tree())
 	}
 }
+
+// TestSkillsAnUpdatesBaseFromTheTeamSpace: an update import on a team's machine shows its
+// changes against the team's version, which the machine gets from the team space when it
+// does not hold it, never from another machine.
+func TestSkillsAnUpdatesBaseFromTheTeamSpace(t *testing.T) {
+	n := skNetwork(t)
+	a := n.teamed(n.a)
+	v, origin := n.hosted()
+	n.until("A to sync with the team", func() bool { return a.lock().Team == "lab" })
+	const repo = "git.example.com/team/skills.git"
+	v.commit(repo, "main", "skills/docs/SKILL.md", skMD("docs", "# Docs 3\n"))
+	first := n.cloud.put("docs", skTar(t, false, skEntry{name: "docs/SKILL.md", text: skMD("docs", "# Docs 1\n")}), "dev_1")
+	n.settle()
+	if !a.has("docs", first) {
+		t.Fatalf("A did not install docs:\n%s", a.tree())
+	}
+	// A keeps its edited copy when the team's version moves on, so it does not hold that version.
+	a.write(".openmachine/skills/personal/docs/SKILL.md", skMD("docs", "# Docs, edited\n"))
+	second := skTar(t, false, skEntry{name: "docs/SKILL.md", text: skMD("docs", "# Docs 2\n")})
+	_, base, err := scExport(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.cloud.do(func() {
+		s := n.cloud.skills["personal/docs"]
+		s.version, s.versions, s.change = &base, append(s.versions, base), s.change+1
+		n.cloud.space["personal/docs "+base] = second
+	})
+	n.settle()
+	asked := func() int {
+		count := 0
+		for _, p := range n.cloud.posts("dev_1", "skills/version") {
+			if strings.Contains(string(p.body), base) {
+				count++
+			}
+		}
+		return count
+	}
+	if asked() != 0 || a.digest("docs") != first {
+		t.Fatalf("A before the import: asked the space %d times\n%s", asked(), a.read(".openmachine/skills.lock"))
+	}
+
+	id, result := a.imported(map[string]any{"kind": "update", "key": "personal/docs",
+		"source": map[string]any{"type": "git", "url": origin + "/git/" + repo, "ref": "main", "commit": nil, "path": "skills/docs"}})
+	found := n.cloud.found("dev_1", id, "docs")
+	if result["state"] != "ready" || found == nil || found.Changes == nil || found.Changes.Base == nil || *found.Changes.Base != base ||
+		!slices.Equal(found.Changes.Changed, []string{"SKILL.md"}) {
+		t.Fatalf("the update's result: %v", result)
+	}
+	if asked() != 1 || len(a.exports()) != 0 {
+		t.Fatalf("A asked the space for the base %d times, and exported %v", asked(), a.exports())
+	}
+}
