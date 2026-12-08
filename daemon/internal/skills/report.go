@@ -208,6 +208,9 @@ type Report struct {
 	results []string           // the import results it carries, by ID
 }
 
+// Results reports whether r carries an import's result.
+func (r *Report) Results() bool { return len(r.results) > 0 }
+
 type wireEntry struct {
 	Key    string      `json:"key"`
 	Digest *string     `json:"digest"`

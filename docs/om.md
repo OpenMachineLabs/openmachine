@@ -715,9 +715,10 @@ stands.
   machine with nothing new sends one report a day.
 - **The report** holds each skill's name, version ID, state, source without
   its user and password, approval and findings, and of a version to review
-  its description, its file names and sizes, and which files changed. A
-  file's content goes to Cloud only when the Console reads that file, from
-  a machine that holds the version.
+  its description, its file names and sizes, and which files changed.
+  Files' content goes to Cloud only when the Console opens a file, from a
+  machine that holds its version: that file, then the version's others that
+  fit in 3 MiB.
 - **The reply** says which version of each skill the account uses, whether
   it is disabled or paused, which machines hold it, and which versions this
   machine keeps for the others. A disabled or paused skill loses its links

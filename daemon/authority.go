@@ -147,15 +147,25 @@ type Device interface {
 
 // SkillsFrame is what one of Cloud's frames says of the account's skills and memory: a lease
 // or a renewal with the account's tags, each nil from a team's presence or a Cloud without
-// them; a change that asks this machine to read files for the Console; or another machine's
-// presence.
+// them; a change that asks this machine to read a version's files for the Console; or
+// another machine's presence.
 type SkillsFrame struct {
-	Lease    bool    // a lease or a renewal, with Tag and Memory
-	Tag      *string // the account's skills tag
-	Memory   *string // the account's memory tag
-	First    bool    // the first lease of a Code connection
-	Reads    bool    // the Console asks this machine to read files
-	Presence string  // the device a presence frame is of
+	Lease    bool        // a lease or a renewal, with Tag and Memory
+	Tag      *string     // the account's skills tag
+	Memory   *string     // the account's memory tag
+	First    bool        // the first lease of a Code connection
+	Read     *SkillsRead // the Console asks this machine to read a version's files
+	Presence string      // the device a presence frame is of
+}
+
+// SkillsRead is a read the Console asks of this machine: the files of the version Version of
+// the skill Key, File first, and what each was in the version Base, "" for none.
+type SkillsRead struct {
+	ID      string `json:"id"`
+	Key     string `json:"key"`
+	Version string `json:"version"`
+	File    string `json:"file"`
+	Base    string `json:"base"`
 }
 
 // Refusal is a machine's refusal of the Workspace folder at Index of its
@@ -530,7 +540,7 @@ type message struct {
 	Approval   *Approval         `json:"approval"`
 	Skills     *string           `json:"skills"` // the account's skills tag, on a lease and a renewal
 	Memory     *string           `json:"memory"` // and its memory tag
-	Reads      bool              `json:"reads"`  // a changed that asks this machine to read files
+	Read       *SkillsRead       `json:"read"`   // a changed that asks this machine to read files
 	ViewDevice                   // of a presence frame
 }
 
@@ -756,9 +766,9 @@ func (a *Authority) read(ctx context.Context, conn *websocket.Conn, mu *sync.Mut
 		a.mu.Unlock()
 		switch m.Type {
 		case "changed":
-			if m.Reads {
+			if m.Read != nil {
 				// Sent to this machine alone, for files the person opens in the Console: nothing else changed.
-				a.device.Skills(SkillsFrame{Reads: true})
+				a.device.Skills(SkillsFrame{Read: m.Read})
 				continue
 			}
 			a.ask()

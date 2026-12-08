@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,7 +11,7 @@ import (
 )
 
 // What Cloud's frames say of the account's skills reaches the device: the tag of a lease and
-// of a renewal, a changed that asks for reads, and another machine's presence.
+// of a renewal, a changed that carries a read, and another machine's presence.
 func TestSkillsFrames(t *testing.T) {
 	c, e, _ := start(t)
 	frames := make(chan daemon.SkillsFrame, 16)
@@ -26,7 +27,7 @@ func TestSkillsFrames(t *testing.T) {
 		}
 	}
 	tagged := func(f daemon.SkillsFrame, tag string, first bool) bool {
-		return f.Lease && f.Tag != nil && *f.Tag == tag && f.First == first && !f.Reads && f.Presence == ""
+		return f.Lease && f.Tag != nil && *f.Tag == tag && f.First == first && f.Read == nil && f.Presence == ""
 	}
 	p := c.presence()
 
@@ -73,18 +74,37 @@ func TestSkillsFrames(t *testing.T) {
 		t.Fatalf("a later lease told the device %+v", f)
 	}
 
-	// A changed with reads asks for the reads alone: nothing else changed.
+	// A changed with a read asks for the read alone: nothing else changed, and nothing is renewed.
 	changes := e.changes.Load()
-	p.write(map[string]any{"type": "changed", "reads": true})
-	if f := next("a changed with reads"); !f.Reads || f.Lease || f.Tag != nil || f.Presence != "" {
-		t.Fatalf("a changed with reads told the device %+v", f)
+	read := daemon.SkillsRead{ID: "rd_" + strings.Repeat("a", 24), Key: "personal/pdf", Version: "sha256:" + strings.Repeat("1", 64), File: "SKILL.md", Base: "sha256:" + strings.Repeat("2", 64)}
+	p.write(map[string]any{"type": "changed", "read": read})
+	if f := next("a changed with a read"); f.Read == nil || *f.Read != read || f.Lease || f.Tag != nil || f.Presence != "" {
+		t.Fatalf("a changed with a read told the device %+v", f)
 	}
 	if e.changes.Load() != changes {
-		t.Fatal("a changed with reads was told as a change")
+		t.Fatal("a changed with a read was told as a change")
+	}
+	// A base of null is none.
+	p.write(map[string]any{"type": "changed", "read": map[string]any{"id": read.ID, "key": read.Key, "version": read.Version, "file": read.File, "base": nil}})
+	if f := next("a changed with a read"); f.Read == nil || f.Read.Base != "" || f.Read.File != read.File {
+		t.Fatalf("a changed with a read whose base is null told the device %+v", f)
+	}
+	// Neither renewed: the next frame the machine sends confirms an update Cloud asks for.
+	e.updates.Store(true)
+	p.write(map[string]string{"type": "update", "id": strings.Repeat("0", 32)})
+	e.want(t, "update")
+	if m := p.read(); m["type"] != "updating" {
+		t.Fatalf("frame %v after a changed with a read, want the update's confirmation", m)
+	}
+	// reads, of an older Cloud, is no field of a frame: a changed with it is a change.
+	p.write(map[string]any{"type": "changed", "reads": true})
+	p.write(map[string]any{"type": "renewed", "seq": p.renewal(), "ttl_ms": 60000, "skills": "tag-4"})
+	if f := next("a renewal"); !tagged(f, "tag-4", false) || e.changes.Load() != changes+1 {
+		t.Fatalf("a changed with reads told the device %+v", f)
 	}
 	// Another machine's presence.
 	p.write(map[string]any{"type": "presence", "device_id": "dev_9", "name": "linux-9", "online": true})
-	if f := next("a presence"); f.Presence != "dev_9" || f.Lease || f.Reads {
+	if f := next("a presence"); f.Presence != "dev_9" || f.Lease || f.Read != nil {
 		t.Fatalf("a presence told the device %+v", f)
 	}
 	select {
