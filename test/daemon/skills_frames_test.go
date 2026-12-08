@@ -89,6 +89,13 @@ func TestSkillsFrames(t *testing.T) {
 	if f := next("a changed with a read"); f.Read == nil || f.Read.Base != "" || f.Read.File != read.File {
 		t.Fatalf("a changed with a read whose base is null told the device %+v", f)
 	}
+	// Neither renewed: the next frame the machine sends confirms an update Cloud asks for.
+	e.updates.Store(true)
+	p.write(map[string]string{"type": "update", "id": strings.Repeat("0", 32)})
+	e.want(t, "update")
+	if m := p.read(); m["type"] != "updating" {
+		t.Fatalf("frame %v after a changed with a read, want the update's confirmation", m)
+	}
 	// reads, of an older Cloud, is no field of a frame: a changed with it is a change.
 	p.write(map[string]any{"type": "changed", "reads": true})
 	p.write(map[string]any{"type": "renewed", "seq": p.renewal(), "ttl_ms": 60000, "skills": "tag-4"})

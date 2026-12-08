@@ -494,18 +494,19 @@ func (s *reporter) spend(ctx context.Context, limit int, not time.Time) bool {
 }
 
 // answer answers the Console's read r with one signed request, under a current lease with a
-// target: the version's files as skills.Files gives them.
+// target: the version's files as skills.Files gives them. Cloud waits 30 seconds for it, so
+// one that cannot go by then is not sent.
 func (s *SkillsSync) answer(ctx context.Context, r *SkillsRead) {
 	if lease := s.m.Lease(); lease == nil || lease.Target == nil {
 		return
 	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	body := skills.Files(s.sync.Home(), r.ID, r.Key, r.Version, r.File, r.Base)
 	if !s.spend(ctx, skillsSigned, time.Time{}) {
 		return
 	}
-	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	s.m.Post(rctx, "skills/file", "application/json", body, 1024)
+	s.m.Post(ctx, "skills/file", "application/json", body, 1024)
 }
 
 // upload reads an uploaded file's bytes from Cloud, once, and its name.

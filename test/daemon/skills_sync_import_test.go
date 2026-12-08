@@ -426,21 +426,6 @@ func TestSkillsReads(t *testing.T) {
 		t.Fatalf("the read's answer: %v", answer)
 	}
 
-	// A version past 3 MiB: what does not fit is left out, and smaller files after it still go.
-	line := strings.Repeat("a line of text\n", (1<<20-1024)/15)
-	for _, name := range []string{"a.md", "b.md", "c.md"} {
-		a.write("src/big/"+name, line)
-	}
-	a.write("src/big/d.md", "d\n")
-	big := a.added("big", "# Big\n")
-	var paths []string
-	for _, f := range a.asked("big", big, "SKILL.md", "")["files"].([]any) {
-		paths = append(paths, f.(map[string]any)["path"].(string))
-	}
-	if !slices.Equal(paths, []string{"SKILL.md", "a.md", "b.md", "d.md"}) {
-		t.Fatalf("a version past 3 MiB answered %v", paths)
-	}
-
 	// Never a path outside the version's files, a link, or a version it does not hold.
 	a.write("secret.txt", "a secret\n")
 	if err := os.Symlink(a.path("secret.txt"), a.path(".openmachine/skills/personal/.versions/pdf/"+strings.TrimPrefix(v1, "sha256:")+"/link.md")); err != nil {
@@ -475,6 +460,21 @@ func TestSkillsReads(t *testing.T) {
 	}
 	close(gate)
 	n.settle()
+
+	// A version past 3 MiB: what does not fit is left out, and smaller files after it still go.
+	line := strings.Repeat("a line of text\n", (1<<20-1024)/15)
+	for _, name := range []string{"a.md", "b.md", "c.md"} {
+		a.write("src/big/"+name, line)
+	}
+	a.write("src/big/d.md", "d\n")
+	big := a.added("big", "# Big\n")
+	var paths []string
+	for _, f := range a.asked("big", big, "SKILL.md", "")["files"].([]any) {
+		paths = append(paths, f.(map[string]any)["path"].(string))
+	}
+	if !slices.Equal(paths, []string{"SKILL.md", "a.md", "b.md", "d.md"}) {
+		t.Fatalf("a version past 3 MiB answered %v", paths)
+	}
 
 	// Signed out, nothing is sent.
 	a.set(func() { a.signedIn = false })

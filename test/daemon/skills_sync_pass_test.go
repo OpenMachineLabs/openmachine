@@ -579,7 +579,9 @@ func TestSkillsSignedRequestsAreLimited(t *testing.T) {
 		a.ok("", []string{"disable", "enable"}[i%2], "pdf")
 		time.Sleep(30 * time.Millisecond)
 	}
-	n.until("every read to be answered", func() bool { return n.cloud.answer(ids[len(ids)-1]) != nil })
+	n.until("every read to be answered", func() bool {
+		return !slices.ContainsFunc(ids, func(id string) bool { return n.cloud.answer(id) == nil })
+	})
 	n.until("the last report", func() bool { e := n.cloud.last("dev_1", "pdf"); return e != nil && e.Off })
 	var times []time.Time
 	n.cloud.set(func() { times = slices.Clone(n.cloud.times) })
