@@ -36,7 +36,7 @@ var (
 	scImport  = regexp.MustCompile(`^im_[0-9a-f]{24}$`)
 	scRead    = regexp.MustCompile(`^rd_[0-9a-f]{24}$`)
 	scBase64  = regexp.MustCompile(`^[A-Za-z0-9+/]*={0,2}$`)
-	scRoute   = regexp.MustCompile(`^/api/devices/([A-Za-z0-9_-]{1,128})/(challenge|skills|skills/upload|skills/reads|skills/file|skills/version|skills/store|memory)$`)
+	scRoute   = regexp.MustCompile(`^/api/devices/([A-Za-z0-9_-]{1,128})/(challenge|skills|skills/upload|skills/file|skills/version|skills/store|memory)$`)
 	scRules   = []string{"script", "run-on-load", "permissions", "pipe-to-shell", "decode-run", "secrets", "send-out", "override", "hidden", "secret"}
 	scStates  = []string{"failed", "conflict", "review", "waiting", "edited", "off", "installed"}
 	scSources = []string{"dir", "file", "archive", "upload", "promoted"}
@@ -499,7 +499,6 @@ type scMachine struct {
 	sent                       [][]byte                  // and what it was
 	imports                    []map[string]any          // the imports asked of it
 	results                    map[string]map[string]any // their results
-	reads                      []map[string]any
 	keep                       []string
 	memory                     scMemory
 	space                      []scPost // its requests to the team space's routes
@@ -611,24 +610,28 @@ func (c *stubCloud) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	case "memory":
 		c.memoryReport(w, route[1], m, body)
-	case "skills/reads":
-		if string(body) != `{"v":1}` {
-			c.t.Errorf("a reads call of %s", body)
-			c.refuse(w, 400, "invalid_fields")
-			return
-		}
-		json.NewEncoder(w).Encode(map[string]any{"v": 1, "reads": append([]map[string]any{}, m.reads...)})
-		m.reads = nil
 	case "skills/file":
-		f, err := scFields(body, []string{"v", "id", "text", "before"})
-		if err == nil && (scMatch(f["text"], scBase64, false) != nil || scMatch(f["before"], scBase64, true) != nil) {
-			err = fmt.Errorf("not base64")
-		} else if err != nil {
-			if f, err = scFields(body, []string{"v", "id", "code"}); err == nil && string(f["code"]) != `"not_held"` && string(f["code"]) != `"not_file"` {
-				err = fmt.Errorf("a code %s", f["code"])
+		// A read's answer, within 3 MiB: a code, or 1 to 512 files, each its text with what it was
+		// before, or binary.
+		f, err := scFields(body, []string{"v", "id", "files"})
+		if err == nil {
+			var files []json.RawMessage
+			if json.Unmarshal(f["files"], &files) != nil || len(files) < 1 || len(files) > 512 {
+				err = fmt.Errorf("not files: %.200s", f["files"])
 			}
+			for _, raw := range files {
+				text, notText := scFields(raw, []string{"path", "text"}, "before")
+				binary, notBinary := scFields(raw, []string{"path", "binary"})
+				switch {
+				case notText == nil && (scPath(text["path"], false) != nil || scMatch(text["text"], scBase64, false) != nil || text["before"] != nil && scMatch(text["before"], scBase64, false) != nil),
+					notText != nil && (notBinary != nil || scPath(binary["path"], false) != nil || string(binary["binary"]) != "true"):
+					err = fmt.Errorf("not a file: %.200s", raw)
+				}
+			}
+		} else if f, err = scFields(body, []string{"v", "id", "code"}); err == nil && string(f["code"]) != `"not_held"` && string(f["code"]) != `"not_file"` {
+			err = fmt.Errorf("a code %s", f["code"])
 		}
-		if err != nil || string(f["v"]) != "1" || scMatch(f["id"], scRead, false) != nil {
+		if err != nil || len(body) > 3<<20 || r.Header.Get("Content-Type") != "application/json" || string(f["v"]) != "1" || scMatch(f["id"], scRead, false) != nil {
 			c.t.Errorf("a file answer of %.200s: %v", body, err)
 			c.refuse(w, 400, "invalid_fields")
 			return
@@ -1223,16 +1226,12 @@ func (c *stubCloud) set(change func()) {
 // detail is an entry's detail as text.
 func (e *scEntry) detail() string { return strings.TrimSpace(string(e.Detail)) }
 
-// read asks a machine for a file's text, as the Console does when the person opens it, and
-// returns the read's ID.
-func (c *stubCloud) read(device, name, version, file string, base *string) string {
+// read is a new read's ID, as the Console makes one when the person opens a file.
+func (c *stubCloud) read() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.tags++
-	id := fmt.Sprintf("rd_%024x", c.tags)
-	m := c.machine(device)
-	m.reads = append(m.reads, map[string]any{"id": id, "key": "personal/" + name, "version": version, "file": file, "base": base})
-	return id
+	return fmt.Sprintf("rd_%024x", c.tags)
 }
 
 // answer is what a machine answered a read with, nil before it did.

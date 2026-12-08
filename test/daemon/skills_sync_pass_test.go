@@ -211,6 +211,26 @@ func TestSkillsSyncOnlyOnAChange(t *testing.T) {
 	})
 }
 
+// TestSkillsResultGoesAtOnce: a report that carries an import's result does not wait for the
+// time between reports, here an hour; any other does.
+func TestSkillsResultGoesAtOnce(t *testing.T) {
+	n := skNetwork(t)
+	a := n.a
+	a.halt()
+	a.times.Between = time.Hour
+	// The job is there when the machine starts, so its first report, which waits for none before it, gets it.
+	id := n.cloud.ask("dev_1", map[string]any{"kind": "upload"}, []byte("SKILL.md"), []byte(skMD("single", "# One file\n")))
+	a.start()
+	a.frame(false)
+	n.until("the import's result", func() bool { return n.cloud.result("dev_1", id) != nil })
+	from := a.sent()
+	a.added("pdf", "# PDF\n")
+	time.Sleep(time.Second)
+	if got := a.sent() - from; got != 0 {
+		t.Fatalf("%d reports within a second of the result, with an hour between reports", got)
+	}
+}
+
 // TestSkillsLockChangeIsReportedWithinFifteenSeconds runs a sync at the daemon's own times.
 func TestSkillsLockChangeIsReportedWithinFifteenSeconds(t *testing.T) {
 	if testing.Short() {
@@ -551,10 +571,9 @@ func TestSkillsSignedRequestsAreLimited(t *testing.T) {
 	version := a.added("pdf", "# PDF\n")
 	n.until("the account to have pdf", func() bool { return n.cloud.last("dev_1", "pdf") != nil })
 	var ids []string
-	for range 16 {
-		ids = append(ids, n.cloud.read("dev_1", "pdf", version, "SKILL.md", nil))
+	for range 20 {
+		ids = append(ids, a.opens("pdf", version, "SKILL.md", ""))
 	}
-	a.sync.Frame(daemon.SkillsFrame{Reads: true})
 	// Reports go on meanwhile, and wait behind file answers.
 	for i := range 5 {
 		a.ok("", []string{"disable", "enable"}[i%2], "pdf")
@@ -564,8 +583,8 @@ func TestSkillsSignedRequestsAreLimited(t *testing.T) {
 	n.until("the last report", func() bool { e := n.cloud.last("dev_1", "pdf"); return e != nil && e.Off })
 	var times []time.Time
 	n.cloud.set(func() { times = slices.Clone(n.cloud.times) })
-	if len(times) < 19 {
-		t.Fatalf("%d signed requests, want a report, the reads call, 16 answers and a report", len(times))
+	if len(times) < 22 {
+		t.Fatalf("%d signed requests, want a report, 20 answers and a report", len(times))
 	}
 	for i := range times {
 		if j := i + 12; j < len(times) && times[j].Sub(times[i]) < a.times.Minute-50*time.Millisecond {

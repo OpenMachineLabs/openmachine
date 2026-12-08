@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -31,7 +30,7 @@ const (
 	skillsUpload = 16 << 20  // an uploaded file's
 	skillsExport = 18 << 20  // one version's tar from another machine: a skill's limit and its headers
 	skillsSigned = 12        // signed skills requests in any minute
-	skillsOther  = 10        // of them, those that are neither a file's answer nor a reads call
+	skillsOther  = 10        // of them, those other than a file's answer
 )
 
 // SkillsMachine is the daemon side of a SkillsSync and a MemorySync: this machine's lease,
@@ -49,9 +48,8 @@ type SkillsMachine interface {
 	// Online reports whether the account view shows a device Online.
 	Online(deviceID string) bool
 	// Post makes one signed request of this device's to a device route: skills, the skills
-	// report's, skills/upload, skills/reads, skills/file, skills/version, skills/store or
-	// memory, with a body of contentType. It returns the status, the headers and at most
-	// limit bytes.
+	// report's, skills/upload, skills/file, skills/version, skills/store or memory, with a
+	// body of contentType. It returns the status, the headers and at most limit bytes.
 	Post(ctx context.Context, route, contentType string, body []byte, limit int64) (status int, header http.Header, answer []byte, err error)
 	// Dial opens an OM SSH stream to the machine alias names, for the app named.
 	Dial(alias, app string) (net.Conn, error)
@@ -125,10 +123,9 @@ type SkillsSync struct {
 	sync *skills.Sync
 
 	// Under mu.
-	reading bool            // a reads call runs
-	reread  bool            // one more follows it
-	waited  []string        // the machines a skill here waits for
-	run     context.Context // Run's, which reads calls end with
+	answering int             // the file answers in flight
+	waited    []string        // the machines a skill here waits for
+	run       context.Context // Run's, which file answers end with
 
 	// The pass's own.
 	last     []byte            // the last reply
@@ -218,8 +215,18 @@ func (s *reporter) ready(news bool) bool {
 // Frame is told what one of Cloud's frames says of the account's skills.
 func (s *SkillsSync) Frame(f SkillsFrame) {
 	switch {
-	case f.Reads:
-		s.reads()
+	case f.Read != nil:
+		// Answered outside the pass, which may be waiting on a fetch, and counted first so Idle sees it.
+		s.mu.Lock()
+		s.answering++
+		ctx := s.run
+		s.mu.Unlock()
+		go func() {
+			s.answer(ctx, f.Read)
+			s.mu.Lock()
+			s.answering--
+			s.mu.Unlock()
+		}()
 	case f.Presence != "":
 		s.mu.Lock()
 		waited := slices.Contains(s.waited, f.Presence)
@@ -394,7 +401,12 @@ func (s *SkillsSync) pass(ctx context.Context, w skillsWant) {
 			}
 			return
 		}
-		if !s.spend(ctx, skillsOther, s.reported.Add(s.t.Between)) {
+		// A report carrying an import's result goes at once: the person waits for it.
+		not := s.reported.Add(s.t.Between)
+		if report.Results() {
+			not = time.Time{}
+		}
+		if !s.spend(ctx, skillsOther, not) {
 			return
 		}
 		s.reported = time.Now()
@@ -439,11 +451,11 @@ func (s *SkillsSync) pass(ctx context.Context, w skillsWant) {
 	}
 }
 
-// Idle reports whether no pass runs and none is asked for, nor a reads call.
+// Idle reports whether no pass runs and none is asked for, nor a file's answer.
 func (s *SkillsSync) Idle() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return !s.wants.any && !s.busy.Load() && !s.reading
+	return !s.wants.any && !s.busy.Load() && s.answering == 0
 }
 
 // noteWaiting keeps the machines a skill here waits for, whose presence begins a pass.
@@ -455,8 +467,8 @@ func (s *SkillsSync) noteWaiting() {
 }
 
 // spend waits for one of the signed requests this sync makes in any minute, at most limit
-// of them, and takes it: skills' reads calls and file answers may take all 12, the rest only
-// 10, so two are always left for a read; memory's reports, 6. It also waits until not before.
+// of them, and takes it: skills' file answers may take all 12, the rest only 10, so two are
+// always left for a read; memory's reports, 6. It also waits until not before.
 // It reports false when ctx ended first.
 func (s *reporter) spend(ctx context.Context, limit int, not time.Time) bool {
 	for {
@@ -481,75 +493,19 @@ func (s *reporter) spend(ctx context.Context, limit int, not time.Time) bool {
 	}
 }
 
-// reads calls the reads route and answers each file the Console asks this machine to read,
-// outside the pass, one call at a time: one asked for during a call brings one more after it.
-func (s *SkillsSync) reads() {
-	s.mu.Lock()
-	if s.reading {
-		s.reread = true
-		s.mu.Unlock()
+// answer answers the Console's read r with one signed request, under a current lease with a
+// target: the version's files as skills.Files gives them.
+func (s *SkillsSync) answer(ctx context.Context, r *SkillsRead) {
+	if lease := s.m.Lease(); lease == nil || lease.Target == nil {
 		return
 	}
-	s.reading = true
-	ctx := s.run
-	s.mu.Unlock()
-	go func() {
-		for {
-			s.read(ctx)
-			s.mu.Lock()
-			if !s.reread || ctx.Err() != nil {
-				s.reading = false
-				s.mu.Unlock()
-				return
-			}
-			s.reread = false
-			s.mu.Unlock()
-		}
-	}()
-}
-
-// read is one reads call, and its files' answers.
-func (s *SkillsSync) read(ctx context.Context) {
-	if lease := s.m.Lease(); lease == nil || lease.Target == nil || !s.spend(ctx, skillsSigned, time.Time{}) {
+	body := skills.Files(s.sync.Home(), r.ID, r.Key, r.Version, r.File, r.Base)
+	if !s.spend(ctx, skillsSigned, time.Time{}) {
 		return
 	}
 	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	status, _, body, err := s.m.Post(rctx, "skills/reads", "application/json", []byte(`{"v":1}`), skillsReply)
-	cancel()
-	var asked struct {
-		Reads []struct {
-			ID      string  `json:"id"`
-			Key     string  `json:"key"`
-			Version string  `json:"version"`
-			File    string  `json:"file"`
-			Base    *string `json:"base"`
-		} `json:"reads"`
-	}
-	if err != nil || status != http.StatusOK || json.Unmarshal(body, &asked) != nil {
-		return
-	}
-	for _, r := range asked.Reads {
-		base := ""
-		if r.Base != nil {
-			base = *r.Base
-		}
-		answer := map[string]any{"v": 1, "id": r.ID}
-		if text, before, code := skills.File(s.sync.Home(), r.Key, r.Version, r.File, base); code != "" {
-			answer["code"] = code
-		} else {
-			answer["text"], answer["before"] = base64.StdEncoding.EncodeToString(text), nil
-			if before != nil {
-				answer["before"] = base64.StdEncoding.EncodeToString(before)
-			}
-		}
-		raw, _ := json.Marshal(answer)
-		if !s.spend(ctx, skillsSigned, time.Time{}) {
-			return
-		}
-		rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		s.m.Post(rctx, "skills/file", "application/json", raw, 1024)
-		cancel()
-	}
+	defer cancel()
+	s.m.Post(rctx, "skills/file", "application/json", body, 1024)
 }
 
 // upload reads an uploaded file's bytes from Cloud, once, and its name.

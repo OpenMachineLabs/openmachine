@@ -3,9 +3,14 @@ package skills
 import (
 	"archive/tar"
 	"bufio"
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // errNotHeld is an export of a version this machine holds no copy of: exit 3, nothing printed.
@@ -77,39 +82,65 @@ func exported(name, digest string, data []byte) ([]file, *refusal) {
 // wrongVersion is a holder that sent other than the version asked for.
 var wrongVersion = &refusal{code: "wrong_version", text: "It sent something else."}
 
-// File reads one file of a version the machine of home holds, for the person who opens it in
-// the Console: text from the version digest of the skill key names, and before from the
-// version base names, nil when base is "" or not held. It reads only that version's own
-// copy in .versions or .staged, by ID, never the working copy: a regular file the version's
-// file list names, following no link. code is not_held or not_file when it cannot.
-func File(home, key, digest, name, base string) (text, before []byte, code string) {
+// maxAnswer is the most a read's answer may hold, as encoded.
+const maxAnswer = 3 << 20
+
+// Files is the answer to the Console's read id of the file name in the version digest of the
+// skill key, from the machine of home: the version's files, name first, then the others by
+// path, each while the answer stays within 3 MiB, one that does not fit left out. A file is
+// its text, with what it was before where the version base is held and the file changed
+// there, in bytes or mode; or binary when either is not UTF-8. It reads only the versions'
+// own copies in .versions or .staged, by ID, never the working copy, following no link. Its
+// code is not_held or not_file when it cannot.
+func Files(home, id, key, digest, name, base string) []byte {
 	if real, err := filepath.EvalSymlinks(home); err == nil {
 		home = real
 	}
 	s := newStore(home)
+	answer := map[string]any{"v": 1, "id": id}
 	skill, ok := keyed(key)
-	if !ok || !digestForm.MatchString(digest) {
-		return nil, nil, "not_held"
+	files, held := []file(nil), false
+	if ok && digestForm.MatchString(digest) {
+		files, held = s.held(skill, digest)
 	}
-	files, held := s.held(skill, digest)
-	if !held {
-		return nil, nil, "not_held"
+	at := slices.IndexFunc(files, func(f file) bool { return f.path == name })
+	switch {
+	case !held:
+		answer["code"] = "not_held"
+	case at < 0:
+		answer["code"] = "not_file"
 	}
-	read := func(files []file) []byte {
-		for _, f := range files {
-			if f.path == name {
-				return append([]byte{}, f.data...)
-			}
-		}
-		return nil
+	if answer["code"] != nil {
+		raw, _ := json.Marshal(answer)
+		return raw
 	}
-	if text = read(files); text == nil {
-		return nil, nil, "not_file"
-	}
+	before := map[string]file{}
 	if digestForm.MatchString(base) {
 		if old, held := s.held(skill, base); held {
-			before = read(old)
+			for _, f := range old {
+				before[f.path] = f
+			}
 		}
 	}
-	return text, before, ""
+	entries := []json.RawMessage{}
+	answer["files"] = entries
+	raw, _ := json.Marshal(answer)
+	size := len(raw)
+	for _, f := range slices.Concat(files[at:at+1], files[:at], files[at+1:]) {
+		entry := map[string]any{"path": f.path}
+		was, changed := before[f.path]
+		changed = changed && (was.exec != f.exec || !bytes.Equal(was.data, f.data))
+		if !utf8.Valid(f.data) || changed && !utf8.Valid(was.data) {
+			entry["binary"] = true
+		} else if entry["text"] = base64.StdEncoding.EncodeToString(f.data); changed {
+			entry["before"] = base64.StdEncoding.EncodeToString(was.data)
+		}
+		raw, _ := json.Marshal(entry)
+		if grown := size + len(raw) + min(len(entries), 1); grown <= maxAnswer {
+			entries, size = append(entries, raw), grown
+		}
+	}
+	answer["files"] = entries
+	raw, _ = json.Marshal(answer)
+	return raw
 }

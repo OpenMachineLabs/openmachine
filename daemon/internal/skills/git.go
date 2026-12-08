@@ -171,8 +171,10 @@ func (c *command) repository(r *request, wanted func(dir string) bool) (*haul, e
 		c.ssh = c.sshCommand(ctx, dir)
 	}
 
+	// The remote's branches and tags are read only when split needs them: a link to the
+	// repository's root fetches HEAD, and one whose path starts with a commit, that commit.
 	head, heads, tags := "HEAD", map[string]bool{}, map[string]bool{}
-	if r.commit == "" {
+	if r.commit == "" && (r.ref != "" || len(r.rest) > 0 && !commitForm.MatchString(r.rest[0])) {
 		out, err := c.git(ctx, dir, nil, "ls-remote", "--symref", "--", r.repository, "HEAD", "refs/heads/*", "refs/tags/*")
 		if err != nil {
 			return nil, unreadable(err)

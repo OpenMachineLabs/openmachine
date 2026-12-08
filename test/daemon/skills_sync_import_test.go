@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/netip"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -298,18 +299,71 @@ func TestSkillsDaemonFetchRules(t *testing.T) {
 			t.Fatalf("with Git 2.28 the report says git %v, and Git ran:\n%s", git, a.read("git.log"))
 		}
 	})
+
+	t.Run("the remote's refs are read only when a link needs them", func(t *testing.T) {
+		n := skNetwork(t)
+		a := n.a
+		v, origin := n.hosted()
+		const repo = "git.example.com/team/skills"
+		commit := v.commit(repo+".git", "main", "skills/docs/SKILL.md", skMD("docs", "# Docs\n"))
+		a.git = a.write("git.sh", "#!/bin/sh\necho \"$*\" >> "+a.path("git.log")+"\nexec git \"$@\"\n")
+		a.start()
+		digest := ""
+		for _, c := range []struct {
+			link, ref, fetched string
+			listed             bool
+		}{
+			{origin + "/git/" + repo + ".git", "", "HEAD", false},
+			{origin + "/git/" + repo + "/-/tree/" + commit + "/skills/docs", commit, commit, false},
+			{origin + "/git/" + repo + "/-/tree/main/skills/docs", "main", "refs/heads/main", true},
+		} {
+			os.Remove(a.path("git.log"))
+			id, result := a.imported(map[string]any{"kind": "link", "link": c.link})
+			docs := n.cloud.found("dev_1", id, "docs")
+			if result["state"] != "ready" || docs == nil {
+				t.Fatalf("%s: the link's result: %v", c.link, result)
+			}
+			var source struct{ Type, URL, Ref, Commit, Path string }
+			if err := jsonInto(docs.Source, &source); err != nil || source.Type != "git" || source.URL != origin+"/git/"+repo+".git" || source.Ref != c.ref ||
+				source.Commit != commit || source.Path != "skills/docs" || digest != "" && docs.Digest != digest {
+				t.Errorf("%s: docs came from %s as %s", c.link, docs.Source, docs.Digest)
+			}
+			digest = docs.Digest
+			if log := a.read("git.log"); strings.Contains(log, " ls-remote ") != c.listed || !strings.Contains(log, " fetch -q --no-tags --depth=1 --filter=blob:none origin "+c.fetched+"\n") {
+				t.Errorf("%s: Git ran:\n%s", c.link, log)
+			}
+		}
+	})
 }
 
-// read asks the machine for a file as the Console does: the read, then its changed with reads.
-func (m *skMachine) asked(name, version, file string, base *string) map[string]any {
-	m.t.Helper()
-	id := m.n.cloud.read(m.id, name, version, file, base)
+// opens asks the machine for a version's files as the Console does when the person opens
+// file, with a changed that carries the read, and returns the read's ID.
+func (m *skMachine) opens(name, version, file, base string) string {
+	id := m.n.cloud.read()
 	m.n.mu.Lock()
 	s := m.sync
 	m.n.mu.Unlock()
-	s.Frame(daemon.SkillsFrame{Reads: true})
+	s.Frame(daemon.SkillsFrame{Read: &daemon.SkillsRead{ID: id, Key: "personal/" + name, Version: version, File: file, Base: base}})
+	return id
+}
+
+// asked is the machine's answer to a read.
+func (m *skMachine) asked(name, version, file, base string) map[string]any {
+	m.t.Helper()
+	id := m.opens(name, version, file, base)
 	m.n.until("the read's answer", func() bool { return m.n.cloud.answer(id) != nil })
 	return m.n.cloud.answer(id)
+}
+
+// first is the text of the first file an answer carries.
+func first(t *testing.T, answer map[string]any) string {
+	t.Helper()
+	if files, _ := answer["files"].([]any); len(files) > 0 {
+		file, _ := files[0].(map[string]any)
+		return decoded(t, file["text"])
+	}
+	t.Fatalf("the read's answer: %v", answer)
+	return ""
 }
 
 func decoded(t *testing.T, field any) string {
@@ -322,51 +376,88 @@ func decoded(t *testing.T, field any) string {
 	return string(data)
 }
 
-// TestSkillsReads is acceptance 6's reads.
+// TestSkillsReads is acceptance 6's reads: one signed request answers each, with the files of
+// the version asked for, from its own copy.
 func TestSkillsReads(t *testing.T) {
 	n := skNetwork(t)
 	a, b := n.a, n.add("dev_2")
-	a.write("src/pdf/ref.md", "the first reference\n")
+	for name, text := range map[string]string{"ref.md": "the first reference\n", "empty.md": "", "run.txt": "run\n", "same.md": "same\n", "latin.txt": "caf\xe9\n"} {
+		a.write("src/pdf/"+name, text)
+	}
 	v1 := n.shared("pdf", "# PDF 1\n")
-	a.write("src/pdf/ref.md", "the second reference\n")
-	v2 := a.updated("pdf", "# PDF 2\n")
-	held := a.updated("pdf", skFinding1) // with findings: held in .staged
+	for name, text := range map[string]string{"ref.md": "the second reference\n", "empty.md": "now text\n", "latin.txt": "café\n", "a.md": "", "logo.png": "\x89PNG\r\n\x1a\n\xff"} {
+		a.write("src/pdf/"+name, text)
+	}
+	if err := os.Chmod(a.path("src/pdf/run.txt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	v2 := a.updated("pdf", "# PDF 2\n") // with a finding, an executable file: held in .staged
 	n.settle()
-	if !a.keeps("pdf", v1) || !a.has("pdf", v2) || !a.staged("pdf", held) {
+	if !a.keeps("pdf", v1) || !a.staged("pdf", v2) {
 		t.Fatalf("A's versions:\n%s", a.tree())
 	}
 
-	// From the version's copy in .versions, with what the file was before.
-	answer := a.asked("pdf", v2, "ref.md", &v1)
-	if decoded(t, answer["text"]) != "the second reference\n" || decoded(t, answer["before"]) != "the first reference\n" {
-		t.Fatalf("the read's answer: %v", answer)
+	// The file asked for, then the rest by path; each with what it was in the base, where it changed there.
+	b64 := base64.StdEncoding.EncodeToString
+	requests := n.cloud.requests()
+	id := a.opens("pdf", v2, "ref.md", v1)
+	n.until("the read's answer", func() bool { return n.cloud.answer(id) != nil })
+	want := map[string]any{"v": 1.0, "id": id, "files": []any{
+		map[string]any{"path": "ref.md", "text": b64([]byte("the second reference\n")), "before": b64([]byte("the first reference\n"))},
+		map[string]any{"path": "SKILL.md", "text": b64([]byte(skMD("pdf", "# PDF 2\n"))), "before": b64([]byte(skMD("pdf", "# PDF 1\n")))},
+		map[string]any{"path": "a.md", "text": ""},
+		map[string]any{"path": "empty.md", "text": b64([]byte("now text\n")), "before": ""},
+		map[string]any{"path": "latin.txt", "binary": true},
+		map[string]any{"path": "logo.png", "binary": true},
+		map[string]any{"path": "run.txt", "text": b64([]byte("run\n")), "before": b64([]byte("run\n"))},
+		map[string]any{"path": "same.md", "text": b64([]byte("same\n"))},
+	}}
+	if answer := n.cloud.answer(id); !reflect.DeepEqual(answer, want) || n.cloud.requests() != requests+1 {
+		t.Fatalf("the read's answer, after %d requests:\n%v\nwant\n%v", n.cloud.requests()-requests, answer, want)
 	}
-	if answer := a.asked("pdf", v1, "SKILL.md", nil); decoded(t, answer["text"]) != skMD("pdf", "# PDF 1\n") || answer["before"] != nil {
-		t.Fatalf("the read's answer: %v", answer)
-	}
-	// From .staged.
-	if answer := a.asked("pdf", held, "SKILL.md", &v2); decoded(t, answer["text"]) != skMD("pdf", skFinding1) || decoded(t, answer["before"]) != skMD("pdf", "# PDF 2\n") {
+	// Without a base, nothing before.
+	if answer := a.asked("pdf", v1, "latin.txt", ""); !reflect.DeepEqual(answer["files"].([]any)[0], map[string]any{"path": "latin.txt", "binary": true}) ||
+		slices.ContainsFunc(answer["files"].([]any), func(f any) bool { _, before := f.(map[string]any)["before"]; return before }) {
 		t.Fatalf("the read's answer: %v", answer)
 	}
 	// Never the working copy: an edit there is not what the version holds.
 	a.editCopy("pdf", "# edited in place\n")
-	if answer := a.asked("pdf", v2, "SKILL.md", nil); decoded(t, answer["text"]) != skMD("pdf", "# PDF 2\n") {
+	if answer := a.asked("pdf", v1, "SKILL.md", ""); first(t, answer) != skMD("pdf", "# PDF 1\n") {
 		t.Fatalf("the read's answer: %v", answer)
 	}
+
+	// A version past 3 MiB: what does not fit is left out, and smaller files after it still go.
+	line := strings.Repeat("a line of text\n", (1<<20-1024)/15)
+	for _, name := range []string{"a.md", "b.md", "c.md"} {
+		a.write("src/big/"+name, line)
+	}
+	a.write("src/big/d.md", "d\n")
+	big := a.added("big", "# Big\n")
+	var paths []string
+	for _, f := range a.asked("big", big, "SKILL.md", "")["files"].([]any) {
+		paths = append(paths, f.(map[string]any)["path"].(string))
+	}
+	if !slices.Equal(paths, []string{"SKILL.md", "a.md", "b.md", "d.md"}) {
+		t.Fatalf("a version past 3 MiB answered %v", paths)
+	}
+
 	// Never a path outside the version's files, a link, or a version it does not hold.
 	a.write("secret.txt", "a secret\n")
 	if err := os.Symlink(a.path("secret.txt"), a.path(".openmachine/skills/personal/.versions/pdf/"+strings.TrimPrefix(v1, "sha256:")+"/link.md")); err != nil {
 		t.Fatal(err)
 	}
 	for _, file := range []string{"../../../../../secret.txt", "/etc/hosts", "missing.md", "link.md", "", ".", "../" + strings.TrimPrefix(v2, "sha256:") + "/SKILL.md"} {
-		if answer := a.asked("pdf", v1, file, nil); answer["text"] != nil || answer["code"] != "not_file" && answer["code"] != "not_held" {
+		if answer := a.asked("pdf", v1, file, ""); answer["files"] != nil || answer["code"] != "not_file" && answer["code"] != "not_held" {
 			t.Errorf("a read of %q was answered %v", file, answer)
 		}
 	}
-	if answer := a.asked("pdf", "sha256:"+strings.Repeat("0", 64), "SKILL.md", nil); answer["code"] != "not_held" {
+	if answer := a.asked("pdf", "sha256:"+strings.Repeat("0", 64), "SKILL.md", ""); !reflect.DeepEqual(answer, map[string]any{"v": 1.0, "id": answer["id"], "code": "not_held"}) {
 		t.Errorf("a read of a version A does not hold was answered %v", answer)
 	}
-	if answer := a.asked("other", v1, "SKILL.md", nil); answer["code"] != "not_held" {
+	if answer := a.asked("pdf", v2, "missing.md", ""); answer["code"] != "not_file" {
+		t.Errorf("a read of a file the version lacks was answered %v", answer)
+	}
+	if answer := a.asked("other", v1, "SKILL.md", ""); answer["code"] != "not_held" {
 		t.Errorf("a read of a skill A does not have was answered %v", answer)
 	}
 
@@ -379,11 +470,19 @@ func TestSkillsReads(t *testing.T) {
 	b.frame(false)
 	n.until("B to ask A for notes", func() bool { return slices.Contains(a.exports(), "notes@"+notes) })
 	start := time.Now()
-	if answer := b.asked("pdf", v1, "ref.md", nil); decoded(t, answer["text"]) != "the first reference\n" || time.Since(start) > 30*time.Second || b.digest("notes") != "" {
+	if answer := b.asked("pdf", v1, "ref.md", ""); first(t, answer) != "the first reference\n" || time.Since(start) > 30*time.Second || b.digest("notes") != "" {
 		t.Fatalf("B's answer mid-pass: %v after %v", answer, time.Since(start))
 	}
 	close(gate)
 	n.settle()
+
+	// Signed out, nothing is sent.
+	a.set(func() { a.signedIn = false })
+	id = ""
+	n.quiet(200*time.Millisecond, func() { id = a.opens("pdf", v1, "SKILL.md", "") })
+	if n.cloud.answer(id) != nil {
+		t.Fatal("a machine with no target answered a read")
+	}
 }
 
 // TestSkillsDailySourceCheck is acceptance 6's daily check, and 8's newer that clears: here a
