@@ -171,57 +171,79 @@ func (c *command) repository(r *request, wanted func(dir string) bool) (*haul, e
 		c.ssh = c.sshCommand(ctx, dir)
 	}
 
-	// The remote's branches and tags are read only when split needs them: a link to the
-	// repository's root fetches HEAD, and one whose path starts with a commit, that commit.
-	head, heads, tags := "HEAD", map[string]bool{}, map[string]bool{}
-	if r.commit == "" && (r.ref != "" || len(r.rest) > 0 && !commitForm.MatchString(r.rest[0])) {
-		out, err := c.git(ctx, dir, nil, "ls-remote", "--symref", "--", r.repository, "HEAD", "refs/heads/*", "refs/tags/*")
-		if err != nil {
-			return nil, unreadable(err)
-		}
-		for _, line := range strings.Split(string(out), "\n") {
-			first, name, _ := strings.Cut(line, "\t")
-			if to, ok := strings.CutPrefix(first, "ref: "); ok && name == "HEAD" && strings.HasPrefix(to, "refs/heads/") {
-				// The remote names it, and it goes to git fetch: a branch's full name is no option.
-				head = to
-			} else if branch, ok := strings.CutPrefix(name, "refs/heads/"); ok {
-				heads[branch] = true
-			} else if tag, ok := strings.CutPrefix(name, "refs/tags/"); ok {
-				tags[strings.TrimSuffix(tag, "^{}")] = true
-			}
-		}
-	}
-	ref, full, commit, folder, ok := r.split(heads, tags)
-	if !ok {
-		return nil, noRef(ref, src.label())
-	} else if commit != "" && !commitForm.MatchString(commit) {
-		return nil, noRef(commit, src.label())
-	}
-	// A link to a skill's SKILL.md means its folder.
-	if folder == skillFile {
-		folder = ""
-	}
-	folder = strings.TrimSuffix(folder, "/"+skillFile)
-	if cleaned, ok := clean(folder); folder != "" && (!ok || cleaned != folder) {
-		return nil, noSkill
-	}
-	// A link that says its ref is a tag keeps to the tag, whatever branch has its name; one
-	// to a commit keeps to it: its ref is that commit. update reads the ref again.
-	if r.tag && full != "" {
-		ref = full
-	}
-	src.Ref = cmp.Or(ref, commit)
-
-	target := cmp.Or(commit, full, head)
 	if _, err := c.git(ctx, dir, nil, "remote", "add", "origin", r.repository); err != nil {
 		return nil, unreadable(err)
-	} else if _, err := c.git(ctx, dir, nil, "fetch", "-q", "--no-tags", "--depth=1", "--filter=blob:none", "origin", target); err != nil {
+	}
+	// The remote's branches and tags are read only when split needs them: a link to the
+	// repository's root fetches HEAD, and one whose path starts with a commit, that commit.
+	// One whose path starts with the ref the Console read for it fetches the commit read with
+	// it instead, and reads them only once Git itself fails to fetch that.
+	hint := commitForm.MatchString(r.hintCommit) && r.commit == "" && r.ref == "" && len(r.rest) > 0 && !commitForm.MatchString(r.rest[0]) &&
+		r.hintRef != "" && !hexForm.MatchString(r.hintRef) && inside(strings.Join(r.rest, "/"), r.hintRef)
+	var ref, commit, folder string
+	for {
+		head, heads, tags, full := "HEAD", map[string]bool{}, map[string]bool{}, ""
+		if hint {
+			// As split gives a ref the remote has, but fetched at the commit read: the source
+			// keeps to the ref, as without it.
+			ref, commit, folder = r.hintRef, r.hintCommit, strings.TrimPrefix(strings.TrimPrefix(strings.Join(r.rest, "/"), r.hintRef), "/")
+			if r.tag {
+				full = "refs/tags/" + ref
+			}
+		} else {
+			if r.commit == "" && (r.ref != "" || len(r.rest) > 0 && !commitForm.MatchString(r.rest[0])) {
+				out, err := c.git(ctx, dir, nil, "ls-remote", "--symref", "--", r.repository, "HEAD", "refs/heads/*", "refs/tags/*")
+				if err != nil {
+					return nil, unreadable(err)
+				}
+				for _, line := range strings.Split(string(out), "\n") {
+					first, name, _ := strings.Cut(line, "\t")
+					if to, ok := strings.CutPrefix(first, "ref: "); ok && name == "HEAD" && strings.HasPrefix(to, "refs/heads/") {
+						// The remote names it, and it goes to git fetch: a branch's full name is no option.
+						head = to
+					} else if branch, ok := strings.CutPrefix(name, "refs/heads/"); ok {
+						heads[branch] = true
+					} else if tag, ok := strings.CutPrefix(name, "refs/tags/"); ok {
+						tags[strings.TrimSuffix(tag, "^{}")] = true
+					}
+				}
+			}
+			var ok bool
+			if ref, full, commit, folder, ok = r.split(heads, tags); !ok {
+				return nil, noRef(ref, src.label())
+			} else if commit != "" && !commitForm.MatchString(commit) {
+				return nil, noRef(commit, src.label())
+			}
+		}
+		// A link to a skill's SKILL.md means its folder.
+		if folder == skillFile {
+			folder = ""
+		}
+		folder = strings.TrimSuffix(folder, "/"+skillFile)
+		if cleaned, ok := clean(folder); folder != "" && (!ok || cleaned != folder) {
+			return nil, noSkill
+		}
+		// A link that says its ref is a tag keeps to the tag, whatever branch has its name; one
+		// to a commit keeps to it: its ref is that commit. update reads the ref again.
+		if r.tag && full != "" {
+			ref = full
+		}
+		_, err := c.git(ctx, dir, nil, "fetch", "-q", "--no-tags", "--depth=1", "--filter=blob:none", "origin", cmp.Or(commit, full, head))
+		if err == nil {
+			break
+		}
 		var failed *gitError
-		if commit != "" && ctx.Err() == nil && errors.As(err, &failed) && strings.Contains(failed.said, "not our ref") {
-			return nil, noRef(commit, src.label())
+		if ctx.Err() == nil && errors.As(err, &failed) {
+			if hint {
+				hint = false
+				continue
+			} else if commit != "" && strings.Contains(failed.said, "not our ref") {
+				return nil, noRef(commit, src.label())
+			}
 		}
 		return nil, unreadable(err)
 	}
+	src.Ref = cmp.Or(ref, commit)
 	out, err := c.git(ctx, dir, nil, "rev-parse", "FETCH_HEAD^{commit}")
 	if err != nil {
 		return nil, unreadable(err)

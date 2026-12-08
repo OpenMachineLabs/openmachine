@@ -24,6 +24,8 @@ type request struct {
 	tag        bool     // ref is a tag
 	commit     string   // a commit the link names
 	folder     string   // the folder, where the link gives it apart from the ref
+
+	hintRef, hintCommit string // a ref the link's path may start with and its commit, as the Console read them
 }
 
 var (
@@ -32,6 +34,7 @@ var (
 	hostFirst   = regexp.MustCompile(`^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(:[0-9]+)?/`)
 	scpForm     = regexp.MustCompile(`^([A-Za-z0-9_][A-Za-z0-9._-]*)(:[^@/]*)?@([A-Za-z0-9_][A-Za-z0-9._-]*:(?:[^/]|/[^/]).*)$`)
 	commitForm  = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+	hexForm     = regexp.MustCompile(`^[0-9a-f]{4,64}$`) // what a host may resolve as a commit's ID, whole or short
 	archiveEnds = []string{".zip", ".skill", ".tar", ".tar.gz", ".tgz"}
 )
 

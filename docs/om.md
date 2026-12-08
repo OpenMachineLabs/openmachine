@@ -608,7 +608,8 @@ exits 3, printing nothing, for a version this machine does not hold.
 - **Fetching:** Git runs with the person's own configuration and
   credentials, with no prompt and no hooks, over `https` and `ssh` only, for
   120 seconds at most, and fetches only the folders it checks; on a Mac only
-  when `xcode-select -p` succeeds. A download is `https` only: 5 redirects,
+  when `xcode-select -p` succeeds. When the Console has already read a link's
+  commit, `om` fetches that commit. A download is `https` only: 5 redirects,
   16 MiB and 30 seconds at most. A link's user and password are dropped
   before either sees it and never recorded; of an `ssh` link only the
   password. A private repository works through the person's Git credentials.

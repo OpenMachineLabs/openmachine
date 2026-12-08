@@ -67,6 +67,8 @@ type job struct {
 	ID     string      `json:"id"`
 	Kind   string      `json:"kind"` // link, upload or update
 	Link   string      `json:"link"`
+	Ref    string      `json:"ref"`    // with Commit, what the Console read of a link: a hint
+	Commit string      `json:"commit"` // the commit Ref named then
 	Key    string      `json:"key"`
 	Source *wireSource `json:"source"`
 }
@@ -706,6 +708,7 @@ func (s *Sync) run(c *command, l *lock, j job, skills map[string]*replySkill) {
 	case "link":
 		var r *request
 		if r, err = remote(j.Link); err == nil {
+			r.hintRef, r.hintCommit = j.Ref, j.Commit
 			h, err = p.gather(r, nil)
 		}
 	case "upload":

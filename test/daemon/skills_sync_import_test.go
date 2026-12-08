@@ -334,6 +334,60 @@ func TestSkillsDaemonFetchRules(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("the ref and commit the Console read stand for the remote's refs", func(t *testing.T) {
+		n := skNetwork(t)
+		a := n.a
+		v, origin := n.hosted()
+		const repo = "git.example.com/team/skills.git"
+		main := v.commit(repo, "main", "skills/docs/SKILL.md", skMD("docs", "# Docs\n"))
+		v.tag(repo, "v1")
+		cafe := v.commit(repo, "cafe", "skills/docs/SKILL.md", skMD("docs", "# Docs on cafe\n"))
+		v.also(repo, "team.git")
+		a.git = a.write("git.sh", "#!/bin/sh\necho \"$*\" >> "+a.path("git.log")+"\nexec git \"$@\"\n")
+		a.start()
+		gitlab, gitea := origin+"/git/"+strings.TrimSuffix(repo, ".git")+"/-/tree/", origin+"/git/team/src/"
+		digest := ""
+		for _, c := range []struct {
+			link, hintRef, hintCommit string
+			ref, commit, fetched      string
+			hinted, listed            bool // the hint's commit was fetched; ls-remote ran
+		}{
+			{gitlab + "main/skills/docs", "", "", "main", main, "refs/heads/main", false, true},
+			// A GitLab and a Gitea link to a folder on a branch, a Gitea one on a tag.
+			{gitlab + "main/skills/docs", "main", main, "main", main, main, true, false},
+			{gitea + "branch/main/skills/docs", "main", main, "main", main, main, true, false},
+			{gitea + "tag/v1/skills/docs", "v1", main, "refs/tags/v1", main, main, true, false},
+			// Ignored: a ref the path does not start with, a ref a host takes for a commit, a
+			// link whose path starts with a commit, and a malformed commit.
+			{gitlab + "main/skills/docs", "mai", main, "main", main, "refs/heads/main", false, true},
+			{gitlab + "cafe/skills/docs", "cafe", cafe, "cafe", cafe, "refs/heads/cafe", false, true},
+			{gitlab + main + "/skills/docs", main + "/skills", cafe, main, main, main, false, false},
+			{gitlab + "main/skills/docs", "main", main[:39], "main", main, "refs/heads/main", false, true},
+			// A commit the host lacks: the remote's refs are read after all.
+			{gitlab + "main/skills/docs", "main", strings.Repeat("1", 40), "main", main, "refs/heads/main", true, true},
+		} {
+			os.Remove(a.path("git.log"))
+			id, result := a.imported(map[string]any{"kind": "link", "link": c.link, "ref": c.hintRef, "commit": c.hintCommit})
+			docs := n.cloud.found("dev_1", id, "docs")
+			if result["state"] != "ready" || docs == nil {
+				t.Fatalf("%s with %s %s: the link's result: %v", c.link, c.hintRef, c.hintCommit, result)
+			}
+			var source struct{ Ref, Commit, Path string }
+			if err := jsonInto(docs.Source, &source); err != nil || source.Ref != c.ref || source.Commit != c.commit || source.Path != "skills/docs" ||
+				c.commit == main && digest != "" && docs.Digest != digest {
+				t.Errorf("%s with %s %s: docs came from %s as %s", c.link, c.hintRef, c.hintCommit, docs.Source, docs.Digest)
+			}
+			if c.commit == main {
+				digest = docs.Digest
+			}
+			fetch := " fetch -q --no-tags --depth=1 --filter=blob:none origin "
+			if log := a.read("git.log"); strings.Contains(log, " ls-remote ") != c.listed || !strings.Contains(log, fetch+c.fetched+"\n") ||
+				strings.Contains(log, fetch+c.hintCommit+"\n") != c.hinted {
+				t.Errorf("%s with %s %s: Git ran:\n%s", c.link, c.hintRef, c.hintCommit, log)
+			}
+		}
+	})
 }
 
 // opens asks the machine for a version's files as the Console does when the person opens
