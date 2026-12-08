@@ -77,15 +77,13 @@
         "scripts/premerge.py",
         "scripts/run_tests.py",
         ".github/CODEOWNERS",
-        "assets/openmachine-banner.png",
-        "assets/openmachine-demo.webp",
-        "assets/openmachine-rules.webp",
+        "assets/openmachine-mark-light.svg",
+        "assets/openmachine-mark-dark.svg",
+        "assets/readme-hero.webp",
         "assets/button-download-light.svg",
         "assets/button-download-dark.svg",
         "assets/button-console-light.svg",
-        "assets/button-console-dark.svg",
-        "assets/button-website-light.svg",
-        "assets/button-website-dark.svg"
+        "assets/button-console-dark.svg"
       ],
       "tests": [
         "test/repository/test_dco.py",
