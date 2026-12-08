@@ -384,7 +384,7 @@ func (s *Sync) Prepare(daily bool) (*Report, error) {
 		}
 		if e.Found != nil {
 			found = &e.Found.Flags
-			if v := c.described(name, e.Found.Digest, e.Source); v != nil {
+			if v := c.described(name, e.Found.Digest, e); v != nil {
 				rec := v.record(nil)
 				version = &rec
 			}
@@ -439,8 +439,9 @@ func (s *store) stagedVersions() []string {
 }
 
 // described reads the version of name this machine holds under digest, kept or staged, with
-// its description and the findings its checks find now; nil when it is not held whole.
-func (c *command) described(name, digest string, from source) *version {
+// its description, the findings its checks find now and e's source, at the commit the lock
+// records for that version when it records one; nil when it is not held whole.
+func (c *command) described(name, digest string, e *entry) *version {
 	files, ok := c.held(name, digest)
 	if !ok {
 		return nil
@@ -449,7 +450,10 @@ func (c *command) described(name, digest string, from source) *version {
 	if refused != nil || v.digest != digest {
 		return nil
 	}
-	v.source = from
+	v.source = e.Source
+	if commit := commitOf(e, digest); commit != "" {
+		v.source.Commit = commit
+	}
 	return v
 }
 
@@ -527,7 +531,7 @@ func (s *Sync) offer(c *command, l *lock, name string, e *entry, daily bool) (*w
 	} else if e.Review != nil {
 		digest = e.Review.Digest
 	}
-	v := c.described(name, digest, e.Source)
+	v := c.described(name, digest, e)
 	if digest == "" || v == nil {
 		return nil, nil
 	}
@@ -568,7 +572,7 @@ func (s *Sync) proposal(c *command, l *lock, p pending) map[string]any {
 	if e == nil || p.Kind != "version" {
 		return nil
 	}
-	v := c.described(name, p.Digest, e.Source)
+	v := c.described(name, p.Digest, e)
 	if v == nil {
 		return nil
 	}

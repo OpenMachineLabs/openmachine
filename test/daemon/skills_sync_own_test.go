@@ -292,3 +292,23 @@ func TestSkillsAddOfANewerVersion(t *testing.T) {
 		t.Fatalf("the proposal's changes: %+v", changes)
 	}
 }
+
+// TestSkillsReviewedCommit: a newer commit of a skill's Git source that waits for review is
+// recorded at that commit once the Console installs it.
+func TestSkillsReviewedCommit(t *testing.T) {
+	n := skNetwork(t)
+	a := n.a
+	v := a.server()
+	const repo, link = "github.com/example/skills", "https://github.com/example/skills/tree/main/skills/docs"
+	v.commit(repo, "main", "skills/docs/SKILL.md", skMD("docs", "# 1\n"))
+	a.install(link)
+	n.settle()
+	head := v.commit(repo, "main", "skills/docs/SKILL.md", skMD("docs", skFinding1))
+	v2 := a.update("docs")
+	n.settle()
+	n.cloud.install("docs", v2)
+	n.settle()
+	if e := a.entry("docs"); !a.has("docs", v2) || e.Source["commit"] != head || e.Versions[0].Commit == nil || *e.Versions[0].Commit != head {
+		t.Fatalf("A after Install of commit %s:\n%s", head, a.read(".openmachine/skills.lock"))
+	}
+}
