@@ -212,9 +212,31 @@ func (s *reporter) ready(news bool) bool {
 	return s.open(now, news, lease, who)
 }
 
-// Frame is told what one of Cloud's frames says of the account's skills.
-func (s *SkillsSync) Frame(f SkillsFrame) {
+// Frame is told what one of Cloud's frames says of the account's skills, and returns the ID
+// of the import it took from it, "" for none.
+func (s *SkillsSync) Frame(f SkillsFrame) string {
 	switch {
+	case f.Import != nil:
+		// Taken under a lease with a target, and only while no pass runs: a busy machine leaves
+		// it to the reply. The next pass runs it before its report.
+		if lease := s.m.Lease(); lease == nil || lease.Target == nil {
+			return ""
+		}
+		s.mu.Lock()
+		id := ""
+		if !s.busy.Load() {
+			if id = s.sync.Take(f.Import); id != "" {
+				s.wants = skillsWant{any: true, news: true}
+			}
+		}
+		s.mu.Unlock()
+		if id != "" {
+			select {
+			case s.wake <- struct{}{}:
+			default:
+			}
+		}
+		return id
 	case f.Read != nil:
 		// Answered outside the pass, which may be waiting on a fetch, and counted first so Idle sees it.
 		s.mu.Lock()
@@ -244,6 +266,7 @@ func (s *SkillsSync) Frame(f SkillsFrame) {
 			s.want(news)
 		}
 	}
+	return ""
 }
 
 // minute is the minute of the day, UTC, the device's daily pass runs at.
@@ -747,12 +770,14 @@ func (m skillsMachine) Post(ctx context.Context, route, contentType string, body
 
 func (m skillsMachine) Dial(alias, app string) (net.Conn, error) { return m.d.dialAs(alias, app) }
 
-// Skills is told what a frame says of the account's skills and memory.
-func (d *daemon) Skills(f SkillsFrame) {
+// Skills is told what a frame says of the account's skills and memory, and returns the ID of
+// the import skills took from it.
+func (d *daemon) Skills(f SkillsFrame) (taken string) {
 	if d.skills != nil {
-		d.skills.Frame(f)
+		taken = d.skills.Frame(f)
 	}
 	if d.memory != nil {
 		d.memory.Frame(f)
 	}
+	return taken
 }

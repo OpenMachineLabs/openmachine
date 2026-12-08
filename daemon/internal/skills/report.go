@@ -64,6 +64,7 @@ type Sync struct {
 
 	seen    []byte                   // the lock's bytes as last read or written
 	ran     map[string]bool          // the imports run, by ID
+	queued  []job                    // imports taken from a notice, which the next pass runs first
 	results []map[string]any         // import results waiting for a report to carry them
 	sent    map[string]int64         // when an entry's findings were last sent, by key and versions
 	clock   int64                    // counts answered reports
@@ -292,6 +293,11 @@ func (s *Sync) Prepare(daily bool) (*Report, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Imports taken from a notice run first, so that this report carries their results.
+	for _, j := range s.queued {
+		s.run(c, l, j, nil)
+	}
+	s.queued = nil
 	r := &Report{lock: l, offered: map[string]*string{}}
 	body := wireReport{V: 1, Git: gitFine(s.sys), Skills: []wireEntry{}, Staged: c.stagedVersions(), Proposals: []map[string]any{}, Imports: []map[string]any{}}
 	keys := l.order()

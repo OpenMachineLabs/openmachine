@@ -673,6 +673,23 @@ func (s *Sync) check(c *command, st *step, sk *replySkill) *upstream {
 	return checked
 }
 
+// Take queues an import a notice gives this machine, for the next pass to run before its
+// report, and returns its ID: "" for one that is not a link's or an upload's, one queued
+// already, or while the lock's account is not this device's, active and with no code. It is
+// called only while no pass runs.
+func (s *Sync) Take(raw json.RawMessage) string {
+	var j job
+	if json.Unmarshal(raw, &j) != nil || j.Kind != "link" && j.Kind != "upload" || !importForm.MatchString(j.ID) ||
+		slices.ContainsFunc(s.queued, func(q job) bool { return q.ID == j.ID }) {
+		return ""
+	}
+	if l, state := readLock(s.store.lockFile()); state != lockFine || l.Account == nil || l.Account.Device != s.m.Device || !l.Account.Active || l.Account.Code != nil {
+		return ""
+	}
+	s.queued = append(s.queued, j)
+	return j.ID
+}
+
 // run checks one import the account asks of this machine, once: a link or an uploaded file
 // with the skills it holds, or a skill's source for its newer version. What it finds is
 // staged, never installed, and its result waits for the next report.
