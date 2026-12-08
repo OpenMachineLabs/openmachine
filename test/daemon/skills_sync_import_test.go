@@ -366,25 +366,33 @@ func TestSkillsDaemonFetchRules(t *testing.T) {
 			{gitlab + "cafe/skills/docs", "cafe", cafe, "cafe", cafe, "refs/heads/cafe", false, true},
 			{gitlab + main + "/skills/docs", main + "/skills", cafe, main, main, main, false, false},
 			{gitlab + "main/skills/docs", "main", main[:39], "main", main, "refs/heads/main", false, true},
+			// Ignored too: a name a host resolves otherwise than as a branch or tag, which is no
+			// ref then, as without the hint, or is the ref split gives.
+			{gitlab + "refs/heads/main/skills/docs", "refs/heads/main", main, "refs/heads/main", main, "refs/heads/main", false, true},
+			{gitlab + "HEAD/skills/docs", "HEAD", main, "", "", "", false, true},
+			{gitlab + "main~1/skills/docs", "main~1", main, "", "", "", false, true},
 			// A commit the host lacks: the remote's refs are read after all.
 			{gitlab + "main/skills/docs", "main", strings.Repeat("1", 40), "main", main, "refs/heads/main", true, true},
 		} {
 			os.Remove(a.path("git.log"))
 			id, result := a.imported(map[string]any{"kind": "link", "link": c.link, "ref": c.hintRef, "commit": c.hintCommit})
 			docs := n.cloud.found("dev_1", id, "docs")
-			if result["state"] != "ready" || docs == nil {
+			if c.ref == "" {
+				failedWith(t, c.link+" with "+c.hintRef, result, "no_ref")
+			} else if result["state"] != "ready" || docs == nil {
 				t.Fatalf("%s with %s %s: the link's result: %v", c.link, c.hintRef, c.hintCommit, result)
-			}
-			var source struct{ Ref, Commit, Path string }
-			if err := jsonInto(docs.Source, &source); err != nil || source.Ref != c.ref || source.Commit != c.commit || source.Path != "skills/docs" ||
-				c.commit == main && digest != "" && docs.Digest != digest {
-				t.Errorf("%s with %s %s: docs came from %s as %s", c.link, c.hintRef, c.hintCommit, docs.Source, docs.Digest)
-			}
-			if c.commit == main {
-				digest = docs.Digest
+			} else {
+				var source struct{ Ref, Commit, Path string }
+				if err := jsonInto(docs.Source, &source); err != nil || source.Ref != c.ref || source.Commit != c.commit || source.Path != "skills/docs" ||
+					c.commit == main && digest != "" && docs.Digest != digest {
+					t.Errorf("%s with %s %s: docs came from %s as %s", c.link, c.hintRef, c.hintCommit, docs.Source, docs.Digest)
+				}
+				if c.commit == main {
+					digest = docs.Digest
+				}
 			}
 			fetch := " fetch -q --no-tags --depth=1 --filter=blob:none origin "
-			if log := a.read("git.log"); strings.Contains(log, " ls-remote ") != c.listed || !strings.Contains(log, fetch+c.fetched+"\n") ||
+			if log := a.read("git.log"); strings.Contains(log, " ls-remote ") != c.listed || c.fetched != "" && !strings.Contains(log, fetch+c.fetched+"\n") ||
 				strings.Contains(log, fetch+c.hintCommit+"\n") != c.hinted {
 				t.Errorf("%s with %s %s: Git ran:\n%s", c.link, c.hintRef, c.hintCommit, log)
 			}

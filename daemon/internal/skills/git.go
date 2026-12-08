@@ -179,7 +179,7 @@ func (c *command) repository(r *request, wanted func(dir string) bool) (*haul, e
 	// One whose path starts with the ref the Console read for it fetches the commit read with
 	// it instead, and reads them only once Git itself fails to fetch that.
 	hint := commitForm.MatchString(r.hintCommit) && r.commit == "" && r.ref == "" && len(r.rest) > 0 && !commitForm.MatchString(r.rest[0]) &&
-		r.hintRef != "" && !hexForm.MatchString(r.hintRef) && inside(strings.Join(r.rest, "/"), r.hintRef)
+		r.hintRef != "" && !revForm.MatchString(r.hintRef) && inside(strings.Join(r.rest, "/"), r.hintRef)
 	var ref, commit, folder string
 	for {
 		head, heads, tags, full := "HEAD", map[string]bool{}, map[string]bool{}, ""

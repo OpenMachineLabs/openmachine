@@ -34,7 +34,9 @@ var (
 	hostFirst   = regexp.MustCompile(`^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(:[0-9]+)?/`)
 	scpForm     = regexp.MustCompile(`^([A-Za-z0-9_][A-Za-z0-9._-]*)(:[^@/]*)?@([A-Za-z0-9_][A-Za-z0-9._-]*:(?:[^/]|/[^/]).*)$`)
 	commitForm  = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
-	hexForm     = regexp.MustCompile(`^[0-9a-f]{4,64}$`) // what a host may resolve as a commit's ID, whole or short
+	// A ref name no hint is taken for, as a host may resolve it otherwise than split: a
+	// commit's ID, whole or short, HEAD, a full name, a revision, or one past 255 characters.
+	revForm     = regexp.MustCompile(`^([0-9a-f]{4,64}|HEAD|@|refs/.*)$|\.\.|@\{|[\x00-\x20\x7f~^:?*\[\\]|.{256}`)
 	archiveEnds = []string{".zip", ".skill", ".tar", ".tar.gz", ".tgz"}
 )
 
