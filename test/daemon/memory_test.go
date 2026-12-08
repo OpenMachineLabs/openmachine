@@ -793,8 +793,10 @@ func TestMemoryConsent(t *testing.T) {
 			t.Errorf("standing=pending %s printed %v, want %v", filter, ids, want)
 		}
 	}
-	if out := m.ok(memDoc(memConclusion, `basis: "inferred"`, `topic: "other"`), "propose", "--dispute"); !strings.HasSuffix(out, "\tpending\n") {
-		t.Errorf("an inferred conclusion printed %q", out)
+	out := m.ok(memDoc(memConclusion, `basis: "inferred"`, `topic: "other"`), "propose", "--dispute")
+	id, _, _ := strings.Cut(out, "\t")
+	if want := id + "\tpending\nIt waits for the person's yes. In your final message, show them its claim and ask once whether it holds. For yes: om memory mark confirm " + id + " --author NAME --reason TEXT; for no: om memory mark archive " + id + " --author NAME --reason TEXT\n"; out != want {
+		t.Errorf("an inferred conclusion printed %q, want %q", out, want)
 	}
 	// Until the person's yes a pending conclusion blocks nothing; then two can be live.
 	stated := m.new(memDoc(memConclusion, `project: "voicebench"`), "propose")
@@ -1088,13 +1090,10 @@ reach the person's other machines.
 - Scope it no wider than it was shown: gpu, machine, workload or task, each
   optional. Reuse the topic of a conclusion brief lists when yours is about
   the same thing.
-- If you proposed an inferred conclusion, ask the person about it once, in
-  your final message. For a yes: om memory mark confirm ID --author NAME
-  --reason TEXT; for a no, mark archive the same way. Never confirm without
-  their yes.
-- After a write, om may print a question for the person, such as whether to
-  group projects. Ask it once, in your final message; run the command om
-  printed for their answer only once they give it.
+- After a write, om may print a question for the person, such as whether an
+  inferred conclusion holds or whether to group projects. Ask it once, in your
+  final message; run the command om printed for their answer only once they
+  give it.
 - After a write, om may print that a skill is a candidate. Do as it says
   before your final message.
 

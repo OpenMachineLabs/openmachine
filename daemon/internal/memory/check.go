@@ -451,6 +451,9 @@ func (c *command) propose(o options, supersede, why string, dispute bool) error 
 		return err
 	}
 	fmt.Fprintf(c.stdout, "%s\t%s\n", written.id, written.standing)
+	if written.standing == "pending" {
+		fmt.Fprintf(c.stdout, "It waits for the person's yes. In your final message, show them its claim and ask once whether it holds. For yes: %[1]s memory mark confirm %[2]s --author NAME --reason TEXT; for no: %[1]s memory mark archive %[2]s --author NAME --reason TEXT\n", c.self, written.id)
+	}
 	c.join(written)
 	return nil
 }
