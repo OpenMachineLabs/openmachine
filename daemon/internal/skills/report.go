@@ -439,8 +439,8 @@ func (s *store) stagedVersions() []string {
 }
 
 // described reads the version of name this machine holds under digest, kept or staged, with
-// its description, the findings its checks find now and e's source at the commit the lock
-// records for that version; nil when it is not held whole.
+// its description, the findings its checks find now and e's source, at the commit the lock
+// records for that version when it records one; nil when it is not held whole.
 func (c *command) described(name, digest string, e *entry) *version {
 	files, ok := c.held(name, digest)
 	if !ok {
