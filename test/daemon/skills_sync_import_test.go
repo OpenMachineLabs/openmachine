@@ -461,6 +461,15 @@ func TestSkillsReads(t *testing.T) {
 	close(gate)
 	n.settle()
 
+	// Signed out, nothing is sent.
+	a.set(func() { a.signedIn = false })
+	id = ""
+	n.quiet(200*time.Millisecond, func() { id = a.opens("pdf", v1, "SKILL.md", "") })
+	if n.cloud.answer(id) != nil {
+		t.Fatal("a machine with no target answered a read")
+	}
+	a.set(func() { a.signedIn = true })
+
 	// A version past 3 MiB: what does not fit is left out, and smaller files after it still go.
 	line := strings.Repeat("a line of text\n", (1<<20-1024)/15)
 	for _, name := range []string{"a.md", "b.md", "c.md"} {
@@ -474,14 +483,6 @@ func TestSkillsReads(t *testing.T) {
 	}
 	if !slices.Equal(paths, []string{"SKILL.md", "a.md", "b.md", "d.md"}) {
 		t.Fatalf("a version past 3 MiB answered %v", paths)
-	}
-
-	// Signed out, nothing is sent.
-	a.set(func() { a.signedIn = false })
-	id = ""
-	n.quiet(200*time.Millisecond, func() { id = a.opens("pdf", v1, "SKILL.md", "") })
-	if n.cloud.answer(id) != nil {
-		t.Fatal("a machine with no target answered a read")
 	}
 }
 
