@@ -19,10 +19,10 @@ import (
 	"time"
 )
 
-// What one source may make om read, however many skills it holds: 20 skills' worth.
+// What one source may make om read, however many skills it holds: 10,240 files and 320 MiB.
 const (
-	maxSourceFiles = 20 * maxFiles
-	maxSourceBytes = 20 * maxSkill
+	maxSourceFiles = 10240
+	maxSourceBytes = 320 << 20
 )
 
 // What a download may take.

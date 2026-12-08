@@ -3,8 +3,10 @@ package daemon
 import (
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -388,6 +390,68 @@ func TestSkillsDaemonFetchRules(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestSkillsImportOf100 is what one import may find: 100 skills, while its result fits beside
+// a report's entries.
+func TestSkillsImportOf100(t *testing.T) {
+	n := skNetwork(t)
+	archive := func(count int, description string, files int) []byte {
+		var entries []skEntry
+		for i := range count {
+			name := fmt.Sprintf("skill-%03d", i)
+			entries = append(entries, skEntry{name: name + "/SKILL.md", text: "---\nname: " + name + "\ndescription: " + description + "\n---\n# " + name + "\n"})
+			for f := range files {
+				entries = append(entries, skEntry{name: fmt.Sprintf("%s/references/reference-%02d.md", name, f), text: "a reference\n"})
+			}
+		}
+		return skZip(t, entries...)
+	}
+	_, result := n.a.imported(map[string]any{"kind": "upload"}, []byte("skills.zip"), archive(100, "Use when testing.", 0))
+	if found, _ := result["found"].([]any); result["state"] != "ready" || len(found) != 100 {
+		t.Fatalf("100 skills: the import's result is %.300v", result)
+	}
+	_, result = n.a.imported(map[string]any{"kind": "upload"}, []byte("skills.zip"), archive(101, "Use when testing.", 0))
+	failedWith(t, "101 skills", result, "too_many_skills")
+	_, result = n.a.imported(map[string]any{"kind": "upload"}, []byte("skills.zip"), archive(100, strings.Repeat("Use when testing. ", 56), 16))
+	failedWith(t, "a result over 158,720 bytes", result, "too_many_skills")
+}
+
+// TestSkillsStagedNewestFirst is which staged versions a report names: past 300, the last
+// staged, a version staged again counting as new.
+func TestSkillsStagedNewestFirst(t *testing.T) {
+	n := skNetwork(t)
+	a := n.a
+	file := skZip(t, skEntry{name: "docs/SKILL.md", text: skMD("docs", "# Docs\n")})
+	id, _ := a.imported(map[string]any{"kind": "upload"}, []byte("docs.zip"), file)
+	docs := n.cloud.found("dev_1", id, "docs")
+	// 300 versions staged after it, within the day staged versions are kept.
+	staged, at := a.path(".openmachine/skills/personal/.staged"), time.Now().Add(-time.Hour)
+	if docs == nil || os.Chtimes(filepath.Join(staged, strings.TrimPrefix(docs.Digest, "sha256:")), at, at) != nil {
+		t.Fatalf("docs is not staged:\n%s", a.tree())
+	}
+	var later []string
+	for i := range 300 {
+		digest := fmt.Sprintf("%064x", i+1)
+		a.write(".openmachine/skills/personal/.staged/"+digest+"/other/SKILL.md", skMD("other", "# Other\n"))
+		at := at.Add(time.Duration(i+1) * time.Second)
+		os.Chtimes(filepath.Join(staged, digest), at, at)
+		later = append([]string{"sha256:" + digest}, later...)
+	}
+	named := func() []string {
+		n.cloud.do(func() {})
+		n.settle()
+		var named []string
+		n.cloud.set(func() { named = n.cloud.machine("dev_1").last.Staged })
+		return named
+	}
+	if got := named(); !slices.Equal(got, later) {
+		t.Fatalf("with 301 staged, the report names %d, first %v", len(got), got[:min(3, len(got))])
+	}
+	a.imported(map[string]any{"kind": "upload"}, []byte("docs.zip"), file)
+	if got := named(); !slices.Equal(got, append([]string{docs.Digest}, later[:299]...)) {
+		t.Fatalf("docs staged again: the report names %d, first %v", len(got), got[:min(3, len(got))])
+	}
 }
 
 // opens asks the machine for a version's files as the Console does when the person opens

@@ -22,7 +22,7 @@ const (
 	maxHeld    = 16        // the kept versions an entry names
 	maxStaged  = 300       // the staged versions a report names
 	maxFlagged = 4         // the entries whose findings one report carries
-	maxFound   = 20        // the skills one import may find
+	maxFound   = 100       // the skills one import may find
 )
 
 // A Machine is what a pass takes from the daemon that runs it: this device, the account its
@@ -430,9 +430,17 @@ func heldVersions(e *entry) []string {
 	return held
 }
 
-// stagedVersions are the versions in .staged, which this machine can serve too.
+// stagedVersions are the versions in .staged, which this machine can serve too: the last
+// staged first.
 func (s *store) stagedVersions() []string {
 	entries, _ := os.ReadDir(filepath.Join(s.scoped(), ".staged"))
+	at := map[string]time.Time{}
+	for _, e := range entries {
+		if info, err := e.Info(); err == nil {
+			at[e.Name()] = info.ModTime()
+		}
+	}
+	slices.SortStableFunc(entries, func(a, b os.DirEntry) int { return at[b.Name()].Compare(at[a.Name()]) })
 	staged := []string{}
 	for _, e := range entries {
 		if digest := "sha256:" + e.Name(); digestForm.MatchString(digest) && len(staged) < maxStaged {
