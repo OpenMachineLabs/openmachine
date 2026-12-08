@@ -81,13 +81,10 @@ reach the person's other machines.
 - Scope it no wider than it was shown: gpu, machine, workload or task, each
   optional. Reuse the topic of a conclusion brief lists when yours is about
   the same thing.
-- If you proposed an inferred conclusion, ask the person about it once, in
-  your final message. For a yes: om memory mark confirm ID --author NAME
-  --reason TEXT; for a no, mark archive the same way. Never confirm without
-  their yes.
-- After a write, om may print a question for the person, such as whether to
-  group projects. Ask it once, in your final message; run the command om
-  printed for their answer only once they give it.
+- After a write, om may print a question for the person, such as whether an
+  inferred conclusion holds or whether to group projects. Ask it once, in your
+  final message; run the command om printed for their answer only once they
+  give it.
 - After a write, om may print that a skill is a candidate. Do as it says
   before your final message.
 

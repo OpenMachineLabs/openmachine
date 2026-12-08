@@ -354,6 +354,9 @@ while `om memory sync` is on ([Sync](#sync)).
   `om_machine`, the machine's name in Console when it wrote the file, and
   `om_machine_id`, its device ID, which never changes; each is left out when it
   cannot be read.
+- A conclusion with `basis: "inferred"` waits for the person's yes: `propose`
+  prints the question to ask them, with the `mark confirm` and `mark archive`
+  that record their answer.
 - The projects of one product share their conclusions as a group, on the
   person's word: `om memory group GROUP PROJECT...` sets one, `group alone`
   keeps a project apart, `groups` lists them, and `group --undo` takes a change
