@@ -218,7 +218,7 @@ jobs:
           code connector > "$RUNNER_TEMP/here"
           test -s "$RUNNER_TEMP/here"
           diff "$RUNNER_TEMP/pinned" "$RUNNER_TEMP/here" || {
-            echo "::error::go.mod requires $mod $(go list -m -f '{{.Version}}' "$mod"), whose code differs from ./connector. Tag connector/vX.Y.Z on this code and require it (README.md, Versions)."
+            echo "::error::go.mod requires $mod $(go list -m -f '{{.Version}}' "$mod"), whose code differs from ./connector. Tag connector/vX.Y.Z on this code and require it (CONTRIBUTING.md, Versions)."
             exit 1
           }
           # Its tests use the versions connector/go.mod requires, with no replacement.

@@ -92,3 +92,14 @@ title, such as `fix(access): refuse a replaced directory`.
 Maintainers review design, safety, tests and CI before they merge. A passing
 check is not approval. Contributions are licensed under
 [Apache-2.0](LICENSE).
+
+## Versions
+
+The repository has one version, in [`access/openmachine_access/__init__.py`](access/openmachine_access/__init__.py).
+A release tags its commit `vX.Y.Z`. When the code in `connector/` has changed since the
+version `go.mod` requires, tag that code on `main` as `connector/vX.Y.Z`, with
+the version about to be released, and require it in the release's change.
+Until `om` builds the code and module versions in `connector/`, the `device`
+check's [connector pin](.github/workflows/device.yml) fails wherever it runs.
+Tags are never moved. Before 1.0, the Go packages make no API stability
+promise.
