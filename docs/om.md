@@ -246,8 +246,9 @@ while `om memory sync` is on ([Sync](#sync)).
 - The store is `~/.openmachine/memory/<folder>/`, one folder for each project,
   which `om` picks: the project's name, or the name with a code when another
   project has that folder; what holds in every project goes in `global`. A
-  folder an older `om` made, such as `no-project` or one for a kind of work
-  such as `coding`, is read where it is, and nothing is moved. A folder holds three kinds of Markdown file,
+  folder an older `om` made, such as `coding` for a kind of work, is read
+  where it is, and nothing is moved: in an older `no-project`, what names no
+  project still holds in every project. A folder holds three kinds of Markdown file,
   each written once as `<id>.md`: `records/`, an experiment with its measured
   result, a note or a task note; `knowledge/`, a conclusion, with the records
   it rests on and any conclusion it supersedes; `events/`, what later
@@ -259,8 +260,11 @@ while `om memory sync` is on ([Sync](#sync)).
   moved folder is another project. The name an older `om` gave a repository's
   folder is read too. A folder whose name has no letter a-z or digit is named
   once, in English, by the first write's `--english`. The home, its Desktop,
-  Documents and Downloads, and `/` belong to no project: a write there names
-  its project, or keeps a fact for every project with `--global`.
+  Documents and Downloads, `/` and the Claude app's scratch workspaces, one for
+  each session without a folder, belong to no project: a write there names
+  its project, or keeps a fact for every project with `--global`. Work of no
+  project, such as a personal errand, names `no-project` from any folder: one
+  project that no brief lists and a query searches.
 - A folder in `/tmp`, `/var/tmp`, `/dev/shm` or a Mac's temporary folder,
   outside the home, keeps its memory apart, under `~/.openmachine/scratch`, and
   reads nothing of the person's: a benchmark case or a scratch clone. A task's
@@ -371,7 +375,8 @@ while `om memory sync` is on ([Sync](#sync)).
   they fit, with the query that reads the rest. It counts other machines'
   conclusions in one line, then lists the five newest notes and experiments,
   and how many runs were rejected or failed and how many conclusions wait for
-  the person's yes. In a place of no project it lists what names no project.
+  the person's yes. In a place of no project it lists what names no project,
+  and counts what `no-project` keeps in one line.
   It then names up to three skills worth drafting from the notes there, or
   in any project the draft that waits for the person's answer, and the last
   eight workloads noted there ([Skills](#skills)); none in a temporary folder. It ends with how to keep
