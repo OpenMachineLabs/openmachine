@@ -59,7 +59,7 @@ func (c *command) settings() []string {
 	if c.private != nil {
 		return c.private.arguments()
 	}
-	return []string{"-c", "core.hooksPath=/dev/null", "-c", "core.askPass="}
+	return []string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.askPass="}
 }
 
 // gitLocal are the variables that point Git at the repository of the place om was started

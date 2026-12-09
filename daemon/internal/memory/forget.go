@@ -12,6 +12,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
 )
 
 // stays are the keys of each folder's files that a stub keeps, in its order: those that say
@@ -144,7 +146,7 @@ func (c *command) stub(d *doc, dir, author, why string) error {
 		err = closed
 	}
 	if err == nil {
-		err = os.Rename(f.Name(), filepath.Join(dir, d.id+".md"))
+		err = fsys.Rename(f.Name(), filepath.Join(dir, d.id+".md"))
 	}
 	if err == nil {
 		err = syncDir(dir)

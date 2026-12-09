@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
 )
 
@@ -673,7 +674,7 @@ func (c *command) save(d *draft, replaced *draft) error {
 				return errDrafts
 			}
 		}
-		if os.Rename(temporary, filepath.Join(c.drafts(), d.name)) != nil {
+		if fsys.Rename(temporary, filepath.Join(c.drafts(), d.name)) != nil {
 			return errDrafts
 		}
 		return nil

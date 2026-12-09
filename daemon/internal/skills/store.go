@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
 )
 
 // A store is the folders of one home: .openmachine/skills, where versions and working copies
@@ -152,7 +154,7 @@ func writeTree(dir string, files []file) error {
 	if err := writeExec(temporary, files); err != nil {
 		return err
 	}
-	return os.Rename(temporary, dir)
+	return fsys.Rename(temporary, dir)
 }
 
 // replaceTree puts files in place of the folder dir, which may exist: an agent may find no
@@ -163,12 +165,12 @@ func replaceTree(dir string, files []file) error {
 		return err
 	}
 	old := filepath.Join(filepath.Dir(dir), "."+filepath.Base(dir)+"."+random()+".old")
-	if err := os.Rename(dir, old); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := fsys.Rename(dir, old); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		os.RemoveAll(fresh)
 		return err
 	}
-	if err := os.Rename(fresh, dir); err != nil {
-		os.Rename(old, dir)
+	if err := fsys.Rename(fresh, dir); err != nil {
+		fsys.Rename(old, dir)
 		os.RemoveAll(fresh)
 		return err
 	}

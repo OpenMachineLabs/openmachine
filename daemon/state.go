@@ -12,6 +12,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -99,7 +100,7 @@ func replace(dir, name string, data []byte, perm os.FileMode) error {
 		err = cerr
 	}
 	if err == nil {
-		err = rename(f.Name(), filepath.Join(dir, name))
+		err = fsys.Rename(f.Name(), filepath.Join(dir, name))
 	}
 	if err != nil {
 		return err

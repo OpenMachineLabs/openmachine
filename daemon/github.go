@@ -33,6 +33,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
 )
 
 const (
@@ -388,7 +390,7 @@ func (b *Broker) route(g *gitSession) {
 			err = os.Chmod(f.Name(), 0o644)
 		}
 		if err == nil {
-			err = os.Rename(f.Name(), g.route)
+			err = fsys.Rename(f.Name(), g.route)
 		}
 		if err != nil {
 			os.Remove(f.Name())

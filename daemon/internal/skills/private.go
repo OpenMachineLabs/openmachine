@@ -206,7 +206,7 @@ func (c *command) privately(m Machine) (*command, func(), error) {
 
 // arguments are what every Git command of the daemon's starts with.
 func (p *private) arguments() []string {
-	return []string{"-c", "core.hooksPath=/dev/null", "-c", "core.askPass=", "-c", "credential.helper=", "-c", "http.proxy=http://" + p.proxy.Addr().String()}
+	return []string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.askPass=", "-c", "credential.helper=", "-c", "http.proxy=http://" + p.proxy.Addr().String()}
 }
 
 // environment is the daemon's Git's: this process's without a proxy, an SSH agent, anything
@@ -221,7 +221,7 @@ func (p *private) environment() []string {
 		return slices.Contains(dropped, strings.ToLower(name)) ||
 			strings.HasPrefix(strings.ToUpper(name), "GIT_") && name != "GIT_SSL_CAINFO" && name != "GIT_SSL_CAPATH"
 	})
-	return append(env, "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=https", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+	return append(env, "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=https", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1",
 		"GIT_CEILING_DIRECTORIES="+filepath.Dir(p.home), "HOME="+p.home, "XDG_CONFIG_HOME="+p.home, "LC_ALL=C")
 }
 

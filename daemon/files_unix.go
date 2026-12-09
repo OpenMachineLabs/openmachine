@@ -46,9 +46,6 @@ func openFile(path string, flag int, perm os.FileMode) (*os.File, error) {
 	return os.OpenFile(path, flag|unix.O_NOFOLLOW|unix.O_NONBLOCK, perm)
 }
 
-// rename is os.Rename.
-func rename(from, to string) error { return os.Rename(from, to) }
-
 // syncDir makes dir's entries durable.
 func syncDir(dir string) error {
 	d, err := os.Open(dir)

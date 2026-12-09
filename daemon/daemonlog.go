@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
 )
 
 // MaxDaemonLog bounds daemon.log; one earlier file, daemon.log.1, is kept. Tests shorten it.
@@ -40,7 +42,7 @@ func (l *daemonLog) Write(b []byte) (int, error) {
 	if l.size > 0 && l.size+int64(len(b)) > MaxDaemonLog {
 		l.f.Close()
 		l.f = nil
-		moved := os.Rename(l.path, l.path+".1") == nil
+		moved := fsys.Rename(l.path, l.path+".1") == nil
 		if !l.open() {
 			return len(b), nil
 		}

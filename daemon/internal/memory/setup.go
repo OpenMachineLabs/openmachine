@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
 )
 
 // The line that has an agent use the store is these two around om's name, as one shell word:
@@ -390,7 +392,7 @@ func replace(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), path)
+	return fsys.Rename(f.Name(), path)
 }
 
 // unbroken is one line of a file without its line break.

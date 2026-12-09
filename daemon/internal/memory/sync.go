@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/secret"
 )
 
@@ -88,7 +89,7 @@ func (s Switch) write(home string) error {
 		err = closed
 	}
 	if err == nil {
-		err = os.Rename(f.Name(), path)
+		err = fsys.Rename(f.Name(), path)
 	}
 	if err == nil {
 		err = syncDir(dir)

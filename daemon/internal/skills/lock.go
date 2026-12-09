@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
 )
 
 // format is the skills.lock this om writes. A later one refuses every write.
@@ -339,7 +341,7 @@ func writeWhole(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(temporary, path)
+	return fsys.Rename(temporary, path)
 }
 
 // random is a few random characters for a temporary name.
