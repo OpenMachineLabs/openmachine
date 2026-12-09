@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -77,8 +78,16 @@ func startSessions(t *testing.T, n *network, target daemon.Core, client string) 
 	return h
 }
 
-// reached waits until ssh target.om runs a command.
+// reached waits until om's configuration names target.om, as ssh -G shows without connecting anywhere, and
+// then until ssh target.om runs a command. target.om is also a name on the internet, which ssh would reach
+// before.
 func (h *sessions) reached(t *testing.T) {
+	waitFor(t, time.Minute, "om's ssh configuration of target.om", func() bool {
+		out, _, _ := output(t, h.command("ssh", "-G", "target.om"), "")
+		return slices.ContainsFunc(strings.Split(strings.ReplaceAll(out, "\r\n", "\n"), "\n"), func(line string) bool {
+			return strings.HasPrefix(line, "proxycommand ") && strings.HasSuffix(line, " target.om")
+		})
+	})
 	waitFor(t, 2*time.Minute, "ssh target.om to run a command", func() bool {
 		_, _, code := output(t, h.command("ssh", "target.om", "true"), "")
 		return code == 0
