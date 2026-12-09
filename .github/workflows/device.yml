@@ -80,14 +80,14 @@ jobs:
                 python=true pin=true windows=true ;;  # the release version, which test/device reads
               requirements.lock)
                 licenses=true windows=true ;;  # windows: Core's dependencies
-              scripts/runtime-inputs.json|scripts/check_licenses.py|THIRD_PARTY_LICENSES.md)
+              scripts/runtime-inputs.json|THIRD_PARTY_LICENSES.md)
                 licenses=true ;;
-              pyproject.toml|scripts/run_tests.py)
-                windows=true ;;  # Core's install and test runner
+              scripts/check_licenses.py)
+                licenses=true windows=true ;;  # windows: Core's full suite tests it
+              pyproject.toml|scripts/run_tests.py|scripts/premerge.py|scripts/check_repository.py|scripts/check_dco.py)
+                windows=true ;;  # Core's install, its test runner and what its full suite tests
               # The connector and repository files.
-              connector/*|scripts/premerge.py)
-                ;;
-              scripts/check_repository.py|scripts/check_dco.py|scripts/build_runtime_payload.py)
+              connector/*|scripts/build_runtime_payload.py)
                 ;;
               .github/workflows/device.yml)
                 go=true python=true licenses=true verifier=true pin=true windows=true ;;

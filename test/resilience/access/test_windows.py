@@ -49,10 +49,12 @@ class WindowsSessionTests(unittest.TestCase):
         return reply, running, core.returncode, out.decode(), err.decode(errors="replace")
 
     def test_state_folders_keep_the_profiles_permissions(self):
-        """A mode would give them SYSTEM, Administrators and OWNER RIGHTS only, which om refuses."""
-        (self.root / "plain").mkdir()
+        """A mode would give OWNER RIGHTS access, which om refuses."""
+        state, plain = self.root / "state", self.root / "plain"  # names of one length: icacls indents by the path
+        private_directory(state)
+        plain.mkdir()
         listed = [subprocess.run(["icacls", str(path)], capture_output=True, text=True, check=True).stdout.replace(str(path), "", 1)
-                  for path in (private_directory(self.root / "state"), self.root / "plain")]
+                  for path in (state, plain)]
         self.assertEqual(listed[0], listed[1])
 
     def test_capabilities_and_sessions_offer_full_access_only(self):

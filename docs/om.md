@@ -129,7 +129,9 @@ a Windows machine's cases.
   300 ms and 65,536 bytes, is checked as a line.
 - On Windows, `C:\x`, `C:/x` and `/c/x` are one path in a line and in a rule,
   a name's case and `.exe` do not count, and the string that `cmd /c` or `/k`
-  or PowerShell's `-Command` runs is checked as a line.
+  runs is checked as a line, as is what PowerShell runs after `-Command` or
+  `-CommandWithArgs`, in any prefix or switch form, or, for `powershell`, from
+  its first word that is no switch.
 
 ## Logs
 

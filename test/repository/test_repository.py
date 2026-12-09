@@ -254,6 +254,8 @@ class RepositoryChecks(unittest.TestCase):
             (("requirements.lock", "THIRD_PARTY_LICENSES.md"), {"licenses", "windows"}),
             (("THIRD_PARTY_LICENSES.md",), {"licenses"}),
             (("pyproject.toml", "scripts/run_tests.py"), {"windows"}),
+            (("scripts/check_dco.py",), {"windows"}),
+            (("scripts/check_licenses.py",), {"licenses", "windows"}),
             (("scripts/verify-logs.mjs",), {"verifier"}),
             (("test/vectors/logs.json",), {"go", "python", "verifier", "windows"}),
             ((".github/workflows/device.yml",), everything),

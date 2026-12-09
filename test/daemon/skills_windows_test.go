@@ -52,9 +52,10 @@ func (s *sk) program(name, script string) string {
 	return path
 }
 
-// In a copy of this test binary that program made, init runs the script beside it with sh. The arguments reach sh in a script of their own, since sh
-// would expand the wildcards and braces of a command line's, and MSYS_NO_PATHCONV passes them
-// on unconverted.
+// In a copy of this test binary that program made, init runs the script beside
+// it with sh. The arguments reach sh in a script of their own, since sh would
+// expand the wildcards and braces of a command line's, and MSYS_NO_PATHCONV
+// passes them on unconverted.
 func init() {
 	self, err := os.Executable()
 	script := strings.TrimSuffix(self, ".exe") + ".sh"

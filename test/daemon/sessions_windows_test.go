@@ -62,8 +62,10 @@ func TestWindowsSessions(t *testing.T) {
 		sd, err := windows.GetSecurityInfo(windows.Handle(c.(interface{ Fd() uintptr }).Fd()), windows.SE_KERNEL_OBJECT,
 			windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 		c.Close()
-		if want := "O:BAD:P(A;;FA;;;SY)(A;;FA;;;" + account(t).String() + ")"; err != nil || sd.String() != want {
-			t.Errorf("om's pipe has %v, %v; want %s", sd, err, want)
+		// Parsed and printed again, as Windows prints an account it has a name for, such as LA.
+		want, _ := windows.SecurityDescriptorFromString("O:BAD:P(A;;FA;;;SY)(A;;FA;;;" + account(t).String() + ")")
+		if err != nil || sd.String() != want.String() {
+			t.Errorf("om's pipe has %v, %v; want %v", sd, err, want)
 		}
 		// om proxy refuses a pipe that neither Administrators nor SYSTEM own, as another account's would be.
 		sid := account(t).String()
