@@ -14,7 +14,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/OpenMachineLabs/openmachine/daemon"
-	"golang.org/x/sys/unix"
 )
 
 // A person reads the store in a terminal: a conclusion with its properties and links, a
@@ -177,7 +176,7 @@ func TestMemoryView(t *testing.T) {
 			t.Errorf("a file's text reached the terminal: %q", injected)
 		}
 	}
-	after, err := unix.IoctlGetTermios(int(v.slave.Fd()), getTermios)
+	after, err := termSettings(v.slave)
 	if err != nil || *after != *v.before {
 		t.Errorf("the terminal was not set back: %+v, %v; was %+v", after, err, v.before)
 	}
@@ -369,7 +368,7 @@ func memPage(rows []string, x int) []string {
 type viewTerm struct {
 	t             *testing.T
 	master, slave *os.File
-	before        *unix.Termios // the terminal's settings before view ran
+	before        *termState // the terminal's settings before view ran
 	height        int
 	mu            sync.Mutex
 	out           strings.Builder
@@ -384,7 +383,7 @@ func memView(t *testing.T, m *mem, cols, rows int) *viewTerm {
 	v.master, v.slave = terminalPair(t)
 	v.resize(cols, rows)
 	var err error
-	if v.before, err = unix.IoctlGetTermios(int(v.slave.Fd()), getTermios); err != nil {
+	if v.before, err = termSettings(v.slave); err != nil {
 		t.Fatal(err)
 	}
 	go func() {
@@ -405,7 +404,7 @@ func memView(t *testing.T, m *mem, cols, rows int) *viewTerm {
 
 func (v *viewTerm) resize(cols, rows int) {
 	v.t.Helper()
-	if err := unix.IoctlSetWinsize(int(v.master.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: uint16(rows), Col: uint16(cols)}); err != nil {
+	if err := setSize(v.master, cols, rows); err != nil {
 		v.t.Fatal(err)
 	}
 	v.height = rows

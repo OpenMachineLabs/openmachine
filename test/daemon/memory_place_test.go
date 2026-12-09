@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/OpenMachineLabs/openmachine/daemon"
-	"golang.org/x/sys/unix"
 )
 
 // memCode is the code of a path or a name: the first 8 hex digits of its SHA-256.
@@ -596,7 +595,7 @@ func TestMemoryTemporary(t *testing.T) {
 
 	// view reads the person's store.
 	master, slave := terminalPair(t)
-	unix.IoctlSetWinsize(int(master.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: 20, Col: 100})
+	setSize(master, 100, 20)
 	var mu sync.Mutex
 	var screen strings.Builder
 	go func() {

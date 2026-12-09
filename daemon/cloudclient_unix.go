@@ -11,7 +11,8 @@ import (
 )
 
 // useProxy leaves t direct.
-func useProxy(*http.Transport, func(ctx context.Context, network, addr string) (net.Conn, error), *x509.CertPool) {}
+func useProxy(*http.Transport, func(ctx context.Context, network, addr string) (net.Conn, error), *x509.CertPool) {
+}
 
 // nodeProxy is none: the network node goes direct.
 var nodeProxy func(*http.Request) (*url.URL, error)
