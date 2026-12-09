@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -20,6 +21,8 @@ RUNNER_SPEC = importlib.util.spec_from_file_location("run_tests", ROOT / "script
 runner = importlib.util.module_from_spec(RUNNER_SPEC)
 RUNNER_SPEC.loader.exec_module(runner)
 DEVICE_JOBS = ("go", "python", "licenses", "verifier", "pin", "windows")
+# The bash a workflow step runs: on Windows, Git for Windows', which the runner has; a bare bash there is WSL's.
+BASH = r"C:\Program Files\Git\bin\bash.exe" if sys.platform == "win32" else "bash"
 
 
 def select_device_jobs(event: str, *paths: str) -> dict:
@@ -39,7 +42,7 @@ def select_device_jobs(event: str, *paths: str) -> dict:
             (repo / path).write_text("change\n")
         subprocess.run([*git, "add", "--", *paths], env=env, check=True)
         subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "change"], env=env, check=True)
-        subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script], cwd=repo, env=env, check=True,
+        subprocess.run([BASH, "-e", "-o", "pipefail", "-c", script], cwd=repo, env=env, check=True,
                        capture_output=True)
         output = dict(line.split("=", 1) for line in (repo / ".output").read_text().splitlines())
     return {job for job in DEVICE_JOBS if output[job] == "true"}
