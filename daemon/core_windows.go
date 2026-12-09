@@ -96,7 +96,7 @@ func (c Core) session(r coreRequest, tty *pty, stdio [3]*os.File) (*launched, er
 	if err != nil {
 		return nil, err
 	}
-	add, notice := sessionProxy(env)
+	add, notice := SessionProxy(env)
 	control, client, err := controlPipe()
 	if err != nil {
 		return nil, err

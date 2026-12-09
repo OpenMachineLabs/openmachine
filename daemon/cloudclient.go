@@ -18,8 +18,9 @@ var CloudClient = &http.Client{Transport: CloudTransport(nil, nil)}
 // fails, dials once more over IPv4 only. A VPN that tunnels IPv6 without forwarding it accepts the
 // IPv6 TCP connection and then drops it, so Happy Eyeballs picks it and never tries IPv4. Nothing of
 // the request is written before the handshake completes, so the second dial never resends one.
-// Like the Connector, it never takes a proxy from the environment. dial and roots replace the
-// system dialer and certificate roots when not nil.
+// On macOS and Linux it never takes a proxy from the environment, like the Connector; on Windows
+// both take the account's (useProxy). dial and roots replace the system dialer and certificate
+// roots when not nil.
 func CloudTransport(dial func(ctx context.Context, network, addr string) (net.Conn, error), roots *x509.CertPool) *http.Transport {
 	t := &http.Transport{MaxIdleConns: 10, IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 10 * time.Second,
 		ExpectContinueTimeout: time.Second}
@@ -55,5 +56,6 @@ func CloudTransport(dial func(ctx context.Context, network, addr string) (net.Co
 		}
 		return nil, err
 	}
+	useProxy(t, dial, roots)
 	return t
 }

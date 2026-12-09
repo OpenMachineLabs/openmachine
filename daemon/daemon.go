@@ -577,7 +577,7 @@ func start(ctx context.Context, cfg connector.Config, nl *netLog) (*connector.No
 func (d *daemon) join(ctx context.Context, e *enrollment) (*connector.Node, error) {
 	dir := d.device.path("network")
 	cfg := connector.Config{Dir: dir, ControlURL: e.ControlURL, Hostname: "om", // the control server's node name; nothing reads it
-		Allow: func(p connector.Peer) bool { return (*d.allowed.Load())[p.NodeKey] }}
+		Allow: func(p connector.Peer) bool { return (*d.allowed.Load())[p.NodeKey] }, Proxy: nodeProxy}
 	var resumed error // why the node held here did not start
 	if e.ControlURL != "" {
 		node, err := start(ctx, cfg, d.netlog)
