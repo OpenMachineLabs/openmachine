@@ -42,6 +42,7 @@ var (
 	identifier   = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 	revisionForm = regexp.MustCompile(`^(0|[1-9][0-9]*)$`)
 	fingerprint  = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	machineID    = regexp.MustCompile(`^[0-9a-f]{32}$`) // a hardware ID on Linux and Windows
 )
 
 // connectorConfig is the part of the Connector's config.json Code reads.
@@ -63,7 +64,8 @@ type connectorConfig struct {
 
 // HardwareID returns this machine's hardware ID: its IOPlatformUUID on macOS;
 // on Linux the file hardware-id in the Connector's state directory dir if it
-// exists, else /etc/machine-id. It is read once per
+// exists, else /etc/machine-id; on Windows its MachineGuid in lower case
+// without dashes. It is read once per
 // process and directory, retried until read, and never leaves this machine.
 // Tests replace it.
 var HardwareID = func() func(dir string) (string, error) {

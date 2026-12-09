@@ -522,7 +522,7 @@ func (d *daemon) discover(ctx context.Context) {
 	var found Discovery
 	var failed string
 	for {
-		ls, first, last, err := listening(ctx)
+		ls, first, last, err := Listening(ctx)
 		if err != nil && err.Error() != failed {
 			log.Printf("native: listing listening programs: %v", err)
 		} else if err == nil {

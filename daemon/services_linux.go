@@ -10,12 +10,12 @@ import (
 	"strings"
 )
 
-// listening reads the TCP sockets in LISTEN state from /proc/net and the
+// Listening reads the TCP sockets in LISTEN state from /proc/net and the
 // processes holding them from their /proc/<pid>/fd links, and the ephemeral
 // range. A socket whose process it cannot read, such as another user's, has
 // none, and the name of its owner's processes when they all have the same one
 // (Owners).
-func listening(context.Context) (ls []Listener, first, last int, err error) {
+func Listening(context.Context) (ls []Listener, first, last int, err error) {
 	b, err := os.ReadFile("/proc/sys/net/ipv4/ip_local_port_range")
 	if f := strings.Fields(string(b)); err == nil && len(f) == 2 {
 		first, err = strconv.Atoi(f[0])

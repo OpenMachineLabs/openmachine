@@ -18,9 +18,7 @@ import (
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
-	"os"
 	"regexp"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -321,33 +319,19 @@ func removes(c string, now time.Time) bool {
 	})
 }
 
-// ownPeers accepts, on Linux, only the connections of om's own OS user, as
-// only that user reaches the daemon's socket; any other is closed unanswered.
+// ownPeers accepts, on Linux and Windows, only the connections of om's own
+// account, as only that account reaches the daemon; any other is closed
+// unanswered.
 type ownPeers struct{ net.Listener }
 
 func (l ownPeers) Accept() (net.Conn, error) {
 	for {
 		c, err := l.Listener.Accept()
-		if err != nil || runtime.GOOS != "linux" || ownPeer(c) {
+		if err != nil || ownPeer(c) {
 			return c, err
 		}
 		c.Close()
 	}
-}
-
-func ownPeer(c net.Conn) bool {
-	peer, err := netip.ParseAddrPort(c.RemoteAddr().String())
-	local, lerr := netip.ParseAddrPort(c.LocalAddr().String())
-	if err != nil || lerr != nil {
-		return false
-	}
-	for _, name := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
-		b, _ := os.ReadFile(name)
-		if uid, ok := PeerUID(b, peer, local); ok {
-			return uid == uint32(os.Getuid())
-		}
-	}
-	return false
 }
 
 // PeerUID finds, in Linux's /proc/net/tcp or tcp6, the socket connected from

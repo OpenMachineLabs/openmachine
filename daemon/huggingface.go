@@ -152,15 +152,9 @@ type passesFile struct {
 // routing, and lifetime telling a lifetime's binding. Without a system certificate bundle there is none.
 func NewHuggingFace(origin, deviceID string, key ed25519.PrivateKey, client *http.Client, device, routing, proofs string,
 	lifetime func(string) (PassBinding, bool)) (*HuggingFace, error) {
-	var roots []byte
-	for _, path := range systemBundles() {
-		if b, err := os.ReadFile(path); err == nil {
-			roots = b
-			break
-		}
-	}
-	if roots == nil {
-		return nil, errors.New("no system certificate bundle")
+	roots, err := systemRoots(client)
+	if err != nil {
+		return nil, err
 	}
 	var passes passesFile
 	if b, err := readPrivate(device, "huggingface-passes.json", maxLifetimes); err == nil {
@@ -188,15 +182,6 @@ func NewHuggingFace(origin, deviceID string, key ed25519.PrivateKey, client *htt
 	go h.srv.ServeTLS(ln, "", "")
 	go h.retry(time.NewTicker(EndEvery))
 	return h, nil
-}
-
-// systemBundles are Go's system certificate bundle paths, in its order.
-func systemBundles() []string {
-	if runtime.GOOS == "darwin" {
-		return []string{"/etc/ssl/cert.pem"}
-	}
-	return []string{"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem",
-		"/etc/pki/tls/cacert.pem", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", "/etc/ssl/cert.pem"}
 }
 
 // brokerListener listens on the port huggingface-broker.json keeps, with its key and certificate; without

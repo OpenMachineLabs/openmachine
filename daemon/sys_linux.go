@@ -3,15 +3,14 @@ package daemon
 import (
 	"errors"
 	"fmt"
+	"net"
+	"net/netip"
 	"os"
-	"regexp"
 	"strings"
 	"syscall"
 
 	"golang.org/x/sys/unix"
 )
-
-var machineID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 // readHardwareID reads the file hardware-id in the Connector's state directory
 // dir if it exists, else this machine's /etc/machine-id. Only the Connector
@@ -71,4 +70,21 @@ func peerUID(c syscall.Conn) (uint32, error) {
 		return err
 	})
 	return uid, err
+}
+
+// ownPeer reports whether the process at the other end of c, a connection
+// from this computer, runs as om's user: the one /proc/net names for its socket.
+func ownPeer(c net.Conn) bool {
+	peer, err := netip.ParseAddrPort(c.RemoteAddr().String())
+	local, lerr := netip.ParseAddrPort(c.LocalAddr().String())
+	if err != nil || lerr != nil {
+		return false
+	}
+	for _, name := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
+		b, _ := os.ReadFile(name)
+		if uid, ok := PeerUID(b, peer, local); ok {
+			return uid == uint32(os.Getuid())
+		}
+	}
+	return false
 }
