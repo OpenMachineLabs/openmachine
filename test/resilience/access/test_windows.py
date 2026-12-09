@@ -63,6 +63,9 @@ class WindowsSessionTests(unittest.TestCase):
         self.assertEqual(value["policies"], {"full_access": "available", "read_only": "platform_unsupported",
                                              "workspace": "platform_unsupported"})
         self.assertNotIn("github_client", value)
+        folders = subprocess.run([sys.executable, "-I", "-m", "openmachine_access", "--state-dir", str(self.root / "state"),
+                                  "folders"], input=b'{"folders": []}', capture_output=True, check=True)
+        self.assertEqual(json.loads(folders.stdout), {"error": {"code": "platform_unsupported"}}, folders.stderr)
         for policy in ({"policy": "read_only"}, {"policy": "workspace", "folders": ["/x"]}):
             with self.subTest(policy=policy):
                 reply, _, code, _, err = self.session(EXEC | policy | {"command": "true"})

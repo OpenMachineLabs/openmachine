@@ -35,8 +35,8 @@ another account, or a token reaching a machine.
   shell fed line by line, a remote editor's server, SFTP or forwards, which
   only a lock stops. On Windows they read the string `cmd` or PowerShell runs
   as bash would, so they miss PowerShell's backtick escapes, aliases,
-  variables and `-EncodedCommand`. Rules are a guard against mistakes, not
-  against a determined user.
+  variables, `-EncodedCommand`, and empty, padded and unknown switches. Rules
+  are a guard against mistakes, not against a determined user.
 - **Logs.** A machine signs its records with its device key. A Full access
   session can use that key, so a valid signature names the machine, not the
   person. Output, what is typed in a terminal and the files a session reads or

@@ -34,7 +34,10 @@ class FolderRequest(BaseModel):
 
 
 def folders_reply(state: Path, raw: bytes) -> dict:
-    """One folders request in; the canonical folders in order, or {"error": {"code": C, "index": i}}, out."""
+    """One folders request in; the canonical folders in order, or {"error": {"code": C, "index": i}}, out. Windows
+    has no Workspace."""
+    if sys.platform == "win32":
+        return {"error": {"code": "platform_unsupported"}}
     try:
         request = FolderRequest.model_validate_json(raw)
     except ValidationError:
