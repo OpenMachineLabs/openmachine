@@ -232,7 +232,7 @@ func unwritable(path string, err error) error {
 	return refusal{"cannot write " + path + ": " + reason(err) + ". If you run in a sandbox, ask the person to allow writes to ~/.openmachine/memory and ~/.openmachine/scratch", cause(err)}
 }
 
-// A refusal is the system's error err, told as text.
+// A refusal has its own text and wraps the system's error.
 type refusal struct {
 	text string
 	err  error

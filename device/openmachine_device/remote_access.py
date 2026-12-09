@@ -46,7 +46,6 @@ def read_intent(value: str, revision: int | None = None) -> dict:
             fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
             descriptors.append(fd)
         info = os.fstat(fd)
-        # Windows has no owner-only mode: the profile's permissions protect the intent.
         owner_only = WINDOWS or info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o600
         if not owner_only or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > MAX_INTENT_BYTES:
             raise ConnectorError("remote_access_invalid", "The intent must be a bounded private regular file.")

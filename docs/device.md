@@ -6,9 +6,8 @@ in the Linux release. It owns this computer's sign-in, device key and its own
 bundle. It has no service and no long-running process: the app on a Mac, or
 `om` on Linux, runs it for each action. It does not own Core, GitHub
 credentials or any UI. Callers reach it only through the bundle's `entry.py`.
-On Windows, callers run it with `-X utf8`, since Python otherwise writes a pipe
-in the system code page, and its Cloud client uses the proxy in
-`OPENMACHINE_PROXY` when set.
+On Windows, callers run it with `-X utf8` so pipes carry UTF-8, and it reaches
+Cloud through `OPENMACHINE_PROXY` when set.
 
 Its state is in `~/.local/state/openmachine-connector`, owner-only. Unexpected
 owners, symbolic links, unsafe modes and changed bundles are refused, not

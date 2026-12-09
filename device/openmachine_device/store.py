@@ -163,7 +163,7 @@ class Store:
             descriptor, temporary = tempfile.mkstemp(prefix="pending-", dir=self.root)
             try:
                 with os.fdopen(descriptor, "wb") as handle:
-                    if not WINDOWS:  # Windows has no owner-only mode
+                    if not WINDOWS:
                         os.fchmod(handle.fileno(), 0o600)
                     handle.write(value)
                     handle.flush()

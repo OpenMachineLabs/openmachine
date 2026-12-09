@@ -37,7 +37,7 @@ func (d *daemon) listenProxy() (net.Listener, error) {
 func sameUser(net.Conn) bool { return true }
 
 // dialDaemon connects to the daemon whose state is in dir, through the
-// pipe its state names, when an administrator or SYSTEM owns that pipe, as
+// pipe its state names, when Administrators or SYSTEM own that pipe, as
 // the elevated daemon's are.
 func dialDaemon(dir string) (daemonConn, error) {
 	name, err := (&state{Dir: dir}).read("pipe", 64)
@@ -53,7 +53,7 @@ func dialDaemon(dir string) (daemonConn, error) {
 	if err == nil {
 		var owner *windows.SID
 		if owner, _, err = sd.Owner(); err == nil && !slices.Contains([]string{"S-1-5-32-544", "S-1-5-18"}, owner.String()) {
-			err = errors.New("om's pipe is not owned by an administrator")
+			err = errors.New("om's pipe is not owned by Administrators or SYSTEM")
 		}
 	}
 	if err != nil {

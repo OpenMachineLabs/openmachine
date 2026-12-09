@@ -9,12 +9,12 @@ import (
 
 // Card is what a person who opens a terminal on this machine reads first: the
 // machine m names, the session's permission, whether its commands are
-// recorded, and m's Console links, and on Windows how to run PowerShell and cmd
-// and tips for agents. Unless term is dumb it is coloured, and also
-// boxed when every name it prints is printable ASCII and the box fits in cols
-// columns, 0 counting as 80. Its lines end "\r\n". Every string it prints is
-// cleaned first, a link that is not a plain https address is left out, and a
-// name that cleaning leaves empty gives "".
+// recorded, m's Console links and, on Windows, the Shell and Tips lines.
+// Unless term is dumb it is coloured, and also boxed when every name it prints
+// is printable ASCII and the box fits in cols columns, 0 counting as 80. Its
+// lines end "\r\n". Every string it prints is cleaned first, a link that is
+// not a plain https address is left out, and a name that cleaning leaves empty
+// gives "".
 func Card(m *Machine, mode string, folders []string, recorded bool, system, term string, cols int) string {
 	name := clean(m.Name)
 	if name == "" {

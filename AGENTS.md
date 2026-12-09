@@ -25,7 +25,7 @@ Core's modules, in `access/openmachine_access/`:
 
 | Module | Responsibility |
 | --- | --- |
-| `__main__.py`, `sessions.py`, `restricted.py`, `rules.py`, `git.py`, `linux/`, `macos/`, `windows/` | The launch boundary `python -I -m openmachine_access`: `capabilities`, `session` and `folders`; session requests, lifetimes and Full access admission; the Workspace folder rule and worktree grants; the macOS Seatbelt profile, the Linux bubblewrap sandbox and the Windows command's start. |
+| `__main__.py`, `sessions.py`, `restricted.py`, `rules.py`, `git.py`, `linux/`, `macos/`, `windows/` | The launch boundary `python -I -m openmachine_access`: `capabilities`, `session` and `folders`; session requests, lifetimes and Full access admission; the Workspace folder rule and worktree grants; the macOS Seatbelt profile, the Linux bubblewrap sandbox and starting the command on Windows. |
 | `service/` | Management on macOS and Linux: payload targets and verification, installation, the selection, original operations and their retention. |
 | `cli.py` | The `manage` command. |
 | `config.py` | The machines-only configuration. |

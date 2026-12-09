@@ -10,8 +10,8 @@ import (
 )
 
 // pty is a session's terminal: its size until the shell starts, then om
-// pty-host's pseudo console through three pipes, and the shell, which
-// hanging it up ends.
+// pty-host's pseudo console through three pipes, and the shell, which Close
+// ends.
 type pty struct {
 	cols, rows       uint32
 	in, out, control *os.File // om's ends

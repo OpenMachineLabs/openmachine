@@ -53,7 +53,7 @@ func TestWindowsSessions(t *testing.T) {
 		}); !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
 			t.Errorf("the anonymous account opening om's pipe: %v", err)
 		}
-		// om proxy refuses a pipe that no administrator owns, as another account's would be.
+		// om proxy refuses a pipe that neither Administrators nor SYSTEM own, as another account's would be.
 		sid := account(t).String()
 		dir, pipe := t.TempDir(), fmt.Sprintf(`\\.\pipe\openmachine-om-%032x`, time.Now().UnixNano())
 		ln, err := winio.ListenPipe(pipe, &winio.PipeConfig{SecurityDescriptor: "O:" + sid + "D:P(A;;GA;;;" + sid + ")"})
@@ -65,7 +65,7 @@ func TestWindowsSessions(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "pipe"), []byte(pipe), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := daemon.Proxy(dir, "target.om", strings.NewReader(""), io.Discard); err == nil || err.Error() != "om's pipe is not owned by an administrator" {
+		if err := daemon.Proxy(dir, "target.om", strings.NewReader(""), io.Discard); err == nil || err.Error() != "om's pipe is not owned by Administrators or SYSTEM" {
 			t.Errorf("om proxy through a pipe this account owns: %v", err)
 		}
 	})

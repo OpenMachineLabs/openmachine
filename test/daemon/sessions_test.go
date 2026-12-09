@@ -101,7 +101,7 @@ func (h *sessions) reached(t *testing.T) {
 
 // command is the system OpenSSH program name, ssh, scp or sftp, as an agent on the client runs it. OpenSSH
 // reads ~ from the account, not HOME: on Windows the client's HOME is the account's profile, and elsewhere
-// it is named.
+// HOME is set to it.
 func (h *sessions) command(name string, args ...string) *exec.Cmd {
 	if runtime.GOOS == "windows" {
 		return exec.Command(filepath.Join(os.Getenv("SystemRoot"), `System32\OpenSSH`, name+".exe"), args...)

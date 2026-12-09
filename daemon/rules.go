@@ -86,11 +86,9 @@ func (r *Rules) readable() bool {
 // the machine whose user's home is home, or nil. A shell, sftp or forward is
 // stopped only by the lock; nil rules stop nothing.
 //
-// A home with a drive, such as C:\Users\me, is a Windows machine's. There
-// C:\x, C:/x and /c/x are one path, in a line and in a rule, where \* is
-// still a star; a name's case and .exe do not count; and the string that
-// cmd /c or /k, PowerShell's -Command or powershell's first word that is no
-// parameter runs is read as a line, its \ kept.
+// A home with a drive, such as C:\Users\me, marks a Windows machine, whose
+// lines and rules are read as docs/om.md's Rules section says; \* in a rule
+// is still a star there.
 func (r *Rules) Check(kind, line, home string) *Stop {
 	if r == nil {
 		return nil

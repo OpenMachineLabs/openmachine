@@ -10,8 +10,8 @@ import (
 	"github.com/OpenMachineLabs/openmachine/daemon"
 )
 
-// TestAppProcess is a process of TestAppOnWindows's tree, as OM_TEST_APP names it: an app,
-// which runs ssh, or ssh, which prints the app that ran it, as om proxy finds it.
+// TestAppProcess plays the process OM_TEST_APP names: the app, which runs ssh, or ssh, which
+// prints the app om proxy finds.
 func TestAppProcess(t *testing.T) {
 	switch os.Getenv("OM_TEST_APP") {
 	case "app":

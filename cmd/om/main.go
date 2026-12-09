@@ -12,8 +12,7 @@
 //
 // The daemon takes its state and the Connector's identity from HOME. On
 // Linux every other command is the headless product's; on Windows the daemon
-// also takes the login name and the bundled bash, and starts om pty-host for
-// each terminal.
+// starts om pty-host for each terminal.
 package main
 
 import (

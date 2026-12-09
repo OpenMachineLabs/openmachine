@@ -52,8 +52,7 @@ func (s *sk) program(name, script string) string {
 	return path
 }
 
-// init makes a copy of this test binary that program made the program it stands for: it runs
-// the script beside it with sh. The arguments reach sh in a script of their own, since sh
+// In a copy of this test binary that program made, init runs the script beside it with sh. The arguments reach sh in a script of their own, since sh
 // would expand the wildcards and braces of a command line's, and MSYS_NO_PATHCONV passes them
 // on unconverted.
 func init() {
