@@ -1334,9 +1334,8 @@ func TestHuggingFaceWithRealClients(t *testing.T) {
 	c.script(nil, func(w http.ResponseWriter, r *http.Request) {
 		target := strings.TrimPrefix(r.RequestURI, "/api/devices/dev_target/code/huggingface/hub")
 		if strings.Contains(target, "/dev/private") {
-			kind := map[bool]string{true: "dataset", false: "model"}[strings.Contains(target, "datasets/")]
 			refuse(w, 403, map[string]any{"error": "huggingface_approval_required", "request": request, "expires_in": 300,
-				"message": "Open Machine needs the user's approval to read " + kind + " dev/private on Hugging Face. Ask them to allow it in " +
+				"message": "Open Machine needs the user's approval to read dev/private on Hugging Face. Ask them to allow it in " +
 					"Open Machine Desktop or the Console within 5 minutes, then run this again. This machine won't ask again for it."})
 			return
 		}

@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/OpenMachineLabs/openmachine/daemon"
+	"golang.org/x/sys/unix"
 )
 
 // TestOmProcess is om as Git runs it, when a test's routing names this test binary's client script.
@@ -149,7 +150,7 @@ func git(t *testing.T, env []string, dir string, stderr *os.File, args ...string
 // blocking, as a command's own terminal is: macOS drops what the master has not read yet when a
 // non-blocking slave closes.
 func screen(master, slave *os.File) func() string {
-	slave.Fd()
+	unix.SetNonblock(int(slave.Fd()), false)
 	read := make(chan string, 1)
 	go func() {
 		b, _ := io.ReadAll(master)
@@ -347,8 +348,8 @@ func TestApprovalForAnAgent(t *testing.T) {
 	}
 }
 
-// TestRefusedOrExpiredApproval: with or without a terminal, a refusal says om's reason after the lines that
-// it waits, as does a request nobody approved in time.
+// TestRefusedOrExpiredApproval: om git-credential and om github, with or without a terminal, say a refusal's
+// reason after the lines that they wait, as for a request nobody approved in time, and stop the command.
 func TestRefusedOrExpiredApproval(t *testing.T) {
 	for _, c := range []struct {
 		name, want string
@@ -363,26 +364,34 @@ func TestRefusedOrExpiredApproval(t *testing.T) {
 			io.WriteString(w, `{"error":"github_request_unavailable","message":"This request is not waiting for this device.","effect":"known_no_effect"}`)
 		}},
 	} {
-		for _, tty := range []bool{true, false} {
-			t.Run(fmt.Sprint(c.name, " terminal=", tty), func(t *testing.T) {
-				cloud := &teamCloud{scriptedCloud: &scriptedCloud{account: strings.Repeat("a", 32), ttl: 15 * time.Minute}, expiry: c.expiry, wait: c.wait}
-				cloud.asks.Store(1)
-				b, capability, _, _ := openBroker(t, cloud, daemon.GitSession{Mode: "read_only"})
-				for k, v := range b.Environment(capability) {
-					t.Setenv(k, v)
-				}
-				var out, errout bytes.Buffer
-				stderr, shown := io.Writer(&errout), errout.String
-				if tty {
-					master, slave := terminalPair(t)
-					stderr, shown = slave, screen(master, slave)
-				}
-				daemon.GitCredential([]string{"get"}, strings.NewReader("protocol=https\nhost="+strings.TrimPrefix(b.URL, "https://")+
-					"\npath=github.com/owner/app\n\n"), &out, stderr)
-				if text := shown(); out.String() != "quit=1\n" || text != approvalLines+c.want {
-					t.Fatalf("%q, shown %q", out.String(), text)
-				}
-			})
+		for _, command := range []string{"git-credential", "github"} {
+			for _, tty := range []bool{true, false} {
+				t.Run(fmt.Sprint(c.name, " ", command, " terminal=", tty), func(t *testing.T) {
+					cloud := &teamCloud{scriptedCloud: &scriptedCloud{account: strings.Repeat("a", 32), ttl: 15 * time.Minute}, expiry: c.expiry, wait: c.wait}
+					cloud.asks.Store(1)
+					b, capability, _, _ := openBroker(t, cloud, daemon.GitSession{Mode: "read_only"})
+					for k, v := range b.Environment(capability) {
+						t.Setenv(k, v)
+					}
+					var out, errout bytes.Buffer
+					stderr, shown := io.Writer(&errout), errout.String
+					if tty {
+						master, slave := terminalPair(t)
+						stderr, shown = slave, screen(master, slave)
+					}
+					var stopped bool // by git-credential's quit, which Git obeys, or om github's exit code
+					if command == "github" {
+						stopped = daemon.GitHub([]string{"pr", "list", "--repo", "owner/app"}, &out, stderr) == 1 && out.Len() == 0
+					} else {
+						daemon.GitCredential([]string{"get"}, strings.NewReader("protocol=https\nhost="+strings.TrimPrefix(b.URL, "https://")+
+							"\npath=github.com/owner/app\n\n"), &out, stderr)
+						stopped = out.String() == "quit=1\n"
+					}
+					if text := shown(); !stopped || text != approvalLines+c.want {
+						t.Fatalf("stopped %t %q, shown %q", stopped, out.String(), text)
+					}
+				})
+			}
 		}
 	}
 }
@@ -486,7 +495,7 @@ func pushCloud(approve func(n int) bool) (*teamCloud, func() [][]byte) {
 		n := len(bodies)
 		mu.Unlock()
 		if !approve(n) {
-			approvalRequired(w, pushMessage, 300)
+			approvalRequired(w, pushMessage, cloud.expiry)
 			return
 		}
 		w.Header().Set("Content-Type", "application/x-git-receive-pack-result")
@@ -561,6 +570,20 @@ func TestTeamPushForAnAgent(t *testing.T) {
 	if err != nil || len(pushes()) != 2 || cloud.waits.Load() != 2 || strings.Contains(errout, "Ask them") ||
 		!strings.Contains(errout, remote(approvalLines+stillLine)) || !strings.Contains(errout, "main -> main") {
 		t.Fatalf("push = %v %q; %d pushes, %d waits", err, errout, len(pushes()), cloud.waits.Load())
+	}
+	noHeldPush(t, b, capability)
+}
+
+// TestTeamPushExpires: a push nobody approves in time fails with om's reason after the lines that it waits.
+func TestTeamPushExpires(t *testing.T) {
+	cloud, pushes := pushCloud(func(int) bool { return false })
+	cloud.expiry, cloud.wait = 1, answers("waiting")
+	b, capability, _, _ := openBroker(t, cloud, daemon.GitSession{Mode: "full_access", Client: omClient(t)})
+	env := sessionEnv(t, b, capability)
+	_, errout, err := git(t, env, repository(t, env), nil, "push", "origin", "main")
+	if errout = plain(errout); err == nil || len(pushes()) != 1 ||
+		!strings.Contains(errout, remote(approvalLines+"om: Nobody approved within 5 minutes. Nothing reached GitHub. Run the command again.\n")) {
+		t.Fatalf("push = %v %q; %d pushes", err, errout, len(pushes()))
 	}
 	noHeldPush(t, b, capability)
 }
@@ -913,6 +936,7 @@ func TestDesktopRequests(t *testing.T) {
 	}
 	at, _ := github.Requests[0]["expires_at"].(float64)
 	if _, left := github.Requests[0]["expires_in"]; left || len(github.Notices) != 0 || github.Requests[0]["id"] != "r1" ||
+		github.Requests[0]["text"] != "Use owner/app on GitHub" ||
 		int64(at) < time.Now().Unix()+298 || int64(at) > time.Now().Unix()+300 {
 		t.Fatalf("the first read's view %+v", github)
 	}

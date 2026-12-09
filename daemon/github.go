@@ -66,7 +66,7 @@ const notRouted = "GitHub does not go through Open Machine in this session"
 // requestExpired is Cloud's text when nobody approved a request in time, which om shows too.
 const requestExpired = "Nobody approved within 5 minutes. Nothing reached GitHub. Run the command again."
 
-// approvalLines is what a command that waits for its person's approval shows, with or without a terminal.
+// approvalLines is what a command shows while it waits for its person's approval.
 const approvalLines = "Open Machine needs your approval.\nAllow it in Desktop or the Console.\n" +
 	"Waiting up to 5 minutes. If this command stops, run it again.\n"
 

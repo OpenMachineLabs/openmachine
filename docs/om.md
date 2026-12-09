@@ -185,9 +185,9 @@ the machine, and `gh` is not used.
 - A team's machine may need its person's approval in Desktop or the Console.
   `om git-credential` and `om github` then say so on standard error and wait
   up to 5 minutes, with or without a terminal; a team's push is held whole,
-  says so in `remote:` lines and is sent again once approved. Every wait says
-  each minute that it still waits. The broker asks Cloud about one request at
-  a time, at most 20 times a minute.
+  the same lines show as `remote:` lines, and it is sent again once approved.
+  Every wait says each minute that it still waits. The broker asks Cloud about
+  one request at a time, at most 20 times a minute.
 
 ## Hugging Face
 
@@ -209,8 +209,8 @@ has `huggingface`, each shell or exec session gets:
   keep it; the Cloud pass behind it can end sooner. If the broker's port is
   taken at a start, every pass ends.
 - The broker forwards only a fixed list of Hub, file and LFS requests; Cloud
-  adds the token. Read only and Workspace only read. A refusal, one that asks
-  for approval included, shows in what `huggingface_hub` clients print.
+  adds the token. Read only and Workspace only read. A refusal, including a
+  request for approval, shows in what `huggingface_hub` clients print.
 - To use your own login, run the command with
   `env -u HF_ENDPOINT -u HF_TOKEN_PATH -u SSL_CERT_FILE` (`-u HF_TOKEN` in Read
   only or Workspace).
