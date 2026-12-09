@@ -32,6 +32,15 @@ func ReadFile(name string) (data []byte, err error) {
 	return data, err
 }
 
+// Open is os.Open, retried as ReadFile is.
+func Open(name string) (f *os.File, err error) {
+	err = retry(func() error {
+		f, err = os.Open(name)
+		return err
+	})
+	return f, err
+}
+
 // retry runs do until it succeeds, fails for a reason other than the
 // file's being in use, or 2 s have passed.
 func retry(do func() error) error {

@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
 )
 
 // A store is what one command read of the folder: <domain>/records, knowledge and events.
@@ -92,7 +94,7 @@ func read(path string, whole bool) (*doc, error) {
 	} else if !info.Mode().IsRegular() || info.Size() > maxDoc {
 		return nil, errors.New("it is not a file of at most 1 MiB")
 	}
-	f, err := os.Open(path)
+	f, err := fsys.Open(path) // on Windows, forget may be renaming it
 	if err != nil {
 		return nil, err
 	}
