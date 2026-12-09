@@ -1,8 +1,9 @@
 # Third-party licenses
 
-The library links these modules when built for macOS, Linux or Windows. Each module's
-license file is in its source at the listed version. Binary distributions must
-include those license texts. CI fails when this list differs from the build graph.
+The library links these modules when built for macOS, Linux or Windows. Each
+module's license file is in its source at the listed version. Binary
+distributions must include those license texts. CI fails when this list differs
+from the build graph.
 
 - `filippo.io/edwards25519` v1.2.0 (BSD-3-Clause)
 - `github.com/alexbrainman/sspi` v0.0.0-20250919150558-7d374ff0d59e (BSD-3-Clause)

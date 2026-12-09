@@ -52,18 +52,28 @@ func TestStartRejectsUnsafeConfig(t *testing.T) {
 	}
 	for name, c := range map[string]connector.Config{
 		// An empty URL would make tsnet fall back to Tailscale's control server.
-		"missing control URL":                       {Dir: dir, Hostname: "n"},
-		"relative control URL":                      {Dir: dir, Hostname: "n", ControlURL: "127.0.0.1:1"},
-		"missing hostname":                          {Dir: dir, ControlURL: "http://127.0.0.1:1"},
-		"missing state dir":                         {Hostname: "n", ControlURL: "http://127.0.0.1:1"},
-		"shared state dir":                          {Dir: shared, Hostname: "n", ControlURL: "http://127.0.0.1:1"},
-		"state dir is a file":                       {Dir: file, Hostname: "n", ControlURL: "http://127.0.0.1:1"},
-		"proxy without TS_DISABLE_FEATURE=useproxy": {Dir: dir, Hostname: "n", ControlURL: "http://127.0.0.1:1", Proxy: http.ProxyFromEnvironment},
+		"missing control URL":  {Dir: dir, Hostname: "n"},
+		"relative control URL": {Dir: dir, Hostname: "n", ControlURL: "127.0.0.1:1"},
+		"missing hostname":     {Dir: dir, ControlURL: "http://127.0.0.1:1"},
+		"missing state dir":    {Hostname: "n", ControlURL: "http://127.0.0.1:1"},
+		"shared state dir":     {Dir: shared, Hostname: "n", ControlURL: "http://127.0.0.1:1"},
+		"state dir is a file":  {Dir: file, Hostname: "n", ControlURL: "http://127.0.0.1:1"},
 	} {
 		if n, err := connector.Start(context.Background(), c); err == nil {
 			n.Close()
 			t.Errorf("%s: Start succeeded", name)
 		}
+	}
+}
+
+func TestStartRefusesProxyWithTailscaleLookup(t *testing.T) {
+	// Start creates the folder owner-only, so the check reached is the proxy's.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, err := connector.Start(ctx, connector.Config{Dir: filepath.Join(t.TempDir(), "state"), Hostname: "n",
+		ControlURL: "http://127.0.0.1:1", Proxy: http.ProxyFromEnvironment})
+	if err == nil || !strings.Contains(err.Error(), "TS_DISABLE_FEATURE=useproxy") {
+		t.Fatalf("Start = %v, want the TS_DISABLE_FEATURE=useproxy error", err)
 	}
 }
 

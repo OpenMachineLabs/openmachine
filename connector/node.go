@@ -45,8 +45,9 @@ type Config struct {
 	// Proxy, if set, chooses the proxy for control, DERP and log connections,
 	// as http.Transport.Proxy does, in place of tailscale's lookup; tailscale
 	// still authenticates to it. Start fails unless the process started with
-	// TS_DISABLE_FEATURE=useproxy. Once set, it is process-wide: every node
-	// uses the latest Proxy given to Start.
+	// TS_DISABLE_FEATURE=useproxy. It is process-wide: every node uses the
+	// latest Proxy given to Start. Give it to the process's first Start, since
+	// tailscale's hooks must not change while a node runs.
 	Proxy func(*http.Request) (*url.URL, error)
 }
 
