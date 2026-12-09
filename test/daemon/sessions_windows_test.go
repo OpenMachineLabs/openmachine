@@ -21,6 +21,7 @@ import (
 	"github.com/tailscale/go-winio"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 // On Windows the daemon starts om pty-host for each terminal.
@@ -155,12 +156,15 @@ func TestWindowsSessions(t *testing.T) {
 	})
 
 	t.Run("environment", func(t *testing.T) {
+		late := addPath(t, t.TempDir()) // as an installer adds a folder after om started
 		out, errout, code := output(t, h.command("ssh", "target.om",
-			`cygpath -w "$HOME"; IFS=:; set -- $PATH; cygpath -w "$1" "$2"; cmd //c echo /p:x; echo "$PYTHONUTF8"`), "")
+			`cygpath -w "$HOME"; IFS=:; set -- $PATH; cygpath -w "$1" "$2"; cmd //c echo /p:x; echo "$PYTHONUTF8"; `+
+				`case ":$PATH:" in *":$(cygpath -u '`+late+`'):"*) echo late ;; esac`), "")
 		got := strings.Split(strings.TrimSuffix(strings.ReplaceAll(out, "\r\n", "\n"), "\n"), "\n")
-		want := []string{h.target, filepath.Join(h.core.Bash, `ucrt64\bin`), filepath.Join(h.core.Bash, `usr\bin`), "/p:x", "1"}
+		want := []string{h.target, filepath.Join(h.core.Bash, `ucrt64\bin`), filepath.Join(h.core.Bash, `usr\bin`), "/p:x", "1", "late"}
 		if code != 0 || !slices.EqualFunc(got, want, strings.EqualFold) {
-			t.Errorf("HOME, PATH's first two folders, cmd //c echo /p:x and PYTHONUTF8 = %q, %s, exit %d; want %q", got, errout, code, want)
+			t.Errorf("HOME, PATH's first two folders, cmd //c echo /p:x, PYTHONUTF8 and a PATH entry added later = %q, %s, exit %d; want %q",
+				got, errout, code, want)
 		}
 	})
 
@@ -427,3 +431,29 @@ func anonymously(f func() error) error {
 
 // msys is how Git for Windows' programs name the Windows path p: /c/Users/... for C:\Users\....
 func msys(p string) string { return "/" + strings.ToLower(p[:1]) + filepath.ToSlash(p[2:]) }
+
+// addPath adds dir to the account's own PATH in the registry until t ends, and returns it.
+func addPath(t *testing.T, dir string) string {
+	k, err := registry.OpenKey(registry.CURRENT_USER, "Environment", registry.QUERY_VALUE|registry.SET_VALUE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { k.Close() })
+	old, kind, err := k.GetStringValue("Path")
+	switch {
+	case errors.Is(err, registry.ErrNotExist):
+		t.Cleanup(func() { k.DeleteValue("Path") })
+		err = k.SetExpandStringValue("Path", dir)
+	case err != nil:
+	case kind == registry.EXPAND_SZ:
+		t.Cleanup(func() { k.SetExpandStringValue("Path", old) })
+		err = k.SetExpandStringValue("Path", old+";"+dir)
+	default:
+		t.Cleanup(func() { k.SetStringValue("Path", old) })
+		err = k.SetStringValue("Path", old+";"+dir)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
