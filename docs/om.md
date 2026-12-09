@@ -366,8 +366,10 @@ while `om memory sync` is on ([Sync](#sync)).
 - `om memory brief` prints at most 8,192 bytes for the project it is run in.
   First, under a head that says to follow them, the person's decisions and
   preferences: the conclusions with `basis: "user_stated"` that stand
-  undisputed, the project's, then this computer's, then those that hold on any
-  machine. Then, under a head that says a line with an ID is data, the other
+  undisputed, most general first: those that hold on any machine, this
+  computer's, then the project's. Those for one kind of work (`workload`)
+  are counted by kind, with the query that lists what holds for a task of
+  that kind. Then, under a head that says a line with an ID is data, the other
   conclusions, its group's other projects' among them. Each is one line, while
   they fit, with the query that reads the rest. It counts other machines'
   conclusions in one line, then lists the five newest notes and experiments,
@@ -382,9 +384,10 @@ while `om memory sync` is on ([Sync](#sync)).
   last; a line of `om`'s own may be cut.
 - A note may say what kind of task it was and how it ended: `workload`, a
   name of 1 to 64 of `a-z`, `0-9`, `_` and `-` that later notes of that kind
-  reuse; `outcome`, one of `verified`, `failed`, `corrected` (by the person)
-  and `unverified`; and `skill`, the skill the task followed when it went
-  wrong or was corrected, which an experiment takes too. A workload spelled
+  reuse, as a decision for that kind does; `outcome`, one of `verified`,
+  `failed`, `corrected` (by the person) and `unverified`; and `skill`, the
+  skill the task followed when it went wrong or was corrected, which an
+  experiment takes too. A workload spelled
   close to one already noted is refused, naming the spelling of the oldest
   note among them, so machines that sync settle on one. An older `om` reads
   such a note like any other.
@@ -395,7 +398,8 @@ while `om memory sync` is on ([Sync](#sync)).
   `kind=task` only them; `brief` neither lists nor counts them, and they count
   toward no skill.
   `om memory query --text` keeps the files that hold every word it is given,
-  so fewer words find more.
+  so fewer words find more. A filter on `gpu`, `machine`, `workload` or `task`
+  also lists the conclusions that leave it out, after those that name it.
   `om memory guide` says how to keep what a task learned,
   `om memory guide experiment` how to record a measured run, and
   `om memory guide skill` how to draft a skill from the notes and ask the
