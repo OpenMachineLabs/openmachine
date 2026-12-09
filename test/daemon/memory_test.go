@@ -1024,14 +1024,15 @@ in the turn that settles it, in your own words: never a transcript, never a
 secret. Your own memory may keep it too; keep it here as well.
 - What the person decides or prefers beyond this task, or asks you to
   remember: a conclusion with basis user_stated, one for each area of their
-  work, such as how to report to them or how UI text reads. Find the area's
-  first: om memory query knowledge basis=user_stated --text WORDS. When one
-  covers it, propose its claim anew with --supersede ID: keep each point of
-  it that still holds, in the person's words where they gave them, and go no
-  wider than they said. --global when it holds for all their work; workload
-  when it holds for one kind of work, such as a platform or a page, which
-  brief then only names. A choice, plan or status of this task goes in its
-  task note.
+  work, such as how to report to them or how UI text reads. Find their
+  decision for that area first: om memory query knowledge basis=user_stated
+  --text WORDS. When one covers it, propose its claim anew with --supersede
+  ID: keep each point of it that still holds, with any name, label or
+  number as the person gave it, and go no wider than they said. --global
+  when it holds for all their work; workload: "NAME" when it holds for one
+  kind of work, such as a platform or a page (reuse a name brief counts),
+  and brief counts it there instead of listing it. A choice, plan or status
+  of this task goes in its task note.
 - A cause, a limit, a trap, the reason behind a fix: a note, or an inferred
   conclusion when later tasks should rely on it.
 - A measured result: read om memory guide experiment before you record runs.
@@ -1619,8 +1620,9 @@ func TestMemoryBrief(t *testing.T) {
 	// Decisions for one kind of work, here and on any machine, and one of the group's other projects.
 	propose(nil, `topic: "i"`, `workload: "deploy"`)
 	propose(none, `topic: "j"`, `workload: "deploy"`)
-	propose(nil, `topic: "k"`, `workload: "release notes"`)
+	release := propose(nil, `topic: "k"`, `workload: "release"`)
 	theirs := propose(nil, `topic: "i"`, `workload: "deploy"`, `project: "core"`)
+	m.refused("workload must be 1 to 64 of a-z, 0-9, _ and -", memDoc(memConclusion, `topic: "k"`, `workload: "release notes"`), "propose")
 	// A host name is another machine's, though this computer has it: rented servers often share one.
 	older := "K-20260101T000000.000000Z-00000001"
 	memPut(t, m.store, "coding", "knowledge", older, "topic: \"h\"\nclaim: \"An older fact.\"\nbasis: \"user_stated\"\nmachine: \""+host+".local\"\n")
@@ -1646,7 +1648,7 @@ func TestMemoryBrief(t *testing.T) {
 	// The person's decisions, most general first: what holds on any machine, this computer's,
 	// then the project's; those for one kind of work counted by kind. Then the group's other
 	// projects', which are theirs; other machines counted.
-	kinds := "for one kind of work: deploy 2, 'release notes' 1 (om memory query knowledge basis=user_stated workload=NAME, before a task of that kind)\n"
+	kinds := "for one kind of work: deploy 2, release 1 (before a task of that kind: om memory query knowledge project=inference basis=user_stated workload=NAME)\n"
 	want := "om memory: project inference (group openmachine, with cloud, core), this computer mac-1.\n" +
 		memDecided + line("knowledge", "id="+everywhere) + line("knowledge", "id="+mine) + line("knowledge", "id="+here) + kinds +
 		memFound + line("knowledge", "id="+theirs) + line("knowledge", "id="+cloud) + line("knowledge", "id="+core) + others +
@@ -1655,6 +1657,9 @@ func TestMemoryBrief(t *testing.T) {
 		"2 conclusions here wait for the person's yes (om memory query knowledge project=inference standing=pending): ask about one only when your task relies on it.\n" +
 		// The run's workload has a workload's form, so a later note of that kind can reuse it.
 		"workloads noted here: batch_inference (reuse one when you note a task of that kind)\n" + memLast
+	if ids := memIDs(m.ok("", "query", "knowledge", "project=inference", "basis=user_stated", "workload=release")); !slices.Contains(ids, release) || !slices.Contains(ids, everywhere) || slices.Contains(ids, theirs) || slices.Contains(ids, core) {
+		t.Errorf("the query brief printed for a kind of work listed %v", ids)
+	}
 	if ids := memIDs(m.ok("", "query", "knowledge", "project=inference", "standing=pending")); len(ids) != 2 {
 		t.Errorf("the query brief printed for those waiting listed %v", ids)
 	}
@@ -1669,7 +1674,7 @@ func TestMemoryBrief(t *testing.T) {
 	m.dir = m.home
 	want = "om memory: no project, this computer mac-1.\n" +
 		memDecided + line("knowledge", "id="+everywhere) + line("knowledge", "id="+mine) +
-		"for one kind of work: deploy 1 (om memory query knowledge basis=user_stated workload=NAME, before a task of that kind)\n" + memFound + others +
+		"for one kind of work: deploy 1 (before a task of that kind: om memory query knowledge project= basis=user_stated workload=NAME)\n" + memFound + others +
 		line("records", "id="+loose) +
 		"1 conclusions here wait for the person's yes (om memory query knowledge project= standing=pending): ask about one only when your task relies on it.\n" + memLast
 	if out := m.ok("", "brief"); out != want {
@@ -1751,6 +1756,20 @@ func TestMemoryBrief(t *testing.T) {
 // brief is at most 8,192 bytes whatever the store holds: the person's decisions come first, the
 // count of the conclusions not listed stays whole, a line of om's own that does not fit is cut
 // at a character, and the last two lines are always there.
+// Brief names at most eight kinds of work the person decided for, then how many more.
+func TestMemoryBriefKinds(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	for i := range 10 {
+		memPut(t, m.store, "coding", "knowledge", fmt.Sprintf("K-20260105T000000.%06dZ-00000000", i), fmt.Sprintf("created: \"2026-01-01T00:00:00Z\"\ntopic: \"t\"\nclaim: \"Use tabs.\"\nbasis: \"user_stated\"\nworkload: \"k%02d\"\nproject: \"inference\"\n", i))
+	}
+	want := "om memory: project inference, this computer mac-1.\n" + memDecided +
+		"for one kind of work: k00 1, k01 1, k02 1, k03 1, k04 1, k05 1, k06 1, k07 1, and 2 more (before a task of that kind: om memory query knowledge project=inference basis=user_stated workload=NAME)\n" + memLast
+	if out := m.ok("", "brief"); out != want {
+		t.Errorf("brief printed\n%s\nwant\n%s", out, want)
+	}
+}
+
 func TestMemoryBriefBound(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
@@ -1790,7 +1809,7 @@ func TestMemoryBriefBound(t *testing.T) {
 	more := func(n int) string {
 		return fmt.Sprintf("(%d more here: om memory query knowledge project=%s --text WORDS, when your task may rely on one)\n", n, with)
 	}
-	kind := "for one kind of work: deploy 1 (om memory query knowledge basis=user_stated workload=NAME, before a task of that kind)\n"
+	kind := "for one kind of work: deploy 1 (before a task of that kind: om memory query knowledge project=inference basis=user_stated workload=NAME)\n"
 	// With few decisions they are all listed, and om's own lines fill the rest: the fifth note
 	// is cut inside its title, and the group's 20 are counted.
 	rest, listed := brief(12)

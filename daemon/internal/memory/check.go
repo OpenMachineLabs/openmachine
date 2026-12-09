@@ -393,6 +393,8 @@ func (c *command) propose(o options, supersede, why string, dispute bool) error 
 		return errors.New("topic must be 1 to 64 of a-z, 0-9 and -")
 	case d.str("topic") == "group":
 		return fmt.Errorf("topic group is kept by om memory group: on the person's word, run %s memory group GROUP PROJECT...", c.self)
+	case d.str("workload") != "" && !workloadName.MatchString(d.str("workload")):
+		return errors.New("workload must be 1 to 64 of a-z, 0-9, _ and -")
 	case supersede != "" && d.str("basis") == "inferred":
 		return errors.New("an inferred conclusion waits for its person. Propose it without --supersede; after their yes, mark confirm, then mark supersede")
 	}

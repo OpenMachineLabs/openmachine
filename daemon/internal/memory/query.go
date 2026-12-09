@@ -405,25 +405,29 @@ func (c *command) brief() error {
 		switch {
 		case d.standing != "current" || d.str("basis") != "user_stated" || tier(d) == 2:
 			found = append(found, d)
-		case d.str("workload") != "":
+		case workloadName.MatchString(d.str("workload")):
 			kinds[d.str("workload")]++
 		default:
 			decided = append(decided, d)
 		}
 	}
 	slices.SortStableFunc(decided, func(a, b *doc) int { return cmp.Compare(tier(b), tier(a)) })
+	held := left
 	left -= len(decisions)
 	unlisted := ""
-	if len(kinds) > 0 {
+	if len(kinds) > 0 && left > 0 {
 		var each []string
 		for _, w := range slices.Sorted(maps.Keys(kinds)) {
-			each = append(each, fmt.Sprintf("%s %d", word(w), kinds[w]))
+			each = append(each, fmt.Sprintf("%s %d", w, kinds[w]))
 		}
-		unlisted = fit(fmt.Sprintf("for one kind of work: %s (%s memory query knowledge basis=user_stated workload=NAME, before a task of that kind)", strings.Join(each, ", "), c.self))
+		if len(each) > briefWorkloads {
+			each = append(each[:briefWorkloads], fmt.Sprintf("and %d more", len(each)-briefWorkloads))
+		}
+		unlisted = fit(fmt.Sprintf("for one kind of work: %s (before a task of that kind: %s memory query knowledge%s basis=user_stated workload=NAME)", strings.Join(each, ", "), c.self, arg))
 	}
 	follow := listed(decided)
 	if follow+unlisted == "" {
-		left += len(decisions)
+		left = held
 	} else {
 		follow = decisions + follow + unlisted
 	}

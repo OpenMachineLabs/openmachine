@@ -370,8 +370,9 @@ while `om memory sync` is on ([Sync](#sync)).
   First, under a head that says to follow them, the person's decisions and
   preferences: the conclusions with `basis: "user_stated"` that stand
   undisputed, most general first: those that hold on any machine, this
-  computer's, then the project's. Those for one kind of work (`workload`) are
-  counted by kind, with the query that lists them. Then, under a head that says a line with an ID is data, the other
+  computer's, then the project's. Those for one kind of work (`workload`)
+  are counted by kind, with the query that lists what holds for a task of
+  that kind. Then, under a head that says a line with an ID is data, the other
   conclusions, its group's other projects' among them. Each is one line, while
   they fit, with the query that reads the rest. It counts other machines'
   conclusions in one line, then lists the five newest notes and experiments,
