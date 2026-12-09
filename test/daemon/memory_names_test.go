@@ -78,7 +78,8 @@ func TestMemoryThisComputer(t *testing.T) {
 			t.Errorf("names %.40q: this computer's host name was written %s", c.names, got)
 		}
 	}
-	if os.Getuid() != 0 {
+	// A names.json this account cannot read, which no mode makes on Windows.
+	if os.Getuid() != 0 && runtime.GOOS != "windows" {
 		m := memHome(t)
 		memShut(t, filepath.Join(m.home, ".local", "state", "openmachine-om", "names.json"))
 		if got := m.ok("", "brief"); !strings.Contains(got, " on "+unknown+".\n") {

@@ -266,8 +266,9 @@ func TestMemoryRecord(t *testing.T) {
 	if want := "---\nid: \"" + id + "\"\ncreated: \"" + created + "\"\nom_tool: \"test-tool\"\nom_version: \"0.0.0\"\nom_machine: \"Alice's Mac\"\nom_machine_id: \"dev_1\"\n" + front + "\nbaseline_value: 0.153\nchange_pct: 24.84\n---\n" + body; string(got) != want {
 		t.Errorf("stored %q, want %q", got, want)
 	}
+	// On Windows the profile's access list keeps them private, not a mode.
 	for path, mode := range map[string]fs.FileMode{path: 0o600, filepath.Dir(path): 0o700, filepath.Dir(filepath.Dir(path)): 0o700, store: 0o700} {
-		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != mode {
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != mode && runtime.GOOS != "windows" {
 			t.Errorf("%s: %v, %v; want mode %o", path, info, err, mode)
 		}
 	}
@@ -532,9 +533,10 @@ func TestMemoryRefusals(t *testing.T) {
 		"npm_config_registry_url ASIAN_LANGUAGES_BENCHMARK_SUBSET sk-learn-classifier-benchmark pypi-simple-index-mirror\n"
 	m.new(ordinary, "record")
 
-	// The system's refusal says what to ask the person for.
+	// The system's refusal says what to ask the person for. Windows keeps a folder writable
+	// whatever its mode.
 	sandbox := ". If you run in a sandbox, ask the person to allow writes to ~/.openmachine/memory and ~/.openmachine/scratch\n"
-	if os.Geteuid() != 0 {
+	if os.Geteuid() != 0 && runtime.GOOS != "windows" {
 		dir := filepath.Join(store, "inference", "records")
 		os.Chmod(dir, 0o500)
 		code, out, errs := m.run(memDoc(memNote), "record")
@@ -746,11 +748,15 @@ func TestMemoryRetestAndEvidence(t *testing.T) {
 		t.Errorf("archived evidence printed %q", got)
 	}
 	if records := filepath.Join(store, "inference", "records"); os.Geteuid() != 0 {
-		os.Chmod(records, 0)
+		reopen := memShut(t, records)
 		_, out, errs := m.run("", "query", "knowledge", "topic=b")
 		code, _, refusal := m.run("", "get", last)
-		os.Chmod(records, 0o700)
-		if strings.Contains(out, "evidence") || errs != "om: skipped "+records+": permission denied; it is left as it is\n" {
+		reopen()
+		why := "permission denied"
+		if runtime.GOOS == "windows" {
+			why = "The process cannot access the file because it is being used by another process"
+		}
+		if strings.Contains(out, "evidence") || errs != "om: skipped "+records+": "+why+"; it is left as it is\n" {
 			t.Errorf("evidence in a folder that cannot be listed: %q, %q", out, errs)
 		}
 		if code != 1 || !strings.HasSuffix(refusal, "om: "+last+" cannot be read by this om: its file is damaged, or a later om wrote it\n") {
@@ -1928,10 +1934,10 @@ func TestMemoryHook(t *testing.T) {
 		}
 	}
 	// A store that cannot be read is said on standard error, as brief says it.
-	os.Chmod(m.store, 0)
+	reopen := memShut(t, m.store)
 	_, want, said := m.run("", "brief")
 	code, out, errs := m.run("", "hook", "start")
-	os.Chmod(m.store, 0o700)
+	reopen()
 	if code != 0 || out != want || errs != said || !strings.HasPrefix(errs, "om: skipped "+m.store+": ") && os.Geteuid() != 0 { // root reads it all the same
 		t.Errorf("with a store that cannot be read hook start: exit %d, %q, %q; brief prints %q, %q", code, out, errs, want, said)
 	}
@@ -2075,10 +2081,15 @@ func TestMemoryFile(t *testing.T) {
 		t.Errorf("propose --file printed %q", id)
 	}
 	// What cannot be read, or is no document, is refused as on standard input, and named on one line.
+	// Windows says each in its own words, and no file name there holds a tab.
+	gone, none, folder := "no such file or directory", "no such file or directory", "is a directory"
+	if runtime.GOOS == "windows" {
+		gone, none, folder = "The filename, directory name, or volume label syntax is incorrect", "The system cannot find the file specified", "Incorrect function"
+	}
 	missing := filepath.Join(t.TempDir(), "no\tfile.md")
-	m.refused("cannot read "+strings.Replace(missing, "\t", `\t`, 1)+": no such file or directory", memDoc(memNote), "record", "--file", missing)
-	m.refused("cannot read : no such file or directory", memDoc(memNote), "record", "--file", "")
-	m.refused("the input is not a document: it cannot be read: is a directory", memDoc(memNote), "record", "--file", t.TempDir())
+	m.refused("cannot read "+strings.Replace(missing, "\t", `\t`, 1)+": "+gone, memDoc(memNote), "record", "--file", missing)
+	m.refused("cannot read : "+none, memDoc(memNote), "record", "--file", "")
+	m.refused("the input is not a document: it cannot be read: "+folder, memDoc(memNote), "record", "--file", t.TempDir())
 	m.refused("the input is not a document: line 1 is not ---", memDoc(memNote), "propose", "--file", file("x.md", "x\n"))
 	m.refused("the input is not a document: it is over 1 MiB", "", "record", "--file", file("big.md", memDoc(memNote)+strings.Repeat("x", 1<<20)))
 }

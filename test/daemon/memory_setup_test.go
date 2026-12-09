@@ -755,7 +755,7 @@ func TestMemorySetupCannotWrite(t *testing.T) {
 		{"Auggie", func(m *mem) { os.MkdirAll(filepath.Join(m.home, ".augment/rules/om-memory.md"), 0o755) }, nil, ".augment/rules/om-memory.md: it is not a file", "off"},
 		{"Codex", func(m *mem) { m.put(".codex/rules", "") }, nil, ".codex/rules/om-memory.rules: not a directory", "on"},
 		// An override om cannot read is not taken for a blank one.
-		{"Codex", func(m *mem) { link(m, "rules", ".codex/AGENTS.override.md"); m.put(".codex/rules/x", "") }, nil, ".codex/AGENTS.override.md: it is not a file", "off"},
+		{"Codex", func(m *mem) { m.put(".codex/rules/x", ""); link(m, "rules", ".codex/AGENTS.override.md") }, nil, ".codex/AGENTS.override.md: it is not a file", "off"},
 	} {
 		if strings.Contains(c.errs, "permission denied") && (os.Getuid() == 0 || runtime.GOOS == "windows") {
 			continue // root may write anywhere; Windows keeps a folder writable whatever its mode, and words a refusal otherwise
@@ -770,6 +770,9 @@ func TestMemorySetupCannotWrite(t *testing.T) {
 		want := ""
 		for _, file := range strings.Split(c.errs, "\n") {
 			path, why, _ := strings.Cut(file, ": ")
+			if why == "not a directory" && runtime.GOOS == "windows" {
+				why = "The system cannot find the path specified" // Windows' words for it
+			}
 			want += "om: cannot write " + filepath.Join(m.home, path) + ": " + why + "\n"
 		}
 		name, _, _ := strings.Cut(c.errs, ":")

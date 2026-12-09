@@ -879,8 +879,8 @@ func TestMemorySyncCommand(t *testing.T) {
 	if code, out, errs := export(m.dir, ""); code != 1 || out != "" || errs != "" {
 		t.Errorf("export with sync off: %d %q %q", code, out, errs)
 	}
-	// A write that fails.
-	if os.Getuid() != 0 {
+	// A write that fails: Windows keeps a folder writable whatever its mode.
+	if os.Getuid() != 0 && runtime.GOOS != "windows" {
 		os.Chmod(filepath.Join(m.home, ".openmachine"), 0o500)
 		code, out, errs := m.run("", "sync", "on")
 		os.Chmod(filepath.Join(m.home, ".openmachine"), 0o700)

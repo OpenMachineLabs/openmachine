@@ -27,8 +27,8 @@ const (
 // a name PATH holds.
 func memOnPath(*testing.T, string) (self, om string) { return memOM, memOM }
 
-// memShut keeps om from reading the file or folder at path until reopen, or the test's end:
-// it holds the one handle Windows then lets open it.
+// memShut keeps om from listing the folder at path until reopen, or the test's end: it holds
+// the one handle Windows then lets open it.
 func memShut(t *testing.T, path string) (reopen func()) {
 	t.Helper()
 	name, err := windows.UTF16PtrFromString(path)
