@@ -250,16 +250,21 @@ func TestMemoryNoProject(t *testing.T) {
 	}
 	// Work of no project names no-project from any folder: no brief lists it, and one of no
 	// project counts it. It joins the folder an older om kept every project's facts in, and they
-	// still hold in every project.
+	// still hold in every project. No group takes it by its name, nor asks to.
 	legacy := "K-20260101T000000.000000Z-00000001"
 	memPut(t, m.store, "no-project", "knowledge", legacy, "topic: \"t\"\nclaim: \"Older.\"\nbasis: \"user_stated\"\n")
+	m.ok("", "group", "no-project", "alpha")
 	m.dir = filepath.Join(m.home, "inference")
-	id := m.new(memDoc(memNote, `project: "no-project"`), "record")
-	if got := m.folderOf(id); got != "no-project" {
-		t.Errorf("no-project was written in %s", got)
+	out := m.ok(memDoc(memNote, `project: "no-project"`), "record")
+	id := strings.Fields(out)[0]
+	if got := m.folderOf(id); got != "no-project" || strings.Contains(out, "group") {
+		t.Errorf("no-project was written in %s and printed %q", got, out)
 	}
 	if out := m.ok("", "brief"); strings.Contains(out, id) || !strings.Contains(out, legacy) || strings.Contains(out, "of no project") {
 		t.Errorf("a project's brief printed %q", out)
+	}
+	if out := m.conclude("no-sql", "x"); strings.Contains(out, "no-project") {
+		t.Errorf("no-sql's first write printed %q", out)
 	}
 	m.dir = m.home
 	if out := m.ok("", "brief"); strings.Contains(out, id) || !strings.Contains(out, "\n1 conclusions and notes of no project, unlisted (om memory query knowledge project=no-project --text WORDS, or query records, when your task may rely on one)\n") {
