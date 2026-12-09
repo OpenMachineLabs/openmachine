@@ -361,7 +361,7 @@ func TestSkillsGitConfiguration(t *testing.T) {
 	t.Setenv("GIT_SSH_COMMAND", "")
 	t.Setenv("GIT_SSH", "")
 	ssh := s.write("bin/ssh.sh", "#!/bin/sh\necho \"$@\" >> \"$HOME/ssh-ran\"\nprintf '** WARNING: connection is not using a post-quantum key exchange algorithm.\\nremote: \\nremote: ====\\nssh: connect to host ssh.example.com: \\033[1mrefused\\n' >&2\nexit 255\n")
-	s.write(".gitconfig", s.read(".gitconfig")+"[core]\n\tsshCommand = "+ssh+" -o IdentitiesOnly=yes\n")
+	s.write(".gitconfig", s.read(".gitconfig")+"[core]\n\tsshCommand = "+filepath.ToSlash(ssh)+" -o IdentitiesOnly=yes\n")
 	// What failed is the first thing said, past warnings and a host's empty or ruled lines,
 	// before Git's "Could not read from remote repository." and its advice, with what moves
 	// the terminal escaped.

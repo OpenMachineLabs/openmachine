@@ -182,14 +182,14 @@ func TestSkillsDaemonFetchRules(t *testing.T) {
 			t.Setenv(name, "http://127.0.0.1:9")
 		}
 		t.Setenv("SSH_AUTH_SOCK", a.path("agent.sock"))
-		t.Setenv("GIT_ASKPASS", a.write("ask.sh", "#!/bin/sh\necho asked >> "+a.path("asked")+"\necho secret\n"))
+		t.Setenv("GIT_ASKPASS", a.write("ask.sh", "#!/bin/sh\necho asked >> "+filepath.ToSlash(a.path("asked"))+"\necho secret\n"))
 		// And Git variables that would turn TLS checks off, send a client certificate or trace to a file.
 		t.Setenv("GIT_SSL_NO_VERIFY", "1")
 		t.Setenv("GIT_SSL_CERT", a.path("client.pem"))
 		t.Setenv("GIT_TRACE", a.path("trace.log"))
 		a.write(".gitconfig", a.read(".gitconfig")+"[url \"https://127.0.0.1:9/\"]\n\tinsteadOf = "+origin+"/\n[credential]\n\thelper = store\n")
 		// A git that writes down how it was started, then runs.
-		a.git = a.write("git.sh", "#!/bin/sh\n{ echo \"ARGS $*\"; env | grep -iE '^(HOME|XDG_CONFIG_HOME|SSH_AUTH_SOCK|GIT_[A-Z_]*|[a-z_]*proxy)='; echo END; } >> "+a.path("git.log")+"\nexec git \"$@\"\n")
+		a.git = a.program("git", "#!/bin/sh\n{ echo \"ARGS $*\"; env | grep -iE '^(HOME|XDG_CONFIG_HOME|SSH_AUTH_SOCK|GIT_[A-Z_]*|[a-z_]*proxy)='; echo END; } >> "+filepath.ToSlash(a.path("git.log"))+"\nexec git \"$@\"\n")
 		a.start()
 
 		// The person's own Git follows the rewrite: the link cannot be added by hand.
@@ -215,7 +215,7 @@ func TestSkillsDaemonFetchRules(t *testing.T) {
 			if strings.HasPrefix(args, "ARGS version") {
 				continue
 			}
-			for _, want := range []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_ALLOW_PROTOCOL=https", "GIT_TERMINAL_PROMPT=0", "GIT_SSL_CAINFO=" + a.path("ca.pem")} {
+			for _, want := range []string{"GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GIT_ALLOW_PROTOCOL=https", "GIT_TERMINAL_PROMPT=0", "GIT_SSL_CAINFO=" + a.path("ca.pem")} {
 				if !slices.Contains(env, want) {
 					t.Errorf("git ran without %s:\n%s", want, run)
 				}
@@ -291,7 +291,7 @@ func TestSkillsDaemonFetchRules(t *testing.T) {
 		v, origin := n.hosted()
 		const repo = "git.example.com/team/skills.git"
 		v.commit(repo, "main", "skills/docs/SKILL.md", skMD("docs", "# Docs\n"))
-		a.git = a.write("git.sh", "#!/bin/sh\nif [ \"$1\" = version ]; then echo 'git version 2.28.0'; exit 0; fi\necho \"$*\" >> "+a.path("git.log")+"\nexec git \"$@\"\n")
+		a.git = a.program("git", "#!/bin/sh\nif [ \"$1\" = version ]; then echo 'git version 2.28.0'; exit 0; fi\necho \"$*\" >> "+filepath.ToSlash(a.path("git.log"))+"\nexec git \"$@\"\n")
 		a.start()
 		_, result := a.imported(map[string]any{"kind": "link", "link": origin + "/git/" + repo})
 		failedWith(t, "a link, with Git 2.28", result, "old_git")
@@ -308,7 +308,7 @@ func TestSkillsDaemonFetchRules(t *testing.T) {
 		v, origin := n.hosted()
 		const repo = "git.example.com/team/skills"
 		commit := v.commit(repo+".git", "main", "skills/docs/SKILL.md", skMD("docs", "# Docs\n"))
-		a.git = a.write("git.sh", "#!/bin/sh\necho \"$*\" >> "+a.path("git.log")+"\nexec git \"$@\"\n")
+		a.git = a.program("git", "#!/bin/sh\necho \"$*\" >> "+filepath.ToSlash(a.path("git.log"))+"\nexec git \"$@\"\n")
 		a.start()
 		digest := ""
 		for _, c := range []struct {
@@ -346,7 +346,7 @@ func TestSkillsDaemonFetchRules(t *testing.T) {
 		v.tag(repo, "v1")
 		cafe := v.commit(repo, "cafe", "skills/docs/SKILL.md", skMD("docs", "# Docs on cafe\n"))
 		v.also(repo, "team.git")
-		a.git = a.write("git.sh", "#!/bin/sh\necho \"$*\" >> "+a.path("git.log")+"\nexec git \"$@\"\n")
+		a.git = a.program("git", "#!/bin/sh\necho \"$*\" >> "+filepath.ToSlash(a.path("git.log"))+"\nexec git \"$@\"\n")
 		a.start()
 		gitlab, gitea := origin+"/git/"+strings.TrimSuffix(repo, ".git")+"/-/tree/", origin+"/git/team/src/"
 		digest := ""
@@ -514,9 +514,7 @@ func TestSkillsReads(t *testing.T) {
 	for name, text := range map[string]string{"ref.md": "the second reference\n", "empty.md": "now text\n", "latin.txt": "café\n", "a.md": "", "logo.png": "\x89PNG\r\n\x1a\n\xff"} {
 		a.write("src/pdf/"+name, text)
 	}
-	if err := os.Chmod(a.path("src/pdf/run.txt"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	a.executable("src/pdf", "run.txt")
 	v2 := a.updated("pdf", "# PDF 2\n") // with a finding, an executable file: held in .staged
 	n.settle()
 	if !a.keeps("pdf", v1) || !a.staged("pdf", v2) {
@@ -627,7 +625,7 @@ func TestSkillsDailySourceCheck(t *testing.T) {
 		t.Fatalf("docs:\n%s", a.read(".openmachine/skills.lock"))
 	}
 	n.cloud.do(func() { n.cloud.skills["personal/docs"].check = true })
-	a.git = a.write("git.sh", "#!/bin/sh\necho \"$*\" >> "+a.path("git.log")+"\nexec git \"$@\"\n")
+	a.git = a.program("git", "#!/bin/sh\necho \"$*\" >> "+filepath.ToSlash(a.path("git.log"))+"\nexec git \"$@\"\n")
 	a.times.Day = 300 * time.Millisecond
 	a.start()
 

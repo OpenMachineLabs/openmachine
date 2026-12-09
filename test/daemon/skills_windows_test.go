@@ -1,14 +1,96 @@
 package daemon
 
 import (
+	"errors"
+	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"golang.org/x/sys/windows"
 )
+
+// skWord is a path of the test's home as om prints it in a command: quoted, for its
+// backslashes.
+func skWord(path string) string { return "'" + path + "'" }
+
+// skReadFile is os.ReadFile, retried for up to 2 s while a daemon replaces the file, as om
+// retries it.
+func skReadFile(name string) (data []byte, err error) {
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		data, err = os.ReadFile(name)
+		if err == nil || !errors.Is(err, windows.ERROR_SHARING_VIOLATION) && !errors.Is(err, windows.ERROR_ACCESS_DENIED) || time.Now().After(deadline) {
+			return data, err
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// program writes the shell script name.sh in the home, and returns the program that runs it
+// with the arguments it is given: a copy of this test binary, name.exe, which runs it with
+// Git for Windows' sh.
+func (s *sk) program(name, script string) string {
+	s.t.Helper()
+	s.write(name+".sh", script)
+	self, err := os.Executable()
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	b, err := os.ReadFile(self)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	path := s.path(name + ".exe")
+	if err := os.WriteFile(path, b, 0o755); err != nil {
+		s.t.Fatal(err)
+	}
+	return path
+}
+
+// init makes a copy of this test binary that program made the program it stands for: it runs
+// the script beside it with sh. The arguments reach sh in a script of their own, since sh
+// would expand the wildcards and braces of a command line's, and MSYS_NO_PATHCONV passes them
+// on unconverted.
+func init() {
+	self, err := os.Executable()
+	script := strings.TrimSuffix(self, ".exe") + ".sh"
+	if _, missing := os.Stat(script); err != nil || missing != nil {
+		return
+	}
+	run := "set --"
+	for _, arg := range os.Args[1:] {
+		run += " '" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
+	}
+	args := filepath.Join(filepath.Dir(script), fmt.Sprintf("args-%d.sh", os.Getpid()))
+	err = os.WriteFile(args, []byte(run+"\n. '"+filepath.ToSlash(script)+"'\n"), 0o644)
+	if err == nil {
+		cmd := exec.Command("sh", filepath.ToSlash(args))
+		cmd.Env = append(os.Environ(), "MSYS_NO_PATHCONV=1")
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+		err = cmd.Run()
+		os.Remove(args)
+	}
+	var exit *exec.ExitError
+	switch {
+	case errors.As(err, &exit):
+		os.Exit(exit.ExitCode())
+	case err != nil:
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(127)
+	}
+	os.Exit(0)
+}
+
+// executable lists the file name of the folder dir in the home in the folder's .om-exec,
+// where om on Windows keeps the exec bit Windows does not.
+func (s *sk) executable(dir, name string) {
+	s.write(dir+"/.om-exec", s.read(dir+"/.om-exec")+name+"\n")
+}
 
 // A skills.lock another program holds for a moment, as a daemon replacing it does, is read
 // once it lets go, not taken as damaged.

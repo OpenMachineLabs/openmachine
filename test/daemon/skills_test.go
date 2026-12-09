@@ -98,7 +98,7 @@ func (s *sk) write(name, text string) string {
 
 // read reads the file name in the home, "" when it is not there.
 func (s *sk) read(name string) string {
-	data, _ := os.ReadFile(s.path(name))
+	data, _ := skReadFile(s.path(name))
 	return string(data)
 }
 
@@ -371,7 +371,7 @@ func TestSkillsAddShowsThenInstalls(t *testing.T) {
 	want := "frontend-design from a folder on this machine\n" +
 		"  2 files, 99 bytes, version " + version + ". No findings. Checks catch obvious problems only.\n" +
 		"Not installed. Show the person the lines above; after their yes:\n" +
-		"  /x/bin/om skills add " + dir + " --yes --version " + version + "\n"
+		"  /x/bin/om skills add " + skWord(dir) + " --yes --version " + version + "\n"
 	if out != want {
 		t.Fatalf("add printed:\n%s\nwant:\n%s", out, want)
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -196,7 +197,7 @@ func TestSkillsImportFromNotice(t *testing.T) {
 	v, origin := n.hosted()
 	const repo = "git.example.com/team/skills.git"
 	v.commit(repo, "main", "skills/docs/SKILL.md", skMD("docs", "# Docs\n"))
-	a.git = a.write("git.sh", "#!/bin/sh\necho \"$*\" >> "+a.path("git.log")+"\nexec git \"$@\"\n")
+	a.git = a.program("git", "#!/bin/sh\necho \"$*\" >> "+filepath.ToSlash(a.path("git.log"))+"\nexec git \"$@\"\n")
 	a.start()
 	n.settle()
 	notice := func(s *daemon.SkillsSync, job any) string {
