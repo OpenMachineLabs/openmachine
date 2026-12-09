@@ -143,3 +143,6 @@ func stderrDiscarded() bool {
 
 // nodeDir leaves the network node's folder to the connector's own check.
 func nodeDir(string) error { return nil }
+
+// logDir is private: an unsafe log folder leaves om running with an empty log.
+func logDir(dir string) error { return private(dir) }

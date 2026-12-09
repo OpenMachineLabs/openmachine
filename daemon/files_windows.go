@@ -121,3 +121,12 @@ func stderrDiscarded() bool { return true }
 // nodeDir checks the network node's folder as private does, before the connector
 // checks it, so an unsafe one stops om with the line that says how to repair it.
 func nodeDir(dir string) error { return private(dir) }
+
+// logDir checks the log's folder as private does, but an unsafe one leaves om
+// running with an empty log, so its error is the connector's, not T7.
+func logDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return connector.CheckPrivate(dir)
+}

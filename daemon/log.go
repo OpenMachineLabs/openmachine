@@ -203,7 +203,7 @@ func (l *Log) open() (err error) {
 			l.file, l.files, l.total = nil, nil, 0
 		}
 	}()
-	if err := private(l.dir); err != nil {
+	if err := logDir(l.dir); err != nil {
 		return err
 	}
 	st := &state{Dir: l.dir}
