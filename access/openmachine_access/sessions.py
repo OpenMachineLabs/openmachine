@@ -4,26 +4,31 @@ Lifetime records hold only supervision metadata, never commands, output or conte
 here restarts a command.
 """
 
-import fcntl
 import ipaddress
 import json
 import os
 from pathlib import Path
-import pwd
 import re
 import signal
 import stat
 import sys
-import termios
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from openmachine_access import rules
 from openmachine_access.linux import environment as linux, sandbox
 from openmachine_access.macos import seatbelt
+from openmachine_access.config import DEFAULT_STATE
 from openmachine_access.foundation.sanitize import Fault
 from openmachine_access.foundation.state import lease, private_directory, save_json
+
+if sys.platform == "win32":
+    from openmachine_access.windows import process
+else:
+    import fcntl
+    import pwd
+    import termios
+    from openmachine_access import rules
 
 PROTOCOL = 4
 MAX_REQUEST = 256 * 1024
@@ -33,6 +38,17 @@ DEFAULT_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 SFTP_SERVERS = ("/usr/libexec/sftp-server", "/usr/lib/openssh/sftp-server", "/usr/libexec/openssh/sftp-server",
                 "/usr/lib/ssh/sftp-server")
 LifetimeId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
+# An absolute path without NUL or control characters; the folder rule (rules.folders) decides everything else.
+Folder = Annotated[str, Field(max_length=1024, pattern=r"^/[^\x00-\x1f\x7f]*$")]
+Folders = Annotated[list[Folder], Field(min_length=1, max_length=32)]
+
+# The host's routing folders, by the request block that needs each: Git routing files, one per routed session,
+# and the Hugging Face broker's certificate bundle. Restricted work reads them, inside the denied control paths,
+# and writes nothing there; it never reads the Hugging Face proofs of Full Access sessions.
+GITHUB_ROUTING = DEFAULT_STATE.parent / "openmachine-om" / "github-routing"
+HUGGINGFACE_ROUTING = DEFAULT_STATE.parent / "openmachine-om" / "huggingface-routing"
+HUGGINGFACE_PROOFS = DEFAULT_STATE.parent / "openmachine-om" / "huggingface-proofs"
+ROUTES = {"github": GITHUB_ROUTING, "huggingface": HUGGINGFACE_ROUTING}
 
 
 class Terminal(BaseModel):
@@ -51,7 +67,7 @@ class GitHub(BaseModel):
     """The host's Git routing for one session, and its om client, which restricted sessions run as
     Core's copy (github_client in capabilities)."""
     model_config = ConfigDict(extra="forbid", strict=True)
-    environment: Annotated[dict[str, Annotated[str, Field(pattern=r"^[\x20-\x7e]{0,1024}$")]],
+    environment: Annotated[dict[str, Annotated[str, Field(pattern=r"^[^\x00-\x1f\x7f]{0,1024}$")]],
                            Field(min_length=len(ROUTING), max_length=len(ROUTING))]
     client: Annotated[str, Field(min_length=2, max_length=1024)]
 
@@ -65,10 +81,14 @@ class GitHub(BaseModel):
                 or not re.fullmatch(r"[A-Za-z0-9_-]{43}", environment["OM_BROKER_CAPABILITY"])):
             raise ValueError("github routing needs a loopback broker and a capability")
         if (environment["GIT_CONFIG_COUNT"] != "1" or environment["GIT_CONFIG_KEY_0"] != "include.path"
-                or routing != os.path.join(rules.GITHUB_ROUTING, os.path.basename(routing))
+                or routing != os.path.join(GITHUB_ROUTING, os.path.basename(routing))
                 or not re.fullmatch(r"[0-9a-f]{32}", os.path.basename(routing))):
             raise ValueError("github routing includes one file of the host's routing folder")
-        if (not os.path.isabs(self.client) or os.path.normpath(self.client) != self.client
+        if sys.platform == "win32":
+            # The root om.exe, which only administrators can change; nothing else about it is checked here.
+            if self.client != os.path.join(os.environ.get("ProgramFiles", ""), "OpenMachine", "om.exe"):
+                raise ValueError("github routing names the root om.exe as its client")
+        elif (not os.path.isabs(self.client) or os.path.normpath(self.client) != self.client
                 or any(char in self.client for char in ':\0"\\') or any(ord(char) < 32 or ord(char) == 127 for char in self.client)):
             raise ValueError("github routing names its client by an exact absolute path")
         return self
@@ -77,22 +97,22 @@ class GitHub(BaseModel):
 class HuggingFace(BaseModel):
     """The host's Hugging Face broker for one session; SessionRequest checks its variables against the policy."""
     model_config = ConfigDict(extra="forbid", strict=True)
-    environment: dict[str, Annotated[str, Field(pattern=r"^[\x20-\x7e]{1,1024}$")]]
+    environment: dict[str, Annotated[str, Field(pattern=r"^[^\x00-\x1f\x7f]{1,1024}$")]]
 
 
 def _huggingface(environment: dict, full: bool) -> None:
     """Exactly the broker's variables: a loopback broker, the host's bundle, and the capability, in a proof file
-    for Full Access and in the environment otherwise; Xet off on macOS."""
+    for Full Access and in the environment otherwise; Xet off on macOS and Windows."""
     names = {"HF_ENDPOINT", "SSL_CERT_FILE", "HF_TOKEN_PATH" if full else "HF_TOKEN"}
-    if sys.platform == "darwin":
+    if sys.platform in ("darwin", "win32"):
         names.add("HF_HUB_DISABLE_XET")
     if set(environment) != names:
         raise ValueError("huggingface carries exactly its own variables")
     endpoint, proof = environment["HF_ENDPOINT"], environment.get("HF_TOKEN_PATH", "")
     if (not re.fullmatch(BROKER, endpoint) or int(endpoint.rsplit(":", 1)[1]) > 65535
-            or environment["SSL_CERT_FILE"] != str(rules.HUGGINGFACE_ROUTING / "ca.pem")
+            or environment["SSL_CERT_FILE"] != str(HUGGINGFACE_ROUTING / "ca.pem")
             or environment.get("HF_HUB_DISABLE_XET", "1") != "1"
-            or full and (proof != os.path.join(rules.HUGGINGFACE_PROOFS, os.path.basename(proof))
+            or full and (proof != os.path.join(HUGGINGFACE_PROOFS, os.path.basename(proof))
                          or not re.fullmatch(r"[0-9a-f]{32}", os.path.basename(proof)))
             or not full and not re.fullmatch(r"[A-Za-z0-9_-]{43}", environment["HF_TOKEN"])):
         raise ValueError("huggingface needs a loopback broker, the host's bundle and a capability")
@@ -105,7 +125,7 @@ class SessionRequest(BaseModel):
     user: Annotated[str, Field(min_length=1, max_length=255)]
     lifetime: LifetimeId
     policy: Literal["read_only", "workspace", "full_access"]
-    folders: rules.Folders | None = None
+    folders: Folders | None = None
     # The sandbox home a restricted session uses instead of the default one; a Full Access session uses none.
     home: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")] | None = None
     team: bool = False  # A team's machine, where every sandbox home links the account's skills.
@@ -177,7 +197,7 @@ def keyed_homes(default: Path) -> Path:
     return default.with_name(default.name + "-homes")
 
 
-def _account(user: str) -> pwd.struct_passwd:
+def _account(user: str) -> "pwd.struct_passwd":
     account = pwd.getpwuid(os.getuid())
     if user != account.pw_name or os.getuid() == 0 and sys.platform != "linux":
         raise Fault("user_rejected", "Sessions run only as the OS user running Open Machine, and as root only on Linux.",
@@ -185,7 +205,7 @@ def _account(user: str) -> pwd.struct_passwd:
     return account
 
 
-def _argv(request: SessionRequest, account: pwd.struct_passwd) -> tuple[str, list[str]]:
+def _argv(request: SessionRequest, account: "pwd.struct_passwd") -> tuple[str, list[str]]:
     shell = account.pw_shell or "/bin/sh"
     if request.kind == "shell":
         return shell, ["-" + Path(shell).name]
@@ -213,18 +233,22 @@ def _system_path() -> str:
     return ":".join(dict.fromkeys(entries)) or DEFAULT_PATH
 
 
-def _environment(request: SessionRequest, account: pwd.struct_passwd, client: Path | None = None,
+def _environment(request: SessionRequest, account: "pwd.struct_passwd | None", client: Path | None = None,
                  first: bool = False) -> dict:
     """The session's environment, with the client's directory on PATH so the session finds om by name: first
     for Core's copy in restricted sessions, so no other om on the system PATH runs instead; last for the
-    host's client in Full sessions."""
-    environment = linux.system(account.pw_uid) if sys.platform == "linux" else {"PATH": _system_path()}
+    host's client in Full sessions. On Windows, what Core adds to its own environment, which om built as the
+    session's, keeping its HOME; om names the login there."""
+    if sys.platform == "win32":
+        environment, user, shell = {"PATH": os.environ["PATH"]}, request.user, "/usr/bin/bash"
+    else:
+        environment = linux.system(account.pw_uid) if sys.platform == "linux" else {"PATH": _system_path()}
+        environment["HOME"], user, shell = account.pw_dir, account.pw_name, account.pw_shell or "/bin/sh"
     if client is not None:
-        environment["PATH"] = (f"{client.parent}:{environment['PATH']}" if first
-                               else f"{environment['PATH']}:{client.parent}")
+        environment["PATH"] = (f"{client.parent}{os.pathsep}{environment['PATH']}" if first
+                               else f"{environment['PATH']}{os.pathsep}{client.parent}")
     client_address, client_port, _, server_port = request.connection.split(" ")
-    environment |= {"USER": account.pw_name, "LOGNAME": account.pw_name, "SHELL": account.pw_shell or "/bin/sh",
-                    "HOME": account.pw_dir, "SSH_CONNECTION": request.connection,
+    environment |= {"USER": user, "LOGNAME": user, "SHELL": shell, "SSH_CONNECTION": request.connection,
                     "SSH_CLIENT": f"{client_address} {client_port} {server_port}"}
     if request.terminal is not None:
         environment["TERM"] = request.terminal.term
@@ -235,10 +259,12 @@ def _client(request: SessionRequest) -> Path | None:
     """The host's om client: an executable regular file at its own physical path. The file and its
     directory belong to root or this user, with no group or other write and no ACL, and lie outside the
     persistent homes and every restricted runtime tree, where restricted work could replace what Full
-    sessions run."""
+    sessions run. On Windows, the root om.exe, which GitHub's validator alone checks."""
     if request.github is None:
         return None
     client = Path(request.github.client)
+    if sys.platform == "win32":
+        return client
     home, runtime = ((sandbox.home(rules.account_home()), sandbox.runtime(rules.account_home())) if sys.platform == "linux" else
                      (SHARED / HOME_NAME.format(uid=os.getuid()), seatbelt.user_temp() / "omc"))
     restricted = [home, keyed_homes(home), runtime]
@@ -282,9 +308,11 @@ def default_signals() -> None:
     signal.pthread_sigmask(signal.SIG_SETMASK, set())
 
 
-def _admit_full(request: SessionRequest, account, state: Path) -> tuple:
-    """Make this process a session leader; the caller execs the command in place."""
-    program, argv = _argv(request, account)
+def _admit_full(request: SessionRequest, account, state: Path, bash: Path | None = None) -> tuple:
+    """Make this process a session leader; the caller execs the command in place. On Windows, start the
+    command in the bundled bash folder here and return its process, which the caller holds."""
+    program, argv = (process.command_line(request.kind, request.command, bash) if sys.platform == "win32"
+                     else _argv(request, account))
     environment = _environment(request, account, _client(request)) | (request.github.environment if request.github else {}) | (
         request.huggingface.environment if request.huggingface else {})
     lifetime = Lifetime(state, request.lifetime)
@@ -293,10 +321,13 @@ def _admit_full(request: SessionRequest, account, state: Path) -> tuple:
         if record is not None and record["policy"] != "full_access":
             raise Fault("lifetime_changed", "This lifetime's policy changed; start sessions in a new lifetime.",
                         effect="known_no_effect")
-        if os.getsid(0) != os.getpid():
+        if sys.platform != "win32" and os.getsid(0) != os.getpid():
             os.setsid()
         if record is None:
             lifetime.save({"format": 1, "policy": "full_access"})
+    if sys.platform == "win32":
+        command = process.start(program, argv, environment)
+        return command.pid, command
     if request.terminal is not None:
         fcntl.ioctl(0, termios.TIOCSCTTY, 0)
     os.chdir(account.pw_dir)

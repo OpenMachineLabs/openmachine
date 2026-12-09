@@ -272,7 +272,7 @@ class GitHubClientTests(unittest.TestCase):
             "connection": "127.0.0.1 1 127.0.0.1 22",
             "github": {"client": str(client), "environment": {"OM_BROKER": "https://127.0.0.1:1", "OM_BROKER_CAPABILITY": "c" * 43,
                        "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "include.path",
-                       "GIT_CONFIG_VALUE_0": str(rules.GITHUB_ROUTING / ("a" * 32))}}}).encode())
+                       "GIT_CONFIG_VALUE_0": str(sessions.GITHUB_ROUTING / ("a" * 32))}}}).encode())
         return sessions._client(request)
 
     def refused(self, client):

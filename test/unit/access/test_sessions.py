@@ -18,12 +18,12 @@ VALID = {"protocol": 4, "user": "dev", "lifetime": "life-1", "policy": "read_onl
          "connection": "100.64.0.2 52144 100.64.0.1 22"}
 FOLDERS = ["/Users/dev/code", "/Users/dev/Documents/notes"]
 BROKER = "https://127.0.0.1:41234"
-FILE = str(rules.GITHUB_ROUTING / ("0123456789abcdef" * 2))
+FILE = str(sessions.GITHUB_ROUTING / ("0123456789abcdef" * 2))
 ROUTING = {"OM_BROKER": BROKER, "OM_BROKER_CAPABILITY": "c" * 43, "GIT_CONFIG_COUNT": "1",
            "GIT_CONFIG_KEY_0": "include.path", "GIT_CONFIG_VALUE_0": FILE}
 GITHUB = {"environment": ROUTING, "client": "/opt/om/om"}
-BUNDLE = str(rules.HUGGINGFACE_ROUTING / "ca.pem")
-PROOF = str(rules.HUGGINGFACE_PROOFS / ("0123456789abcdef" * 2))
+BUNDLE = str(sessions.HUGGINGFACE_ROUTING / "ca.pem")
+PROOF = str(sessions.HUGGINGFACE_PROOFS / ("0123456789abcdef" * 2))
 
 
 class RequestTests(unittest.TestCase):
@@ -65,7 +65,7 @@ class RequestTests(unittest.TestCase):
     def test_github_routing_carries_exactly_its_variables_and_one_file_of_the_routing_folder(self):
         self.assertEqual(self.parse(VALID | {"github": GITHUB}).github.environment, ROUTING)
         self.assertIsNone(self.parse(VALID).github)
-        folder = str(rules.GITHUB_ROUTING)
+        folder = str(sessions.GITHUB_ROUTING)
         changes = [{"PATH": "/tmp"}, {"LD_PRELOAD": "x"}, {"OM_BROKER_OTHER": "x"}, {"OM_BROKER": "https://localhost:41234"},
                    {"OM_BROKER": "http://127.0.0.1:41234"}, {"OM_BROKER": "https://127.0.0.1:0"},
                    {"OM_BROKER": "https://127.0.0.1:65536"}, {"OM_BROKER_CAPABILITY": "short"},
@@ -104,14 +104,14 @@ class RequestTests(unittest.TestCase):
                         self.assertEqual(self.parse(request | {"huggingface": {"environment": environment}}).huggingface.environment,
                                          environment)
                 full_access, read_only = VALID | {"policy": "full_access"}, VALID
-                folder = str(rules.HUGGINGFACE_PROOFS)
+                folder = str(sessions.HUGGINGFACE_PROOFS)
                 for request, environment, change in [
                     *((full_access, full, change) for change in (
                         {"HF_TOKEN": "c" * 43}, {"PATH": "/tmp"}, {"HF_HOME": "/tmp"}, {"HF_HUB_DISABLE_XET": "0"},
                         {"HF_ENDPOINT": "https://localhost:41234"}, {"HF_ENDPOINT": "http://127.0.0.1:41234"},
                         {"HF_ENDPOINT": "https://127.0.0.1:65536"}, {"HF_ENDPOINT": "https://127.0.0.1:0"},
                         {"HF_ENDPOINT": "https://huggingface.co"}, {"SSL_CERT_FILE": "/etc/ssl/cert.pem"},
-                        {"SSL_CERT_FILE": str(rules.GITHUB_ROUTING / "ca.pem")},
+                        {"SSL_CERT_FILE": str(sessions.GITHUB_ROUTING / "ca.pem")},
                         *({"HF_TOKEN_PATH": value} for value in (
                             FILE, f"{folder}/../{'a' * 32}", f"{folder}/x/{'a' * 32}", f"{folder}/{'a' * 31}",
                             f"{folder}/{'A' * 32}", f"/tmp/{'a' * 32}", f"{folder}/{'a' * 32}/", f"{folder}x/{'a' * 32}")))),
