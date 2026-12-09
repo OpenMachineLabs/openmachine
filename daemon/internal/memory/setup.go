@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -520,7 +521,7 @@ func valued(value string, in bool) func([]json.RawMessage) ([]json.RawMessage, b
 
 // oms reports whether an element of an event's list is om's group: one whose hooks hold
 // exactly one handler, and its command is om memory hook start or prompt, then || true, for
-// any om: one shell word whose file name is om.
+// any om: one shell word whose file name is om, or om.exe on Windows.
 func oms(element json.RawMessage) bool {
 	var group struct{ Hooks []struct{ Command string } }
 	if json.Unmarshal(element, &group) != nil || len(group.Hooks) != 1 {
@@ -529,7 +530,8 @@ func oms(element json.RawMessage) bool {
 	for _, event := range hookEvents {
 		if om, ok := strings.CutSuffix(group.Hooks[0].Command, hookCommand("", event[1])); ok {
 			name, one := spelled(om)
-			return one && filepath.Base(name) == "om"
+			file := filepath.Base(name)
+			return one && (file == "om" || runtime.GOOS == "windows" && file == "om.exe")
 		}
 	}
 	return false

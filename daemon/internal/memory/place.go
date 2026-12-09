@@ -25,7 +25,7 @@ type place struct {
 	legacy string // what an older om called the project here: the folder holding the nearest .git
 	code   string // CODE: of top's path
 	coded  string // in a place whose name has no letter a-z or digit, the code of its English name
-	none   bool   // a place of no project: the home, its Desktop, Documents or Downloads, /, a Claude app scratch workspace
+	none   bool   // a place of no project: the home, its Desktop, Documents or Downloads, a root as / or C:\, a Claude app scratch workspace
 	temp   string // the temporary root the place is in, or ""
 	key    string // the place's own store, in a temporary root: its path, device and inode
 	dev    uint64
@@ -55,7 +55,7 @@ func locate(dir, home string) *place {
 	for d := dir; ; d = filepath.Dir(d) {
 		// A .git folder without HEAD, as a sandbox leaves one to mount, is passed, as git passes it.
 		if info, err := os.Stat(filepath.Join(d, ".git")); err == nil && (!info.IsDir() || isFile(filepath.Join(d, ".git", "HEAD"))) {
-			if c, top, legacy := repository(d, info.IsDir()); c != "" && top != home && top != "/" {
+			if c, top, legacy := repository(d, info.IsDir()); c != "" && top != home && filepath.Dir(top) != top {
 				common, p.top, p.legacy = c, top, legacy
 			}
 			break
@@ -65,7 +65,7 @@ func locate(dir, home string) *place {
 		}
 	}
 	// The Claude app gives each session without a folder a scratch workspace of its own there.
-	p.none = common == "" && (dir == "/" || dir == home || filepath.Dir(dir) == home && oneOf("Desktop|Documents|Downloads", filepath.Base(dir)) ||
+	p.none = common == "" && (filepath.Dir(dir) == dir || dir == home || filepath.Dir(dir) == home && oneOf("Desktop|Documents|Downloads", filepath.Base(dir)) ||
 		within(dir, filepath.Join(home, "Library", "Application Support", "Claude", "scratch-workspaces")))
 	p.name = printed(filepath.Base(p.top))
 	if common != "" {
