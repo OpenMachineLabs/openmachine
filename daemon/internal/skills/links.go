@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -77,12 +78,13 @@ func (s *store) link(path, work string, recorded bool) (string, error) {
 	return isLinked, nil
 }
 
-// cause is why a file operation failed, without the paths its error names.
+// cause is why a file operation failed, without the paths its error names or the period that
+// ends a Windows system message.
 func cause(err error) string {
 	for inner := errors.Unwrap(err); inner != nil; inner = errors.Unwrap(err) {
 		err = inner
 	}
-	return err.Error()
+	return strings.TrimSuffix(err.Error(), ".")
 }
 
 // A stray is a link of om's in an agents' folder for a name the lock does not hold.

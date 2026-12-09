@@ -239,7 +239,8 @@ func cause(err error) error {
 	return err
 }
 
-func reason(err error) string { return cause(err).Error() }
+// reason is cause's text, without the period that ends a Windows system message.
+func reason(err error) string { return strings.TrimSuffix(cause(err).Error(), ".") }
 
 // stamp says when the store's folders last changed: a file written, renamed or removed in one
 // changes its time, and a new project the store's. A folder whose time is within a second of
