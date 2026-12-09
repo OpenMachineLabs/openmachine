@@ -19,6 +19,7 @@ def pairs(arguments, flag):
             for index, item in enumerate(arguments) if item == flag]
 
 
+@unittest.skipIf(sys.platform == "win32", "Unix only")
 class SandboxArgumentTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="om-sandbox-")

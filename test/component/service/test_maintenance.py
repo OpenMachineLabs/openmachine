@@ -20,6 +20,7 @@ ENVELOPE = {"management_contract": 1, "capabilities": ["status", "configure", "c
                                                        "continue:settle"]}
 
 
+@unittest.skipIf(sys.platform == "win32", "Unix only")
 class MaintenanceTests(ServiceCaseFixture, unittest.TestCase):
     def test_status_before_and_after_install_names_the_bound_entry(self):
         status = self.manage("status")
@@ -252,6 +253,7 @@ class MaintenanceTests(ServiceCaseFixture, unittest.TestCase):
 
 
 
+@unittest.skipIf(sys.platform == "win32", "Unix only")
 class RetentionTests(ServiceCaseFixture, unittest.TestCase):
     """An unattended machine updates for years: finished work is pruned, interrupted work can end."""
 
@@ -365,6 +367,7 @@ STOPS = (
 ERRORS = (SystemExit(), Fault("fixture_fault", "fixture"), OSError("fixture"))
 
 
+@unittest.skipIf(sys.platform == "win32", "Unix only")
 class SettleTests(ServiceCaseFixture, unittest.TestCase):
     """Whatever phase an operation stopped in, continue or the next admission ends it from the selection, with no
     effect replayed, and a new operation is then admitted and completes."""

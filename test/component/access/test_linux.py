@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import socket
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -10,6 +11,7 @@ from unittest.mock import patch
 from openmachine_access.linux import environment
 
 
+@unittest.skipIf(sys.platform == "win32", "Unix only")
 class LinuxEnvironmentTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="om-linux-env-", dir="/tmp")

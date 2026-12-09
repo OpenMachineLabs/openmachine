@@ -20,6 +20,7 @@ from openmachine_access.service import payload
 SCRIPT = Path(__file__).resolve().parents[3] / "scripts/build_runtime_payload.py"
 
 
+@unittest.skipIf(sys.platform == "win32", "Unix only")
 class PayloadBuilderTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="om-builder-", dir="/tmp")

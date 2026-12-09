@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -13,6 +14,7 @@ GIT = ("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-
        "-c", "core.hooksPath=/dev/null")
 
 
+@unittest.skipIf(sys.platform == "win32", "Unix only")
 class GitContextTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="om-git-", dir="/tmp")

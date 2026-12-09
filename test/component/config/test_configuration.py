@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 
@@ -9,6 +10,7 @@ from openmachine_access.config import TEXT, initialize, load
 from openmachine_access.foundation.sanitize import Fault
 
 
+@unittest.skipIf(sys.platform == "win32", "Unix only")
 class ConfigurationTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="om-config-", dir="/tmp")
