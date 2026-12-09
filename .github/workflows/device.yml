@@ -72,18 +72,20 @@ jobs:
                 go=true windows=true ;;
               test/vectors/*)
                 go=true python=true verifier=true windows=true ;;
-              test/verifier/*)
-                verifier=true windows=true ;;
-              scripts/verify-logs.mjs)
+              scripts/verify-logs.mjs|test/verifier/*)
                 verifier=true ;;
               scripts/build_bundle.py)
                 python=true ;;  # test/device reads the bundle builder
               access/openmachine_access/__init__.py)
                 python=true pin=true windows=true ;;  # the release version, which test/device reads
-              requirements.lock|scripts/runtime-inputs.json|scripts/check_licenses.py|THIRD_PARTY_LICENSES.md)
+              requirements.lock)
+                licenses=true windows=true ;;  # windows: Core's dependencies
+              scripts/runtime-inputs.json|scripts/check_licenses.py|THIRD_PARTY_LICENSES.md)
                 licenses=true ;;
+              pyproject.toml|scripts/run_tests.py)
+                windows=true ;;  # Core's install and test runner
               # The connector and repository files.
-              connector/*|pyproject.toml|scripts/premerge.py|scripts/run_tests.py)
+              connector/*|scripts/premerge.py)
                 ;;
               scripts/check_repository.py|scripts/check_dco.py|scripts/build_runtime_payload.py)
                 ;;
