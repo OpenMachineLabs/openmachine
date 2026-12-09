@@ -966,12 +966,16 @@ func (v *viewer) follow(d *doc) {
 	v.jump(d)
 }
 
-// jump chooses d in the list, opening its folders, and clearing the search when it hides d.
+// jump chooses d in the list, opening its folders, showing old files when d is old, and
+// clearing the search when it hides d.
 func (v *viewer) jump(d *doc) {
 	v.open[d.domain], v.open[d.domain+"/"+d.folder] = true, true
+	if !inUse(d) {
+		v.hideOld = false
+	}
 	for _, clear := range []bool{false, true} {
 		if clear {
-			v.query, v.hideOld = "", false
+			v.query = ""
 		}
 		v.build()
 		if i := slices.IndexFunc(v.rows, func(r row) bool { return r.doc == d }); i >= 0 {
@@ -1398,8 +1402,7 @@ func (v *viewer) folder(t *text, r row, w int) {
 	if r.depth == 0 {
 		for _, kind := range kinds {
 			if files, _, _ := v.files(r.key + "/" + kind); len(files) > 0 {
-				n := len(files)
-				t.add(nil, []span{{"▸ ", fg(243)}, {kind, fg(250)}, {"  " + strconv.Itoa(n), fg(242)}})
+				t.add(nil, []span{{"▸ ", fg(243)}, {kind, fg(250)}, {"  " + strconv.Itoa(len(files)), fg(242)}})
 			}
 		}
 		return
@@ -1448,7 +1451,7 @@ func (v *viewer) groups(t *text, w int) {
 func (v *viewer) drawBars(s *screen, where string) {
 	s.fill(0, 0, v.w, 1, bg(235))
 	x := s.put(1, 0, v.w, span{" om memory ", bold + fg(235) + bg(110)})
-	// The projects listed: a project whose files are all old is not, while old files are hidden.
+	// The projects listed: one with only old files is hidden with them.
 	projects := 0
 	for _, r := range v.rows {
 		if r.depth == 0 && r.key != groupsKey {
@@ -1469,12 +1472,11 @@ func (v *viewer) drawBars(s *screen, where string) {
 		right += " · " + strconv.Itoa(n) + " unreadable"
 	}
 	// The store's path only where the counts leave room for it.
-	if from := v.w - 1 - cells(right); from >= x+24 {
+	from := max(x+2, v.w-1-cells(right))
+	if from >= x+24 {
 		s.put(x+2, 0, v.w, span{"~/.openmachine/memory", fg(245)})
-		s.put(from, 0, v.w, span{right, fg(250)})
-	} else {
-		s.put(x+2, 0, v.w, span{right, fg(250)})
 	}
+	s.put(from, 0, v.w-1-from, span{right, fg(250)})
 	var hints []string
 	switch {
 	case v.typing:

@@ -504,3 +504,21 @@ func TestMemoryViewReadsAgain(t *testing.T) {
 		t.Errorf("om memory view: exit %d, %q", code, v.errs.String())
 	}
 }
+
+// A link to an old file shows old files and keeps a search the file matches.
+func TestMemoryViewOldLink(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	old := m.new(memDoc(memConclusion), "propose")
+	m.new(memDoc(memConclusion, `claim: "Batch 20 is the largest that fits."`), "propose", "--supersede", old, "--reason", "r")
+	v := memView(t, m, 110, 30)
+	v.send("/Batch\r")
+	v.screen("search “Batch” · 1 in use · 2 in all", "Batch 20 is the largest", "!old shown")
+	v.send("l")
+	v.screen("supersedes    ● asr-batch-size")
+	v.send("\r")
+	v.screen("search “Batch” · 1 in use · 2 in all · old shown", "Batch 24 is the largest", "● superseded")
+	if code := v.quit(); code != 0 {
+		t.Errorf("om memory view: exit %d, %q", code, v.errs.String())
+	}
+}
