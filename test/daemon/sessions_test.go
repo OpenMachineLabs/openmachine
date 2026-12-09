@@ -88,10 +88,15 @@ func (h *sessions) reached(t *testing.T) {
 			return strings.HasPrefix(line, "proxycommand ") && strings.HasSuffix(line, " target.om")
 		})
 	})
-	waitFor(t, 2*time.Minute, "ssh target.om to run a command", func() bool {
-		_, _, code := output(t, h.command("ssh", "target.om", "true"), "")
-		return code == 0
-	})
+	for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(time.Second) {
+		out, errout, code := output(t, h.command("ssh", "target.om", "true"), "")
+		if code == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("ssh target.om true = %q, %q, exit %d", out, errout, code)
+		}
+	}
 }
 
 // command is the system OpenSSH program name, ssh, scp or sftp, as an agent on the client runs it. OpenSSH
