@@ -182,15 +182,12 @@ the machine, and `gh` is not used.
   failure but a refusal is reported as an unknown outcome and never retried.
 - `om github` creates, views and lists pull requests and reads checks and
   statuses; nothing else.
-- A team's machine may need its person's approval. In a terminal
-  (`om git-credential` and `om github` read their standard error) `om` shows
-  the number to choose and waits up to 5 minutes; a team's push is held whole,
-  shown the number as `remote:` lines and sent again once approved. Otherwise,
-  as for an agent, it prints Cloud's message and fails at once; run again while
-  the request waits, it waits too and goes on once approved, so the agent needs
-  no word that the person chose. Every wait says each minute that it still
-  waits. The broker asks Cloud about one request at a time, at most 20 times a
-  minute.
+- A team's machine may need its person's approval in Desktop or the Console.
+  `om git-credential` and `om github` then say so on standard error and wait
+  up to 5 minutes, with or without a terminal, saying each minute that they
+  still wait. A team's push is held whole, shows the same lines after
+  `remote:` and is sent again once approved. The broker asks Cloud about one
+  request at a time, at most 20 times a minute.
 
 ## Hugging Face
 
@@ -212,8 +209,8 @@ has `huggingface`, each shell or exec session gets:
   keep it; the Cloud pass behind it can end sooner. If the broker's port is
   taken at a start, every pass ends.
 - The broker forwards only a fixed list of Hub, file and LFS requests; Cloud
-  adds the token. Read only and Workspace only read. A refusal, and an
-  approval's number, show in what `huggingface_hub` clients print.
+  adds the token. Read only and Workspace only read. A refusal, including a
+  request for approval, shows in what `huggingface_hub` clients print.
 - To use your own login, run the command with
   `env -u HF_ENDPOINT -u HF_TOKEN_PATH -u SSL_CERT_FILE` (`-u HF_TOKEN` in Read
   only or Workspace).
@@ -232,7 +229,7 @@ has `huggingface`, each shell or exec session gets:
   `requests` holds their waiting requests of every plugin, each with
   `expires_at` on this computer's clock, and new notices, read at most every
   10 seconds and at once after a decision. The socket line
-  `decide {"request":…,"decision":…,"choice":…}` answers one JSON line,
+  `decide {"request":…,"decision":…}` answers one JSON line,
   `{"result":…}` or `{"error":{"code":…,"message":…}}`.
 
 ## Memory

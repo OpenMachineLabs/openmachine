@@ -51,18 +51,31 @@ func omClient(t *testing.T) string {
 
 const (
 	request     = "0123456789abcdef0123456789abcdef"
-	readMessage = "Open Machine needs the user’s approval to use owner/app.\nTell the user: choose 42 in Desktop or the Console.\n" +
-		"The number works for 5 minutes. Then run this command again at once: it waits until they have."
-	pushMessage = "Open Machine needs the user’s approval to push to main.\nTell the user: choose 57 in Desktop or the Console.\n" +
-		"The number works for 5 minutes. Then run this command again at once: it waits until they have."
+	readMessage = "Open Machine needs the user’s approval to use owner/app.\n" +
+		"Ask them to allow it in Open Machine Desktop or the Console within 5 minutes, then run this command again."
+	pushMessage = "Open Machine needs the user’s approval to push to main.\n" +
+		"Ask them to allow it in Open Machine Desktop or the Console within 5 minutes, then run this command again."
+	// What om shows as a command waits for its person's approval, and each StillEvery while it waits.
+	approvalLines = "Open Machine needs your approval.\nAllow it in Desktop or the Console.\n" +
+		"Waiting up to 5 minutes. If this command stops, run it again.\n"
+	stillLine = "Still waiting for your approval, 5 min left. If this command stops, run it again.\n"
 )
 
-// approvalRequired writes Cloud's refusal of a use that waits for its person, numbered number.
-func approvalRequired(w http.ResponseWriter, message, number string, expiresIn int) {
+// approvalRequired writes Cloud's refusal of a use that waits for its person.
+func approvalRequired(w http.ResponseWriter, message string, expiresIn int) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusForbidden)
 	json.NewEncoder(w).Encode(map[string]any{"error": "github_approval_required", "message": message, "request": request,
-		"number": number, "expires_in": expiresIn, "effect": "known_no_effect"})
+		"expires_in": expiresIn, "effect": "known_no_effect"})
+}
+
+// remote is text as git shows it from a remote's band 2.
+func remote(text string) string {
+	var b strings.Builder
+	for line := range strings.Lines(text) {
+		b.WriteString("remote: " + line)
+	}
+	return b.String()
 }
 
 // teamCloud is a Cloud whose first asks tickets refuse until the person approves, and whose waits answer
@@ -90,7 +103,7 @@ func (c *teamCloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		c.wait(int(c.waits.Add(1)), w, r)
 	case strings.HasSuffix(r.URL.Path, "/code/github/ticket") && c.asks.Add(-1) >= 0:
-		approvalRequired(w, readMessage, "42", c.expiry)
+		approvalRequired(w, readMessage, c.expiry)
 	default:
 		c.scriptedCloud.ServeHTTP(w, r)
 	}
@@ -132,8 +145,11 @@ func git(t *testing.T, env []string, dir string, stderr *os.File, args ...string
 	return out.String(), errout.String(), err
 }
 
-// screen reads what a terminal shows until its last writer closes it, as plain lines.
+// screen reads what a terminal shows until its last writer closes it, as plain lines. It makes slave
+// blocking, as a command's own terminal is: macOS drops what the master has not read yet when a
+// non-blocking slave closes.
 func screen(master, slave *os.File) func() string {
+	slave.Fd()
 	read := make(chan string, 1)
 	go func() {
 		b, _ := io.ReadAll(master)
@@ -290,8 +306,8 @@ func advertise(w http.ResponseWriter, r *http.Request) {
 
 func pkt(s string) string { return fmt.Sprintf("%04x%s", len(s)+4, s) }
 
-// TestApprovalInATerminal: Git gives om its standard error, so a person at a terminal is shown the number
-// and om waits, through the broker, for the approval; then the same command goes on.
+// TestApprovalInATerminal: in a terminal, om shows the three lines and waits, through the broker, for the
+// approval; then the same command goes on.
 func TestApprovalInATerminal(t *testing.T) {
 	cloud := &teamCloud{scriptedCloud: &scriptedCloud{account: strings.Repeat("a", 32), ttl: 15 * time.Minute, git: advertise},
 		expiry: 300, wait: answers("waiting", "approved")}
@@ -304,13 +320,13 @@ func TestApprovalInATerminal(t *testing.T) {
 	if err != nil || out != strings.Repeat("1", 40)+"\trefs/heads/main\n" {
 		t.Fatalf("ls-remote = %q %v; terminal %q", out, err, text)
 	}
-	if !strings.Contains(text, "Open Machine needs your approval.\nChoose 42 in Desktop or the Console.\nWaiting up to 5 minutes…\n") ||
-		strings.Count(text, "Open Machine") != 1 || cloud.waits.Load() != 2 || len(cloud.tickets) != 1 {
+	if !strings.Contains(text, approvalLines) || strings.Count(text, "Open Machine") != 1 || cloud.waits.Load() != 2 || len(cloud.tickets) != 1 {
 		t.Fatalf("terminal %q, %d waits, %d tickets", text, cloud.waits.Load(), len(cloud.tickets))
 	}
 }
 
-// TestApprovalForAnAgent: without a terminal, as for an AI agent, om shows Cloud's own words and fails at once.
+// TestApprovalForAnAgent: without a terminal, as for an AI agent, om says the same and waits, saying
+// each StillEvery that it still waits, and goes on once the person approves.
 func TestApprovalForAnAgent(t *testing.T) {
 	cloud := &teamCloud{scriptedCloud: &scriptedCloud{account: strings.Repeat("a", 32), ttl: 15 * time.Minute, git: advertise},
 		expiry: 300, wait: func(n int, w http.ResponseWriter, r *http.Request) {
@@ -325,21 +341,14 @@ func TestApprovalForAnAgent(t *testing.T) {
 	b, capability, _, _ := openBroker(t, cloud, daemon.GitSession{Mode: "full_access", Client: omClient(t)})
 	env := append(sessionEnv(t, b, capability), "OM_TEST_STILL_EVERY=250ms")
 	out, errout, err := git(t, env, t.TempDir(), nil, "ls-remote", "https://github.com/owner/app")
-	if err == nil || out != "" || !strings.HasPrefix(errout, readMessage+"\n") || cloud.waits.Load() != 0 || cloud.asks.Load() != 0 {
+	if err != nil || out == "" || !strings.HasPrefix(errout, approvalLines+stillLine) || strings.Contains(errout, "Ask them") ||
+		cloud.waits.Load() != 3 {
 		t.Fatalf("ls-remote = %q %v %q; %d waits", out, err, errout, cloud.waits.Load())
-	}
-	// Run again at once, as the message says: it waits, saying so, and goes on once the person approves,
-	// with nobody telling the agent.
-	cloud.asks.Store(1)
-	out, errout, err = git(t, env, t.TempDir(), nil, "ls-remote", "https://github.com/owner/app")
-	want := "Waiting for the user to choose 42 in Desktop or the Console…\nStill waiting for 42, 5 min left. If this command stops, run it again.\n"
-	if err != nil || out == "" || !strings.HasPrefix(errout, want) || strings.Contains(errout, "Tell the user") || cloud.waits.Load() != 3 {
-		t.Fatalf("run again = %q %v %q; %d waits", out, err, errout, cloud.waits.Load())
 	}
 }
 
-// TestRefusedOrExpiredApproval: in a terminal, a refusal says om's reason after the number, as does a
-// request nobody approved in time.
+// TestRefusedOrExpiredApproval: om git-credential and om github asked about at the ticket, or om github pr
+// create at the call, print the three lines, then a denied, expired or unavailable request's reason, and stop.
 func TestRefusedOrExpiredApproval(t *testing.T) {
 	for _, c := range []struct {
 		name, want string
@@ -354,27 +363,46 @@ func TestRefusedOrExpiredApproval(t *testing.T) {
 			io.WriteString(w, `{"error":"github_request_unavailable","message":"This request is not waiting for this device.","effect":"known_no_effect"}`)
 		}},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			cloud := &teamCloud{scriptedCloud: &scriptedCloud{account: strings.Repeat("a", 32), ttl: 15 * time.Minute}, expiry: c.expiry, wait: c.wait}
-			cloud.asks.Store(1)
-			b, capability, _, _ := openBroker(t, cloud, daemon.GitSession{Mode: "read_only"})
-			for k, v := range b.Environment(capability) {
-				t.Setenv(k, v)
+		for _, command := range []string{"git-credential", "github", "github call"} {
+			for _, tty := range []bool{true, false} {
+				t.Run(fmt.Sprint(c.name, " ", command, " terminal=", tty), func(t *testing.T) {
+					cloud := &teamCloud{scriptedCloud: &scriptedCloud{account: strings.Repeat("a", 32), ttl: 15 * time.Minute}, expiry: c.expiry, wait: c.wait}
+					mode, args := "read_only", []string{"pr", "list", "--repo", "owner/app"}
+					if command == "github call" { // Cloud asks at the call only about creating a pull request
+						cloud.git = func(w http.ResponseWriter, r *http.Request) { approvalRequired(w, readMessage, c.expiry) }
+						mode, args = "full_access", []string{"pr", "create", "--repo", "owner/app", "--title", "x", "--head", "feature"}
+					} else {
+						cloud.asks.Store(1)
+					}
+					b, capability, _, _ := openBroker(t, cloud, daemon.GitSession{Mode: mode})
+					for k, v := range b.Environment(capability) {
+						t.Setenv(k, v)
+					}
+					var out, errout bytes.Buffer
+					stderr, shown := io.Writer(&errout), errout.String
+					if tty {
+						master, slave := terminalPair(t)
+						stderr, shown = slave, screen(master, slave)
+					}
+					var stopped bool // by git-credential's quit, which Git obeys, or om github's exit code
+					if command != "git-credential" {
+						stopped = daemon.GitHub(args, &out, stderr) == 1 && out.Len() == 0
+					} else {
+						daemon.GitCredential([]string{"get"}, strings.NewReader("protocol=https\nhost="+strings.TrimPrefix(b.URL, "https://")+
+							"\npath=github.com/owner/app\n\n"), &out, stderr)
+						stopped = out.String() == "quit=1\n"
+					}
+					if text := shown(); !stopped || text != approvalLines+c.want {
+						t.Fatalf("stopped %t %q, shown %q", stopped, out.String(), text)
+					}
+				})
 			}
-			master, slave := terminalPair(t)
-			shown := screen(master, slave)
-			var out bytes.Buffer
-			daemon.GitCredential([]string{"get"}, strings.NewReader("protocol=https\nhost="+strings.TrimPrefix(b.URL, "https://")+
-				"\npath=github.com/owner/app\n\n"), &out, slave)
-			if text := shown(); out.String() != "quit=1\n" || !strings.HasSuffix(text, "Waiting up to 5 minutes…\n"+c.want) {
-				t.Fatalf("%q, terminal %q", out.String(), text)
-			}
-		})
+		}
 	}
 }
 
-// TestOmGithubWaits: om github waits for the approval in a terminal and then makes its call
-// once more; for an agent it shows Cloud's words and fails.
+// TestOmGithubWaits: om github refused at its ticket waits for the approval, with or without a terminal,
+// and then makes its call once more.
 func TestOmGithubWaits(t *testing.T) {
 	var calls atomic.Int32
 	cloud := &teamCloud{scriptedCloud: &scriptedCloud{account: strings.Repeat("a", 32), ttl: 15 * time.Minute, git: func(w http.ResponseWriter, r *http.Request) {
@@ -387,27 +415,21 @@ func TestOmGithubWaits(t *testing.T) {
 	}
 	cloud.asks.Store(1)
 	var out, errout bytes.Buffer
-	if code := daemon.GitHub([]string{"pr", "list", "--repo", "owner/app"}, &out, &errout); code != 1 || errout.String() != readMessage+"\n" {
-		t.Fatalf("for an agent = %d %q", code, errout.String())
-	}
-	cloud.asks.Store(1)
-	errout.Reset()
 	if code := daemon.GitHub([]string{"pr", "list", "--repo", "owner/app"}, &out, &errout); code != 0 ||
-		errout.String() != "Waiting for the user to choose 42 in Desktop or the Console…\n" || calls.Load() != 1 {
-		t.Fatalf("for an agent, run again = %d %q", code, errout.String())
+		errout.String() != approvalLines || calls.Load() != 1 {
+		t.Fatalf("for an agent = %d %q", code, errout.String())
 	}
 	cloud.asks.Store(1)
 	master, slave := terminalPair(t)
 	shown := screen(master, slave)
 	code := daemon.GitHub([]string{"pr", "list", "--repo", "owner/app2"}, &out, slave) // not the ticket just minted
-	if text := shown(); code != 0 || text != "Open Machine needs your approval.\nChoose 42 in Desktop or the Console.\nWaiting up to 5 minutes…\n" ||
-		calls.Load() != 2 || cloud.waits.Load() != 2 {
+	if text := shown(); code != 0 || text != approvalLines || calls.Load() != 2 || cloud.waits.Load() != 2 {
 		t.Fatalf("in a terminal = %d %q, %d calls", code, text, calls.Load())
 	}
 }
 
 // TestOmGithubPullLookupAsks: pr view's lookup of the branch's pull request is asked about like any
-// call, so an agent is told the number at once and a rerun waits.
+// call, and waits without a terminal too.
 func TestOmGithubPullLookupAsks(t *testing.T) {
 	cloud := &teamCloud{scriptedCloud: &scriptedCloud{account: strings.Repeat("a", 32), ttl: 15 * time.Minute, git: func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"result":[{"number":7}]}`)
@@ -423,14 +445,38 @@ func TestOmGithubPullLookupAsks(t *testing.T) {
 	t.Chdir(dir)
 	cloud.asks.Store(1)
 	var out, errout bytes.Buffer
-	if code := daemon.GitHub([]string{"pr", "view", "--repo", "owner/app"}, &out, &errout); code != 1 || errout.String() != readMessage+"\n" {
+	if code := daemon.GitHub([]string{"pr", "view", "--repo", "owner/app"}, &out, &errout); code != 0 ||
+		errout.String() != approvalLines || cloud.waits.Load() != 1 {
 		t.Fatalf("for an agent = %d %q", code, errout.String())
 	}
-	cloud.asks.Store(1)
-	errout.Reset()
-	if code := daemon.GitHub([]string{"pr", "view", "--repo", "owner/app"}, &out, &errout); code != 0 ||
-		errout.String() != "Waiting for the user to choose 42 in Desktop or the Console…\n" || cloud.waits.Load() != 1 {
-		t.Fatalf("run again = %d %q", code, errout.String())
+}
+
+// TestOmGithubCallAsks: a pull request that Cloud's call, not its ticket, asks about, as on a public
+// repository, waits through the broker, with or without a terminal, and is then created.
+func TestOmGithubCallAsks(t *testing.T) {
+	var calls atomic.Int32
+	cloud := &teamCloud{scriptedCloud: &scriptedCloud{account: strings.Repeat("a", 32), ttl: 15 * time.Minute, git: func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1)%2 == 1 {
+			approvalRequired(w, readMessage, 300)
+			return
+		}
+		io.WriteString(w, `{"result":{"number":7,"url":"https://github.com/owner/app/pull/7","title":"x","state":"open"}}`)
+	}}, expiry: 300, wait: answers("approved")}
+	b, capability, _, _ := openBroker(t, cloud, daemon.GitSession{Mode: "full_access"})
+	for k, v := range b.Environment(capability) {
+		t.Setenv(k, v)
+	}
+	create := []string{"pr", "create", "--repo", "owner/app", "--title", "x", "--head", "feature"}
+	var out, errout bytes.Buffer
+	if code := daemon.GitHub(create, &out, &errout); code != 0 || errout.String() != approvalLines || calls.Load() != 2 ||
+		out.String() != "https://github.com/owner/app/pull/7\n#7 open: x\n" {
+		t.Fatalf("for an agent = %d %q %q", code, out.String(), errout.String())
+	}
+	master, slave := terminalPair(t)
+	shown := screen(master, slave)
+	code := daemon.GitHub(create, &out, slave)
+	if text := shown(); code != 0 || text != approvalLines || calls.Load() != 4 || cloud.waits.Load() != 2 {
+		t.Fatalf("in a terminal = %d %q, %d calls", code, text, calls.Load())
 	}
 }
 
@@ -454,7 +500,7 @@ func pushCloud(approve func(n int) bool) (*teamCloud, func() [][]byte) {
 		n := len(bodies)
 		mu.Unlock()
 		if !approve(n) {
-			approvalRequired(w, pushMessage, fmt.Sprint(56+n), 300)
+			approvalRequired(w, pushMessage, cloud.expiry)
 			return
 		}
 		w.Header().Set("Content-Type", "application/x-git-receive-pack-result")
@@ -483,9 +529,9 @@ func noHeldPush(t *testing.T, b *daemon.Broker, capability string) {
 	}
 }
 
-// TestTeamPushWaitsInATerminal: a team operation's push is held whole; in a terminal git shows the number as
+// TestTeamPushWaitsInATerminal: a team operation's push is held whole; in a terminal git shows that it waits as
 // remote lines, the broker waits, sends the same push again and git shows GitHub's result. A second refusal,
-// as when an identical push used the approval first, shows a new number. The held push is then gone.
+// as when an identical push used the approval first, waits again. The held push is then gone.
 func TestTeamPushWaitsInATerminal(t *testing.T) {
 	cloud, pushes := pushCloud(func(n int) bool { return n == 3 })
 	cloud.wait = answers("approved")
@@ -496,10 +542,8 @@ func TestTeamPushWaitsInATerminal(t *testing.T) {
 	shown := screen(master, slave)
 	_, _, err := git(t, env, dir, slave, "push", "origin", "main")
 	text := shown()
-	lines := func(number string) string {
-		return "remote: Open Machine needs your approval.\nremote: Choose " + number + " in Desktop or the Console.\nremote: Waiting up to 5 minutes…\n"
-	}
-	if err != nil || !strings.Contains(text, lines("57")+lines("58")) || !strings.Contains(text, "main -> main") || strings.Contains(text, "Tell the user") {
+	if err != nil || !strings.Contains(text, remote(approvalLines+approvalLines)) || !strings.Contains(text, "main -> main") ||
+		strings.Contains(text, "Ask them") {
 		t.Fatalf("push = %v; terminal %q", err, text)
 	}
 	if got := pushes(); len(got) != 3 || !bytes.Equal(got[0], got[2]) || !bytes.Equal(got[1], got[2]) || cloud.waits.Load() != 2 {
@@ -508,12 +552,13 @@ func TestTeamPushWaitsInATerminal(t *testing.T) {
 	noHeldPush(t, b, capability)
 }
 
-// TestTeamPushForAnAgent: without a terminal the push fails at once with Cloud's words as remote lines.
+// TestTeamPushForAnAgent: without a terminal the push says the same in remote lines and waits, saying
+// each StillEvery that it still waits, and goes through once approved.
 func TestTeamPushForAnAgent(t *testing.T) {
 	saved := daemon.StillEvery
 	daemon.StillEvery = 200 * time.Millisecond
 	t.Cleanup(func() { daemon.StillEvery = saved })
-	cloud, pushes := pushCloud(func(n int) bool { return n == 3 })
+	cloud, pushes := pushCloud(func(n int) bool { return n == 2 })
 	cloud.wait = func(n int, w http.ResponseWriter, r *http.Request) {
 		if n == 1 {
 			time.Sleep(300 * time.Millisecond)
@@ -527,18 +572,23 @@ func TestTeamPushForAnAgent(t *testing.T) {
 	dir := repository(t, env)
 	_, errout, err := git(t, env, dir, nil, "push", "origin", "main")
 	errout = plain(errout)
-	if err == nil || len(pushes()) != 1 || cloud.waits.Load() != 0 ||
-		!strings.Contains(errout, "remote: "+strings.ReplaceAll(pushMessage, "\n", "\nremote: ")+"\n") ||
-		!strings.Contains(errout, "remote: om: approval needed\n") {
+	if err != nil || len(pushes()) != 2 || cloud.waits.Load() != 2 || strings.Contains(errout, "Ask them") ||
+		!strings.Contains(errout, remote(approvalLines+stillLine)) || !strings.Contains(errout, "main -> main") {
 		t.Fatalf("push = %v %q; %d pushes, %d waits", err, errout, len(pushes()), cloud.waits.Load())
 	}
-	// Run again at once, it waits, saying so in remote lines, and the push goes through once approved.
-	_, errout, err = git(t, env, dir, nil, "push", "origin", "main")
-	errout = plain(errout)
-	if err != nil || len(pushes()) != 3 || cloud.waits.Load() != 2 || strings.Contains(errout, "Tell the user") ||
-		!strings.Contains(errout, "remote: Waiting for the user to choose 58 in Desktop or the Console…\n"+
-			"remote: Still waiting for 58, 5 min left. If this command stops, run it again.\n") || !strings.Contains(errout, "main -> main") {
-		t.Fatalf("push again = %v %q; %d pushes, %d waits", err, errout, len(pushes()), cloud.waits.Load())
+	noHeldPush(t, b, capability)
+}
+
+// TestTeamPushExpires: a push nobody approves in time fails with om's reason after the lines that it waits.
+func TestTeamPushExpires(t *testing.T) {
+	cloud, pushes := pushCloud(func(int) bool { return false })
+	cloud.expiry, cloud.wait = 1, answers("waiting")
+	b, capability, _, _ := openBroker(t, cloud, daemon.GitSession{Mode: "full_access", Client: omClient(t)})
+	env := sessionEnv(t, b, capability)
+	_, errout, err := git(t, env, repository(t, env), nil, "push", "origin", "main")
+	if errout = plain(errout); err == nil || len(pushes()) != 1 ||
+		!strings.Contains(errout, remote(approvalLines+"om: Nobody approved within 5 minutes. Nothing reached GitHub. Run the command again.\n")) {
+		t.Fatalf("push = %v %q; %d pushes", err, errout, len(pushes()))
 	}
 	noHeldPush(t, b, capability)
 }
@@ -558,7 +608,7 @@ func TestTeamPushRefusals(t *testing.T) {
 	}
 	b, capability, _, closeConnection := openBroker(t, cloud, daemon.GitSession{Mode: "full_access"})
 	t.Cleanup(func() { close(done) })
-	body, _ := json.Marshal(map[string]any{"path": "github.com/owner/app", "interactive": true})
+	body, _ := json.Marshal(map[string]string{"path": "github.com/owner/app"})
 	var reply struct{ Password string }
 	_, out := v1(t, b, capability, "/v1/credential", body)
 	json.Unmarshal([]byte(out), &reply)
@@ -572,13 +622,13 @@ func TestTeamPushRefusals(t *testing.T) {
 	if status, out := push(""); status != 403 || out != "om: "+pushMessage+"\n" {
 		t.Fatalf("without side-band = %d %q", status, out)
 	}
-	if status, out := push(" side-band-64k"); status != 200 || !strings.Contains(out, "\x02Choose 58 in Desktop or the Console.\n") ||
+	if status, out := push(" side-band-64k"); status != 200 || !strings.Contains(out, "\x02Allow it in Desktop or the Console.\n") ||
 		!strings.HasSuffix(out, "\x03om: The request was denied. Nothing reached GitHub.\n0000") {
 		t.Fatalf("a denied wait = %d %q", status, out)
 	}
 	go func() { <-held; closeConnection() }()
 	status, out := push(" side-band-64k")
-	if status != 200 || !strings.Contains(out, "\x02Choose 59 in Desktop or the Console.\n") ||
+	if status != 200 || !strings.Contains(out, "\x02Allow it in Desktop or the Console.\n") ||
 		!strings.HasSuffix(out, "\x03om: this SSH session has ended, and its GitHub access with it\n0000") {
 		t.Fatalf("a wait whose session ended = %d %q", status, out)
 	}
@@ -602,7 +652,7 @@ func TestBrokerWaitsOnceAtATime(t *testing.T) {
 	b, capability, _, _ := openBroker(t, cloud, daemon.GitSession{Mode: "read_only"})
 	body, _ := json.Marshal(map[string]any{"path": "github.com/owner/app"})
 	if status, out := v1(t, b, capability, "/v1/credential", body); status != 403 ||
-		!strings.Contains(out, `"request":"`+request+`","number":"42","expires_in":300`) {
+		!strings.Contains(out, `"request":"`+request+`","expires_in":300`) {
 		t.Fatalf("refusal = %d %s", status, out)
 	}
 	wait, _ := json.Marshal(map[string]string{"request": request})
@@ -804,8 +854,8 @@ func githubCloud(t *testing.T, decide func(w http.ResponseWriter)) (*cloud, stri
 			return
 		case action == "requests":
 			at := now.Add(100)
-			fmt.Fprintf(w, `{"now":%d,"requests":[{"id":"r1","machine":"GPU 01","repository":"owner/app","action":{"kind":"read"},`+
-				`"choices":["12","42","77"],"expires_in":300}],"notices":[{"id":"n%d","machine":"GPU 01","repository":"owner/app",`+
+			fmt.Fprintf(w, `{"now":%d,"requests":[{"id":"r1","plugin":"github","machine":"GPU 01","text":"Use owner/app on GitHub",`+
+				`"expires_in":300}],"notices":[{"id":"n%d","machine":"GPU 01","repository":"owner/app",`+
 				`"kind":"pushed","detail":"main","at":%d}]}`, at, at, at)
 		case action == "decide":
 			decide(w)
@@ -823,7 +873,7 @@ func githubCloud(t *testing.T, decide func(w http.ResponseWriter)) (*cloud, stri
 // RequestsEvery) and at once after a decision, which the socket's decide line makes.
 func TestDesktopRequests(t *testing.T) {
 	pace(t, daemon.HoldEvery, daemon.HoldGrace, 2*time.Second)
-	const result = `{"result":"approved"}`
+	const result = `{"result":"always"}`
 	var wrong atomic.Bool
 	c, origin, bodies := githubCloud(t, func(w http.ResponseWriter) {
 		if wrong.Load() {
@@ -891,6 +941,7 @@ func TestDesktopRequests(t *testing.T) {
 	}
 	at, _ := github.Requests[0]["expires_at"].(float64)
 	if _, left := github.Requests[0]["expires_in"]; left || len(github.Notices) != 0 || github.Requests[0]["id"] != "r1" ||
+		github.Requests[0]["text"] != "Use owner/app on GitHub" ||
 		int64(at) < time.Now().Unix()+298 || int64(at) > time.Now().Unix()+300 {
 		t.Fatalf("the first read's view %+v", github)
 	}
@@ -901,7 +952,8 @@ func TestDesktopRequests(t *testing.T) {
 	if read.Sub(first) < 1900*time.Millisecond {
 		t.Fatalf("a change read %v after the last read", read.Sub(first))
 	}
-	// A decision is posted as typed and answered with Cloud's result; the read after it is not delayed.
+	// A decision is posted as {v, request, decision} alone and answered with Cloud's result; the read after it is
+	// not delayed.
 	decide := func(line string) string {
 		t.Helper()
 		c, err := net.Dial("unix", socket)
@@ -914,10 +966,10 @@ func TestDesktopRequests(t *testing.T) {
 		answer, _ := bufio.NewReader(c).ReadString('\n')
 		return answer
 	}
-	if answer := decide(`{"request":"r1","decision":"choose","choice":"42"}`); answer != result+"\n" {
+	if answer := decide(`{"request":"r1","decision":"always","choice":"42"}`); answer != result+"\n" {
 		t.Fatalf("decision = %q", answer)
 	}
-	next(`decide {"choice":"42","decision":"choose","request":"r1","v":1}`, time.Second)
+	next(`decide {"decision":"always","request":"r1","v":1}`, time.Second)
 	if after := next(`requests {"after":200,"v":1}`, time.Second); after.Sub(read) >= 1900*time.Millisecond {
 		t.Fatalf("the read after a decision waited %v", after.Sub(read))
 	}
@@ -925,7 +977,7 @@ func TestDesktopRequests(t *testing.T) {
 	if answer := decide(`{"request":"r1","decision":"deny"}`); answer != `{"error":{"code":"github_person_required","message":"Only a device of a person’s own account answers GitHub requests."}}`+"\n" {
 		t.Fatalf("refused decision = %q", answer)
 	}
-	if answer := decide(`{"request":`); answer != `{"error":{"code":"invalid_fields","message":"send the request, the decision and the choice"}}`+"\n" {
+	if answer := decide(`{"request":`); answer != `{"error":{"code":"invalid_fields","message":"send the request and the decision"}}`+"\n" {
 		t.Fatalf("a malformed line = %q", answer)
 	}
 	next(`decide {"decision":"deny","request":"r1","v":1}`, time.Second)

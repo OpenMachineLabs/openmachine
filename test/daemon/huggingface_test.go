@@ -611,9 +611,10 @@ func TestHuggingFaceRefusesBeforeCloud(t *testing.T) {
 
 	// Cloud's refusals are printed the same way; an approval's topic is its request.
 	request := strings.Repeat("ab", 16)
-	const asked = "Allow reading model a/b: choose 123-456 in Open Machine within 5 minutes, then run this again."
+	const asked = "Open Machine needs the user's approval to read a/b on Hugging Face. Ask them to allow it in Open Machine Desktop " +
+		"or the Console within 5 minutes, then run this again. This machine won't ask again for it."
 	c.script(nil, func(w http.ResponseWriter, r *http.Request) {
-		refuse(w, 403, map[string]any{"error": "huggingface_approval_required", "message": asked, "request": request, "number": "123-456", "expires_in": 300})
+		refuse(w, 403, map[string]any{"error": "huggingface_approval_required", "message": asked, "request": request, "expires_in": 300})
 	})
 	for _, method := range []string{"GET", "HEAD"} { // a HEAD's answer has no body to say the request
 		status, header, out := hfDo(t, client, method, h.URL+"/a/b/resolve/main/config.json", own, nil)
@@ -1258,7 +1259,7 @@ class Keep(logging.Handler):
         logs.append(record.getMessage())
 logging.getLogger("huggingface_hub").addHandler(Keep())
 from huggingface_hub import HfApi, HfFileSystem, hf_hub_download, snapshot_download
-mode, api, number = sys.argv[1], HfApi(), "123-456"
+mode, api, asked = sys.argv[1], HfApi(), "Ask them to allow it in Open Machine Desktop or the Console"
 
 def refused(call, text):
     try:
@@ -1277,14 +1278,14 @@ assert fs.read_text("datasets/dev/data/data.csv") == "a,b\n1,2\n"
 print("read: snapshot_download, hf_hub_download, HfFileSystem")
 
 from transformers import AutoConfig
-refused(lambda: AutoConfig.from_pretrained("dev/private"), number)
+refused(lambda: AutoConfig.from_pretrained("dev/private"), asked)
 hf = os.path.join(os.path.dirname(sys.executable), "hf")
 for args in (["download", "dev/private"], ["download", "dev/private-data", "--repo-type", "dataset"]):
     out = subprocess.run([hf, *args], capture_output=True, text=True)
-    assert out.returncode != 0 and number in out.stdout + out.stderr, (args, out.stdout, out.stderr)
+    assert out.returncode != 0 and asked in out.stdout + out.stderr, (args, out.stdout, out.stderr)
 import datasets
-refused(lambda: datasets.load_dataset("dev/private-data"), number)
-print("refused: from_pretrained, hf download, load_dataset print", number)
+refused(lambda: datasets.load_dataset("dev/private-data"), asked)
+print("refused: from_pretrained, hf download, load_dataset print the request")
 
 work = tempfile.mkdtemp()
 small, large = os.path.join(work, "small.bin"), os.path.join(work, "large.bin")
@@ -1333,10 +1334,9 @@ func TestHuggingFaceWithRealClients(t *testing.T) {
 	c.script(nil, func(w http.ResponseWriter, r *http.Request) {
 		target := strings.TrimPrefix(r.RequestURI, "/api/devices/dev_target/code/huggingface/hub")
 		if strings.Contains(target, "/dev/private") {
-			kind := map[bool]string{true: "dataset", false: "model"}[strings.Contains(target, "datasets/")]
-			refuse(w, 403, map[string]any{"error": "huggingface_approval_required", "request": request, "number": "123-456", "expires_in": 300,
-				"message": "Allow reading " + kind + " dev/private: choose 123-456 in Open Machine within 5 minutes, then run this again, " +
-					"and this machine won't ask again for it. An AI agent tells the person the number."})
+			refuse(w, 403, map[string]any{"error": "huggingface_approval_required", "request": request, "expires_in": 300,
+				"message": "Open Machine needs the user's approval to read dev/private on Hugging Face. Ask them to allow it in " +
+					"Open Machine Desktop or the Console within 5 minutes, then run this again. This machine won't ask again for it."})
 			return
 		}
 		r2 := r.Clone(r.Context())

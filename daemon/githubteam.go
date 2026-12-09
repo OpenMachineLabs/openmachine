@@ -274,7 +274,7 @@ func (d *daemon) readRequestsNow() {
 	d.authority.Requests(view)
 }
 
-// decide answers the socket line decide {"request","decision","choice"} with
+// decide answers the socket line decide {"request","decision"} with
 // Cloud's {result} or {error: {code, message}}, within 35 seconds, then reads
 // the requests at once.
 func (d *daemon) decide(uc *net.UnixConn, line string) []byte {
@@ -282,19 +282,14 @@ func (d *daemon) decide(uc *net.UnixConn, line string) []byte {
 	var c struct {
 		Request  string `json:"request"`
 		Decision string `json:"decision"`
-		Choice   string `json:"choice"`
 	}
 	var reply struct {
 		Result string `json:"result"`
 	}
 	if json.Unmarshal([]byte(line), &c) != nil {
-		return []byte(`{"error":{"code":"invalid_fields","message":"send the request, the decision and the choice"}}` + "\n")
+		return []byte(`{"error":{"code":"invalid_fields","message":"send the request and the decision"}}` + "\n")
 	}
-	body := map[string]any{"v": 1, "request": c.Request, "decision": c.Decision}
-	if c.Choice != "" {
-		body["choice"] = c.Choice
-	}
-	err := d.post(context.Background(), "decide", body, &reply)
+	err := d.post(context.Background(), "decide", map[string]any{"v": 1, "request": c.Request, "decision": c.Decision}, &reply)
 	d.readRequests(true)
 	var out any = reply
 	var ce *cloudError
