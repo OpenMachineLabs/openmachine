@@ -818,7 +818,12 @@ Full access only: a Read only or Workspace key is refused, never converted.
 - **Environment.** A session gets the account's environment with `HOME`, the
   bundled bash's folders first on `PATH`, `MSYSTEM=UCRT64` and `PYTHONUTF8=1`.
   `MSYS2_ARG_CONV_EXCL` keeps `/p:`, `/t:`, `/m:` and `/v:` arguments as
-  Windows programs expect them.
+  Windows programs expect them. When the account uses a proxy, the session
+  also gets it as `http_proxy`, `https_proxy` and `no_proxy`.
+- **Proxy.** `om`'s own traffic, its network's included, takes `https_proxy`
+  from `om`'s environment, else the account's PAC script or fixed proxy, else
+  goes direct. While that proxy refuses connections, `om` goes direct and tries
+  it again each minute.
 - **State.** `om`'s state is in the profile, under the same names as
   elsewhere. `om` stops with a line that says how to repair it when another
   account can change a state folder. The daemon's socket is a pipe whose name
