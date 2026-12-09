@@ -2080,12 +2080,17 @@ func TestMemoryFile(t *testing.T) {
 	m.refused("the input is not a document: it is over 1 MiB", "", "record", "--file", file("big.md", memDoc(memNote)+strings.Repeat("x", 1<<20)))
 }
 
-// The memory package stays apart from the daemon: it imports the standard library and the secret shapes.
+// The memory package stays apart from the daemon: it imports the standard library, Windows' system calls on
+// Windows, the file operations and the secret shapes.
 func TestMemoryBoundary(t *testing.T) {
 	t.Parallel()
 	const module = "github.com/OpenMachineLabs/openmachine/daemon/internal/"
 	out, err := exec.Command("go", "list", "-deps", "-f", "{{if not .Standard}}{{.ImportPath}}{{end}}", module+"memory").Output()
-	if got := strings.Fields(string(out)); err != nil || !slices.Equal(got, []string{module + "secret", module + "memory"}) {
+	want := []string{module + "fsys", module + "secret", module + "memory"}
+	if runtime.GOOS == "windows" {
+		want = append([]string{"golang.org/x/sys/windows"}, want...)
+	}
+	if got := strings.Fields(string(out)); err != nil || !slices.Equal(got, want) {
 		t.Errorf("the memory package's imports: %v, %v", got, err)
 	}
 }
