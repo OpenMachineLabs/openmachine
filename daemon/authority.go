@@ -141,21 +141,23 @@ type Device interface {
 	Move(secret string) bool
 	// Changed is told each change Cloud announces, before the lease that follows.
 	Changed()
-	// Skills is told what a frame says of the account's skills and memory. It never waits.
-	Skills(f SkillsFrame)
+	// Skills is told what a frame says of the account's skills and memory, and returns the
+	// ID of the import it took from it, "" for none. It never waits.
+	Skills(f SkillsFrame) string
 }
 
 // SkillsFrame is what one of Cloud's frames says of the account's skills and memory: a lease
 // or a renewal with the account's tags, each nil from a team's presence or a Cloud without
-// them; a change that asks this machine to read a version's files for the Console; or
-// another machine's presence.
+// them; a change that asks this machine to read a version's files for the Console, or that
+// gives it an import to check; or another machine's presence.
 type SkillsFrame struct {
-	Lease    bool        // a lease or a renewal, with Tag and Memory
-	Tag      *string     // the account's skills tag
-	Memory   *string     // the account's memory tag
-	First    bool        // the first lease of a Code connection
-	Read     *SkillsRead // the Console asks this machine to read a version's files
-	Presence string      // the device a presence frame is of
+	Lease    bool            // a lease or a renewal, with Tag and Memory
+	Tag      *string         // the account's skills tag
+	Memory   *string         // the account's memory tag
+	First    bool            // the first lease of a Code connection
+	Read     *SkillsRead     // the Console asks this machine to read a version's files
+	Import   json.RawMessage // an import to check, as the account's reply gives one, unread
+	Presence string          // the device a presence frame is of
 }
 
 // SkillsRead is a read the Console asks of this machine: the files of the version Version of
@@ -541,6 +543,7 @@ type message struct {
 	Skills     *string           `json:"skills"` // the account's skills tag, on a lease and a renewal
 	Memory     *string           `json:"memory"` // and its memory tag
 	Read       *SkillsRead       `json:"read"`   // a changed that asks this machine to read files
+	Import     json.RawMessage   `json:"import"` // a changed that gives it an import to check
 	ViewDevice                   // of a presence frame
 }
 
@@ -769,6 +772,12 @@ func (a *Authority) read(ctx context.Context, conn *websocket.Conn, mu *sync.Mut
 			if m.Read != nil {
 				// Sent to this machine alone, for files the person opens in the Console: nothing else changed.
 				a.device.Skills(SkillsFrame{Read: m.Read})
+				continue
+			} else if m.Import != nil {
+				// Sent to this machine alone, just before the changed of the same change, which is the one renewed for.
+				if id := a.device.Skills(SkillsFrame{Import: m.Import}); id != "" {
+					wsjson.Write(ctx, conn, map[string]string{"type": "taking", "id": id})
+				}
 				continue
 			}
 			a.ask()

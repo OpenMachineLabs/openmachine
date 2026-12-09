@@ -198,11 +198,13 @@ func (s *store) keep(name, digest string, files []file) error {
 	return writeTree(dir, files)
 }
 
-// stage writes files as a staged version of name unless it is staged already, and intact.
+// stage writes files as a staged version of name unless it is staged already, and intact;
+// either way the version's folder is then the last staged.
 func (s *store) stage(name, digest string, files []file) error {
 	dir := s.staged(name, digest)
 	if _, ok := load(dir, digest); ok {
-		return nil
+		now := time.Now()
+		return os.Chtimes(filepath.Dir(dir), now, now)
 	}
 	if err := os.RemoveAll(filepath.Dir(dir)); err != nil {
 		return err

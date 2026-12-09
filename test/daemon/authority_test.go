@@ -524,12 +524,12 @@ type enforcer struct {
 	holding atomic.Bool // Apply waits for release once
 	release chan struct{}
 	offline atomic.Bool
-	folders func() *daemon.Refusal       // its folder check, if any
-	applied atomic.Pointer[daemon.Lease] // the lease it was last given
-	updates atomic.Bool                  // its update, or its move, starts
-	changes atomic.Int32                 // changed frames it was told
-	skills  func(daemon.SkillsFrame)     // what it does with a frame's word on skills, if anything
-	log     *daemon.Log                  // the device's log
+	folders func() *daemon.Refusal          // its folder check, if any
+	applied atomic.Pointer[daemon.Lease]    // the lease it was last given
+	updates atomic.Bool                     // its update, or its move, starts
+	changes atomic.Int32                    // changed frames it was told
+	skills  func(daemon.SkillsFrame) string // what it does with a frame's word on skills, if anything: the import it takes
+	log     *daemon.Log                     // the device's log
 }
 
 func (e *enforcer) Update() bool {
@@ -544,10 +544,11 @@ func (e *enforcer) Move(secret string) bool {
 
 func (e *enforcer) Changed() { e.changes.Add(1) }
 
-func (e *enforcer) Skills(f daemon.SkillsFrame) {
+func (e *enforcer) Skills(f daemon.SkillsFrame) string {
 	if e.skills != nil {
-		e.skills(f)
+		return e.skills(f)
 	}
+	return ""
 }
 
 func (e *enforcer) Folders(daemon.Lease) *daemon.Refusal {

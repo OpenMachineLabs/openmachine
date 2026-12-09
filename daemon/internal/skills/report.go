@@ -22,7 +22,7 @@ const (
 	maxHeld    = 16        // the kept versions an entry names
 	maxStaged  = 300       // the staged versions a report names
 	maxFlagged = 4         // the entries whose findings one report carries
-	maxFound   = 20        // the skills one import may find
+	maxFound   = 100       // the skills one import may find
 )
 
 // A Machine is what a pass takes from the daemon that runs it: this device, the account its
@@ -64,6 +64,7 @@ type Sync struct {
 
 	seen    []byte                   // the lock's bytes as last read or written
 	ran     map[string]bool          // the imports run, by ID
+	queued  []job                    // imports taken from a notice, which the next pass runs first
 	results []map[string]any         // import results waiting for a report to carry them
 	sent    map[string]int64         // when an entry's findings were last sent, by key and versions
 	clock   int64                    // counts answered reports
@@ -292,6 +293,11 @@ func (s *Sync) Prepare(daily bool) (*Report, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Imports taken from a notice run first, so that this report carries their results.
+	for _, j := range s.queued {
+		s.run(c, l, j, nil)
+	}
+	s.queued = nil
 	r := &Report{lock: l, offered: map[string]*string{}}
 	body := wireReport{V: 1, Git: gitFine(s.sys), Skills: []wireEntry{}, Staged: c.stagedVersions(), Proposals: []map[string]any{}, Imports: []map[string]any{}}
 	keys := l.order()
@@ -424,9 +430,17 @@ func heldVersions(e *entry) []string {
 	return held
 }
 
-// stagedVersions are the versions in .staged, which this machine can serve too.
+// stagedVersions are the versions in .staged, which this machine can serve too: the last
+// staged first.
 func (s *store) stagedVersions() []string {
 	entries, _ := os.ReadDir(filepath.Join(s.scoped(), ".staged"))
+	at := map[string]time.Time{}
+	for _, e := range entries {
+		if info, err := e.Info(); err == nil {
+			at[e.Name()] = info.ModTime()
+		}
+	}
+	slices.SortStableFunc(entries, func(a, b os.DirEntry) int { return at[b.Name()].Compare(at[a.Name()]) })
 	staged := []string{}
 	for _, e := range entries {
 		if digest := "sha256:" + e.Name(); digestForm.MatchString(digest) && len(staged) < maxStaged {

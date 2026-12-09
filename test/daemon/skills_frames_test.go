@@ -1,7 +1,10 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +18,15 @@ import (
 func TestSkillsFrames(t *testing.T) {
 	c, e, _ := start(t)
 	frames := make(chan daemon.SkillsFrame, 16)
-	e.skills = func(f daemon.SkillsFrame) { frames <- f }
+	// The device takes an import that is a JSON object.
+	took := "im_" + strings.Repeat("b", 24)
+	e.skills = func(f daemon.SkillsFrame) string {
+		frames <- f
+		if bytes.HasPrefix(f.Import, []byte("{")) {
+			return took
+		}
+		return ""
+	}
 	next := func(what string) daemon.SkillsFrame {
 		t.Helper()
 		select {
@@ -89,7 +100,26 @@ func TestSkillsFrames(t *testing.T) {
 	if f := next("a changed with a read"); f.Read == nil || f.Read.Base != "" || f.Read.File != read.File {
 		t.Fatalf("a changed with a read whose base is null told the device %+v", f)
 	}
-	// Neither renewed: the next frame the machine sends confirms an update Cloud asks for.
+	// A changed with an import gives the device the import unread, and one it takes is
+	// answered with taking, on that socket.
+	job := map[string]any{"id": took, "kind": "link", "link": "https://github.com/example/skills/tree/main/skills/pdf", "ref": "main", "commit": strings.Repeat("c", 40)}
+	p.write(map[string]any{"type": "changed", "import": job})
+	var given map[string]any
+	if f := next("a changed with an import"); json.Unmarshal(f.Import, &given) != nil || !reflect.DeepEqual(given, job) || f.Read != nil || f.Lease || f.Presence != "" {
+		t.Fatalf("a changed with an import told the device %+v", f)
+	}
+	if m := p.read(); m["type"] != "taking" || m["id"] != took || len(m) != 2 {
+		t.Fatalf("frame %v after a taken import, want taking", m)
+	}
+	// One it does not take, whatever it holds, is answered with nothing.
+	p.write(map[string]any{"type": "changed", "import": "not a job"})
+	if f := next("a changed with an import"); string(f.Import) != `"not a job"` {
+		t.Fatalf("a changed with a malformed import told the device %+v", f)
+	}
+	if e.changes.Load() != changes {
+		t.Fatal("a changed with an import was told as a change")
+	}
+	// None renewed, and the socket stays: the next frame the machine sends confirms an update Cloud asks for.
 	e.updates.Store(true)
 	p.write(map[string]string{"type": "update", "id": strings.Repeat("0", 32)})
 	e.want(t, "update")
@@ -123,7 +153,7 @@ func TestSkillsTagWithoutAChanged(t *testing.T) {
 	t.Parallel()
 	c, e, _ := start(t)
 	frames := make(chan daemon.SkillsFrame, 16)
-	e.skills = func(f daemon.SkillsFrame) { frames <- f }
+	e.skills = func(f daemon.SkillsFrame) string { frames <- f; return "" }
 	p := c.presence()
 	lease := frame(p.renewal(), "r1", 60000, granted())
 	lease["skills"] = "tag-1"
@@ -154,5 +184,108 @@ func TestSkillsTagWithoutAChanged(t *testing.T) {
 		}
 	case <-time.After(25*time.Second - time.Since(changed)):
 		t.Fatal("the device was not told of the tag within 25 seconds")
+	}
+}
+
+// An import a notice gives the machine is taken only while no pass runs, under a lease with a
+// target and a lock of this device's active account, and is run by the next pass before its
+// report, once: the reply that carries it too does not run it again.
+func TestSkillsImportFromNotice(t *testing.T) {
+	n := skNetwork(t)
+	a := n.a
+	v, origin := n.hosted()
+	const repo = "git.example.com/team/skills.git"
+	v.commit(repo, "main", "skills/docs/SKILL.md", skMD("docs", "# Docs\n"))
+	a.git = a.write("git.sh", "#!/bin/sh\necho \"$*\" >> "+a.path("git.log")+"\nexec git \"$@\"\n")
+	a.start()
+	n.settle()
+	notice := func(s *daemon.SkillsSync, job any) string {
+		raw, _ := json.Marshal(job)
+		return s.Frame(daemon.SkillsFrame{Import: raw})
+	}
+	running := func() *daemon.SkillsSync {
+		a.n.mu.Lock()
+		defer a.n.mu.Unlock()
+		return a.sync
+	}
+	link := origin + "/git/" + repo
+
+	id := n.cloud.ask("dev_1", map[string]any{"kind": "link", "link": link})
+	reports := n.cloud.reports("dev_1")
+	if took := notice(running(), map[string]any{"id": id, "kind": "link", "link": link}); took != id {
+		t.Fatalf("the notice's import was taken as %q", took)
+	}
+	a.frame(false) // the renewal the changed after it brings
+	n.until("the import's result", func() bool { return n.cloud.result("dev_1", id) != nil })
+	var first string
+	n.cloud.set(func() { first = string(n.cloud.machine("dev_1").sent[reports]) })
+	if result := n.cloud.result("dev_1", id); result["state"] != "ready" || !strings.Contains(first, `"id":"`+id+`"`) {
+		t.Fatalf("the import's result %v, and the first report after the notice:\n%.500s", result, first)
+	}
+	fetches := strings.Count(a.read("git.log"), " fetch ")
+	n.cloud.do(func() { delete(n.cloud.machine("dev_1").results, id) })
+	n.settle()
+	if n.cloud.result("dev_1", id) != nil || strings.Count(a.read("git.log"), " fetch ") != fetches {
+		t.Fatalf("the reply's copy of a taken import ran again:\n%s", a.read("git.log"))
+	}
+
+	// Not while a pass runs: one held as it sends its report.
+	gate := make(chan struct{})
+	held := make(chan struct{}, 1)
+	a.set(func() {
+		a.posts = func(route string) error {
+			if route == "skills" {
+				held <- struct{}{}
+				<-gate
+			}
+			return nil
+		}
+	})
+	n.cloud.do(func() {})
+	a.frame(false)
+	<-held
+	busy := "im_" + strings.Repeat("a", 24)
+	if took := notice(running(), map[string]any{"id": busy, "kind": "link", "link": link}); took != "" {
+		t.Errorf("a pass ran, and the import was taken as %q", took)
+	}
+	a.set(func() { a.posts = nil })
+	close(gate)
+	n.settle()
+	a.halt()
+
+	// Of a sync with no pass running, so that only what the notice holds and the lock decide.
+	fresh := func() *daemon.SkillsSync { return daemon.NewSkillsSync(a.home, a.id, a, a.times) }
+	job := map[string]any{"id": "im_" + strings.Repeat("c", 24), "kind": "upload"}
+	s := fresh()
+	if took := notice(s, job); took != job["id"] || notice(s, job) != "" {
+		t.Fatalf("an upload was taken as %q, or taken twice", took)
+	}
+	for what, job := range map[string]any{
+		"text": "a job", "a list": []int{1}, "a number for an ID": map[string]any{"id": 5, "kind": "link"},
+		"another ID": map[string]any{"id": "rd_" + strings.Repeat("c", 24), "kind": "link", "link": link},
+		"an update":  map[string]any{"id": job["id"], "kind": "update", "key": "personal/docs"},
+	} {
+		if took := notice(fresh(), job); took != "" {
+			t.Errorf("%s was taken as %q", what, took)
+		}
+	}
+	a.set(func() { a.signedIn = false })
+	if took := notice(fresh(), job); took != "" {
+		t.Errorf("under a lease without a target, an import was taken as %q", took)
+	}
+	a.set(func() { a.signedIn = true })
+	was := a.read(".openmachine/skills.lock")
+	for what, change := range map[string]map[string]any{"another device's": {"device": "dev_9"}, "an inactive": {"active": false}, "a signed out": {"code": "signed_out"}} {
+		var lock map[string]any
+		json.Unmarshal([]byte(was), &lock)
+		account := lock["account"].(map[string]any)
+		for k, v := range change {
+			account[k] = v
+		}
+		raw, _ := json.Marshal(lock)
+		a.write(".openmachine/skills.lock", string(raw))
+		if took := notice(fresh(), job); took != "" {
+			t.Errorf("with %s account in the lock, an import was taken as %q", what, took)
+		}
 	}
 }
