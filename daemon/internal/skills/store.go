@@ -43,8 +43,8 @@ func (s *store) staged(name, digest string) string {
 
 // tilde is path as om prints it, from ~ when it is in the home.
 func (s *store) tilde(path string) string {
-	if rest, ok := strings.CutPrefix(path, s.home+"/"); ok {
-		return "~/" + rest
+	if rest, ok := strings.CutPrefix(path, s.home+string(filepath.Separator)); ok {
+		return "~/" + filepath.ToSlash(rest)
 	}
 	return path
 }
@@ -56,7 +56,9 @@ func (s *store) agents() []string {
 }
 
 // within reports whether path is inside the store's folder.
-func (s *store) within(path string) bool { return strings.HasPrefix(filepath.Clean(path), s.root+"/") }
+func (s *store) within(path string) bool {
+	return strings.HasPrefix(filepath.Clean(path), s.root+string(filepath.Separator))
+}
 
 // isDir reports whether path is a folder, itself and not a link to one.
 func isDir(path string) bool {
@@ -70,6 +72,7 @@ func isDir(path string) bool {
 // that names it.
 func readTree(dir string) ([]file, error) {
 	var files []file
+	exec := executable(dir)
 	err := filepath.WalkDir(dir, func(at string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -92,7 +95,7 @@ func readTree(dir string) ([]file, error) {
 		if err != nil {
 			return err
 		}
-		f := file{path: name, exec: info.Mode()&0o111 != 0, over: info.Size() > maxFile}
+		f := file{path: name, exec: exec(name, info), over: info.Size() > maxFile}
 		if !f.over {
 			if f.data, err = os.ReadFile(at); err != nil {
 				return err
@@ -145,6 +148,9 @@ func writeTree(dir string, files []file) error {
 		if err := os.Chmod(path, mode); err != nil {
 			return err
 		}
+	}
+	if err := writeExec(temporary, files); err != nil {
+		return err
 	}
 	return os.Rename(temporary, dir)
 }
@@ -224,10 +230,11 @@ func (s *store) held(name, digest string) ([]file, bool) {
 // them is changed or missing. Files added beside them, such as a script's output, are not
 // an edit.
 func edited(dir string, files []file) bool {
+	exec := executable(dir)
 	for _, f := range files {
 		path := filepath.Join(dir, filepath.FromSlash(f.path))
 		info, err := os.Lstat(path)
-		if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(f.data)) || (info.Mode()&0o111 != 0) != f.exec {
+		if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(f.data)) || exec(f.path, info) != f.exec {
 			return true
 		}
 		if !sameFile(path, f.data) {

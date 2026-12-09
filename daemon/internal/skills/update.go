@@ -98,7 +98,7 @@ func (c *command) proposeUpdate(l *lock, name string) (*proposal, error) {
 		} else if err != nil {
 			return nil, err
 		}
-		v, refused := check(name, files)
+		v, refused := fresh(name, files)
 		if refused != nil {
 			return nil, refused
 		}

@@ -152,7 +152,7 @@ func TestSkillsGrowBrief(t *testing.T) {
 		t.Errorf("in another project brief printed %q", got)
 	}
 	// A temporary place has a store of its own, and none of these lines.
-	temporary, err := os.MkdirTemp("/tmp", "omtmp")
+	temporary, err := os.MkdirTemp(shortTemp, "omtmp")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +244,7 @@ func TestSkillsGrowRecord(t *testing.T) {
 		}
 	}
 	// A temporary place has a store of its own, and no candidate.
-	temporary, err := os.MkdirTemp("/tmp", "omtmp")
+	temporary, err := os.MkdirTemp(shortTemp, "omtmp")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,7 +379,7 @@ func TestSkillsDraft(t *testing.T) {
 	ids := []string{first, g.note(growAt(6, 15), w, "corrected"), g.note(growAt(7, 10), w, "verified")}
 	more := g.three(also, 8)
 	// A temporary place gets no draft, asked for or not.
-	temporary, err := os.MkdirTemp("/tmp", "omtmp")
+	temporary, err := os.MkdirTemp(shortTemp, "omtmp")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -432,7 +432,7 @@ func TestSkillsDraft(t *testing.T) {
 	if got := g.brief(other); got+"\n" != waits {
 		t.Errorf("in another project brief printed %q", got)
 	}
-	temporary, err = os.MkdirTemp("/tmp", "omtmp")
+	temporary, err = os.MkdirTemp(shortTemp, "omtmp")
 	if err != nil {
 		t.Fatal(err)
 	}

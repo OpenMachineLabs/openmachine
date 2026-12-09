@@ -68,6 +68,10 @@ func badPath(path string) *refusal {
 	return &refusal{code: "bad_path", path: path, text: shown(path) + " cannot be a file name on every machine; rename it."}
 }
 
+func notStorable(path string) *refusal {
+	return &refusal{code: "name_not_storable", path: path, text: shown(path) + " cannot be a file name on Windows."}
+}
+
 func archiveEntry(path string) *refusal {
 	return &refusal{code: "archive_entry", path: path, text: "This archive holds a link, a device or a path outside it: " + shown(path) + "."}
 }

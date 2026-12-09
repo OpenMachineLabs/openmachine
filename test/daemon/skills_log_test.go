@@ -15,7 +15,7 @@ import (
 // skillsLogHome returns a home, a short path under /tmp, whose skills.lock is lock; "" leaves it without one.
 func skillsLogHome(t *testing.T, lock string) string {
 	t.Helper()
-	home, err := os.MkdirTemp("/tmp", "om")
+	home, err := os.MkdirTemp(shortTemp, "om")
 	if err != nil {
 		t.Fatal(err)
 	}
