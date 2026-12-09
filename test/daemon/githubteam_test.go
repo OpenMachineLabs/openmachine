@@ -326,7 +326,7 @@ func TestApprovalInATerminal(t *testing.T) {
 	}
 }
 
-// TestApprovalForAnAgent: without a terminal, as for an AI agent, the first run says the same and waits, saying
+// TestApprovalForAnAgent: without a terminal, as for an AI agent, om says the same and waits, saying
 // each StillEvery that it still waits, and goes on once the person approves, with nobody telling the agent.
 func TestApprovalForAnAgent(t *testing.T) {
 	cloud := &teamCloud{scriptedCloud: &scriptedCloud{account: strings.Repeat("a", 32), ttl: 15 * time.Minute, git: advertise},
@@ -348,8 +348,9 @@ func TestApprovalForAnAgent(t *testing.T) {
 	}
 }
 
-// TestRefusedOrExpiredApproval: om git-credential and om github, with or without a terminal, say a refusal's
-// reason after the lines that they wait, as for a request nobody approved in time, and stop the command.
+// TestRefusedOrExpiredApproval: om git-credential, and om github asked about at its ticket or its call, with or
+// without a terminal, say a refusal's reason after the lines that they wait, as for a request nobody approved in
+// time, and stop the command.
 func TestRefusedOrExpiredApproval(t *testing.T) {
 	for _, c := range []struct {
 		name, want string
@@ -364,11 +365,15 @@ func TestRefusedOrExpiredApproval(t *testing.T) {
 			io.WriteString(w, `{"error":"github_request_unavailable","message":"This request is not waiting for this device.","effect":"known_no_effect"}`)
 		}},
 	} {
-		for _, command := range []string{"git-credential", "github"} {
+		for _, command := range []string{"git-credential", "github", "github call"} {
 			for _, tty := range []bool{true, false} {
 				t.Run(fmt.Sprint(c.name, " ", command, " terminal=", tty), func(t *testing.T) {
 					cloud := &teamCloud{scriptedCloud: &scriptedCloud{account: strings.Repeat("a", 32), ttl: 15 * time.Minute}, expiry: c.expiry, wait: c.wait}
-					cloud.asks.Store(1)
+					if command == "github call" {
+						cloud.git = func(w http.ResponseWriter, r *http.Request) { approvalRequired(w, readMessage, c.expiry) }
+					} else {
+						cloud.asks.Store(1)
+					}
 					b, capability, _, _ := openBroker(t, cloud, daemon.GitSession{Mode: "read_only"})
 					for k, v := range b.Environment(capability) {
 						t.Setenv(k, v)
@@ -380,7 +385,7 @@ func TestRefusedOrExpiredApproval(t *testing.T) {
 						stderr, shown = slave, screen(master, slave)
 					}
 					var stopped bool // by git-credential's quit, which Git obeys, or om github's exit code
-					if command == "github" {
+					if command != "git-credential" {
 						stopped = daemon.GitHub([]string{"pr", "list", "--repo", "owner/app"}, &out, stderr) == 1 && out.Len() == 0
 					} else {
 						daemon.GitCredential([]string{"get"}, strings.NewReader("protocol=https\nhost="+strings.TrimPrefix(b.URL, "https://")+
@@ -424,7 +429,7 @@ func TestOmGithubWaits(t *testing.T) {
 }
 
 // TestOmGithubPullLookupAsks: pr view's lookup of the branch's pull request is asked about like any
-// call, and an agent's first run waits.
+// call, and waits without a terminal too.
 func TestOmGithubPullLookupAsks(t *testing.T) {
 	cloud := &teamCloud{scriptedCloud: &scriptedCloud{account: strings.Repeat("a", 32), ttl: 15 * time.Minute, git: func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"result":[{"number":7}]}`)
@@ -547,7 +552,7 @@ func TestTeamPushWaitsInATerminal(t *testing.T) {
 	noHeldPush(t, b, capability)
 }
 
-// TestTeamPushForAnAgent: without a terminal the first push says the same in remote lines and waits, saying
+// TestTeamPushForAnAgent: without a terminal the push says the same in remote lines and waits, saying
 // each StillEvery that it still waits, and goes through once approved.
 func TestTeamPushForAnAgent(t *testing.T) {
 	saved := daemon.StillEvery
