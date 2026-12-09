@@ -565,7 +565,11 @@ func TestMemoryRefusals(t *testing.T) {
 	if err := os.Symlink(filepath.Join(unplugged.home, "unplugged"), filepath.Join(unplugged.home, ".openmachine")); err != nil {
 		t.Fatal(err)
 	}
-	if code, out, errs := unplugged.run(memDoc(memNote), "record"); code != 1 || out != "" || !strings.HasSuffix(errs, ".md: file exists"+sandbox) {
+	exists := ".md: file exists"
+	if runtime.GOOS == "windows" {
+		exists = ".md: Cannot create a file when that file already exists"
+	}
+	if code, out, errs := unplugged.run(memDoc(memNote), "record"); code != 1 || out != "" || !strings.HasSuffix(errs, exists+sandbox) {
 		t.Errorf("a link to nothing: exit %d, %q, %q", code, out, errs)
 	}
 }

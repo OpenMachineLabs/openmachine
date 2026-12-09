@@ -226,10 +226,20 @@ func create(dir, id, text string) error {
 	return os.Link(temporary, filepath.Join(dir, id+".md"))
 }
 
-// unwritable says that path could not be written, and how a sandbox may allow it.
+// unwritable says that path could not be written, and how a sandbox may allow it; it wraps the
+// system's error.
 func unwritable(path string, err error) error {
-	return fmt.Errorf("cannot write %s: %w. If you run in a sandbox, ask the person to allow writes to ~/.openmachine/memory and ~/.openmachine/scratch", path, cause(err))
+	return refusal{"cannot write " + path + ": " + reason(err) + ". If you run in a sandbox, ask the person to allow writes to ~/.openmachine/memory and ~/.openmachine/scratch", cause(err)}
 }
+
+// A refusal is the system's error err, told as text.
+type refusal struct {
+	text string
+	err  error
+}
+
+func (r refusal) Error() string { return r.text }
+func (r refusal) Unwrap() error { return r.err }
 
 // cause is the error under err, whose text is the system's own words without the path.
 func cause(err error) error {

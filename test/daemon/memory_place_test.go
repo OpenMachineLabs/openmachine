@@ -597,7 +597,7 @@ func TestMemoryTemporary(t *testing.T) {
 	case errs := <-done:
 		exists := ": file exists."
 		if runtime.GOOS == "windows" {
-			exists = ": Cannot create a file when that file already exists."
+			exists = ": Cannot create a file when that file already exists. If"
 		}
 		if !strings.HasPrefix(errs, "om: cannot write "+filepath.Join(other.home, ".openmachine", "scratch")+string(filepath.Separator)) || !strings.Contains(errs, exists) {
 			t.Errorf("a write under a scratch link to nothing printed %q", errs)
