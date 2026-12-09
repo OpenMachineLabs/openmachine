@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/OpenMachineLabs/openmachine/daemon"
 	"github.com/tailscale/go-winio"
@@ -192,9 +193,24 @@ func TestWindowsSessions(t *testing.T) {
 	})
 
 	t.Run("shell", func(t *testing.T) {
+		hosts := ptyHosts(t)
 		term := h.terminal(t)
 		tips := "MSYS_NO_PATHCONV=1 keeps /x arguments; run a .bat with cmd //c x.bat; python may be the Microsoft Store stub; servers on 127.0.0.1 avoid the firewall prompt"
 		waitFor(t, 30*time.Second, "the card", func() bool { return strings.Contains(term.errout.String(), tips) })
+		var host windows.Handle
+		for _, pid := range ptyHosts(t) {
+			if !slices.Contains(hosts, pid) {
+				p, err := windows.OpenProcess(windows.SYNCHRONIZE, false, pid)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer windows.CloseHandle(p)
+				host = p
+			}
+		}
+		if host == 0 {
+			t.Fatal("no pty-host started for the terminal")
+		}
 		for _, line := range []string{"Personal · Windows", "bash; PowerShell: powershell -NoProfile -Command '…'; cmd: cmd //c …"} {
 			if !strings.Contains(term.errout.String(), line) {
 				t.Errorf("the card lacks %q: %q", line, term.errout.String())
@@ -211,14 +227,19 @@ func TestWindowsSessions(t *testing.T) {
 		// An interrupt drops what was typed before bash reads it, as in any terminal: type at its next prompt.
 		waitFor(t, 30*time.Second, "a prompt after INT", func() bool { return strings.Contains(term.out.String()[shown:], "$ ") })
 		term.run(t, "echo woke-$((6*7))", "woke-42")
-		// A disconnect ends the shell with 129, while its & job keeps running.
-		term.run(t, "cat /proc/$$/winpid > ~/hangup.pid; "+job("hangup")+" echo started-$((3+4))", "started-7")
+		// A disconnect ends the shell with 129, while its & job and its foreground command keep running, and
+		// pty-host exits once both have ended.
+		term.run(t, "cat /proc/$$/winpid > ~/hangup.pid; "+job("hangup")+" (echo started-$((3+4)); "+waits("front")+")", "started-7")
 		shell := h.process(t, "hangup")
 		term.client.Close()
 		if code := exitCode(t, shell); code != 129 {
 			t.Errorf("a disconnect ended the shell with %d", code)
 		}
 		h.answers(t, "hangup")
+		h.answers(t, "front")
+		if ev, err := windows.WaitForSingleObject(host, 30000); ev != windows.WAIT_OBJECT_0 {
+			t.Errorf("pty-host still runs once the shell's programs have ended: %v", err)
+		}
 	})
 
 	t.Run("restart", func(t *testing.T) {
@@ -383,10 +404,33 @@ func (term *terminal) run(t *testing.T, line, want string) {
 	}
 }
 
-// job is a bash command that leaves running, in the background, a job that writes name.alive in the target's
-// HOME once the test writes name.go there, for a few minutes at most.
-func job(name string) string {
-	return fmt.Sprintf(`(cd && for i in $(seq 600); do [ -e %[1]s.go ] && { : > %[1]s.alive; break; }; sleep 0.2; done) >/dev/null 2>&1 &`, name)
+// waits is a bash command that writes name.alive in the target's HOME once the test writes name.go there, for a
+// few minutes at most; job runs it in the background.
+func waits(name string) string {
+	return fmt.Sprintf(`(cd && for i in $(seq 600); do [ -e %[1]s.go ] && { : > %[1]s.alive; break; }; sleep 0.2; done) >/dev/null 2>&1`, name)
+}
+
+func job(name string) string { return waits(name) + " &" }
+
+// ptyHosts are the process IDs of the om pty-host processes the daemons in this test process started.
+func ptyHosts(t *testing.T) []uint32 {
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(snap)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hosts []uint32
+	e := windows.ProcessEntry32{Size: uint32(unsafe.Sizeof(windows.ProcessEntry32{}))}
+	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
+		if e.ParentProcessID == uint32(os.Getpid()) && strings.EqualFold(windows.UTF16ToString(e.ExeFile[:]), filepath.Base(self)) {
+			hosts = append(hosts, e.ProcessID)
+		}
+	}
+	return hosts
 }
 
 // answers checks that the job name still runs: it answers once told to.
