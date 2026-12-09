@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -38,7 +39,7 @@ func TestOmProcess(t *testing.T) {
 // omClient writes the client a session's routing runs: this test binary as om, in a directory whose
 // name Git's configuration must quote and escape.
 func omClient(t *testing.T) string {
-	dir := filepath.Join(t.TempDir(), `o"m\x`)
+	dir := filepath.Join(t.TempDir(), clientFolder)
 	os.Mkdir(dir, 0o755)
 	path := filepath.Join(dir, "om")
 	script := fmt.Sprintf("#!/bin/sh\nOM_TEST_PROCESS=1 exec '%s' -test.run='^TestOmProcess$' -- \"$@\"\n", os.Args[0])
@@ -210,7 +211,7 @@ func TestRoutingFileFollowsTheSourcesAllow(t *testing.T) {
 	if got := listed(); !slices.Equal(got, want) || filepath.Base(proofs) != "proofs" {
 		t.Fatalf("routing\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if fi, err := os.Stat(file); err != nil || fi.Mode().Perm() != 0o644 {
+	if fi, err := os.Stat(file); err != nil || runtime.GOOS != "windows" && fi.Mode().Perm() != 0o644 {
 		t.Fatalf("routing file %v %v", fi, err)
 	}
 	// Its source's allow loses github: the file goes, and the broker refuses without asking Cloud.
@@ -280,7 +281,7 @@ func TestGitReadsTheRoutingWhenItStarts(t *testing.T) {
 	}
 	allow.Store(true)
 	b.Reroute()
-	os.Chmod(b.Environment(capability)["GIT_CONFIG_VALUE_0"], 0)
+	unreadable(t, b.Environment(capability)["GIT_CONFIG_VALUE_0"])
 	if _, errout, err := git(t, env, repo, nil, "status"); err == nil || !strings.Contains(errout, "Permission denied") {
 		t.Fatalf("an unreadable file: %q %v", errout, err)
 	}

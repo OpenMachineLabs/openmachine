@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -160,7 +161,8 @@ func TestBrokerAsksFullAccessForAProofOnlyUnsandboxedWorkCanRead(t *testing.T) {
 	// The capability alone, as a restricted sandbox could read it from the session's environment.
 	status, _, out := call(t, b, "POST", b.URL+"/v1/credential", http.Header{"Authorization": {"Bearer " + capability}}, body)
 	fi, err := os.Lstat(file)
-	if status != 401 || !strings.Contains(out, "code_proof_required") || strings.Contains(out, file) || err != nil || fi.Mode().Perm() != 0o600 {
+	if status != 401 || !strings.Contains(out, "code_proof_required") || strings.Contains(out, file) || err != nil ||
+		runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 { // Windows keeps no Unix permissions
 		t.Fatalf("without the proof = %d %q (%v, %v)", status, out, fi, err)
 	}
 	session := func(mode string) (string, func()) {
@@ -195,8 +197,7 @@ func TestBrokerAsksFullAccessForAProofOnlyUnsandboxedWorkCanRead(t *testing.T) {
 		t.Fatalf("a Read Only capability = %d %q", status, out)
 	}
 	// A proof that cannot be kept refuses the session's GitHub access rather than skip the proof.
-	os.Chmod(filepath.Dir(file), 0o500)
-	defer os.Chmod(filepath.Dir(file), 0o700)
+	unwritable(t, filepath.Dir(file))
 	unkept, _ := session("full_access")
 	if status, out := v1(t, b, unkept, "/v1/credential", body); status != 403 || !strings.Contains(out, "could not keep") {
 		t.Fatalf("an unkept proof = %d %q", status, out)
@@ -234,7 +235,7 @@ func TestARestartedBrokerHasANewKeyAndNoEarlierProofsOrRouting(t *testing.T) {
 			t.Fatalf("an earlier run's files remain in %s: %v", d, entries)
 		}
 	}
-	if fi, err := os.Stat(proofs); err != nil || fi.Mode().Perm() != 0o700 {
+	if fi, err := os.Stat(proofs); err != nil || runtime.GOOS != "windows" && fi.Mode().Perm() != 0o700 {
 		t.Fatalf("proofs directory = %v %v", fi, err)
 	}
 	if !strings.HasPrefix(first.URL, "https://127.0.0.1:") || !strings.HasPrefix(first.Pin, "sha256//") || !reaches(first.Pin, first) {
