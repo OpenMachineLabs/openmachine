@@ -410,6 +410,9 @@ func TestMemorySyncForgets(t *testing.T) {
 	if !strings.Contains(stub, "om_forgotten_reason: ") || strings.Contains(stub, "The body.") || c.stored()[path] != text {
 		t.Fatalf("B's stub %q, C's file %q", stub, c.stored()[path])
 	}
+	if slices.ContainsFunc(n.cloud.memReports("dev_1"), func(r *scMemReport) bool { return r.Failed["dev_2"] != "" }) {
+		t.Errorf("A's copy of the stub from B failed")
+	}
 	c.mem().ok("", "sync", "on")
 	n.converge("C took the stub", func() bool { return n.alike(a, b, c) })
 	if a.stored()[path] != stub || c.stored()[path] != stub {
