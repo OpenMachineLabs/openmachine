@@ -190,7 +190,7 @@ class PrivateState(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "win32", "Windows only")
     def test_windows_state_keeps_the_profiles_permissions(self):
-        """A mode would give it SYSTEM, Administrators and OWNER RIGHTS only, which om refuses."""
+        """A mode would give OWNER RIGHTS access, which om refuses."""
         self.store.write("config.json", {"version": 1})
         (self.root / "plain").mkdir()
         listed = [subprocess.run(["icacls", str(path)], capture_output=True, text=True, check=True).stdout.replace(str(path), "", 1)

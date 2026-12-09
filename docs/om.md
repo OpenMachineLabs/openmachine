@@ -131,7 +131,7 @@ a Windows machine's cases.
   a name's case and `.exe` do not count, and the string that `cmd /c` or `/k`
   runs is checked as a line, as is what PowerShell runs after `-Command` or
   `-CommandWithArgs`, in any prefix or switch form, or, for `powershell`, from
-  its first word that is no switch.
+  its first word that is neither a switch nor a switch's value.
 
 ## Logs
 

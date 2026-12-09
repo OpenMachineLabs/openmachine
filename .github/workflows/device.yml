@@ -86,7 +86,7 @@ jobs:
                 licenses=true windows=true ;;  # windows: Core's full suite tests it
               pyproject.toml|scripts/run_tests.py|scripts/premerge.py|scripts/check_repository.py|scripts/check_dco.py)
                 windows=true ;;  # Core's install, its test runner and what its full suite tests
-              # The connector and repository files.
+              # The connector, and the payload builder, whose tests skip Windows.
               connector/*|scripts/build_runtime_payload.py)
                 ;;
               .github/workflows/device.yml)
