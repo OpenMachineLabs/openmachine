@@ -1,5 +1,6 @@
 """First install: only the bundle and an operation ID; recovery by that ID without replay."""
 from pathlib import Path
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -12,6 +13,7 @@ from openmachine_device.service import verify_bundle
 from openmachine_device.store import ORIGIN, Store
 
 
+@unittest.skipIf(sys.platform == "win32", "Unix only")
 class DesktopSetup(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

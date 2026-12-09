@@ -6,13 +6,18 @@ in the Linux release. It owns this computer's sign-in, device key and its own
 bundle. It has no service and no long-running process: the app on a Mac, or
 `om` on Linux, runs it for each action. It does not own Core, GitHub
 credentials or any UI. Callers reach it only through the bundle's `entry.py`.
+On Windows, callers run it with `-X utf8`, since Python otherwise writes a pipe
+in the system code page, and its Cloud client uses the proxy in
+`OPENMACHINE_PROXY` when set.
 
 Its state is in `~/.local/state/openmachine-connector`, owner-only. Unexpected
 owners, symbolic links, unsafe modes and changed bundles are refused, not
-repaired. `config.json` is `{version, server, enabled, device, devices,
-revoked, remote_access}`; readers ignore other keys. `om` is online only while
-`enabled` is true and, when an intent file is bound, that intent is on. Every
-stop writes `enabled` false.
+repaired. Windows has no owner-only mode: there the state keeps the profile's
+permissions, and any reparse point, such as a junction, is refused.
+`config.json` is `{version, server, enabled, device, devices, revoked,
+remote_access}`; readers ignore other keys. `om` is online only while `enabled`
+is true and, when an intent file is bound, that intent is on. Every stop writes
+`enabled` false.
 
 ## Sign-in and device keys
 
@@ -21,16 +26,18 @@ is a file named by its fingerprint, `key-<SHA-256 hex>`, written once; the
 private key never leaves the computer. `devices` holds the stored devices, each
 `{device_id, grant_id, principal_id, key_fingerprint, hardware_id}`, bound to
 its key and to this computer's hardware ID, which is never sent:
-`IOPlatformUUID` on macOS; on Linux the state file `hardware-id` if it exists,
-else `/etc/machine-id`. A sign-in creates `hardware-id`, once, only where
-`/etc/machine-id` is unreadable or malformed, and `om` reads it by the same
-rule. A state directory copied with its `hardware-id` is therefore the same
-device on another computer: that file defeats the check below. `device` is the
-one in use. If a stored device names another hardware ID or its key is missing,
-the next `companion` or `remove` command forgets every stored device and
-revokes nothing; `companion connection`, and a `login` that has just created
-`hardware-id`, fail with `hardware_changed` instead. An unreadable hardware ID
-is an error, never a mismatch: it refuses sign-in, going online and revocation.
+`IOPlatformUUID` on macOS; on Windows `MachineGuid` under
+`HKLM\SOFTWARE\Microsoft\Cryptography`, lowercased without dashes; on Linux the
+state file `hardware-id` if it exists, else `/etc/machine-id`. A sign-in creates
+`hardware-id`, once, only where `/etc/machine-id` is unreadable or malformed,
+and `om` reads it by the same rule. A state directory copied with its
+`hardware-id` is therefore the same device on another computer: that file
+defeats the check below. `device` is the one in use. If a stored device names
+another hardware ID or its key is missing, the next `companion` or `remove`
+command forgets every stored device and revokes nothing; `companion connection`,
+and a `login` that has just created `hardware-id`, fail with `hardware_changed`
+instead. An unreadable hardware ID is an error, never a mismatch: it refuses
+sign-in, going online and revocation.
 
 Each sign-in creates a candidate key and a signed session request naming it,
 the stored keys and the platform, returns the browser link for the caller to

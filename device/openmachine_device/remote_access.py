@@ -11,7 +11,7 @@ from pathlib import Path
 import stat
 
 from .errors import ConnectorError
-from .store import revoking
+from .store import WINDOWS, plain, revoking
 
 MAX_INTENT_BYTES = 4096
 
@@ -25,23 +25,30 @@ def read_intent(value: str, revision: int | None = None) -> dict:
         raise ConnectorError("remote_access_invalid", "Read the original intent revision.")
     descriptors = []
     try:
-        # Walk with directory descriptors so no ancestor symlink is followed,
-        # including when a directory is swapped while the file is being opened.
-        parent = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
-        descriptors.append(parent)
-        parts = Path(value).parts[1:]
-        for part in parts[:-1]:
-            parent = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+        if WINDOWS:
+            path = Path(value)
+            if not plain(path.parent, stat.S_IFDIR) or not plain(path, stat.S_IFREG):
+                raise ConnectorError("remote_access_invalid", "The intent and its folder must not be links.")
+            fd = os.open(value, os.O_RDONLY | os.O_BINARY)
+            descriptors.append(fd)
+        else:
+            # Walk with directory descriptors so no ancestor symlink is followed,
+            # including when a directory is swapped while the file is being opened.
+            parent = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
             descriptors.append(parent)
-        info = os.fstat(parent)
-        if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
-            raise ConnectorError("remote_access_invalid", "The intent needs an owner-only parent directory.")
-        fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
-        descriptors.append(fd)
+            parts = Path(value).parts[1:]
+            for part in parts[:-1]:
+                parent = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+                descriptors.append(parent)
+            info = os.fstat(parent)
+            if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+                raise ConnectorError("remote_access_invalid", "The intent needs an owner-only parent directory.")
+            fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+            descriptors.append(fd)
         info = os.fstat(fd)
-        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-                or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1
-                or info.st_size > MAX_INTENT_BYTES):
+        # Windows has no owner-only mode: the profile's permissions protect the intent.
+        owner_only = WINDOWS or info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o600
+        if not owner_only or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > MAX_INTENT_BYTES:
             raise ConnectorError("remote_access_invalid", "The intent must be a bounded private regular file.")
         raw = os.read(fd, MAX_INTENT_BYTES + 1)
         if len(raw) > MAX_INTENT_BYTES:

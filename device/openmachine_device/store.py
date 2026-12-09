@@ -2,7 +2,6 @@
 
 import base64
 from contextlib import contextmanager
-import fcntl
 import functools
 import hashlib
 import json
@@ -14,6 +13,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from urllib.parse import urlsplit
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -21,9 +21,19 @@ from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption,
 
 from .errors import ConnectorError
 
+# How state is checked, locked and written: fixed at import, as the modules it uses are.
+WINDOWS = sys.platform == "win32"
+if WINDOWS:
+    import msvcrt
+    import winreg
+else:
+    import fcntl
+
 ORIGIN = "https://api.openmachine.app"
 MAX_STATE = 65536
 MACHINE_ID = Path("/etc/machine-id")
+# Unix refuses a link as it opens state; Windows opens state as bytes and refuses a link after (plain).
+OPEN = os.O_BINARY if WINDOWS else os.O_NOFOLLOW
 
 
 def default_state() -> Path:
@@ -48,13 +58,44 @@ def origin(value: str) -> str:
     return f"{parsed.scheme}://{parsed.netloc}".rstrip("/")
 
 
+def plain(path: Path, kind: int) -> bool:
+    """Windows: whether path is of this kind (stat.S_IFDIR or stat.S_IFREG) and no reparse point, such as a junction
+    or a symbolic link. Windows state has no owner-only mode: the profile's permissions protect it."""
+    info = path.lstat()
+    return stat.S_IFMT(info.st_mode) == kind and not info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+
+
 def private_directory(path: Path) -> None:
     # Existing paths are checked, never repaired by chmod or followed as links.
     if not path.exists() and not path.is_symlink():
         path.mkdir(mode=0o700, parents=True, exist_ok=True)
-    info = path.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+    if WINDOWS:
+        private = plain(path, stat.S_IFDIR)
+    else:
+        info = path.lstat()
+        private = stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077
+    if not private:
         raise ConnectorError("unsafe_local_state", "Connector state must be an owner-only directory; existing permissions were not changed.")
+
+
+def private_file(path: Path, info: os.stat_result) -> bool:
+    """Whether an open state file, whose fstat is info, is a regular file only this user can change."""
+    if WINDOWS:
+        return plain(path, stat.S_IFREG)
+    return stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077
+
+
+def replace(source: str, target: Path) -> None:
+    """os.replace. Windows refuses it while another process has the target open, so there it is retried for 2 s."""
+    deadline = time.monotonic() + 2
+    while True:
+        try:
+            return os.replace(source, target)
+        except PermissionError as error:
+            # ERROR_ACCESS_DENIED or ERROR_SHARING_VIOLATION
+            if not WINDOWS or error.winerror not in (5, 32) or time.monotonic() > deadline:
+                raise
+        time.sleep(0.02)
 
 
 class Store:
@@ -70,8 +111,9 @@ class Store:
         if not self.root.exists() and not self.root.is_symlink() and missing:
             return None
         private_directory(self.root)
+        path = self._path(name)
         try:
-            descriptor = os.open(self._path(name), os.O_RDONLY | os.O_NOFOLLOW)
+            descriptor = os.open(path, os.O_RDONLY | OPEN)
         except FileNotFoundError:
             if missing:
                 return None
@@ -80,7 +122,7 @@ class Store:
             raise ConnectorError("unsafe_local_state", "Connector state could not be opened safely.") from None
         with os.fdopen(descriptor, "rb") as handle:
             info = os.fstat(handle.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_size > MAX_STATE:
+            if not private_file(path, info) or info.st_size > MAX_STATE:
                 raise ConnectorError("unsafe_local_state", "Connector state must be a bounded owner-only regular file.")
             return handle.read(MAX_STATE + 1)
 
@@ -121,19 +163,21 @@ class Store:
             descriptor, temporary = tempfile.mkstemp(prefix="pending-", dir=self.root)
             try:
                 with os.fdopen(descriptor, "wb") as handle:
-                    os.fchmod(handle.fileno(), 0o600)
+                    if not WINDOWS:  # Windows has no owner-only mode
+                        os.fchmod(handle.fileno(), 0o600)
                     handle.write(value)
                     handle.flush()
                     os.fsync(handle.fileno())
-                os.replace(temporary, target)
+                replace(temporary, target)
             finally:
                 if os.path.exists(temporary):
                     os.unlink(temporary)
-        descriptor = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
+        if not WINDOWS:  # Windows cannot open a directory to sync it
+            descriptor = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
 
     def names(self, prefix: str) -> list[str]:
         if not self.root.exists():
@@ -150,16 +194,23 @@ class Store:
     @contextmanager
     def lock(self, name: str):
         private_directory(self.root)
-        descriptor = os.open(self._path(name), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        path = self._path(name)
+        descriptor = os.open(path, os.O_RDWR | os.O_CREAT | OPEN, 0o600)
         try:
-            info = os.fstat(descriptor)
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            if not private_file(path, os.fstat(descriptor)):
                 raise ConnectorError("unsafe_local_state", "The connector lock is not private.")
             try:
-                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
+                if WINDOWS:
+                    msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)  # its first byte: the file holds nothing
+                else:
+                    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except (BlockingIOError, PermissionError):  # Windows refuses a locked byte with EACCES
                 raise ConnectorError("connector_busy", "Another connector owner is active; no second owner was started.") from None
-            yield
+            try:
+                yield
+            finally:
+                if WINDOWS:  # Windows may free a closed file's lock late, refusing the next owner meanwhile
+                    msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
         finally:
             os.close(descriptor)
 
@@ -224,13 +275,20 @@ class Identity:
 def hardware_id(store: Store, *, create: bool = False) -> str:
     """This computer's hardware ID, read once per process; it never leaves this computer. On
     Linux it is the state file hardware-id if it exists, else /etc/machine-id; a sign-in creates that file, once,
-    on a machine whose /etc/machine-id is unreadable or malformed. om reads the same."""
+    on a machine whose /etc/machine-id is unreadable or malformed. On Windows it is the MachineGuid, lowercased
+    without dashes. om reads the same."""
     try:
         if sys.platform == "darwin":
             output = subprocess.run(["/usr/sbin/ioreg", "-rd1", "-c", "IOPlatformExpertDevice"],
                                     capture_output=True, text=True, timeout=10, check=True).stdout
             found = re.search(r'"IOPlatformUUID" = "([0-9A-F-]{36})"', output)
             value = found[1] if found else None
+        elif sys.platform == "win32":
+            # Its 64-bit view, readable without elevation.
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography", 0,
+                                winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as key:
+                value = winreg.QueryValueEx(key, "MachineGuid")[0].replace("-", "").lower()
+            value = value if re.fullmatch(r"[0-9a-f]{32}", value) else None
         else:
             stored = store.read_bytes("hardware-id", missing=True)
             if stored is None:

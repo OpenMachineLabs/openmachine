@@ -196,6 +196,7 @@ class NativeEnrollment(unittest.IsolatedAsyncioTestCase):
         return {key: receipt[key] for key in ("device_id", "grant_id", "principal_id", "key_fingerprint")} | {
             "hardware_id": "hardware-A"}
 
+    @unittest.skipIf(sys.platform == "win32", "Unix only")
     async def test_signing_in_again_uses_the_device_in_use_and_deletes_the_candidate(self):
         """Signing in to the same account again keeps its device and deletes the new candidate key."""
         await self.start_login()
@@ -465,6 +466,7 @@ class NativeEnrollment(unittest.IsolatedAsyncioTestCase):
                                                   ("b" * 32, "linux", "linux", "key_invalid"),
                                                   # This computer already holds eight accounts' devices.
                                                   ("d" * 32, "linux", "linux", "native_device_limit"),
+                                                  ("e" * 32, "win32", "windows", "key_invalid"),
                                                   ("c" * 32, "linux", "linux", None)):
             self.cloud.refuse_key = refusal
             request = self.request(identity, device_name="My server", key=key)

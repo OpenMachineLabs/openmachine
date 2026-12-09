@@ -560,7 +560,7 @@ class Companion:
                     "session_id": identity, "challenge": session["challenge"], "public_key": candidate.public_key,
                     "device_keys": [stored.public_key for stored in keys], "device_name": name,
                     "expires_at": now + (MOVE_SECONDS if moving else 300),
-                    "platform": "macos" if sys.platform == "darwin" else "linux",
+                    "platform": {"darwin": "macos", "win32": "windows"}.get(sys.platform, "linux"),
                     **({} if key is None else {"key": key})}, candidate, keys)
             except ConnectorError as error:
                 if error.code in KEY_REFUSALS:
