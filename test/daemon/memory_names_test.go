@@ -402,7 +402,7 @@ func TestMemoryTool(t *testing.T) {
 // namesDaemon runs device's daemon until t ends, in a new home whose state holds names, if
 // any, as an earlier daemon left it, and returns the path of its names.json once it listens.
 func namesDaemon(t *testing.T, origin, device, names string) string {
-	home, err := os.MkdirTemp("/tmp", "omd-")
+	home, err := os.MkdirTemp(shortTemp, "omd-")
 	if err != nil {
 		t.Fatal(err)
 	}

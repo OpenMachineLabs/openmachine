@@ -100,7 +100,7 @@ func (n *skNet) add(id string) *skMachine {
 // idle gives the account one more machine whose sync has not started.
 func (n *skNet) idle(id string) *skMachine {
 	n.t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "om")
+	dir, err := os.MkdirTemp(shortTemp, "om")
 	if err != nil {
 		n.t.Fatal(err)
 	}

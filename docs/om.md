@@ -621,8 +621,8 @@ exits 3, printing nothing, for a version this machine does not hold.
   path outside the skill; a file name not every machine can hold; a
   credentials file (`.env*`, `*.key`, `.ssh/`...); a compiled program; over
   512 files, 16 MiB, or 1 MiB a file; over 100 findings; a name already here
-  from another source. `.git/`, `__MACOSX/`, `.DS_Store`, `__pycache__/` and
-  `*.pyc`, in any case, are left out.
+  from another source. `.git/`, `__MACOSX/`, `.DS_Store`, `.om-exec`,
+  `__pycache__/` and `*.pyc`, in any case, are left out.
 - **Checks** read the files and run nothing; they catch obvious problems only:
 
   | Rule | Finds |

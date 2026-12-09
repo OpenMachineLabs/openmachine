@@ -23,7 +23,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -851,7 +850,7 @@ func TestMemorySyncCommand(t *testing.T) {
 		}
 	}
 	// A temporary folder: sync and export use the person's store.
-	temporary, err := os.MkdirTemp("/tmp", "om")
+	temporary, err := os.MkdirTemp(shortTemp, "om")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -973,16 +972,11 @@ func TestMemorySyncAccount(t *testing.T) {
 	// An off while the daemon waits to fill in the account.
 	b.set(func() { b.team, b.tagless = false, false })
 	n.cloud.set(func() { n.cloud.machine("dev_2").team = false })
-	root, err := os.Open(b.path(".openmachine/memory"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer root.Close()
-	syscall.Flock(int(root.Fd()), syscall.LOCK_EX)
+	unlock := lockMemory(t, b.path(".openmachine/memory"))
 	b.write(".openmachine/memory-sync.json", `{"v":1,"on":true,"account":"","removed":false}`+"\n")
 	time.Sleep(10 * b.times.Poll)
 	b.write(".openmachine/memory-sync.json", `{"v":1,"on":false,"account":"","removed":false}`+"\n")
-	syscall.Flock(int(root.Fd()), syscall.LOCK_UN)
+	unlock()
 	for range 3 {
 		n.settle()
 	}

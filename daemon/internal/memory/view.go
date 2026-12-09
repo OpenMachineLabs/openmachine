@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -50,7 +49,7 @@ func (c *command) view() error {
 	}
 	// A signal from outside ends the view, so the terminal is set back.
 	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, os.Interrupt, syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGTERM)
+	signal.Notify(stop, stops...)
 	defer signal.Stop(stop)
 	restore, err := c.tty.Raw()
 	if err != nil {

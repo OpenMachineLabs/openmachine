@@ -569,6 +569,52 @@ func TestSkillsEdited(t *testing.T) {
 	}
 }
 
+// A version with an executable file keeps the ID it has on Linux wherever its files are read
+// again, as on Windows, which keeps no exec bit: an edit keeps the bit, and a file the person
+// adds has none.
+func TestSkillsExecBit(t *testing.T) {
+	s := skHome(t)
+	md := skMD("pdf", "# PDF\n")
+	v := s.server()
+	v.commit("github.com/example/pdf", "main", "pdf/SKILL.md", md, "pdf/run.sh", "echo run\n")
+	// Git on Windows takes no bit from a file, so the repository is given it, as on Linux.
+	s.gitIn(s.path("work/github.com/example/pdf"), "update-index", "--chmod=+x", "pdf/run.sh")
+	commit := v.commit("github.com/example/pdf", "main")
+	first := skID("644", "SKILL.md", md, "755", "run.sh", "echo run\n")
+	if got := s.version(s.ok("", "add", "example/pdf")); got != first[:16] {
+		t.Fatalf("add read version %s; want %s", got, first[:16])
+	}
+	s.ok("", "add", "example/pdf", "--yes", "--version", first[:16]) // run.sh is a script: held for review
+	if code, _, errs := s.run("", "export", "pdf@sha256:"+first); code != 0 {
+		t.Fatalf("export of the version held: exit %d, %q", code, errs)
+	}
+	// The Console's Install, as a later om writes it here.
+	store := ".openmachine/skills/personal/"
+	if err := os.MkdirAll(s.path(store+".versions/pdf"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(s.path(store+".staged/"+first+"/pdf"), s.path(store+".versions/pdf/"+first)); err != nil {
+		t.Fatal(err)
+	}
+	flags := []any{map[string]any{"rule": "script", "path": "run.sh", "line": 0}}
+	s.entry("pdf", func(e map[string]any) {
+		delete(e, "review")
+		e["digest"] = "sha256:" + first
+		e["approved"] = map[string]any{"via": "web", "by": "acct_1", "at": "2026-12-02T09:00:00Z", "flags": flags}
+		e["versions"] = []any{map[string]any{"digest": "sha256:" + first, "at": "2026-12-02T09:00:00Z", "commit": commit, "flags": flags}}
+	})
+	s.ok("", "sync")
+	if out := s.ok("", "list"); !strings.HasPrefix(out, "pdf  active  version "+first[:7]) {
+		t.Fatalf("list printed:\n%s", out)
+	}
+	s.write(".agents/skills/pdf/run.sh", "echo edited\n")
+	s.write(".agents/skills/pdf/notes.txt", "notes\n")
+	second := skID("644", "SKILL.md", md, "644", "notes.txt", "notes\n", "755", "run.sh", "echo edited\n")
+	if got := s.version(s.ok("", "update", "pdf")); got != second[:16] {
+		t.Errorf("update read the edit as version %s; want %s", got, second[:16])
+	}
+}
+
 // With the kept files of the version in use gone, its copy is taken as edited unless it is
 // that version still: no other version is put over it, and update keeps it.
 func TestSkillsEditedWithItsVersionGone(t *testing.T) {

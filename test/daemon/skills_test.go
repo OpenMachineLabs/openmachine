@@ -5,7 +5,10 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/netip"
@@ -38,7 +41,7 @@ type sk struct {
 // neither om nor Git reads or writes the home of whoever runs the tests.
 func skHome(t *testing.T) *sk {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "om")
+	dir, err := os.MkdirTemp(shortTemp, "om")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,6 +342,16 @@ func (s *sk) version(out string) string {
 		s.t.Fatalf("no version in:\n%s", out)
 	}
 	return m[1]
+}
+
+// skID is the ID of a version of files, each a mode, a path and a text, given by path: the
+// SHA-256 of one line a file.
+func skID(files ...string) string {
+	lines := sha256.New()
+	for i := 0; i+2 < len(files); i += 3 {
+		fmt.Fprintf(lines, "%s %x %s\n", files[i], sha256.Sum256([]byte(files[i+2])), files[i+1])
+	}
+	return hex.EncodeToString(lines.Sum(nil))
 }
 
 // install adds source off a terminal as an agent does: once to read what it prints, then

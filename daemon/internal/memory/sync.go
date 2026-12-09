@@ -15,7 +15,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/secret"
@@ -105,21 +104,18 @@ func cannotWrite(path string, err error) error {
 	return fmt.Errorf("cannot write %s: %s", oneLine(path), reason(err))
 }
 
-// locked runs f under the flock of the person's store root, which forget takes too, after
+// locked runs f under the lock of the person's store root, which forget takes too, after
 // making the root: the switch, the received list and a pull's writes change only under it.
 func locked(home string, f func() error) error {
 	root := filepath.Join(home, ".openmachine", "memory")
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return cannotWrite(root, err)
 	}
-	dir, err := os.Open(root)
+	lock, err := lockRoot(root)
 	if err != nil {
 		return cannotWrite(root, err)
 	}
-	defer dir.Close()
-	if err := syscall.Flock(int(dir.Fd()), syscall.LOCK_EX); err != nil {
-		return cannotWrite(root, err)
-	}
+	defer lock.Close()
 	return f()
 }
 
@@ -429,7 +425,7 @@ func (l *Listing) list() {
 
 // readRegular reads the file at path in r, which must still be a regular file of at most 1 MiB.
 func readRegular(r *os.Root, path string) ([]byte, error) {
-	f, err := r.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := r.OpenFile(path, os.O_RDONLY|noFollow, 0)
 	if err != nil {
 		return nil, err
 	}

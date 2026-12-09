@@ -45,7 +45,10 @@ func (s *sk) server() *skServer {
 	s.t.Helper()
 	out, err := exec.Command("git", "--exec-path").Output()
 	backend := filepath.Join(strings.TrimSpace(string(out)), "git-http-backend")
-	if _, missing := os.Stat(backend); err != nil || missing != nil {
+	if err == nil {
+		backend, err = exec.LookPath(backend) // with .exe on Windows
+	}
+	if err != nil {
 		s.t.Fatalf("these tests serve repositories with git http-backend, which is not at %s", backend)
 	}
 	v := &skServer{s: s, root: s.path("srv"), files: map[string][]byte{}}
@@ -112,7 +115,7 @@ func (s *sk) server() *skServer {
 	s.t.Cleanup(v.Close)
 	s.transport = v.Client().Transport
 	ca := s.write("ca.pem", string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: v.Certificate().Raw})))
-	config := "[http]\n\tsslCAInfo = " + ca + "\n"
+	config := "[http]\n\tsslCAInfo = " + filepath.ToSlash(ca) + "\n" // Git reads a \ as an escape
 	for address, host := range skHosts {
 		config += "[url \"" + v.URL + "/git/" + host + "/\"]\n\tinsteadOf = " + address + "\n"
 	}

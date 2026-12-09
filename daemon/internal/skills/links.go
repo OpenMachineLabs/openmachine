@@ -71,7 +71,7 @@ func (s *store) link(path, work string, recorded bool) (string, error) {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return isFailed, err
 	}
-	if err := os.Symlink(work, path); err != nil {
+	if err := newLink(work, path); err != nil {
 		return isFailed, err
 	}
 	return isLinked, nil
@@ -224,7 +224,7 @@ func (c *command) relink(active map[string]bool) {
 	}
 	for name, wanted := range active {
 		if path := filepath.Join(dir, name); wanted && target(path) == "" && os.MkdirAll(dir, 0o755) == nil {
-			os.Symlink(c.work(name), path)
+			newLink(c.work(name), path)
 		}
 	}
 }

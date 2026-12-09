@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -57,6 +58,10 @@ type version struct {
 	source            source
 }
 
+// execList is the file of a tree om writes on Windows that lists the files that may be
+// executed, as Windows keeps no exec bit.
+const execList = ".om-exec"
+
 // ignored reports whether name is left out of every skill: it is in no version ID, is not
 // installed and is never sent. Names compare as a Mac's file system compares them, so that a
 // folder .GIT, which Git on a Mac opens as .git, is left out as .git is.
@@ -68,7 +73,7 @@ func ignored(name string) bool {
 		}
 	}
 	base := parts[len(parts)-1]
-	return base == fold(".DS_Store") || strings.HasSuffix(base, fold(".pyc"))
+	return base == fold(".DS_Store") || base == fold(execList) || strings.HasSuffix(base, fold(".pyc"))
 }
 
 // portable returns name as a version holds it, NFC, and whether every machine can keep a
@@ -86,6 +91,21 @@ func portable(name string) (string, bool) {
 	}
 	name = norm.NFC.String(name)
 	return name, utf8.RuneCountInString(name) <= maxPath
+}
+
+// device is a name Windows keeps for a device, with any extension.
+var device = regexp.MustCompile(`(?i)^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)`)
+
+// storable reports whether Windows can store a file of name: no part of it holds < > : " \ |
+// ? * or a control character, ends in a dot or a space, or names a device.
+func storable(name string) bool {
+	for _, part := range strings.Split(name, "/") {
+		if strings.ContainsFunc(part, func(r rune) bool { return r < 0x20 || r == 0x7f || strings.ContainsRune(`<>:"\|?*`, r) }) ||
+			strings.HasSuffix(part, ".") || strings.HasSuffix(part, " ") || device.MatchString(part) {
+			return false
+		}
+	}
+	return true
 }
 
 // fold is name as a file system that ignores case and Unicode form compares it.

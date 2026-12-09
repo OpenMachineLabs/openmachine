@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 )
 
@@ -237,7 +236,7 @@ func (m *mem) tree() map[string]string {
 		case info.Mode().IsRegular():
 			var data []byte
 			data, err = os.ReadFile(path)
-			names[path] = fmt.Sprintf("file %d %v %q", info.Sys().(*syscall.Stat_t).Ino, info.Mode(), data)
+			names[path] = fmt.Sprintf("file %d %v %q", fileIndex(path, info), info.Mode(), data)
 		default:
 			names[path] = info.Mode().String()
 		}

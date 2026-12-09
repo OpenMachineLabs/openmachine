@@ -23,6 +23,8 @@ func check(folder string, files []file) (*version, *refusal) {
 		name, ok := portable(files[i].path)
 		if !ok {
 			return nil, badPath(files[i].path)
+		} else if !keepable(name) {
+			return nil, notStorable(name)
 		}
 		files[i].path, names[i] = name, name
 	}
@@ -82,6 +84,17 @@ func check(folder string, files []file) (*version, *refusal) {
 		return nil, tooManyFindings
 	}
 	return v, nil
+}
+
+// fresh is check for a version made on this machine, from a source or an edit: on every
+// platform it also refuses a name Windows cannot store, so that every machine can keep it.
+func fresh(folder string, files []file) (*version, *refusal) {
+	for _, f := range files {
+		if !ignored(f.path) && !storable(f.path) {
+			return nil, badPath(f.path)
+		}
+	}
+	return check(folder, files)
 }
 
 // fits reports whether v's version record against base, which may be nil, is small enough
