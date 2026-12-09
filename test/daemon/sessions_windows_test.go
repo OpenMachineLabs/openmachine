@@ -60,6 +60,7 @@ func TestWindowsSessions(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer ln.Close()
+		go ln.Accept() // a pipe takes a client only while its server accepts
 		if err := os.WriteFile(filepath.Join(dir, "pipe"), []byte(pipe), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -205,7 +206,10 @@ func TestWindowsSessions(t *testing.T) {
 		// INT interrupts sleep: the next command runs long before sleep would end.
 		term.run(t, "echo sleeping-$((2+3)); sleep 120", "sleeping-5")
 		time.Sleep(time.Second) // for sleep to start
+		shown := len(term.out.String())
 		send(t, term.ch, "signal", ssh.Marshal(struct{ Signal string }{"INT"}))
+		// An interrupt drops what was typed before bash reads it, as in any terminal: type at its next prompt.
+		waitFor(t, 30*time.Second, "a prompt after INT", func() bool { return strings.Contains(term.out.String()[shown:], "$ ") })
 		term.run(t, "echo woke-$((6*7))", "woke-42")
 		// A disconnect ends the shell with 129, while its & job keeps running.
 		term.run(t, "cat /proc/$$/winpid > ~/hangup.pid; "+job("hangup")+" echo started-$((3+4))", "started-7")
@@ -265,6 +269,17 @@ func startWindows(t *testing.T) *sessions {
 		}
 	}
 	t.Cleanup(func() { os.RemoveAll(daemon.StateDir(profile)); os.RemoveAll(identity) })
+	// The target stands in for another account, whose profile is its HOME: Core reads the profile, and the
+	// routing folders under it, from USERPROFILE, which a .pth file in Core's Python sets to HOME.
+	site, err := exec.Command(python, "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pth := filepath.Join(strings.TrimSpace(string(site)), "om-test-profile.pth")
+	if err := os.WriteFile(pth, []byte(`import os; os.environ["USERPROFILE"] = os.environ.get("HOME", os.environ["USERPROFILE"])`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Remove(pth) })
 	config := filepath.Join(profile, ".ssh", "config") // which the client's daemon adds its Include to
 	switch saved, err := os.ReadFile(config); {
 	case err == nil:
@@ -361,7 +376,11 @@ func (term *terminal) run(t *testing.T, line, want string) {
 	if _, err := io.WriteString(term.ch, line+"\r"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, 30*time.Second, want, func() bool { return strings.Contains(term.out.String(), want) })
+	for deadline := time.Now().Add(30 * time.Second); !strings.Contains(term.out.String(), want); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%q did not print %q; the terminal shows %q", line, want, term.out.String())
+		}
+	}
 }
 
 // job is a bash command that leaves running, in the background, a job that writes name.alive in the target's
