@@ -3,10 +3,11 @@ module github.com/OpenMachineLabs/openmachine
 go 1.27.4
 
 require (
-	github.com/OpenMachineLabs/openmachine/connector v0.3.9
+	github.com/OpenMachineLabs/openmachine/connector v0.3.17
 	github.com/coder/websocket v1.8.15
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/crypto v0.59.0
+	golang.org/x/net v0.62.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/text v0.44.0
 	tailscale.com v1.106.3
@@ -44,7 +45,6 @@ require (
 	go4.org/mem v0.0.0-20240501181205-ae6ca9944745 // indirect
 	go4.org/netipx v0.0.0-20260823151212-3075585bcbeb // indirect
 	golang.org/x/exp v0.0.0-20260908205506-85c1c2202aba // indirect
-	golang.org/x/net v0.62.0 // indirect
 	golang.org/x/oauth2 v0.37.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/term v0.48.0 // indirect
