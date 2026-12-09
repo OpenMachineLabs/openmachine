@@ -4,9 +4,29 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"unsafe"
 
 	"github.com/OpenMachineLabs/openmachine/daemon"
+	"golang.org/x/sys/windows"
 )
+
+// The test process stands in for om's supervisor: it runs in a job of its own that allows
+// breakaway, as the supervisor's does, so the daemons it runs start Core out of that job even
+// where the job around the tests allows none, as a CI runner's.
+func init() {
+	job, err := windows.CreateJobObject(nil, nil)
+	if err == nil {
+		limit := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
+		limit.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_BREAKAWAY_OK
+		_, err = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limit)), uint32(unsafe.Sizeof(limit)))
+	}
+	if err == nil {
+		err = windows.AssignProcessToJobObject(job, windows.CurrentProcess())
+	}
+	if err != nil {
+		panic(err)
+	}
+}
 
 // coreScript writes the shell script body in home, the script's HOME, and
 // returns a Core whose interpreter, python.cmd, runs it with the bash of
