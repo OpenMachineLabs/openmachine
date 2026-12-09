@@ -436,7 +436,7 @@ func TestHuggingFaceEnvironmentPerPolicyAndPlatform(t *testing.T) {
 	want := map[string][]string{"full": {"HF_ENDPOINT", "HF_TOKEN_PATH", "SSL_CERT_FILE"}, "restricted": {"HF_ENDPOINT", "HF_TOKEN", "SSL_CERT_FILE"}}
 	for name, env := range map[string]map[string]string{"full": full, "restricted": restricted} {
 		keys := want[name]
-		if runtime.GOOS == "darwin" {
+		if runtime.GOOS != "linux" {
 			keys = append(keys, "HF_HUB_DISABLE_XET")
 			if env["HF_HUB_DISABLE_XET"] != "1" {
 				t.Errorf("%s: HF_HUB_DISABLE_XET %q", name, env["HF_HUB_DISABLE_XET"])

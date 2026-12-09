@@ -433,8 +433,8 @@ func (h *HuggingFace) Environment(lifetime string, full bool) map[string]string 
 		return nil
 	}
 	env := map[string]string{"HF_ENDPOINT": h.URL, "SSL_CERT_FILE": filepath.Join(h.routing, "ca.pem")}
-	if runtime.GOOS == "darwin" {
-		env["HF_HUB_DISABLE_XET"] = "1" // hf_xet trusts only the Keychain there, not SSL_CERT_FILE
+	if runtime.GOOS != "linux" {
+		env["HF_HUB_DISABLE_XET"] = "1" // hf_xet trusts only the system's store there, not SSL_CERT_FILE
 	}
 	if !e.Full {
 		env["HF_TOKEN"] = e.Capability

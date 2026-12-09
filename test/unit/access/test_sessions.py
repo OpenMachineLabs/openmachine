@@ -97,8 +97,8 @@ class RequestTests(unittest.TestCase):
                 self.parse(VALID | {"github": github})
 
     def test_huggingface_carries_exactly_the_variables_of_its_policy_and_platform(self):
-        for platform in ("darwin", "linux"):
-            xet = {"HF_HUB_DISABLE_XET": "1"} if platform == "darwin" else {}
+        for platform in ("darwin", "linux", "win32"):
+            xet = {"HF_HUB_DISABLE_XET": "1"} if platform != "linux" else {}
             full = {"HF_ENDPOINT": BROKER, "SSL_CERT_FILE": BUNDLE, "HF_TOKEN_PATH": PROOF} | xet
             restricted = {"HF_ENDPOINT": BROKER, "SSL_CERT_FILE": BUNDLE, "HF_TOKEN": "c" * 43} | xet
             valid = [(VALID | {"policy": "full_access"}, full), (VALID, restricted),
@@ -132,7 +132,7 @@ class RequestTests(unittest.TestCase):
                               {"environment": full | {"HF_ENDPOINT": BROKER + "\n"}}):
                     with self.subTest(platform=platform, value=value), self.assertRaises(Fault):
                         self.parse(full_access | {"huggingface": value})
-            other = "linux" if platform == "darwin" else "darwin"  # the other platform's Xet setting
+            other = "linux" if platform != "linux" else "darwin"  # a platform with the other Xet setting
             with patch.object(sys, "platform", other), self.assertRaises(Fault):
                 self.parse(VALID | {"huggingface": {"environment": restricted}})
         self.assertEqual(capabilities()["huggingface"], "include")
