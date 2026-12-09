@@ -99,8 +99,9 @@ carry no keys, URL queries or home path.
 
 ## Pages on localhost
 
-`om` listens on `127.0.0.1:11400` and `[::1]:11400`, and on Linux serves only
-its own OS user. `localhost:11400/<alias>/<port>` opens that port of a host.
+`om` listens on `127.0.0.1:11400` and `[::1]:11400`, and on Linux and Windows
+serves only its own OS user. `localhost:11400/<alias>/<port>` opens that port
+of a host.
 Each opened port gets a port of its own on `127.0.0.1`, over an OM SSH
 connection of its own, as `-L` does, once the person has agreed to that page;
 until then nothing reaches the machine. A page's server gets only the cookies

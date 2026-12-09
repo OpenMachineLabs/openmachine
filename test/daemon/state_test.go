@@ -72,7 +72,7 @@ func TestDeviceChange(t *testing.T) {
 	}))
 	defer cloud.Close()
 	// A short HOME: the daemon's socket path has a 104-byte limit on macOS.
-	home, err := os.MkdirTemp("/tmp", "omx-")
+	home, err := os.MkdirTemp(shortTemp, "omx-")
 	if err != nil {
 		t.Fatal(err)
 	}

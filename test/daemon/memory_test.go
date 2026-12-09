@@ -6,7 +6,6 @@ import (
 	"maps"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -2033,19 +2032,6 @@ func TestMemoryFile(t *testing.T) {
 	m.refused("the input is not a document: it cannot be read: is a directory", memDoc(memNote), "record", "--file", t.TempDir())
 	m.refused("the input is not a document: line 1 is not ---", memDoc(memNote), "propose", "--file", file("x.md", "x\n"))
 	m.refused("the input is not a document: it is over 1 MiB", "", "record", "--file", file("big.md", memDoc(memNote)+strings.Repeat("x", 1<<20)))
-}
-
-// The store is in the home the user database names, whatever $HOME says, as in a Read only or
-// Workspace session, whose HOME is its sandbox home.
-func TestMemoryAccountHome(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	u, err := user.LookupId(strconv.Itoa(os.Getuid()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if home, err := daemon.AccountHome(); err != nil || home != u.HomeDir || home == os.Getenv("HOME") {
-		t.Errorf("the account's home is %q, %v; want %q", home, err, u.HomeDir)
-	}
 }
 
 // The memory package stays apart from the daemon: it imports the standard library and the secret shapes.

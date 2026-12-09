@@ -228,7 +228,7 @@ func TestDaemonLog(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]string{"error": "network_unavailable", "message": "The private network is not available."})
 	})
 	start := func(t *testing.T, stderr *syncBuffer, env ...string) (home string, done chan struct{}) {
-		home, err := os.MkdirTemp("/tmp", "oml-") // the socket path has a 104-byte limit on macOS
+		home, err := os.MkdirTemp(shortTemp, "oml-") // the socket path has a 104-byte limit on macOS
 		if err != nil {
 			t.Fatal(err)
 		}

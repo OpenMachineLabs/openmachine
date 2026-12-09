@@ -165,7 +165,7 @@ func core(t *testing.T, body string) daemon.Core {
 func runDaemon(t *testing.T, origin, device, body string, lifetimes ...string) string {
 	t.Helper()
 	// A short HOME: the daemon's socket path has a 104-byte limit on macOS.
-	home, err := os.MkdirTemp("/tmp", "omd-")
+	home, err := os.MkdirTemp(shortTemp, "omd-")
 	if err != nil {
 		t.Fatal(err)
 	}
