@@ -21,7 +21,8 @@ sys.argv[0] = "openmachine-connector"
 
 def local_only(event, args):
     # asyncio's Windows event loop connects a socket pair to itself over loopback.
-    if event == "subprocess.Popen" or event == "socket.connect" and args[1][0] != "127.0.0.1":
+    loopback = sys.platform == "win32" and event == "socket.connect" and args[1][0] == "127.0.0.1"
+    if event in {"socket.connect", "subprocess.Popen"} and not loopback:
         raise AssertionError("The local fixture must not connect or start a process")
 
 sys.addaudithook(local_only)

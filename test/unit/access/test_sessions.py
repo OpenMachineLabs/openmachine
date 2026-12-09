@@ -87,6 +87,17 @@ class RequestTests(unittest.TestCase):
             self.assertEqual((caught.exception.code, caught.exception.effect), ("request_invalid", "known_no_effect"))
         self.assertEqual(self.parse(VALID | {"github": GITHUB | {"environment": ROUTING | {"OM_BROKER": "https://127.0.0.1:65535"}}})
                          .github.environment["OM_BROKER"], "https://127.0.0.1:65535")
+        # Routing values may hold any character but controls, as a profile such as /home/张三 needs.
+        for name in ("张三", "a\x1bb"):
+            routing = Path("/home", name, "github-routing")
+            environment = ROUTING | {"GIT_CONFIG_VALUE_0": str(routing / ("0123456789abcdef" * 2))}
+            with self.subTest(name=name), patch.object(sessions, "GITHUB_ROUTING", routing):
+                if name == "张三":
+                    self.assertEqual(self.parse(VALID | {"github": GITHUB | {"environment": environment}}).github.environment,
+                                     environment)
+                else:
+                    with self.assertRaises(Fault):
+                        self.parse(VALID | {"github": GITHUB | {"environment": environment}})
         missing = dict(ROUTING)
         del missing["GIT_CONFIG_VALUE_0"]
         for github in ({"environment": missing, "client": "/opt/om/om"}, GITHUB | {"client": "om"},
