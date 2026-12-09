@@ -387,7 +387,7 @@ while `om memory sync` is on ([Sync](#sync)).
   last; a line of `om`'s own may be cut.
 - A note may say what kind of task it was and how it ended: `workload`, a
   name of 1 to 64 of `a-z`, `0-9`, `_` and `-` that later notes of that kind
-  reuse; `outcome`, one of `verified`, `failed`, `corrected` (by the person)
+  reuse, as a decision for that kind does; `outcome`, one of `verified`, `failed`, `corrected` (by the person)
   and `unverified`; and `skill`, the skill the task followed when it went
   wrong or was corrected, which an experiment takes too. A workload spelled
   close to one already noted is refused, naming the spelling of the oldest
@@ -400,7 +400,8 @@ while `om memory sync` is on ([Sync](#sync)).
   `kind=task` only them; `brief` neither lists nor counts them, and they count
   toward no skill.
   `om memory query --text` keeps the files that hold every word it is given,
-  so fewer words find more.
+  so fewer words find more. A filter on `gpu`, `machine`, `workload` or `task`
+  also lists the conclusions that leave it out, after those that name it.
   `om memory guide` says how to keep what a task learned,
   `om memory guide experiment` how to record a measured run, and
   `om memory guide skill` how to draft a skill from the notes and ask the

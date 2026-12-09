@@ -619,9 +619,9 @@ func TestMemoryStanding(t *testing.T) {
 	office := propose("inference", nil, `machine: "office"`)
 	home := propose("inference", nil, `machine: "home"`)
 	standing(first+" superseded", second+" current", h100+" current", office+" current", home+" current")
-	// machine=office keeps the one for the office, and those that name no machine.
-	if ids := memIDs(m.ok("", "query", "knowledge", "machine=office")); !slices.Equal(ids, []string{second, office, h100}) {
-		t.Errorf("machine=office printed %v, want %v", ids, []string{second, office, h100})
+	// machine=office keeps the one for the office, first, and those that name no machine.
+	if ids := memIDs(m.ok("", "query", "knowledge", "machine=office")); !slices.Equal(ids, []string{office, second, h100}) {
+		t.Errorf("machine=office printed %v, want %v", ids, []string{office, second, h100})
 	}
 	m.refused("K-20260101T000000.000000Z-00000000 does not exist", "", "get", "K-20260101T000000.000000Z-00000000")
 	m.refused("nothing does not exist", "", "get", "nothing")
@@ -876,6 +876,7 @@ func TestMemoryQuery(t *testing.T) {
 	}
 
 	// A conclusion that names no project holds in every one, and one of another project in none.
+	// One that names the GPU or machine a filter asks for comes before those that hold on any.
 	propose := func(changes ...string) string {
 		t.Helper()
 		return m.new(memDoc(memConclusion, changes...), "propose")
@@ -886,12 +887,12 @@ func TestMemoryQuery(t *testing.T) {
 	h100 := m.new(memDoc(memConclusion, `topic: "d"`, `gpu: "NVIDIA H100 80GB HBM3, 81559 MiB"`, `machine: "office"`), "propose", "--global")
 	for filters, want := range map[string][]string{
 		"project=voicebench": {everywhere, h100, here},
-		"project=voicebench|gpu=NVIDIA H100 80GB HBM3 [80GB]":         {everywhere, h100},
+		"project=voicebench|gpu=NVIDIA H100 80GB HBM3 [80GB]":         {h100, everywhere},
 		"project=voicebench|machine=home":                             {everywhere, here},
 		"project=voicebench|topic=b":                                  {here},
-		"project=voicebench,dungeon|gpu=nvidia h100 80gb hbm3 [80gb]": {everywhere, h100},
+		"project=voicebench,dungeon|gpu=nvidia h100 80gb hbm3 [80gb]": {h100, everywhere},
 		"author=codex|project=nothing-is-here":                        {everywhere, h100},
-		"machine=office":                                              {dungeon, everywhere, h100, here},
+		"machine=office":                                              {h100, dungeon, everywhere, here},
 		"project=":                                                    {everywhere, h100},
 		"claim=nothing":                                               nil,
 	} {
@@ -1026,13 +1027,14 @@ secret. Your own memory may keep it too; keep it here as well.
   remember: a conclusion with basis user_stated, one for each area of their
   work, such as how to report to them or how UI text reads. Find their
   decision for that area first: om memory query knowledge basis=user_stated
-  --text WORDS. When one covers it, propose its claim anew with --supersede
-  ID: keep each point of it that still holds, with any name, label or
-  number as the person gave it, and go no wider than they said. --global
-  when it holds for all their work; workload: "NAME" when it holds for one
-  kind of work, such as a platform or a page (reuse a name brief counts),
-  and brief counts it there instead of listing it. A choice, plan or status
-  of this task goes in its task note.
+  --text WORDS. When one covers it, propose it anew, with its topic and
+  scope, --supersede ID --reason TEXT: keep each point of it that still
+  holds, with any name, label or number as the person gave it, and go no
+  wider than they said. --global when it holds for all their work;
+  workload: "NAME" only when it holds just for tasks of one kind, such as
+  Windows releases (reuse a kind brief names): brief then counts it under
+  its kind instead of listing it. A choice, plan or status of this task
+  goes in its task note.
 - A cause, a limit, a trap, the reason behind a fix: a note, or an inferred
   conclusion when later tasks should rely on it.
 - A measured result: read om memory guide experiment before you record runs.
@@ -1753,9 +1755,6 @@ func TestMemoryBrief(t *testing.T) {
 	}
 }
 
-// brief is at most 8,192 bytes whatever the store holds: the person's decisions come first, the
-// count of the conclusions not listed stays whole, a line of om's own that does not fit is cut
-// at a character, and the last two lines are always there.
 // Brief names at most eight kinds of work the person decided for, then how many more.
 func TestMemoryBriefKinds(t *testing.T) {
 	t.Parallel()
@@ -1768,8 +1767,18 @@ func TestMemoryBriefKinds(t *testing.T) {
 	if out := m.ok("", "brief"); out != want {
 		t.Errorf("brief printed\n%s\nwant\n%s", out, want)
 	}
+	// Its query lists the kind's decision first, also past 50 that hold for any kind.
+	for i := range 60 {
+		memPut(t, m.store, "coding", "knowledge", fmt.Sprintf("K-20260106T000000.%06dZ-00000000", i), fmt.Sprintf("created: \"2026-01-01T00:00:00Z\"\ntopic: \"a-%02d\"\nclaim: \"Use tabs.\"\nbasis: \"user_stated\"\nproject: \"inference\"\n", i))
+	}
+	if ids := memIDs(m.ok("", "query", "knowledge", "project=inference", "basis=user_stated", "workload=k03")); len(ids) == 0 || ids[0] != "K-20260105T000000.000003Z-00000000" {
+		t.Errorf("the query brief printed for k03 listed %v", ids)
+	}
 }
 
+// brief is at most 8,192 bytes whatever the store holds: the person's decisions come first, the
+// count of the conclusions not listed stays whole, a line of om's own that does not fit is cut
+// at a character, and the last two lines are always there.
 func TestMemoryBriefBound(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)

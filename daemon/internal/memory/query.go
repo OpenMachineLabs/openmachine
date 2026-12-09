@@ -132,12 +132,22 @@ func (c *command) query(folder string, filters []filter, text string, history bo
 			found = append(found, d)
 		}
 	}
+	// A conclusion that names the value a scope filter asks for comes before those that hold
+	// for any, which the filter lists too, so that 50 lines do not hide it.
+	named := func(d *doc) (n int) {
+		for _, f := range filters {
+			if f.key != "project" && slices.Contains(scopeKeys, f.key) && d.str(f.key) != "" {
+				n++
+			}
+		}
+		return n
+	}
 	slices.SortFunc(found, func(a, b *doc) int {
 		if folder == "records" {
 			return cmp.Compare(b.stamp(), a.stamp()) // newest first
 		}
 		// By domain, topic, then age; a topic's scopes apart, so that two in dispute in one domain are on adjacent lines.
-		return cmp.Or(cmp.Compare(a.domain, b.domain), cmp.Compare(a.scope(), b.scope()), cmp.Compare(a.stamp(), b.stamp()))
+		return cmp.Or(cmp.Compare(named(b), named(a)), cmp.Compare(a.domain, b.domain), cmp.Compare(a.scope(), b.scope()), cmp.Compare(a.stamp(), b.stamp()))
 	})
 	c.print(c.stdout, found, 50, "; add a filter")
 	if len(found) == 0 && len(words) > 1 {
