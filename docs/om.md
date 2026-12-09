@@ -209,7 +209,7 @@ has `huggingface`, each shell or exec session gets:
 | `SSL_CERT_FILE` | `huggingface-routing/ca.pem` in `om`'s state: the system certificates, then the broker's; restricted work reads it |
 | `HF_TOKEN_PATH` (Full access) | the session's capability, in a file in `huggingface-proofs` that restricted work cannot read |
 | `HF_TOKEN` (Read only, Workspace) | the session's capability |
-| `HF_HUB_DISABLE_XET=1` (macOS) | Xet there trusts only the Keychain, so uploads use LFS |
+| `HF_HUB_DISABLE_XET=1` (macOS, Windows) | Xet there trusts only the system's store, so uploads use LFS |
 
 - The capability lasts as long as the session's lifetime, so detached jobs
   keep it; the Cloud pass behind it can end sooner. If the broker's port is

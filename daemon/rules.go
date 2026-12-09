@@ -852,13 +852,14 @@ func ran(own string, words []string) int {
 
 // psParameter returns the name in w and whether w is a PowerShell parameter:
 // one that starts with -, /, an en, em or horizontal dash, or // from bash,
-// whose runtime passes it as /, with perhaps one more dash after it.
+// whose runtime passes it as /, with perhaps one more dash after it. A / word
+// with another / or \ is a path, which bash's runtime makes C:/x.
 func psParameter(w string) (string, bool) {
 	if rest, ok := strings.CutPrefix(w, "//"); ok {
 		w = "/" + rest
 	}
 	r, n := utf8.DecodeRuneInString(w)
-	if r != '/' && !dash(r) || len(w) == n {
+	if r != '/' && !dash(r) || len(w) == n || r == '/' && strings.ContainsAny(w[n:], `/\`) {
 		return "", false
 	}
 	name := w[n:]
