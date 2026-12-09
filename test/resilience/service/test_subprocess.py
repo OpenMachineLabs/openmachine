@@ -7,6 +7,7 @@ from openmachine_access.foundation.sanitize import Fault
 from openmachine_access.service import processes
 
 
+@unittest.skipIf(sys.platform == "win32", "Unix only")
 class SubprocessTests(unittest.TestCase):
     def test_reply_and_deadline_are_bounded(self):
         self.assertEqual(processes.run([sys.executable, "-c", 'print("bounded")']).stdout, "bounded\n")

@@ -16,6 +16,7 @@ from openmachine_access.service import maintenance, payload
 from test.support.service_cases import FIRST, ServiceCaseFixture
 
 
+@unittest.skipIf(sys.platform == "win32", "Unix only")
 class MaintenanceProcessTests(ServiceCaseFixture, unittest.TestCase):
     def test_detached_process_keeps_the_inherited_lock_and_the_original_record(self):
         self.manage("install", identity=FIRST, source=self.source, sha256=self.digest)
