@@ -82,9 +82,6 @@ jobs:
                 python=true pin=true windows=true ;;  # the release version, which test/device reads
               requirements.lock|scripts/runtime-inputs.json|scripts/check_licenses.py|THIRD_PARTY_LICENSES.md)
                 licenses=true ;;
-              # Core, tested here on Windows only (the quality workflow tests it elsewhere).
-              access/*|test/*)
-                windows=true ;;
               # The connector and repository files.
               connector/*|pyproject.toml|scripts/premerge.py|scripts/run_tests.py)
                 ;;
@@ -94,6 +91,9 @@ jobs:
                 go=true python=true licenses=true verifier=true pin=true windows=true ;;
               .github/*|assets/*|docs/*|*.md|LICENSE|NOTICE|.gitignore)
                 ;;
+              # Core, tested here on Windows only (the quality workflow tests it elsewhere).
+              access/*|test/*)
+                windows=true ;;
               *)
                 go=true python=true licenses=true verifier=true pin=true windows=true ;;
             esac
