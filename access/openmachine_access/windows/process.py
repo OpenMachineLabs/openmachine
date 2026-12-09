@@ -9,7 +9,8 @@ import subprocess
 from openmachine_access.foundation.sanitize import Fault
 
 MAX_COMMAND_LINE = 32767  # Windows' limit, in UTF-16 units with the closing NUL.
-QUOTED = frozenset(" \t\n\r\\\"{'?*~")  # What makes Git for Windows' quote_arg_msys2 quote an argument.
+# What the MSYS runtime would change unquoted: quote_arg_msys2's characters and the glob's [, (, ) and }.
+QUOTED = frozenset(" \t\n\r\\\"{}'?*~[()")
 UTF8 = 65001
 TOKEN_QUERY, TOKEN_ADJUST_DEFAULT = 0x0008, 0x0080
 TOKEN_USER, TOKEN_OWNER = 1, 4
@@ -26,8 +27,9 @@ advapi32.SetTokenInformation.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c
 
 
 def quote(argument: str) -> str:
-    """One argument that the MSYS runtime reads back unchanged, quoted as quote_arg_msys2 does."""
-    if argument and QUOTED.isdisjoint(argument):
+    """One argument that the MSYS runtime reads back unchanged, quoted as quote_arg_msys2 does; it reads an unquoted
+    @word as a file of arguments."""
+    if argument and argument[0] != "@" and QUOTED.isdisjoint(argument):
         return argument
     return '"' + argument.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
@@ -53,7 +55,7 @@ def start(program: Path, line: str, environment: dict) -> subprocess.Popen:
         if not code_page(UTF8):
             raise ctypes.WinError(ctypes.get_last_error())
     _own_files()
-    os.environ.update(environment)  # Inherited, as a copy would upper-case every name, as os.environ does here.
+    os.environ.update(environment)  # Inherited: a copy of os.environ would upper-case every name.
     return subprocess.Popen(line, executable=program, stdin=0, stdout=1, stderr=2, cwd=Path.home())
 
 

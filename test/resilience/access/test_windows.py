@@ -81,6 +81,15 @@ class WindowsSessionTests(unittest.TestCase):
                 reply, _, code, out, err = self.session(EXEC | {"command": command})
                 self.assertEqual((reply["status"], code, out), ("admitted", 0, command), err)
 
+    def test_a_lone_word_reaches_bash_unchanged(self):
+        """Unquoted, the MSYS runtime would read @file as a file of arguments: bash would run echo."""
+        words = self.root.resolve() / "words"
+        words.write_text("echo changed")
+        command = "@" + words.as_posix()
+        reply, _, _, out, err = self.session(EXEC | {"command": command})
+        self.assertEqual((reply["status"], out), ("admitted", ""), err)
+        self.assertIn(command + ": No such file or directory", err)
+
     def test_a_command_windows_cannot_take_is_refused_before_anything_runs(self):
         marker = self.root / "ran"
         reply, _, code, _, err = self.session(EXEC | {"command": f"printf x > {marker.as_posix()} # " + "x" * 32767})
