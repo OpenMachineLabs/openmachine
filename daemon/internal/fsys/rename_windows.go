@@ -13,7 +13,13 @@ import (
 // for up to 2 s while another program has the file open without sharing its
 // deletion, as antivirus and indexers do.
 func Rename(from, to string) error {
-	return retry(func() error { return os.Rename(from, to) })
+	return retry(func() error {
+		err := os.Rename(from, to)
+		if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+			os.Chmod(to, 0o600) // Windows replaces no read-only file
+		}
+		return err
+	})
 }
 
 // ReadFile is os.ReadFile, retried for up to 2 s while a Rename replaces
@@ -34,9 +40,6 @@ func retry(do func() error) error {
 		err := do()
 		if err == nil || !errors.Is(err, windows.ERROR_SHARING_VIOLATION) && !errors.Is(err, windows.ERROR_ACCESS_DENIED) || time.Now().After(deadline) {
 			return err
-		}
-		if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
-			os.Chmod(to, 0o600) // Windows replaces no read-only file
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
