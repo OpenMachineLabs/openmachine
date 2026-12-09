@@ -103,6 +103,7 @@ func Run(ctx context.Context, core Core) error {
 	} else if err != nil {
 		return err
 	}
+	defer st.lock.Close() // so the state can be taken again, or removed on Windows
 	dir := filepath.Join(core.Home, ".local/state/openmachine-connector")
 	id, err := ReadIdentity(dir)
 	if err != nil {
