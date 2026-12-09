@@ -10,7 +10,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"syscall"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -49,14 +48,11 @@ func (d *daemon) writeConfig() {
 }
 
 func (d *daemon) config(l Lease) error {
-	exe, err := os.Executable()
-	if err == nil {
-		exe, err = filepath.EvalSymlinks(exe)
-	}
+	exe, err := omClient()
 	if err != nil {
 		return err
 	}
-	known := d.state.path("known_hosts")
+	known := sshPath(d.core.Home, d.state.path("known_hosts"))
 	for _, p := range []string{exe, d.state.Dir} {
 		if strings.ContainsAny(p, "\"\n\r") {
 			return fmt.Errorf("unsupported path %q", p)
@@ -66,7 +62,7 @@ func (d *daemon) config(l Lease) error {
 	config.WriteString("# Open Machine Code hosts, generated from Cloud; do not edit.\n")
 	block := func(pattern, target, extra string) {
 		fmt.Fprintf(&config, "\nMatch host %s\n%s", pattern, extra)
-		fmt.Fprintf(&config, "  ProxyCommand %s proxy -state %s %s\n", tokens(quote(exe)), tokens(quote(d.state.Dir)), target)
+		fmt.Fprintf(&config, "  ProxyCommand %s proxy -state %s %s\n", tokens(proxyQuote(exe)), tokens(proxyQuote(d.state.Dir)), target)
 		fmt.Fprintf(&config, "  UserKnownHostsFile \"%s\"\n  GlobalKnownHostsFile none\n  StrictHostKeyChecking yes\n  CheckHostIP no\n  UpdateHostKeys no\n", tokens(known))
 		config.WriteString("  ForwardAgent no\n  ForwardX11 no\n  IdentityAgent none\n  PubkeyAuthentication no\n" +
 			"  PasswordAuthentication no\n  KbdInteractiveAuthentication no\n  GSSAPIAuthentication no\n" +
@@ -133,8 +129,8 @@ func Include(home, dir string) error {
 	if _, err := st.read(includeRecord, 64); !errors.Is(err, os.ErrNotExist) {
 		return err // nil: done before
 	}
-	config := st.path("ssh_config")
-	// The path is absolute, since Include resolves ~ by HOME, and holds no quote or glob.
+	config := sshPath(home, st.path("ssh_config"))
+	// The path holds no quote or glob.
 	if strings.ContainsAny(config, "\"\\\n\r*?[") {
 		return fmt.Errorf("unsupported path %q", config)
 	}
@@ -156,7 +152,7 @@ func prepend(dir, line string) error {
 	if err != nil {
 		return err
 	}
-	if !fi.IsDir() || fi.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) {
+	if !fi.IsDir() || !ownedByUser(dir, fi) {
 		return errors.New("~/.ssh is not a directory of this user")
 	}
 	var old []byte
@@ -165,7 +161,7 @@ func prepend(dir, line string) error {
 		if fi.Mode()&os.ModeSymlink != 0 {
 			return nil
 		}
-		if !fi.Mode().IsRegular() || fi.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) {
+		if !fi.Mode().IsRegular() || !ownedByUser(filepath.Join(dir, "config"), fi) {
 			return errors.New("~/.ssh/config is not a file of this user")
 		}
 		if fi.Size() > 1<<20 {

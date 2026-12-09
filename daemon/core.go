@@ -9,10 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"syscall"
+	"slices"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
 // Core runs Core's access launcher, the one boundary through which Code work
@@ -22,6 +20,8 @@ type Core struct {
 	Python string   // Core's interpreter
 	Args   []string // optional --config and --state-dir for Core
 	Home   string   // HOME for Core, so its control paths cover this daemon's state
+	Login  string   // on Windows, the login name sessions run as
+	Bash   string   // on Windows, the bundled bash's folder
 }
 
 // coreRequest is one channel's launch request, Core access protocol 4.
@@ -72,12 +72,14 @@ func (e *coreDenied) Error() string {
 const launchTimeout = 30 * time.Second // Core's own launch steps are bounded by about 15 s
 
 func (c Core) command(ctx context.Context, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, c.Python, append(append([]string{"-I", "-m", "openmachine_access"}, c.Args...), args...)...)
-	// Nothing of this daemon's environment, such as the network library's
-	// process-wide settings, reaches Core or the command.
-	cmd.Env = []string{"HOME=" + c.Home, "PATH=/usr/bin:/bin:/usr/sbin:/sbin"}
-	cmd.Dir = "/"
+	cmd := exec.CommandContext(ctx, c.Python, c.argv(args...)[1:]...)
+	c.prepare(cmd)
 	return cmd
+}
+
+// argv is Core's access launcher with args.
+func (c Core) argv(args ...string) []string {
+	return slices.Concat([]string{c.Python}, coreFlags, c.Args, args)
 }
 
 // coreCapabilities is what Core's access launcher says it supports.
@@ -131,9 +133,7 @@ func (c Core) Folders(request []byte) (json.RawMessage, error) {
 	cmd.Stdin = bytes.NewReader(request)
 	out := &bounded{max: maxFolders}
 	cmd.Stdout = out
-	// Ending it ends what it started too.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	group(cmd) // ending it ends what it started too
 	cmd.WaitDelay = time.Second
 	if err := cmd.Run(); err != nil {
 		return nil, err
@@ -158,95 +158,43 @@ func (b *bounded) Write(p []byte) (int, error) {
 	return b.buf.Write(p)
 }
 
-// session starts one channel's command with IO on stdio and returns it once
-// Core admitted it. The launcher leads its own session, apart from the
-// daemon's, as Core expects; signals sent to it are forwarded to the command.
-func (c Core) session(r coreRequest, stdio [3]*os.File) (*exec.Cmd, error) {
-	pair, err := socketpair()
-	if err != nil {
-		return nil, err
-	}
-	parent, child := pair[0], pair[1]
-	defer parent.Close()
-	cmd := c.command(context.Background(), "session", "--control-fd", "3")
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdio[0], stdio[1], stdio[2]
-	cmd.ExtraFiles = []*os.File{child}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	err = cmd.Start()
-	child.Close()
-	if err != nil {
-		return nil, &coreDenied{"launcher_unavailable", "Core's access launcher could not start", "known_no_effect"}
-	}
+// admit sends r on control, Core's control channel, and returns the PID Core
+// reports, once Core admitted it, or why nothing ran, or that it may be
+// running. launcher is Core's process, or what started it, which admit waits
+// for unless Core admitted r.
+func admit(control *os.File, r coreRequest, launcher *exec.Cmd) (int, error) {
 	b, _ := json.Marshal(r)
-	if err := parent.SetDeadline(time.Now().Add(launchTimeout)); err != nil {
-		go cmd.Wait() // closing parent ends the launcher before any request reached it
-		return nil, err
+	if err := control.SetDeadline(time.Now().Add(launchTimeout)); err != nil {
+		go launcher.Wait() // closing control ends the launcher before any request reached it
+		return 0, err
 	}
 	var reply struct {
 		Status string     `json:"status"`
+		PID    int        `json:"pid"` // the command's, on Windows
 		Error  coreDenied `json:"error"`
 	}
-	_, err = parent.Write(append(b, '\n'))
+	_, err := control.Write(append(b, '\n'))
 	if err == nil {
 		var line []byte
-		line, err = bufio.NewReaderSize(parent, 4096).ReadSlice('\n')
+		line, err = bufio.NewReaderSize(control, 4096).ReadSlice('\n')
 		if err == nil {
 			err = json.Unmarshal(line, &reply)
 		}
 	}
 	switch {
 	case err == nil && reply.Status == "admitted":
-		return cmd, nil
+		return reply.PID, nil
 	case err == nil && reply.Status == "denied" && reply.Error.Effect == "known_no_effect":
-		cmd.Wait()
-		return nil, &reply.Error
+		launcher.Wait()
+		return 0, &reply.Error
 	}
 	// The command may be running: it stays in its lifetime, never replayed or killed.
-	go cmd.Wait()
+	go launcher.Wait()
 	if err == nil && reply.Status == "denied" {
-		return nil, &coreDenied{reply.Error.Code, reply.Error.Message, "effect_unknown"}
+		return 0, &coreDenied{reply.Error.Code, reply.Error.Message, "effect_unknown"}
 	}
-	return nil, &coreDenied{"launch_unverified", "the launch was not acknowledged; the command may be running in its lifetime", "effect_unknown"}
+	return 0, &coreDenied{"launch_unverified", "the launch was not acknowledged; the command may be running in its lifetime", "effect_unknown"}
 }
 
-// socketpair returns a connected close-on-exec pair, made under the fork lock
-// so no concurrently started command inherits it. The first end is ours and
-// non-blocking, so its deadlines apply; the second is the child's.
-func socketpair() ([2]*os.File, error) {
-	syscall.ForkLock.RLock()
-	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
-	if err == nil {
-		unix.CloseOnExec(fds[0])
-		unix.CloseOnExec(fds[1])
-		err = unix.SetNonblock(fds[0], true)
-	}
-	syscall.ForkLock.RUnlock()
-	if err != nil {
-		if fds[0] != 0 {
-			unix.Close(fds[0])
-			unix.Close(fds[1])
-		}
-		return [2]*os.File{}, err
-	}
-	return [2]*os.File{os.NewFile(uintptr(fds[0]), "control"), os.NewFile(uintptr(fds[1]), "control")}, nil
-}
-
-// control runs f on c's descriptor without changing its blocking mode.
-func control(c syscall.Conn, f func(fd uintptr) error) error {
-	raw, err := c.SyscallConn()
-	if err != nil {
-		return err
-	}
-	var ferr error
-	if err := raw.Control(func(fd uintptr) { ferr = f(fd) }); err != nil {
-		return err
-	}
-	return ferr
-}
-
-// setSize sets a terminal's window size.
-func setSize(master *os.File, cols, rows uint32) error {
-	return control(master, func(fd uintptr) error {
-		return unix.IoctlSetWinsize(int(fd), unix.TIOCSWINSZ, &unix.Winsize{Col: uint16(min(cols, 0xffff)), Row: uint16(min(rows, 0xffff))})
-	})
-}
+// errLauncher is Core's access launcher that did not start.
+var errLauncher = &coreDenied{"launcher_unavailable", "Core's access launcher could not start", "known_no_effect"}

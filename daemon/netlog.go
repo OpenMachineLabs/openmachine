@@ -27,7 +27,14 @@ func RedactNetwork(line, home, authKey string) string {
 	line = authKeyForm.ReplaceAllString(line, "$1-[key]")
 	line = urlQueryForm.ReplaceAllString(line, "$1?[query]")
 	if home != "" && home != "/" {
-		line = strings.ReplaceAll(line, home+"/", "~/")
+		forms := []string{home + "/"}
+		if len(home) > 3 && home[1] == ':' && home[2] == '\\' { // a Windows profile, also as Go and Git Bash write it
+			slashed := strings.ReplaceAll(home, `\`, "/")
+			forms = []string{home + `\`, slashed + "/", "/" + strings.ToLower(home[:1]) + slashed[2:] + "/"}
+		}
+		for _, form := range forms {
+			line = strings.ReplaceAll(line, form, "~"+form[len(form)-1:])
+		}
 	}
 	return line
 }

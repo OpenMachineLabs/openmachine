@@ -9,7 +9,8 @@ import (
 
 // Card is what a person who opens a terminal on this machine reads first: the
 // machine m names, the session's permission, whether its commands are
-// recorded, and m's Console links. Unless term is dumb it is coloured, and also
+// recorded, and m's Console links, and on Windows how to run PowerShell and cmd
+// and tips for agents. Unless term is dumb it is coloured, and also
 // boxed when every name it prints is printable ASCII and the box fits in cols
 // columns, 0 counting as 80. Its lines end "\r\n". Every string it prints is
 // cleaned first, a link that is not a plain https address is left out, and a
@@ -87,6 +88,11 @@ func Card(m *Machine, mode string, folders []string, recorded bool, system, term
 		if strings.HasPrefix(link[1], "https://") && len(link[1]) <= 2048 && strings.IndexFunc(link[1], func(r rune) bool { return r <= ' ' || r > '~' }) < 0 {
 			line(append([]string{"", indent}, append(label(link[0], pad), "", link[1])...)...)
 		}
+	}
+	if system == "Windows" {
+		line(append([]string{"", indent}, append(label("Shell", pad), "", "bash; PowerShell: powershell -NoProfile -Command '…'; cmd: cmd //c …")...)...)
+		line(append([]string{"", indent}, append(label("Tips", pad), "", "MSYS_NO_PATHCONV=1 keeps /x arguments; run a .bat with cmd //c x.bat; "+
+			"python may be the Microsoft Store stub; servers on 127.0.0.1 avoid the firewall prompt")...)...)
 	}
 	line()
 	return b.String()

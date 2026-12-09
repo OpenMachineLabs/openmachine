@@ -23,7 +23,6 @@ import (
 	"unicode/utf8"
 
 	shapes "github.com/OpenMachineLabs/openmachine/daemon/internal/secret"
-	"golang.org/x/sys/unix"
 )
 
 // The bounds of a machine's log.
@@ -256,7 +255,7 @@ func (l *Log) open() (err error) {
 
 // create opens the queue's file whose first place is first, making it durably if it is new.
 func (l *Log) create(first int64) (*os.File, error) {
-	f, err := os.OpenFile(filepath.Join(l.dir, strconv.FormatInt(first, 10)), os.O_RDWR|os.O_APPEND|os.O_CREATE|unix.O_NOFOLLOW, 0o600)
+	f, err := openFile(filepath.Join(l.dir, strconv.FormatInt(first, 10)), os.O_RDWR|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, err
 	}

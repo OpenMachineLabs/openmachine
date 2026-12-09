@@ -39,8 +39,7 @@ func StateDir(home string) string { return filepath.Join(home, ".local/state/ope
 const GitHubRouting = "github-routing"
 
 const (
-	codePort   = 22
-	socketName = "daemon.sock"
+	codePort = 22
 	// proxyGrace bounds a ProxyCommand's stream once its side has ended, as when
 	// ssh is killed: SSH needs no half-close, and a vanished target answers none.
 	proxyGrace = 5 * time.Second
@@ -157,6 +156,10 @@ func run(ctx context.Context, core Core, id *Identity, st *state) error {
 	if u.Uid == "0" && runtime.GOOS != "linux" {
 		return errors.New("native: OM SSH runs only as a non-root user")
 	}
+	name := u.Username
+	if runtime.GOOS == "windows" {
+		name = core.Login // Windows names the account DOMAIN\name
+	}
 	own, err := st.device(id.DeviceID, id.stored)
 	if err != nil {
 		return err
@@ -173,7 +176,7 @@ func run(ctx context.Context, core Core, id *Identity, st *state) error {
 	if err != nil {
 		return err
 	}
-	d := &daemon{id: id, state: st, device: own, core: core, user: u.Username, signer: signer, log: OpenLog(own.path("log"), id.DeviceID, id.Key),
+	d := &daemon{id: id, state: st, device: own, core: core, user: name, signer: signer, log: OpenLog(own.path("log"), id.DeviceID, id.Key),
 		netlog: newNetLog(core.Home), coreRead: make(chan struct{}), conns: map[*conn]struct{}{}, streams: map[io.Closer]struct{}{}, lifetimes: map[binding]*lifetime{}}
 	d.allowed.Store(&map[string]bool{})
 	d.holds = NewHolds(func(target string, open bool) (bool, error) {
@@ -321,10 +324,7 @@ func (d *daemon) route(caps coreCapabilities) {
 		d.github = &githubRouting{gh.broker, gh.client, caps.Client}
 		return
 	}
-	client, err := os.Executable()
-	if err == nil {
-		client, err = filepath.EvalSymlinks(client)
-	}
+	client, err := omClient()
 	if caps.GitHub != "include" || err != nil {
 		if err != nil {
 			log.Printf("native: GitHub broker: %v", err)
@@ -384,6 +384,22 @@ func (d *daemon) Lease() (*Lease, error) {
 
 // Devices returns the machines of the last lease's view.
 func (d *daemon) Devices() []ViewDevice { return d.authority.Devices() }
+
+// alias is the name other machines' ssh gives this one: its alias in the
+// account view, or else its name.
+func (d *daemon) alias() string {
+	for _, v := range d.Devices() {
+		if v.DeviceID == d.id.DeviceID && v.Alias != nil {
+			return *v.Alias
+		}
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.applied != nil && d.applied.Machine != nil {
+		return clean(d.applied.Machine.Name)
+	}
+	return "this-machine"
+}
 
 // Approval returns the last lease's approval, if any.
 func (d *daemon) Approval() *Approval { return d.authority.Approval() }
@@ -718,19 +734,6 @@ func disconnected(where string) error {
 	return fmt.Errorf("%s is disconnected from Open Machine", where)
 }
 
-// listenProxy opens the daemon's owner-only socket for local ProxyCommands.
-func (d *daemon) listenProxy() (*net.UnixListener, error) {
-	path := d.state.path(socketName)
-	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSocket != 0 {
-		os.Remove(path) // a previous daemon's; this one holds the state lock
-	}
-	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
-	if err == nil {
-		err = os.Chmod(path, 0o600)
-	}
-	return ln, err
-}
-
 // SocketDeadline bounds a request on the daemon's socket until its answer, or
 // its folder check, starts; tests shorten it before a daemon starts.
 var SocketDeadline = 30 * time.Second
@@ -741,9 +744,9 @@ var SocketDeadline = 30 * time.Second
 // JSON line now and one after every change, until the client closes, and
 // "decide" with Cloud's answer to the person's decision, for processes of this
 // user only.
-func (d *daemon) serveProxy(ln *net.UnixListener, deadline time.Duration) {
+func (d *daemon) serveProxy(ln net.Listener, deadline time.Duration) {
 	for {
-		uc, err := ln.AcceptUnix()
+		uc, err := ln.Accept()
 		if errors.Is(err, net.ErrClosed) {
 			return
 		} else if err != nil {
@@ -752,7 +755,7 @@ func (d *daemon) serveProxy(ln *net.UnixListener, deadline time.Duration) {
 		}
 		go func() {
 			defer uc.Close()
-			if uid, err := peerUID(uc); err != nil || uid != uint32(os.Getuid()) {
+			if !sameUser(uc) {
 				return
 			}
 			uc.SetDeadline(time.Now().Add(deadline))
@@ -845,7 +848,7 @@ func (d *daemon) serveProxy(ln *net.UnixListener, deadline time.Duration) {
 // second to answer, so a check that waited still gets its answer. It needs no
 // lease: it is local and reads only metadata. Any failure answers
 // folders_unavailable.
-func (d *daemon) folders(uc *net.UnixConn, r io.Reader) []byte {
+func (d *daemon) folders(uc net.Conn, r io.Reader) []byte {
 	request, err := io.ReadAll(io.LimitReader(r, maxFolders+1))
 	if err == nil && len(request) <= maxFolders {
 		d.foldersMu.Lock()

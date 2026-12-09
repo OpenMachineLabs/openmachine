@@ -315,4 +315,15 @@ func TestRedactNetwork(t *testing.T) {
 			t.Errorf("RedactNetwork(%q) = %q, want %q", tc.line, got, tc.want)
 		}
 	}
+	// A Windows profile in the three forms its programs write.
+	for line, want := range map[string]string{
+		`state C:\Users\alice\.local\state\x`: `state ~\.local\state\x`,
+		"git C:/Users/alice/repo":             "git ~/repo",
+		"bash /c/Users/alice/repo":            "bash ~/repo",
+		`other C:\Users\alicex\file`:          `other C:\Users\alicex\file`,
+	} {
+		if got := daemon.RedactNetwork(line, `C:\Users\alice`, key); got != want {
+			t.Errorf("RedactNetwork(%q) = %q, want %q", line, got, want)
+		}
+	}
 }

@@ -14,7 +14,7 @@ import (
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/skills"
-	"golang.org/x/sys/unix"
+	"golang.org/x/term"
 )
 
 // Memory is om memory: what an agent tried and learned on this computer, kept as files
@@ -44,14 +44,8 @@ func memoryTerminal(stdin io.Reader, stdout io.Writer) *memory.Terminal {
 		return nil
 	}
 	t := &memory.Terminal{
-		Raw: func() (func(), error) { return rawMode(in) },
-		Size: func() (int, int, error) {
-			size, err := unix.IoctlGetWinsize(int(out.Fd()), unix.TIOCGWINSZ)
-			if err != nil {
-				return 0, 0, err
-			}
-			return int(size.Col), int(size.Row), nil
-		},
+		Raw:  func() (func(), error) { return rawMode(in) },
+		Size: func() (int, int, error) { return term.GetSize(int(out.Fd())) },
 	}
 	if runtime.GOOS == "darwin" && os.Getenv("SSH_CONNECTION") == "" {
 		t.Copy = func(s string) error {
@@ -79,20 +73,11 @@ func feed(cmd *exec.Cmd, s string) error {
 // rawMode has the terminal f pass each key as it is typed, with no echo, line editing or
 // signals, and returns what sets it back.
 func rawMode(f *os.File) (func(), error) {
-	t, err := unix.IoctlGetTermios(int(f.Fd()), getTermios)
+	saved, err := term.MakeRaw(int(f.Fd()))
 	if err != nil {
 		return nil, err
 	}
-	saved := *t
-	t.Iflag &^= unix.IGNBRK | unix.BRKINT | unix.PARMRK | unix.ISTRIP | unix.INLCR | unix.IGNCR | unix.ICRNL | unix.IXON
-	t.Oflag &^= unix.OPOST
-	t.Lflag &^= unix.ECHO | unix.ECHONL | unix.ICANON | unix.ISIG | unix.IEXTEN
-	t.Cflag = t.Cflag&^(unix.CSIZE|unix.PARENB) | unix.CS8
-	t.Cc[unix.VMIN], t.Cc[unix.VTIME] = 1, 0
-	if err := unix.IoctlSetTermios(int(f.Fd()), setTermios, t); err != nil {
-		return nil, err
-	}
-	return func() { unix.IoctlSetTermios(int(f.Fd()), setTermios, &saved) }, nil
+	return func() { term.Restore(int(f.Fd()), saved) }, nil
 }
 
 // AccountHome is the home the user database names for the user om runs as. It is never

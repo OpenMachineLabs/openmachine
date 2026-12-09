@@ -5,8 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-
-	"golang.org/x/sys/unix"
 )
 
 // MaxDaemonLog bounds daemon.log; one earlier file, daemon.log.1, is kept. Tests shorten it.
@@ -17,11 +15,8 @@ var MaxDaemonLog int64 = 1 << 20
 // agent, so why it is not connected can be read. A supervisor that keeps the
 // log, as systemd or om's shell kind does, keeps it alone.
 func LogDiscarded(dir string) {
-	var stderr, null unix.Stat_t
-	if err := unix.Fstat(2, &stderr); err == nil {
-		if unix.Stat(os.DevNull, &null) != nil || stderr.Mode&unix.S_IFMT != unix.S_IFCHR || stderr.Rdev != null.Rdev {
-			return
-		}
+	if !stderrDiscarded() {
+		return
 	}
 	log.SetOutput(&daemonLog{path: filepath.Join(dir, "daemon.log")})
 }
@@ -59,7 +54,7 @@ func (l *daemonLog) Write(b []byte) (int, error) {
 }
 
 func (l *daemonLog) open() bool {
-	f, err := os.OpenFile(l.path, os.O_WRONLY|os.O_APPEND|os.O_CREATE|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0o600)
+	f, err := openFile(l.path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
 		return false
 	}

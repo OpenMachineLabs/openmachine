@@ -15,10 +15,9 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
-	"golang.org/x/sys/unix"
+	"golang.org/x/term"
 )
 
 // GitCredential is om git-credential, a session's only Git credential helper for its broker
@@ -79,11 +78,7 @@ type brokerRefusal struct {
 // agent's output is not.
 func terminal(w io.Writer) bool {
 	f, ok := w.(*os.File)
-	if ok {
-		_, err := unix.IoctlGetTermios(int(f.Fd()), getTermios)
-		ok = err == nil
-	}
-	return ok
+	return ok && term.IsTerminal(int(f.Fd()))
 }
 
 // approve says that the command waits for its person's approval, and waits, through the broker,
@@ -186,7 +181,7 @@ func readProof(dir, capability string) (string, bool) {
 	if !filepath.IsAbs(dir) || !proofValue.MatchString(capability) {
 		return "", false
 	}
-	f, err := os.OpenFile(filepath.Join(dir, capability), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := openFile(filepath.Join(dir, capability), os.O_RDONLY, 0)
 	if err != nil {
 		return "", false
 	}

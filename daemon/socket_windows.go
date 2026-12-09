@@ -1,0 +1,63 @@
+package daemon
+
+import (
+	"errors"
+	"net"
+	"regexp"
+	"slices"
+	"time"
+
+	"github.com/tailscale/go-winio"
+	"golang.org/x/sys/windows"
+)
+
+// pipeName is om's pipe, a new one at each daemon start, which the file
+// pipe in its state names.
+var pipeName = regexp.MustCompile(`^\\\\\.\\pipe\\openmachine-om-[0-9a-f]{32}$`)
+
+// listenProxy opens om's pipe, which only SYSTEM and this account can open
+// and no remote client, and names it in the state.
+func (d *daemon) listenProxy() (net.Listener, error) {
+	sddl, err := accountSDDL()
+	if err != nil {
+		return nil, err
+	}
+	name := `\\.\pipe\openmachine-om-` + random()
+	ln, err := winio.ListenPipe(name, &winio.PipeConfig{SecurityDescriptor: sddl, MessageMode: true})
+	if err == nil {
+		if err = d.state.write("pipe", []byte(name)); err != nil {
+			ln.Close()
+		}
+	}
+	return ln, err
+}
+
+// sameUser is true: the pipe's DACL admits only SYSTEM and this account.
+func sameUser(net.Conn) bool { return true }
+
+// dialDaemon connects to the daemon whose state is in dir, through the
+// pipe its state names, when an administrator or SYSTEM owns that pipe, as
+// the elevated daemon's are.
+func dialDaemon(dir string) (daemonConn, error) {
+	name, err := (&state{Dir: dir}).read("pipe", 64)
+	if err != nil || !pipeName.Match(name) {
+		return nil, errors.New("the Open Machine Code service is not running on this computer")
+	}
+	timeout := 5 * time.Second
+	c, err := winio.DialPipe(string(name), &timeout)
+	if err != nil {
+		return nil, errors.New("the Open Machine Code service is not running on this computer")
+	}
+	sd, err := windows.GetSecurityInfo(windows.Handle(c.(interface{ Fd() uintptr }).Fd()), windows.SE_KERNEL_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err == nil {
+		var owner *windows.SID
+		if owner, _, err = sd.Owner(); err == nil && !slices.Contains([]string{"S-1-5-32-544", "S-1-5-18"}, owner.String()) {
+			err = errors.New("om's pipe is not owned by an administrator")
+		}
+	}
+	if err != nil {
+		c.Close()
+		return nil, err
+	}
+	return c.(daemonConn), nil
+}
