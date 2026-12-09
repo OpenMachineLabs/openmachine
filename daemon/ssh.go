@@ -522,7 +522,7 @@ func (s *session) check(adm *admission, kind, line string) (script []byte, err e
 	if stop == nil && s.tty != nil { // a terminal is a conversation, which only a lock stops
 		stop = rules.Check("shell", "", d.core.Home)
 	}
-	if stop == nil && rules != nil && (kind == "shell" && s.tty == nil || kind == "exec" && SendsScript(line)) {
+	if stop == nil && rules != nil && (kind == "shell" && s.tty == nil || kind == "exec" && SendsScript(line, d.core.Home)) {
 		if script = s.hold(); script != nil {
 			stop = rules.Check("exec", string(script), d.core.Home)
 		} else {
