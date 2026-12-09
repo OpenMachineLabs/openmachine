@@ -123,7 +123,8 @@ func stderrDiscarded() bool { return true }
 func nodeDir(dir string) error { return private(dir) }
 
 // logDir checks the log's folder as private does, but an unsafe one leaves om
-// running with an empty log, so its error is the connector's, not T7.
+// running with an empty log, so its error is the connector's, not the line
+// that says om stopped.
 func logDir(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
