@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -132,8 +133,12 @@ func TestJoinStatus(t *testing.T) {
 		home := runDaemon(t, cloud.URL, "dev_join", "exit 1")
 		waitFor(t, 20*time.Second, "network_unreachable", func() bool { return status(t, home) == "network_unreachable" })
 		line := logs.String()
+		refused := "connection refused"
+		if runtime.GOOS == "windows" {
+			refused = "actively refused" // Windows' words for it
+		}
 		if !strings.Contains(line, "the private network's control cannot be reached within 2s: fetch control key") ||
-			!strings.Contains(line, "connection refused") {
+			!strings.Contains(line, refused) {
 			t.Errorf("the log does not say why: %s", line)
 		}
 		// The node's own log is there too, with no secret and no home.
@@ -258,12 +263,15 @@ func TestDaemonLog(t *testing.T) {
 	t.Run("a discarded standard error", func(t *testing.T) {
 		home, _ := start(t, nil)
 		waitFor(t, 15*time.Second, "the log", func() bool { return strings.Contains(file(home, "daemon.log"), why) })
-		if fi, err := os.Stat(filepath.Join(daemon.StateDir(home), "daemon.log")); err != nil || fi.Mode().Perm() != 0o600 {
+		if fi, err := os.Stat(filepath.Join(daemon.StateDir(home), "daemon.log")); err != nil || runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 { // Windows has no modes
 			t.Errorf("daemon.log: %v, %v", fi.Mode(), err)
 		}
 	})
 
 	t.Run("a kept standard error", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("NOT RUN: on Windows the daemon always logs to daemon.log")
+		}
 		var stderr syncBuffer
 		home, _ := start(t, &stderr)
 		waitFor(t, 15*time.Second, "the log", func() bool { return strings.Contains(stderr.String(), why) })
