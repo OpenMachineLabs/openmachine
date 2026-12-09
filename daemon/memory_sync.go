@@ -100,12 +100,8 @@ type memoryFailure struct {
 // NewMemorySync returns the memory sync of the machine m, whose device is deviceID, on the
 // person's store in home.
 func NewMemorySync(home, deviceID string, m SkillsMachine, t SkillsTimes) *MemorySync {
-	self := filepath.Join(home, ".local", "bin", "om")
-	if os.Getuid() == 0 {
-		self = "/usr/local/bin/om"
-	}
 	return &MemorySync{reporter: reporter{m: m, device: deviceID, t: t.filled(10*time.Second, 10*time.Minute), wake: make(chan struct{}, 1)},
-		home: home, self: self, list: memory.NewListing(home), pulled: map[string]string{}, failed: map[string]*memoryFailure{}}
+		home: home, self: hookOM(home), list: memory.NewListing(home), pulled: map[string]string{}, failed: map[string]*memoryFailure{}}
 }
 
 // Frame is told what one of Cloud's frames says of the account's memory.

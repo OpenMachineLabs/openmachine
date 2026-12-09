@@ -104,6 +104,15 @@ func setSize(master *os.File, cols, rows uint32) error {
 	})
 }
 
+// hookOM is the om that memory setup writes into agents' hooks: the link on PATH that
+// om's install makes.
+func hookOM(home string) string {
+	if os.Getuid() == 0 {
+		return "/usr/local/bin/om"
+	}
+	return filepath.Join(home, ".local", "bin", "om")
+}
+
 // omClient is the om other programs run: this one.
 func omClient() (string, error) {
 	exe, err := os.Executable()

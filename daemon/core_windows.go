@@ -3,6 +3,7 @@ package daemon
 import (
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -232,6 +233,15 @@ func assign(job windows.Handle, pid int) error {
 func RootOM() (string, error) {
 	dir, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0)
 	return filepath.Join(dir, "OpenMachine", "om.exe"), err
+}
+
+// hookOM is the om that memory setup writes into agents' hooks: the root om.exe, with /.
+func hookOM(string) string {
+	om, err := omClient()
+	if err != nil {
+		log.Printf("native: memory sync: %v", err)
+	}
+	return om
 }
 
 // omClient is the om other programs run: the root om.exe, with /.
