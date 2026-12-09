@@ -40,7 +40,7 @@ func Proxy(state, host string, stdin io.Reader, stdout io.Writer) error {
 	if err != nil || line != "ok\n" {
 		return errors.New("the Open Machine Code service did not answer")
 	}
-	if _, err := fmt.Fprintf(c, "OM-APP %s\r\n", App(os.Getppid(), process)); err != nil {
+	if _, err := fmt.Fprintf(c, "OM-APP %s\r\n", App(os.Getppid(), Process)); err != nil {
 		return err
 	}
 	c.SetDeadline(time.Time{})

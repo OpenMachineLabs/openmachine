@@ -31,7 +31,7 @@ func Memory(self, home, dir string, args []string, stdin io.Reader, stdout, stde
 // MemoryBy names, in each file om memory writes, the agent tool that runs om and om's release.
 // Tests replace it.
 var MemoryBy = func() (tool, release string) {
-	return Tool(os.Getppid(), os.Getenv, process), version()
+	return Tool(os.Getppid(), os.Getenv, Process), version()
 }
 
 // memoryTerminal is the terminal om memory view draws on, or nil when standard input or
@@ -80,11 +80,17 @@ func rawMode(f *os.File) (func(), error) {
 	return func() { term.Restore(int(f.Fd()), saved) }, nil
 }
 
-// AccountHome is the home the user database names for the user om runs as. It is never
-// $HOME, which a Read only or Workspace session sets to its sandbox home: there om memory
-// reads the person's store, and cannot write it.
+// AccountHome is the home the user database names for the user om runs as, on Windows the
+// profile folder of its account. It is never $HOME, which a Read only or Workspace session
+// sets to its sandbox home: there om memory reads the person's store, and cannot write it.
 func AccountHome() (string, error) {
-	u, err := user.LookupId(strconv.Itoa(os.Getuid()))
+	var u *user.User
+	var err error
+	if runtime.GOOS == "windows" {
+		u, err = user.Current() // from om's token: Windows has no uid
+	} else {
+		u, err = user.LookupId(strconv.Itoa(os.Getuid()))
+	}
 	if err == nil && !filepath.IsAbs(u.HomeDir) {
 		err = fmt.Errorf("its home %q is not an absolute path", u.HomeDir)
 	}

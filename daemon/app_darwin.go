@@ -8,9 +8,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// process reads a process's parent, name and arguments from sysctl; an
+// Process reads a process's parent, name and arguments from sysctl; an
 // unreadable one has no parent.
-func process(pid int) (parent int, name string, args []string) {
+func Process(pid int) (parent int, name string, args []string) {
 	k, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
 	if err != nil {
 		return 0, "", nil
