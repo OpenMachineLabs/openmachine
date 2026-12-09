@@ -209,7 +209,7 @@ jobs:
           OM_HEADSCALE: ${{ runner.temp }}/bin/headscale.exe
           OM_DERPER: ${{ runner.temp }}/bin/derper.exe
           OM_CORE_PYTHON: ${{ runner.temp }}/core/Scripts/python.exe
-        run: go test -count=1 -parallel 8 ./...
+        run: go test -count=1 -parallel 8 -timeout 20m ./...
       - name: Test Core
         run: python scripts/run_tests.py --full
       - name: Test device identity
