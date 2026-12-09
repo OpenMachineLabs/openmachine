@@ -185,7 +185,30 @@ jobs:
         run: |
           go vet ./...
           go build ./cmd/om
+      - name: Restore pinned Headscale and DERP
+        id: tailnet-bin
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/bin
+          key: tailnet-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/device.yml', 'go.mod') }}
+      - name: Install pinned Headscale and DERP
+        if: steps.tailnet-bin.outputs.cache-hit != 'true'
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          GOBIN="$RUNNER_TEMP/bin" go install github.com/juanfont/headscale/cmd/headscale@v0.29.8
+          GOBIN="$RUNNER_TEMP/bin" go install "tailscale.com/cmd/derper@$(go list -m -f '{{.Version}}' tailscale.com)"
+      - name: Install Core for om's session tests
+        run: |
+          python -m venv "$RUNNER_TEMP/core"
+          "$RUNNER_TEMP/core/Scripts/python.exe" -m pip install -r requirements.lock
+          "$RUNNER_TEMP/core/Scripts/python.exe" -m pip install --no-deps --no-build-isolation .
+      # The session tests run om's two daemons over a real Headscale and DERP, with Core.
       - name: Test om
+        env:
+          OM_HEADSCALE: ${{ runner.temp }}/bin/headscale.exe
+          OM_DERPER: ${{ runner.temp }}/bin/derper.exe
+          OM_CORE_PYTHON: ${{ runner.temp }}/core/Scripts/python.exe
         run: go test -count=1 -parallel 8 ./...
       - name: Test Core
         run: python scripts/run_tests.py --full
