@@ -312,14 +312,20 @@ func (d *daemon) readCore(ctx context.Context) {
 // whether Core takes a team's machine.
 func (d *daemon) route(caps coreCapabilities) {
 	d.githubMu.Lock()
-	defer d.githubMu.Unlock()
-	d.team = caps.Team == "include"
-	if caps.HuggingFace == "include" && d.hf == nil {
-		hf, err := NewHuggingFace(d.id.Origin, d.id.DeviceID, d.id.Key, CloudClient, d.device.Dir, d.state.path("huggingface-routing"),
-			d.state.path("huggingface-proofs"), d.passBinding)
-		if err != nil {
+	start := caps.HuggingFace == "include" && d.hf == nil
+	d.githubMu.Unlock()
+	var hf *HuggingFace
+	if start { // outside the lock, which sessions take: on Windows it asks the Hub first, for up to 30 s
+		var err error
+		if hf, err = NewHuggingFace(d.id.Origin, d.id.DeviceID, d.id.Key, CloudClient, d.device.Dir, d.state.path("huggingface-routing"),
+			d.state.path("huggingface-proofs"), d.passBinding); err != nil {
 			log.Printf("native: Hugging Face broker: %v", err)
 		}
+	}
+	d.githubMu.Lock()
+	defer d.githubMu.Unlock()
+	d.team = caps.Team == "include"
+	if start {
 		d.hf = hf
 	}
 	if gh := d.github; gh != nil {
