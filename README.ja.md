@@ -72,7 +72,7 @@ ssh gpu-01.om
 
 | 約束 | コード |
 | --- | --- |
-| **開けるポートは不要。** マシン同士はプライベートに、エンドツーエンドで暗号化されてつながります。 | [`connector/`](connector) |
+| **ポート開放は不要。** マシン同士はプライベートに、エンドツーエンドで暗号化されてつながります。 | [`connector/`](connector) |
 | **メモリはローカルに。** マシン間で直接同期されます。私たちが見ることはありません。 | [`daemon/internal/memory/`](daemon/internal/memory), [`daemon/memory_sync.go`](daemon/memory_sync.go) |
 | **私たちのクラウドでは何も実行しません。** すべてのコマンドはあなた自身のマシンで実行されます。 | [`access/`](access), [`daemon/ssh.go`](daemon/ssh.go) |
 | **オープンソース。** このリポジトリのコードがあなたのマシンで動き、Apache 2.0 で公開されています。 | [`LICENSE`](LICENSE) |

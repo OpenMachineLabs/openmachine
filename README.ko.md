@@ -7,7 +7,7 @@
 ### 모든 작업이 AI를 더 똑똑하게 만듭니다
 
 OpenMachine은 모든 AI 에이전트를 위한 하나의 메모리입니다.<br />
-완전히 로컬에서. 코드와 ML을 위해 만들었습니다.
+완전히 로컬에서 실행됩니다. 코드와 ML을 위해 만들었습니다.
 
 <a href="https://openmachine.app/download"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/button-download-dark.svg" /><img src="assets/button-download-light.svg" height="36" alt="Download OpenMachine" /></picture></a>
 <a href="https://console.openmachine.app"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/button-console-dark.svg" /><img src="assets/button-console-light.svg" height="36" alt="Open the Console" /></picture></a>
@@ -27,7 +27,7 @@ OpenMachine은 모든 AI 에이전트를 위한 하나의 메모리입니다.<br
   <img src="assets/readme-hero.webp" width="1000" alt="Claude Code가 om memory에 있는 내용에서 출발해 gpu-01과 gpu-02에서 vision-v5를 파인튜닝합니다. 배운 내용은 om memory view에 나타납니다." />
 </p>
 
-<p align="center">Claude Code, Codex, Gemini CLI, GitHub Copilot, OpenCode 그리고 <a href="https://openmachine.app/docs/features/memory#the-agents">9개 더</a>와 함께 작동합니다.</p>
+<p align="center">Claude Code, Codex, Gemini CLI, GitHub Copilot, OpenCode 외 <a href="https://openmachine.app/docs/features/memory#the-agents">9개</a> 에이전트와 함께 작동합니다.</p>
 
 ## 작동 방식
 
@@ -73,7 +73,7 @@ ssh gpu-01.om
 | 약속 | 코드 |
 | --- | --- |
 | **열어야 할 포트가 없습니다.** 머신끼리 비공개로, 종단 간 암호화되어 연결됩니다. | [`connector/`](connector) |
-| **메모리는 로컬에 남습니다.** 머신 사이에서 직접 동기화됩니다. 저희는 절대 보지 않습니다. | [`daemon/internal/memory/`](daemon/internal/memory), [`daemon/memory_sync.go`](daemon/memory_sync.go) |
+| **메모리는 로컬에 남습니다.** 머신 사이에서 직접 동기화됩니다. 저희는 볼 수 없습니다. | [`daemon/internal/memory/`](daemon/internal/memory), [`daemon/memory_sync.go`](daemon/memory_sync.go) |
 | **저희 클라우드에서는 아무것도 실행되지 않습니다.** 모든 명령은 내 머신에서 실행됩니다. | [`access/`](access), [`daemon/ssh.go`](daemon/ssh.go) |
 | **오픈 소스.** 이 저장소의 코드가 내 머신에서 실행되며 Apache 2.0으로 공개되어 있습니다. | [`LICENSE`](LICENSE) |
 

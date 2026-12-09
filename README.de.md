@@ -58,7 +58,7 @@ om memory setup
 
 Um es mit deinen anderen Rechnern zu teilen, wähle auch **Sync with my other machines** oder führe `om memory sync on` aus.
 
-**3. Arbeite wie gewohnt.** Deine Agenten beginnen jetzt jede Aufgabe mit dem, was frühere Aufgaben gelernt haben, und behalten, was sie lernen. Deine anderen Rechner erreichen sie über deren Namen:
+**3. Arbeite wie gewohnt.** Deine Agenten beginnen jetzt jede Aufgabe mit dem, was frühere Aufgaben gelernt haben, und behalten, was sie lernen. Sie erreichen deine anderen Rechner über deren Namen:
 
 ```bash
 ssh gpu-01.om
@@ -68,11 +68,11 @@ ssh gpu-01.om
 
 ## Deine Arbeit bleibt auf deinen Rechnern
 
-Jedes Versprechen hält Code in diesem Repository ein, du kannst es also prüfen.
+Jedes Versprechen wird durch Code in diesem Repository eingehalten, du kannst es also prüfen.
 
 | Versprechen | Der Code |
 | --- | --- |
-| **Keine Ports zu öffnen.** Deine Rechner erreichen einander privat, Ende-zu-Ende-verschlüsselt. | [`connector/`](connector) |
+| **Keine Portfreigaben nötig.** Deine Rechner erreichen einander privat, Ende-zu-Ende-verschlüsselt. | [`connector/`](connector) |
 | **Das Gedächtnis bleibt lokal.** Es wird direkt zwischen deinen Rechnern synchronisiert. Wir sehen es nie. | [`daemon/internal/memory/`](daemon/internal/memory), [`daemon/memory_sync.go`](daemon/memory_sync.go) |
 | **Nichts läuft in unserer Cloud.** Jeder Befehl läuft auf deinem eigenen Rechner. | [`access/`](access), [`daemon/ssh.go`](daemon/ssh.go) |
 | **Open Source.** Der Code in diesem Repository läuft auf deinen Rechnern und ist unter Apache 2.0 offen. | [`LICENSE`](LICENSE) |
