@@ -824,30 +824,53 @@ func (r *reader) inside(c *command, depth int) (made []*command) {
 }
 
 // ran returns where the string cmd or PowerShell runs begins in words, or 0:
-// after cmd's /c or /k, or after a prefix of PowerShell's -Command, or, for
+// after cmd's /c or /k, or after a prefix of PowerShell's -CommandWithArgs, or, for
 // powershell, at its first word that is no parameter or a parameter's value.
 func ran(own string, words []string) int {
 	for k := 1; k < len(words); k++ {
 		w := strings.Map(lower, words[k])
+		name, param := psParameter(w)
 		switch {
 		case own == "cmd":
 			if w == "/c" || w == "/k" || w == "//c" || w == "//k" {
 				return k + 1
 			}
-		case len(w) < 2 || w[0] != '-':
+		case !param:
 			if own == "powershell" {
 				return k
 			}
 			return 0 // pwsh's first such word is a script
-		case strings.HasPrefix("-command", w):
+		case strings.HasPrefix("commandwithargs", name) || name == "cwa":
 			return k + 1
-		case k+1 < len(words) && !strings.HasPrefix(words[k+1], "-") &&
-			slices.ContainsFunc(psValues, func(p string) bool { return strings.HasPrefix(p, w[1:]) }):
+		case k+1 < len(words) && !isPSParameter(words[k+1]) &&
+			slices.ContainsFunc(psValues, func(p string) bool { return strings.HasPrefix(p, name) }):
 			k++
 		}
 	}
 	return 0
 }
+
+// psParameter returns the name in w and whether w is a PowerShell parameter:
+// one that starts with -, /, an en, em or horizontal dash, or // from bash,
+// whose runtime passes it as /, with perhaps one more dash after it.
+func psParameter(w string) (string, bool) {
+	if rest, ok := strings.CutPrefix(w, "//"); ok {
+		w = "/" + rest
+	}
+	r, n := utf8.DecodeRuneInString(w)
+	if r != '/' && !dash(r) || len(w) == n {
+		return "", false
+	}
+	name := w[n:]
+	if r, n := utf8.DecodeRuneInString(name); dash(r) {
+		name = name[n:]
+	}
+	return name, true
+}
+
+func isPSParameter(w string) bool { _, ok := psParameter(w); return ok }
+
+func dash(r rune) bool { return r == '-' || r == '\u2013' || r == '\u2014' || r == '\u2015' }
 
 const letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
