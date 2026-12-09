@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"os/user"
@@ -14,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unsafe"
@@ -288,6 +291,17 @@ func startWindows(t *testing.T) *sessions {
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		t.Skip("NOT RUN: om runs elevated on Windows; run the tests elevated")
 	}
+	// A Hub that never answers the request that exports Windows' roots, which sessions do not wait for.
+	var asked, ended atomic.Bool
+	hub := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		asked.Store(true)
+		<-r.Context().Done()
+		ended.Store(true)
+	}))
+	t.Cleanup(func() { hub.CloseClientConnections(); hub.Close() })
+	saved := daemon.HubOrigin
+	daemon.HubOrigin = hub.URL
+	t.Cleanup(func() { daemon.HubOrigin = saved })
 	n := startNetwork(t)
 	profile, err := os.UserHomeDir()
 	if err != nil {
@@ -336,7 +350,12 @@ func startWindows(t *testing.T) *sessions {
 		t.Fatal(err)
 	}
 	login := u.Username[strings.LastIndex(u.Username, `\`)+1:] // DOMAIN\name
-	return startSessions(t, n, daemon.Core{Python: python, Args: []string{"--state-dir", t.TempDir()}, Login: login, Bash: bash}, profile)
+	h := startSessions(t, n, daemon.Core{Python: python, Args: []string{"--state-dir", t.TempDir()}, Login: login, Bash: bash}, profile)
+	if ended.Load() {
+		t.Fatal("ssh target.om ran only once om's request to the Hub ended")
+	}
+	waitFor(t, time.Minute, "om's request to the Hub", asked.Load)
+	return h
 }
 
 // dial connects to target.om as the client's ssh does, through the client's daemon.

@@ -67,6 +67,7 @@ type daemon struct {
 	githubMu  sync.Mutex
 	github    *githubRouting // the broker, or nil until Core answers and without its support
 	hf        *HuggingFace   // the Hugging Face broker, or nil until Core answers and without its support
+	hfStarts  bool           // the broker is starting
 	team      bool           // Core takes whether this is a team's machine
 	foldersMu sync.Mutex     // folder checks run one at a time
 	keyMu     sync.Mutex     // open_key is made once
@@ -312,22 +313,17 @@ func (d *daemon) readCore(ctx context.Context) {
 // whether Core takes a team's machine.
 func (d *daemon) route(caps coreCapabilities) {
 	d.githubMu.Lock()
-	start := caps.HuggingFace == "include" && d.hf == nil
+	start := caps.HuggingFace == "include" && d.hf == nil && !d.hfStarts
+	d.hfStarts = d.hfStarts || start
 	d.githubMu.Unlock()
-	var hf *HuggingFace
-	if start { // outside the lock, which sessions take: on Windows it asks the Hub first, for up to 30 s
-		var err error
-		if hf, err = NewHuggingFace(d.id.Origin, d.id.DeviceID, d.id.Key, CloudClient, d.device.Dir, d.state.path("huggingface-routing"),
-			d.state.path("huggingface-proofs"), d.passBinding); err != nil {
-			log.Printf("native: Hugging Face broker: %v", err)
-		}
+	if start && runtime.GOOS == "windows" {
+		go d.startHuggingFace() // it asks the Hub first, for up to 30 s, which sessions do not wait for
+	} else if start {
+		d.startHuggingFace()
 	}
 	d.githubMu.Lock()
 	defer d.githubMu.Unlock()
 	d.team = caps.Team == "include"
-	if start {
-		d.hf = hf
-	}
 	if gh := d.github; gh != nil {
 		d.github = &githubRouting{gh.broker, gh.client, caps.Client}
 		return
@@ -347,6 +343,19 @@ func (d *daemon) route(caps coreCapabilities) {
 	d.github = &githubRouting{b, client, caps.Client}
 }
 
+// startHuggingFace starts the Hugging Face broker outside the lock that
+// sessions take; after a failure, Core's next answer starts it again.
+func (d *daemon) startHuggingFace() {
+	hf, err := NewHuggingFace(d.id.Origin, d.id.DeviceID, d.id.Key, CloudClient, d.device.Dir, d.state.path("huggingface-routing"),
+		d.state.path("huggingface-proofs"), d.passBinding)
+	if err != nil {
+		log.Printf("native: Hugging Face broker: %v", err)
+	}
+	d.githubMu.Lock()
+	d.hf, d.hfStarts = hf, false
+	d.githubMu.Unlock()
+}
+
 // githubRouting returns the broker for shell and exec sessions once Core said it takes their Git
 // routing; it is nil while Core gives no answer or has no such support. A session started while
 // Core is first asked waits for its answer.
@@ -358,8 +367,8 @@ func (d *daemon) githubRouting() *githubRouting {
 }
 
 // huggingFace returns the Hugging Face broker once Core said it takes its environment; nil while
-// Core gives no answer or has no such support. A session started while Core is first asked waits for
-// its answer.
+// Core gives no answer, has no such support or, on Windows, the broker is starting. A session started
+// while Core is first asked waits for its answer.
 func (d *daemon) huggingFace() *HuggingFace {
 	<-d.coreRead
 	d.githubMu.Lock()
