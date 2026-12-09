@@ -142,23 +142,24 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
         self.assertIn(MISSING, err)
         self.assertIn(READ_ONLY, err)
 
-    @unittest.skipUnless(os.getuid() == 0, "requires root")
-    def test_root_has_no_capabilities_and_reads_no_system_secrets(self):
-        reply, code, out, err = self.session(self.lifetime(), command=(
-            "id -u; touch $HOME/mine && chown 1 $HOME/mine; echo chown=$?; mount -t tmpfs none /mnt; echo mount=$?; "
-            "cat /etc/shadow /etc/gshadow /etc/sudoers; ls -A /etc/sudoers.d | wc -l; echo x >> /etc/passwd; "
-            # Root owns the kernel's controls, and ownership alone would write them: the same value back.
-            "for control in kernel/core_pattern kernel/modprobe kernel/sysrq; do "
-            "cat /proc/sys/$control >> /proc/sys/$control || echo refused 1>&2; done; "
-            f"python3 -c {shlex.quote(WRITABLE_CONTROLS)}; true"))
-        self.assertEqual((reply["status"], code), ("admitted", 0), err)
-        self.assertEqual(out.split()[0], "0")
-        self.assertNotIn("chown=0", out)
-        self.assertNotIn("mount=0", out)
-        self.assertEqual(out.split()[3:], ["0"], out + err)  # Nothing of the secrets, and an empty directory.
-        self.assertIn(READ_ONLY, err)
-        self.assertEqual(err.count("refused"), 3, err)
-        self.assertNotIn("WRITABLE", out)
+    if sys.platform != "win32":
+        @unittest.skipUnless(os.getuid() == 0, "requires root")
+        def test_root_has_no_capabilities_and_reads_no_system_secrets(self):
+            reply, code, out, err = self.session(self.lifetime(), command=(
+                "id -u; touch $HOME/mine && chown 1 $HOME/mine; echo chown=$?; mount -t tmpfs none /mnt; echo mount=$?; "
+                "cat /etc/shadow /etc/gshadow /etc/sudoers; ls -A /etc/sudoers.d | wc -l; echo x >> /etc/passwd; "
+                # Root owns the kernel's controls, and ownership alone would write them: the same value back.
+                "for control in kernel/core_pattern kernel/modprobe kernel/sysrq; do "
+                "cat /proc/sys/$control >> /proc/sys/$control || echo refused 1>&2; done; "
+                f"python3 -c {shlex.quote(WRITABLE_CONTROLS)}; true"))
+            self.assertEqual((reply["status"], code), ("admitted", 0), err)
+            self.assertEqual(out.split()[0], "0")
+            self.assertNotIn("chown=0", out)
+            self.assertNotIn("mount=0", out)
+            self.assertEqual(out.split()[3:], ["0"], out + err)  # Nothing of the secrets, and an empty directory.
+            self.assertIn(READ_ONLY, err)
+            self.assertEqual(err.count("refused"), 3, err)
+            self.assertNotIn("WRITABLE", out)
 
     def test_the_unreadable_areas_and_the_control_paths_are_empty(self):
         for item in sandbox.HOME_DENIED:
