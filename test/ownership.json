@@ -14,7 +14,9 @@
         "access/openmachine_access/macos/sessions.py",
         "access/openmachine_access/restricted.py",
         "access/openmachine_access/rules.py",
-        "access/openmachine_access/sessions.py"
+        "access/openmachine_access/sessions.py",
+        "access/openmachine_access/windows/__init__.py",
+        "access/openmachine_access/windows/process.py"
       ],
       "tests": [
         "test/component/access/test_git.py",
@@ -25,6 +27,7 @@
         "test/component/access/test_sessions.py",
         "test/resilience/access/test_linux_sessions.py",
         "test/resilience/access/test_sessions.py",
+        "test/resilience/access/test_windows.py",
         "test/unit/access/test_sessions.py"
       ],
       "boundary_tests": []

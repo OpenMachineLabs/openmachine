@@ -168,6 +168,7 @@ sandbox, which stock Ubuntu does not allow until an administrator does; elsewher
 they are skipped, not passed. The Linux ones keep their files under the account's
 home, since the sandbox hides `/tmp`.
 Full Access sessions and management run on macOS and Linux; root cases run only
-where the runner is root, such as a disposable Linux container.
+where the runner is root, such as a disposable Linux container. Windows sessions
+run only on Windows, with Git for Windows in `C:\Program Files\Git` as their bash.
 Run installation checks only on authorized disposable resources, never against
 an account's real Core state.

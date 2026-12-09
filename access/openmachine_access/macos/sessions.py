@@ -46,7 +46,7 @@ def _restricted_profile(scope: "rules.Scope | None", state: Path, runtime: Path,
     control = list(dict.fromkeys([*rules.control_paths(state), state]))
     return seatbelt.profile(home=home, others=others, folders=[] if scope is None else scope.grants(), private=runtime,
                             control=control, denied=denied, exceptions=exceptions, executable=restricted._stable_client(),
-                            routing=[Path(os.path.realpath(path)) for path in rules.ROUTES.values()])
+                            routing=[Path(os.path.realpath(path)) for path in sessions.ROUTES.values()])
 
 
 def _admit_restricted(request: sessions.SessionRequest, account, state: Path) -> tuple:
@@ -75,7 +75,7 @@ def _admit_restricted(request: sessions.SessionRequest, account, state: Path) ->
             # Publish the marker before anything starts, so a failed save, a lost launcher or a stalled
             # spawner never leaves a running instance that no record names.
             instance = {"marker": uuid.uuid4().hex, "pid": None, "start": None, "client": str(restricted._stable_client()),
-                        "routes": sorted(rules.ROUTES)}
+                        "routes": sorted(sessions.ROUTES)}
             record["instances"].append(instance)
             lifetime.save(record)
             instance.update(_start_spawner(lifetime, text, runtime, instance["marker"]))
