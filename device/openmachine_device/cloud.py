@@ -1,7 +1,9 @@
 """Authenticated Cloud transport and retained device revocation."""
 
 import json
+import os
 import re
+import sys
 import time
 
 import httpx2 as httpx
@@ -37,7 +39,9 @@ def error_code(value: bytes) -> tuple[str | None, dict]:
 
 
 def new_client(**options) -> httpx.AsyncClient:
-    return httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=15, **options)
+    # On Windows om passes the proxy it chose for Cloud; elsewhere Cloud is reached directly.
+    proxy = os.environ.get("OPENMACHINE_PROXY") if sys.platform == "win32" else None
+    return httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=15, proxy=proxy or None, **options)
 
 
 class Cloud:

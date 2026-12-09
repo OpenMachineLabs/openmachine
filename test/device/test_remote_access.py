@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import AsyncMock, patch
@@ -65,6 +66,7 @@ class IntentPolicy(IntentFixture, unittest.TestCase):
             with self.assertRaises(ConnectorError):
                 remote_access.read_intent(path)
 
+    @unittest.skipIf(sys.platform == "win32", "Unix only")
     def test_missing_invalid_and_unsafe_intent_fail_closed_without_repair(self):
         self.path.chmod(0o644)
         self.assertFalse(remote_access.policy(self.config)["enabled"])
@@ -81,6 +83,16 @@ class IntentPolicy(IntentFixture, unittest.TestCase):
         self.assertFalse(remote_access.policy(self.config)["enabled"])
         self.assertFalse(self.path.exists())
         self.intent(True, 1)
+        original = self.path.with_name("original.json")
+        self.path.rename(original)
+        self.path.symlink_to(original)
+        self.assertFalse(remote_access.policy(self.config)["enabled"])
+        self.path.unlink()
+        os.link(original, self.path)
+        self.assertFalse(remote_access.policy(self.config)["enabled"])
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows only")
+    def test_windows_refuses_a_linked_intent(self):
         original = self.path.with_name("original.json")
         self.path.rename(original)
         self.path.symlink_to(original)
@@ -115,6 +127,7 @@ class ConnectionStates(IntentFixture, unittest.TestCase):
         self.update(device=self.config["device"], server="https://staging.example")
         self.assertNotEqual(owner.binding(), binding)
 
+    @unittest.skipIf(sys.platform == "win32", "Unix only")
     def test_each_state_in_order(self):
         self.update(enabled=True)
         self.assertEqual(self.state(), ("ready", None))
