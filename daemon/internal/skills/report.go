@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
 )
 
 // What a report may hold.
@@ -117,7 +119,7 @@ func (s *Sync) LastAnswer() time.Time {
 // Changed reports whether skills.lock's bytes are other than those the daemon last read or
 // wrote: a command changed it, and a pass is due.
 func (s *Sync) Changed() bool {
-	data, err := os.ReadFile(s.store.lockFile())
+	data, err := fsys.ReadFile(s.store.lockFile())
 	if err != nil {
 		data = nil
 	}
@@ -126,7 +128,7 @@ func (s *Sync) Changed() bool {
 
 // read reads the lock as it is now, and remembers its bytes.
 func (s *Sync) read() (*lock, []byte, error) {
-	raw, err := os.ReadFile(s.store.lockFile())
+	raw, err := fsys.ReadFile(s.store.lockFile())
 	if errors.Is(err, fs.ErrNotExist) {
 		raw = nil
 	} else if err != nil {

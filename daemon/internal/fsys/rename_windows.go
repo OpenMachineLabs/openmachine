@@ -13,9 +13,25 @@ import (
 // for up to 2 s while another program has the file open without sharing its
 // deletion, as antivirus and indexers do.
 func Rename(from, to string) error {
+	return retry(func() error { return os.Rename(from, to) })
+}
+
+// ReadFile is os.ReadFile, retried for up to 2 s while a Rename replaces
+// the file, which Windows refuses a reader for that moment.
+func ReadFile(name string) (data []byte, err error) {
+	err = retry(func() error {
+		data, err = os.ReadFile(name)
+		return err
+	})
+	return data, err
+}
+
+// retry runs do until it succeeds, fails for a reason other than the
+// file's being in use, or 2 s have passed.
+func retry(do func() error) error {
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		err := os.Rename(from, to)
+		err := do()
 		if err == nil || !errors.Is(err, windows.ERROR_SHARING_VIOLATION) && !errors.Is(err, windows.ERROR_ACCESS_DENIED) || time.Now().After(deadline) {
 			return err
 		}

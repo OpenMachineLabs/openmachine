@@ -264,7 +264,7 @@ const (
 // readLock reads the lock at path. A missing one is an empty lock; whether its skills were
 // lost with it is its caller's to find.
 func readLock(path string) (*lock, int) {
-	data, err := os.ReadFile(path)
+	data, err := fsys.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return parseLock(nil)
 	} else if err != nil {
