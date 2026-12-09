@@ -50,14 +50,9 @@ func GitCredential(args []string, stdin io.Reader, stdout, stderr io.Writer) int
 		Username, Password string
 		brokerRefusal
 	}
-	ask := map[string]any{"path": request["path"], "interactive": terminal(stderr)}
+	ask := map[string]string{"path": request["path"]}
 	status, err := brokerCall(broker, "/v1/credential", ask, &reply, brokerTimeout)
 	if err == nil && reply.Error == "github_approval_required" {
-		if !terminal(stderr) && !reply.Again {
-			fmt.Fprintln(stderr, reply.Message)
-			fmt.Fprintln(stdout, "quit=1")
-			return 0
-		}
 		if message := approve(broker, reply.brokerRefusal, stderr); message != "" {
 			return quit(message)
 		}
@@ -76,13 +71,12 @@ func GitCredential(args []string, stdin io.Reader, stdout, stderr io.Writer) int
 
 // brokerRefusal is a broker's refusal, with what an approval needs.
 type brokerRefusal struct {
-	Error, Message, Request, Number string
-	ExpiresIn                       int64 `json:"expires_in"`
-	Again                           bool  // the request was refused here before and still waits
+	Error, Message, Request string
+	ExpiresIn               int64 `json:"expires_in"`
 }
 
-// terminal reports whether w is a terminal, where a person reads the command's output and can wait
-// for an approval; an AI agent's output is not.
+// terminal reports whether w is a terminal, where a person reads the command's output; an AI
+// agent's output is not.
 func terminal(w io.Writer) bool {
 	f, ok := w.(*os.File)
 	if ok {
@@ -92,20 +86,16 @@ func terminal(w io.Writer) bool {
 	return ok
 }
 
-// approve shows the number to choose to the person in the terminal, or that it waits to a command run
-// again without one, and waits, through the broker, until the request r names is approved (""),
-// refused or expired (what to show after "om: "), saying each StillEvery that it still waits.
+// approve says that the command waits for its person's approval, and waits, through the broker,
+// until the request r names is approved (""), refused or expired (what to show after "om: "),
+// saying each StillEvery that it still waits.
 func approve(broker string, r brokerRefusal, stderr io.Writer) string {
-	if terminal(stderr) {
-		io.WriteString(stderr, approvalLines(r.Number))
-	} else {
-		io.WriteString(stderr, waitingLine(r.Number))
-	}
+	io.WriteString(stderr, approvalLines)
 	deadline := time.Now().Add(time.Duration(r.ExpiresIn) * time.Second)
 	said := time.Now()
 	for left := time.Until(deadline); left > 0; left = time.Until(deadline) {
 		if time.Since(said) >= StillEvery {
-			io.WriteString(stderr, stillLine(r.Number, deadline))
+			io.WriteString(stderr, stillLine(deadline))
 			said = time.Now()
 		}
 		next := said.Add(StillEvery) // a call cut off then leaves the broker's own Cloud call going
@@ -388,10 +378,6 @@ func githubCall(broker string, ask, out any, stderr io.Writer) (int, error, int)
 	var r brokerRefusal
 	status, err := brokerCall(broker, "/v1/github", ask, &raw, brokerTimeout)
 	if err == nil && json.Unmarshal(raw, &r) == nil && r.Error == "github_approval_required" {
-		if !terminal(stderr) && !r.Again {
-			fmt.Fprintln(stderr, r.Message)
-			return status, nil, 1
-		}
 		if message := approve(broker, r, stderr); message != "" {
 			fmt.Fprintf(stderr, "om: %s\n", message)
 			return status, nil, 1

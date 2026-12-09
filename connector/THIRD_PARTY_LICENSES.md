@@ -1,12 +1,15 @@
 # Third-party licenses
 
-The library links these modules when built for macOS or Linux. Each module's
-license file is in its source at the listed version. Binary distributions must
-include those license texts. CI fails when this list differs from the build graph.
+The library links these modules when built for macOS, Linux or Windows. Each
+module's license file is in its source at the listed version. Binary
+distributions must include those license texts. CI fails when this list differs
+from the build graph.
 
 - `filippo.io/edwards25519` v1.2.0 (BSD-3-Clause)
+- `github.com/alexbrainman/sspi` v0.0.0-20250919150558-7d374ff0d59e (BSD-3-Clause)
 - `github.com/coder/websocket` v1.8.15 (ISC)
 - `github.com/creachadair/msync` v0.10.1 (BSD-2-Clause)
+- `github.com/dblohm7/wingoes` v0.0.0-20260526185140-fb298caac7ca (BSD-3-Clause)
 - `github.com/fxamacker/cbor/v2` v2.9.3 (MIT)
 - `github.com/gaissmai/bart` v0.29.0 (MIT)
 - `github.com/go-json-experiment/json` v0.0.0-20260820222146-c27c302e5fc3 (BSD-3-Clause)
@@ -23,6 +26,7 @@ include those license texts. CI fails when this list differs from the build grap
 - `github.com/pires/go-proxyproto` v0.15.0 (Apache-2.0)
 - `github.com/safchain/ethtool` v0.7.0 (Apache-2.0)
 - `github.com/tailscale/certstore` v0.1.1-0.20260409135935-3638fb84b77d (MIT)
+- `github.com/tailscale/go-winio` v0.0.0-20231025203758-c4f33415bf55 (MIT)
 - `github.com/tailscale/hujson` v0.0.0-20260727124030-b80ff77dac4f (BSD-3-Clause)
 - `github.com/tailscale/peercred` v0.0.0-20250107143737-35a0c7bd7edc (BSD-3-Clause)
 - `github.com/tailscale/web-client-prebuilt` v0.0.0-20260917222731-e0ed2d0d0fea (BSD-3-Clause)
@@ -39,5 +43,7 @@ include those license texts. CI fails when this list differs from the build grap
 - `golang.org/x/term` v0.48.0 (BSD-3-Clause)
 - `golang.org/x/text` v0.44.0 (BSD-3-Clause)
 - `golang.org/x/time` v0.16.0 (BSD-3-Clause)
+- `golang.zx2c4.com/wintun` v0.0.0-20230126152724-0fa3db229ce2 (MIT)
+- `golang.zx2c4.com/wireguard/windows` v1.0.1 (MIT)
 - `gvisor.dev/gvisor` v0.0.0-20261117040555-0303b2605d5e (Apache-2.0)
 - `tailscale.com` v1.106.3 (BSD-3-Clause)
