@@ -113,7 +113,9 @@ can.
 Rules are what an account blocks on its machines. They arrive in the lease, so
 its revision covers them; Core is not told.
 [`test/vectors/rules.json`](../test/vectors/rules.json) holds the built-in
-rules with their text and the cases every matcher must pass.
+rules with their text and the cases every matcher must pass;
+[`test/vectors/rules-windows.json`](../test/vectors/rules-windows.json) holds
+a Windows machine's cases.
 
 - `om` checks a new session after admitting it and before Core runs it: an
   `exec` by its command line, read as a POSIX shell reads it; a terminal, a
@@ -124,6 +126,9 @@ rules with their text and the cases every matcher must pass.
 - A rule reads only the command line. [SECURITY.md](../SECURITY.md) says what
   that does not cover. A script sent whole (`bash -s`), whose input ends within
   300 ms and 65,536 bytes, is checked as a line.
+- On Windows, `C:\x`, `C:/x` and `/c/x` are one path in a line and in a rule,
+  a name's case and `.exe` do not count, and the string that `cmd /c` or `/k`
+  or PowerShell's `-Command` runs is checked as a line.
 
 ## Logs
 

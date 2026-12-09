@@ -85,6 +85,12 @@ func (r *Rules) readable() bool {
 // Check returns what stops a session of kind with line, its exec command, on
 // the machine whose user's home is home, or nil. A shell, sftp or forward is
 // stopped only by the lock; nil rules stop nothing.
+//
+// A home with a drive, such as C:\Users\me, is a Windows machine's. There
+// C:\x, C:/x and /c/x are one path, in a line and in a rule, where \* is
+// still a star; a name's case and .exe do not count; and the string that
+// cmd /c or /k, PowerShell's -Command or powershell's first word that is no
+// parameter runs is read as a line, its \ kept.
 func (r *Rules) Check(kind, line, home string) *Stop {
 	if r == nil {
 		return nil
@@ -95,7 +101,7 @@ func (r *Rules) Check(kind, line, home string) *Stop {
 		}
 		return nil
 	}
-	commands, ok := parse(line)
+	commands, ok := parse(line, windowsHome(home))
 	if !ok {
 		return &Stop{Message: r.Head + ": This line is too long or too nested to check.\r\nSend it as shorter commands.\r\n"}
 	}
@@ -134,9 +140,10 @@ func (r *Rules) stop(title, note string, lock bool) *Stop {
 // SendsScript reports whether line runs what the connection's input holds:
 // anywhere in it, a pipe's included, a shell given no
 // -c and no file, su given no -c, or one of starts given nothing to run, such
-// as bash -euo pipefail, cd /srv && bash -s or sudo -i.
-func SendsScript(line string) bool {
-	commands, _ := parse(line)
+// as bash -euo pipefail, cd /srv && bash -s or sudo -i, on the machine whose
+// user's home is home.
+func SendsScript(line, home string) bool {
+	commands, _ := parse(line, windowsHome(home))
 	return slices.ContainsFunc(commands, func(c *command) bool {
 		own, words := runs(c), c.words
 		if shell, ok := starts[own]; ok {
@@ -211,6 +218,9 @@ var (
 	// the option letters that make them, if they need any, as --shell and
 	// --login do.
 	starts = map[string]string{"sudo": "is", "doas": "s", "systemd-run": "S", "run0": "", "pkexec": "", "chroot": ""}
+	// psValues holds the names and aliases of powershell's and pwsh's
+	// parameters that take the next word, which a prefix of one names.
+	psValues = strings.Fields("configurationfile configurationname custompipename ec encodedcommand ep executionpolicy if inputformat of outputformat psconsolefile settingsfile version wd windowstyle workingdirectory")
 )
 
 func set(words string) map[string]bool {
@@ -232,26 +242,32 @@ type command struct {
 	shell                   bool // it or its part is a shell
 	tidied                  []string
 	targeted                bool // a copy whose -t or --target-directory names what it writes
+	windows                 bool // a Windows machine runs it
 }
 
 func name(c *command) string {
 	if len(c.words) == 0 {
 		return ""
 	}
-	return c.words[0][strings.LastIndexByte(c.words[0], '/')+1:]
+	own := c.words[0]
+	if c.windows {
+		return strings.TrimSuffix(strings.Map(lower, own[strings.LastIndexAny(own, `/\`)+1:]), ".exe")
+	}
+	return own[strings.LastIndexByte(own, '/')+1:]
 }
 
 type reader struct {
 	found        []*command
 	words, steps int
+	windows      bool
 }
 
 type tooMuch struct{}
 
 // parse returns the commands line runs, or false for a line too long or too
 // nested to read; a reader that fails on a line refuses it.
-func parse(line string) (found []*command, ok bool) {
-	r := &reader{}
+func parse(line string, windows bool) (found []*command, ok bool) {
+	r := &reader{windows: windows}
 	defer func() {
 		if recover() != nil {
 			found, ok = nil, false
@@ -474,7 +490,7 @@ func (r *reader) read(line string, depth int, into []string) {
 		var c *command
 		var called []string
 		if len(words) > 0 || len(outs) > 0 || len(ins) > 0 {
-			c = &command{words: words, outs: outs, ins: ins, into: into, env: env, texts: texts}
+			c = &command{words: words, outs: outs, ins: ins, into: into, env: env, texts: texts, windows: r.windows}
 			r.keep(c)
 			mine = append(mine, c)
 			called = append(called, runs(c))
@@ -717,7 +733,7 @@ func (r *reader) inside(c *command, depth int) (made []*command) {
 		if depth >= maxDepth {
 			panic(tooMuch{})
 		}
-		one := &command{words: words[from:to:to], part: true, of: top}
+		one := &command{words: words[from:to:to], part: true, of: top, windows: r.windows}
 		r.keep(one)
 		made = append(made, one)
 		made = append(made, r.inside(one, depth+1)...)
@@ -800,8 +816,39 @@ func (r *reader) inside(c *command, depth int) (made []*command) {
 	} else if own == "eval" && len(words) > 1 {
 		mark(1)
 		r.read(strings.Join(words[1:], " "), depth+1, nil)
+	} else if c.windows && (own == "cmd" || own == "powershell" || own == "pwsh") {
+		if at := ran(own, words); at > 0 {
+			mark(at)
+			r.read(strings.ReplaceAll(strings.Join(words[at:], " "), `\`, `\\`), depth+1, nil) // cmd and PowerShell keep a \
+		}
 	}
 	return made
+}
+
+// ran returns where the string cmd or PowerShell runs begins in words, or 0:
+// after cmd's /c or /k, or after a prefix of PowerShell's -Command, or, for
+// powershell, at its first word that is no parameter or a parameter's value.
+func ran(own string, words []string) int {
+	for k := 1; k < len(words); k++ {
+		w := strings.Map(lower, words[k])
+		switch {
+		case own == "cmd":
+			if w == "/c" || w == "/k" || w == "//c" || w == "//k" {
+				return k + 1
+			}
+		case len(w) < 2 || w[0] != '-':
+			if own == "powershell" {
+				return k
+			}
+			return 0 // pwsh's first such word is a script
+		case strings.HasPrefix("-command", w):
+			return k + 1
+		case k+1 < len(words) && !strings.HasPrefix(words[k+1], "-") &&
+			slices.ContainsFunc(psValues, func(p string) bool { return strings.HasPrefix(p, w[1:]) }):
+			k++
+		}
+	}
+	return 0
 }
 
 const letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -1014,42 +1061,48 @@ func tidy(word string) string {
 }
 
 // alternative matches one word: -x by its letter, --x up to an =, anything
-// else as a glob.
-func alternative(alt, word string) bool {
+// else as a glob, on Windows slashed.
+func alternative(alt, word string, windows bool) bool {
 	if strings.HasPrefix(alt, "--") {
 		return equalLow(word, alt) || len(word) > len(alt) && word[len(alt)] == '=' && equalLow(word[:len(alt)], alt)
 	}
 	if len(alt) == 2 && alt[0] == '-' && isLetter(alt[1]) {
 		return len(word) > 1 && word[0] == '-' && word[1] != '-' && strings.IndexByte(word[1:], alt[1]) >= 0
 	}
+	if windows {
+		alt = slashed(alt)
+	}
 	return glob(alt, word)
 }
 
-func token(alts []string, word string) bool {
-	return slices.ContainsFunc(alts, func(alt string) bool { return alternative(alt, word) })
+func token(alts []string, word string, windows bool) bool {
+	return slices.ContainsFunc(alts, func(alt string) bool { return alternative(alt, word, windows) })
 }
 
 // holds reports whether p's first token matches c's name and every other
 // token its name or one of its later words.
 func holds(p Pattern, c *command) bool {
-	if len(c.words) == 0 || len(p.W) == 0 || !token(p.W[0], name(c)) {
+	if len(c.words) == 0 || len(p.W) == 0 || !token(p.W[0], name(c), c.windows) {
 		return false
 	}
 	top := c
 	if c.of != nil {
 		top = c.of
 	}
-	if p.Into != nil && !slices.ContainsFunc(top.into, func(one string) bool { return token(p.Into, one) }) {
+	if p.Into != nil && !slices.ContainsFunc(top.into, func(one string) bool { return token(p.Into, one, c.windows) }) {
 		return false
 	}
 	if c.tidied == nil {
 		c.tidied = []string{tidy(name(c))}
 		for _, w := range c.words[1:] {
+			if c.windows {
+				w = slashed(w)
+			}
 			c.tidied = append(c.tidied, tidy(w))
 		}
 	}
 	for _, alts := range p.W[1:] {
-		if !slices.ContainsFunc(c.tidied, func(w string) bool { return token(alts, w) }) {
+		if !slices.ContainsFunc(c.tidied, func(w string) bool { return token(alts, w, c.windows) }) {
 			return false
 		}
 	}
@@ -1076,9 +1129,36 @@ func expand(path, home string) string {
 	return path
 }
 
+// windowsHome reports whether home, the home of the machine's user, is a
+// Windows machine's: it begins with a drive.
+func windowsHome(home string) bool {
+	return len(home) > 2 && isLetter(home[0]) && home[1] == ':' && (home[2] == '\\' || home[2] == '/')
+}
+
+var backslashes = strings.NewReplacer(`\*`, `\*`, `\`, `/`)
+
+// slashed returns a word or pattern of a Windows machine as its rules compare
+// it: with / for each \ not before a *, /C for a drive's C: or C:/, and no
+// .exe at its end.
+func slashed(s string) string {
+	if strings.Contains(s, `\`) {
+		s = backslashes.Replace(s)
+	}
+	if len(s) > 1 && isLetter(s[0]) && s[1] == ':' && (len(s) == 2 || s[2] == '/') {
+		s = "/" + s[:1] + strings.TrimSuffix(s[2:], "/")
+	}
+	if len(s) > 4 && equalLow(s[len(s)-4:], ".exe") {
+		s = s[:len(s)-4]
+	}
+	return s
+}
+
 // names reports whether word names the path pattern: a bare name is any
 // piece of it, a path from / or ~ its start, any other path a run of pieces.
 func names(word, pattern, home string) bool {
+	if windowsHome(home) {
+		word, pattern, home = slashed(word), slashed(pattern), slashed(home)
+	}
 	text, rule := expand(word, home), expand(pattern, home)
 	if !strings.Contains(rule, "/") {
 		return slices.ContainsFunc(pieces(text), func(piece string) bool { return glob(pattern, piece) })
