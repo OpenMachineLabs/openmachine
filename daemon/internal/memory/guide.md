@@ -18,13 +18,13 @@ secret. Your own memory may keep it too; keep it here as well.
   work, such as how to report to them or how UI text reads. Find their
   decision for that area first: om memory query knowledge basis=user_stated
   --text WORDS. When one covers it, propose it anew, with its topic and
-  scope, --supersede ID --reason TEXT: keep each point of it that still
-  holds, with any name, label or number as the person gave it, and go no
-  wider than they said. --global when it holds for all their work;
-  workload: "NAME" only when it holds just for tasks of one kind, such as
-  Windows releases (reuse a kind brief names): brief then counts it under
-  its kind instead of listing it. A choice, plan or status of this task
-  goes in its task note.
+  scope (--global again if it names no project), --supersede ID --reason
+  TEXT: keep each point of it that still holds, with any name, label or
+  number as the person gave it, and go no wider than they said. --global
+  when it holds for all their work; workload: "NAME" only when it holds
+  just for tasks of one kind, such as Windows releases (reuse a kind brief
+  names): brief then counts it under its kind instead of listing it. A
+  choice, plan or status of this task goes in its task note.
 - A cause, a limit, a trap, the reason behind a fix: a note, or an inferred
   conclusion when later tasks should rely on it.
 - A measured result: read om memory guide experiment before you record runs.
