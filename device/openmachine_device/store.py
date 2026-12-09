@@ -68,7 +68,8 @@ def plain(path: Path, kind: int) -> bool:
 def private_directory(path: Path) -> None:
     # Existing paths are checked, never repaired by chmod or followed as links.
     if not path.exists() and not path.is_symlink():
-        path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        # On Windows a mode would replace the profile's permissions with ones om refuses: SYSTEM, Administrators, OWNER RIGHTS.
+        path.mkdir(**({} if WINDOWS else {"mode": 0o700}), parents=True, exist_ok=True)
     if WINDOWS:
         private = plain(path, stat.S_IFDIR)
     else:

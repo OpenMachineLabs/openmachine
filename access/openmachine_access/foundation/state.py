@@ -22,7 +22,8 @@ ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION = 5, 32
 def private_directory(path: Path) -> Path:
     if not path.is_absolute():
         raise Fault("invalid_state", "The state directory must be an absolute path.")
-    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # On Windows a mode would replace the profile's permissions with ones om refuses: SYSTEM, Administrators, OWNER RIGHTS.
+    path.mkdir(**({} if sys.platform == "win32" else {"mode": 0o700}), parents=True, exist_ok=True)
     info = path.lstat()
     if sys.platform == "win32":
         # The profile's permissions protect state on Windows; a link or junction would lead elsewhere.

@@ -9,6 +9,8 @@ import tempfile
 import unittest
 import uuid
 
+from openmachine_access.foundation.state import private_directory
+
 if sys.platform == "win32":
     import _winapi
     import msvcrt
@@ -45,6 +47,13 @@ class WindowsSessionTests(unittest.TestCase):
             running = core.poll() is None
         out, err = core.communicate(timeout=60)
         return reply, running, core.returncode, out.decode(), err.decode(errors="replace")
+
+    def test_state_folders_keep_the_profiles_permissions(self):
+        """A mode would give them SYSTEM, Administrators and OWNER RIGHTS only, which om refuses."""
+        (self.root / "plain").mkdir()
+        listed = [subprocess.run(["icacls", str(path)], capture_output=True, text=True, check=True).stdout.replace(str(path), "", 1)
+                  for path in (private_directory(self.root / "state"), self.root / "plain")]
+        self.assertEqual(listed[0], listed[1])
 
     def test_capabilities_and_sessions_offer_full_access_only(self):
         value = json.loads(subprocess.run([sys.executable, "-I", "-m", "openmachine_access", "capabilities"],

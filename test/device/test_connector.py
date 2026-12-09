@@ -189,6 +189,15 @@ class PrivateState(unittest.TestCase):
         self.assertEqual(os.listdir(elsewhere), [])
 
     @unittest.skipUnless(sys.platform == "win32", "Windows only")
+    def test_windows_state_keeps_the_profiles_permissions(self):
+        """A mode would give it SYSTEM, Administrators and OWNER RIGHTS only, which om refuses."""
+        self.store.write("config.json", {"version": 1})
+        (self.root / "plain").mkdir()
+        listed = [subprocess.run(["icacls", str(path)], capture_output=True, text=True, check=True).stdout.replace(str(path), "", 1)
+                  for path in (self.store.root, self.root / "plain")]
+        self.assertEqual(listed[0], listed[1])
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows only")
     def test_windows_retries_a_replace_while_the_file_is_open(self):
         """om opens state without FILE_SHARE_DELETE, which refuses a replace until it closes the file."""
         self.store.write("config.json", {"version": 1})
