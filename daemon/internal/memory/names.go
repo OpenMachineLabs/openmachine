@@ -153,7 +153,7 @@ func (c *command) settle(d *doc, o options) error {
 		if projects := c.recent(5); len(projects) > 0 {
 			recent = " (recent: " + strings.Join(projects, ", ") + ")"
 		}
-		say(`this folder belongs to no project. Add "project": "NAME" for the project this work was for%s, or run again with --global for a fact about a machine or one that holds in every project`, recent)
+		say(`this folder belongs to no project. Add "project": "NAME" for the project this work was for%s, or "project": "%s" for work of no project, or run again with --global for a fact about a machine or one that holds in every project`, recent, noProject)
 	case project == "" || c.ours(project, false):
 		if p, err := c.here(o.english); err != nil {
 			problems = append(problems, err.Error())
@@ -217,14 +217,18 @@ func (c *command) recent(n int) []string {
 	return projects
 }
 
+// noProject is the one project of work that belongs to no project, such as a personal errand.
+// Only a query lists it.
+const noProject = "no-project"
+
 // otherProject is a project a document names that is not this place's: as stored, in any case,
-// or a new one the person's --new-name admits.
+// noProject, or a new one the person's --new-name admits.
 func (c *command) otherProject(v string, admitted bool) (string, string) {
 	others := slices.DeleteFunc(c.stored("project"), func(p string) bool { return strings.EqualFold(p, c.project) })
 	if i := slices.IndexFunc(others, func(p string) bool { return strings.EqualFold(p, v) }); i >= 0 {
 		return others[i], ""
 	}
-	if admitted {
+	if admitted || v == noProject {
 		return v, ""
 	}
 	for _, p := range append([]string{c.project}, others...) {

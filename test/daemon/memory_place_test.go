@@ -212,11 +212,12 @@ func TestMemoryNoRemote(t *testing.T) {
 func TestMemoryNoProject(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
-	none := []string{m.home, filepath.Join(m.home, "Desktop"), filepath.Join(m.home, "Documents"), filepath.Join(m.home, "Downloads"), "/"}
-	for _, dir := range none[1:4] {
+	scratch := filepath.Join(m.home, "Library", "Application Support", "Claude", "scratch-workspaces", "a", "b", "scratch-2026-12-04-befd2a")
+	none := []string{m.home, filepath.Join(m.home, "Desktop"), filepath.Join(m.home, "Documents"), filepath.Join(m.home, "Downloads"), scratch, "/"}
+	for _, dir := range none[1:5] {
 		os.MkdirAll(dir, 0o700)
 	}
-	p1 := `this folder belongs to no project. Add "project": "NAME" for the project this work was for%s, or run again with --global for a fact about a machine or one that holds in every project`
+	p1 := `this folder belongs to no project. Add "project": "NAME" for the project this work was for%s, or "project": "no-project" for work of no project, or run again with --global for a fact about a machine or one that holds in every project`
 	m.dir = m.home
 	m.refused(fmt.Sprintf(p1, ""), memDoc(memNote), "record")
 	m.dir = filepath.Join(m.home, "inference")
@@ -246,6 +247,28 @@ func TestMemoryNoProject(t *testing.T) {
 	m.dir = m.home
 	if ids := memIDs(m.ok("", "query", "records", "project=")); len(ids) != len(none) {
 		t.Errorf("project= found %v", ids)
+	}
+	// Work of no project names no-project from any folder: no brief lists it, and one of no
+	// project counts it. It joins the folder an older om kept every project's facts in, and they
+	// still hold in every project. No group takes it by its name, nor asks to.
+	legacy := "K-20260101T000000.000000Z-00000001"
+	memPut(t, m.store, "no-project", "knowledge", legacy, "topic: \"t\"\nclaim: \"Older.\"\nbasis: \"user_stated\"\n")
+	m.ok("", "group", "no-project", "alpha")
+	m.dir = filepath.Join(m.home, "inference")
+	out := m.ok(memDoc(memNote, `project: "no-project"`), "record")
+	id := strings.Fields(out)[0]
+	if got := m.folderOf(id); got != "no-project" || strings.Contains(out, "group") {
+		t.Errorf("no-project was written in %s and printed %q", got, out)
+	}
+	if out := m.ok("", "brief"); strings.Contains(out, id) || !strings.Contains(out, legacy) || strings.Contains(out, "of no project") {
+		t.Errorf("a project's brief printed %q", out)
+	}
+	if out := m.conclude("no-sql", "x"); strings.Contains(out, "no-project") {
+		t.Errorf("no-sql's first write printed %q", out)
+	}
+	m.dir = m.home
+	if out := m.ok("", "brief"); strings.Contains(out, id) || !strings.Contains(out, "\n1 conclusions and notes of no project, unlisted (om memory query knowledge project=no-project --text WORDS, or query records, when your task may rely on one)\n") {
+		t.Errorf("a brief of no project printed %q", out)
 	}
 }
 

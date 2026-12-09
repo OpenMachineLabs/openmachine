@@ -1038,7 +1038,8 @@ here-document is asked about where the plain one is not.
   om memory propose --file conclusion.md   what holds, for later tasks to rely on
 om fills in your tool, and the project of the folder it runs in: run it in the
 task's folder, wherever the file is. Write project: "NAME" only to keep it for
-another project, and run with --global for what holds in every project.
+another project, project: "no-project" for work of no project, such as a
+personal errand, and run with --global for what holds in every project.
 A fact about one machine gives machine, its name (NAMES): what you keep may
 reach the person's other machines.
 

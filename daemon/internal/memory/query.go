@@ -318,12 +318,14 @@ func (c *command) brief() error {
 	}
 	var knowledge, runs []*doc
 	others := map[string]int{}
-	failed, waiting := 0, 0
+	failed, waiting, unplaced := 0, 0, 0
 	for _, d := range c.docs {
 		switch project := d.str("project"); {
 		case d.folder == "knowledge" && d.standing == "pending" && (project == "" || c.holds(d)): // as its query lists them
 			waiting++
 		case membership(d):
+		case c.place.none && shown(d) && project == noProject:
+			unplaced++
 		case d.folder == "knowledge" && shown(d) && tier(d) > 0:
 			knowledge = append(knowledge, d)
 		case d.folder == "knowledge" && live(d) && project == "" && d.str("machine") != "":
@@ -425,6 +427,9 @@ func (c *command) brief() error {
 			each = append(each, fmt.Sprintf("%s %d", machine, others[machine]))
 		}
 		fmt.Fprintf(&own, "facts about other machines: %s (%s memory query knowledge project= machine=NAME, when your task uses one)\n", strings.Join(each, ", "), c.self)
+	}
+	if unplaced > 0 {
+		fmt.Fprintf(&own, "%d conclusions and notes of no project, unlisted (%s memory query knowledge project=%s --text WORDS, or query records, when your task may rely on one)\n", unplaced, c.self, noProject)
 	}
 	c.print(&own, runs, 5, ": "+c.self+" memory query records"+arg)
 	if failed > 0 {

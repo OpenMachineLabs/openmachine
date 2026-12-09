@@ -449,11 +449,11 @@ func claimOf(p string, groups []string) string {
 
 // join follows a project's first write by this om: it puts the project in the group its name
 // starts with, or, once, asks the agent to ask the person whether to group it with the
-// projects named like it. A project named by its path is never matched by its name, and one
-// whose membership a file this om could not read may hold is left as it is.
+// projects named like it. A project named by its path, or noProject, is never matched by its
+// name, and one whose membership a file this om could not read may hold is left as it is.
 func (c *command) join(written *doc) {
 	p := written.str("project")
-	if p == "" || codedName.MatchString(p) {
+	if p == "" || p == noProject || codedName.MatchString(p) {
 		return
 	}
 	for _, d := range c.docs {
@@ -487,7 +487,7 @@ func (c *command) join(written *doc) {
 	in := map[string][]string{}
 	for _, q := range c.projects() {
 		m := current[strings.ToLower(q)]
-		if strings.EqualFold(q, p) || codedName.MatchString(q) || c.ours(q, false) || m != nil && len(groupsIn(m)) == 0 || nameKey(q) != w && !strings.HasPrefix(nameKey(q), w+"-") {
+		if strings.EqualFold(q, p) || q == noProject || codedName.MatchString(q) || c.ours(q, false) || m != nil && len(groupsIn(m)) == 0 || nameKey(q) != w && !strings.HasPrefix(nameKey(q), w+"-") {
 			continue
 		}
 		like = append(like, q)
