@@ -897,7 +897,7 @@ func (h *HuggingFace) refuseCloud(w http.ResponseWriter, r *http.Request, e *pas
 	}
 	t := topic(ce.Code)
 	if ce.Code == "huggingface_approval_required" && requestID.MatchString(ce.Request) {
-		t = "om-" + ce.Request // one request's number is printed once per process
+		t = "om-" + ce.Request // one request's text is printed once per process
 	}
 	refuseHub(w, r, ce.Status, read, t, ce.Message)
 }

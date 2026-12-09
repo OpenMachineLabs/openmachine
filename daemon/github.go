@@ -66,24 +66,17 @@ const notRouted = "GitHub does not go through Open Machine in this session"
 // requestExpired is Cloud's text when nobody approved a request in time, which om shows too.
 const requestExpired = "Nobody approved within 5 minutes. Nothing reached GitHub. Run the command again."
 
-// approvalLines is what a person waiting in a terminal is shown.
-func approvalLines(number string) string {
-	return "Open Machine needs your approval.\nChoose " + number + " in Desktop or the Console.\nWaiting up to 5 minutes…\n"
-}
-
-// waitingLine is what a command run again without a terminal, as by an agent that passed the number
-// on, shows as it waits.
-func waitingLine(number string) string {
-	return "Waiting for the user to choose " + number + " in Desktop or the Console…\n"
-}
+// approvalLines is what a command that waits for its person's approval shows, with or without a terminal.
+const approvalLines = "Open Machine needs your approval.\nAllow it in Desktop or the Console.\n" +
+	"Waiting up to 5 minutes. If this command stops, run it again.\n"
 
 // StillEvery is how often a wait says it still waits, so that an agent's silence timeout never ends
 // it and an agent whose command was stopped learns why; tests shorten it.
 var StillEvery = time.Minute
 
 // stillLine says a wait still lasts, with until's minutes left.
-func stillLine(number string, until time.Time) string {
-	return fmt.Sprintf("Still waiting for %s, %d min left. If this command stops, run it again.\n", number,
+func stillLine(until time.Time) string {
+	return fmt.Sprintf("Still waiting for your approval, %d min left. If this command stops, run it again.\n",
 		(time.Until(until)+time.Minute-1)/time.Minute)
 }
 
@@ -155,12 +148,11 @@ func (g *gitSession) context(parent context.Context) (context.Context, context.C
 
 // operation is one Git command's or om github call's access to one repository.
 type operation struct {
-	session     *gitSession
-	repository  string // owner/name, lowercase
-	actions     []string
-	refused     string // why the actions exclude push
-	interactive bool   // a person reads the command's output in a terminal, and can wait for an approval
-	expires     time.Time
+	session    *gitSession
+	repository string // owner/name, lowercase
+	actions    []string
+	refused    string // why the actions exclude push
+	expires    time.Time
 
 	mu      sync.Mutex
 	ticket  string
@@ -557,8 +549,7 @@ func (b *Broker) credential(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Path        string `json:"path"`
-		Interactive bool   `json:"interactive"`
+		Path string `json:"path"`
 	}
 	if json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&in) != nil {
 		fail(w, http.StatusBadRequest, "invalid_fields", "send the remote's path")
@@ -569,7 +560,7 @@ func (b *Broker) credential(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, "github_repository_unsupported", "Open Machine routes only github.com/OWNER/REPOSITORY remotes")
 		return
 	}
-	op := &operation{session: g, repository: strings.ToLower(m[1] + "/" + m[2]), interactive: in.Interactive, expires: time.Now().Add(operationTTL)}
+	op := &operation{session: g, repository: strings.ToLower(m[1] + "/" + m[2]), expires: time.Now().Add(operationTTL)}
 	op.actions, op.refused = allowed(g)
 	ctx, cancel := g.context(r.Context())
 	defer cancel()
@@ -856,7 +847,7 @@ func (b *Broker) git(w http.ResponseWriter, r *http.Request) {
 		}
 		b.asks(&e.cloudError)
 		if held != nil && e.Code == "github_approval_required" && slices.Contains(head, "side-band-64k") {
-			if message := b.approval(ctx, w, op, &e.cloudError, &answered); message != "" {
+			if message := b.approval(ctx, w, &e.cloudError, &answered); message != "" {
 				refusal(http.StatusForbidden, message)
 				return
 			}
@@ -894,9 +885,9 @@ func (c *counted) Read(p []byte) (int, error) {
 }
 
 // approval answers a side-band push of a team operation that Cloud refused until its person
-// approves it, e. In a terminal it says so in band 2, waits, and returns "" once the push may be
-// sent again; otherwise it passes Cloud's message on in band 2. Else it returns the refusal to show.
-func (b *Broker) approval(ctx context.Context, w http.ResponseWriter, op *operation, e *cloudError, answered *bool) string {
+// approves it, e: it says so in band 2, waits, and returns "" once the push may be sent again, else
+// the refusal to show.
+func (b *Broker) approval(ctx context.Context, w http.ResponseWriter, e *cloudError, answered *bool) string {
 	if !*answered {
 		w.Header().Set("Content-Type", "application/x-git-receive-pack-result")
 		w.Header().Set("Cache-Control", "no-store")
@@ -909,15 +900,7 @@ func (b *Broker) approval(ctx context.Context, w http.ResponseWriter, op *operat
 		}
 		http.NewResponseController(w).Flush()
 	}
-	switch {
-	case op.interactive:
-		say(approvalLines(e.Number))
-	case e.Again:
-		say(waitingLine(e.Number))
-	default:
-		say(e.Message + "\n")
-		return "approval needed"
-	}
+	say(approvalLines)
 	return b.approved(ctx, e, say)
 }
 
@@ -928,7 +911,7 @@ func (b *Broker) approved(ctx context.Context, e *cloudError, say func(string)) 
 	deadline := time.Now().Add(time.Duration(e.ExpiresIn) * time.Second)
 	for said := time.Now(); time.Now().Before(deadline); {
 		if time.Since(said) >= StillEvery {
-			say(stillLine(e.Number, deadline))
+			say(stillLine(deadline))
 			said = time.Now()
 		}
 		until := said.Add(StillEvery) // the call in flight goes on, and the next await shares it
@@ -949,8 +932,7 @@ func (b *Broker) approved(ctx context.Context, e *cloudError, say func(string)) 
 	return requestExpired
 }
 
-// asks keeps the request a refusal e names as one this broker may wait on, until it expires, and
-// marks e Again when it already was one.
+// asks keeps the request a refusal e names as one this broker may wait on, until it expires.
 func (b *Broker) asks(e *cloudError) {
 	if e.Code != "github_approval_required" || !requestID.MatchString(e.Request) {
 		return
@@ -958,8 +940,6 @@ func (b *Broker) asks(e *cloudError) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	maps.DeleteFunc(b.asked, func(_ string, until time.Time) bool { return time.Since(until) > time.Minute })
-	until, ok := b.asked[e.Request]
-	e.Again = ok && time.Now().Before(until)
 	b.asked[e.Request] = time.Now().Add(time.Duration(e.ExpiresIn) * time.Second)
 }
 
@@ -1301,16 +1281,17 @@ func (b *Broker) github(w http.ResponseWriter, r *http.Request) {
 		reply, err = io.ReadAll(io.LimitReader(res.Body, 4<<20))
 	}
 	var parsed struct {
-		Error  string          `json:"error"`
+		cloudError
 		Result json.RawMessage `json:"result"`
 	}
-	if err != nil || json.Unmarshal(reply, &parsed) != nil || (res.StatusCode == http.StatusOK) == (parsed.Error != "") {
+	if err != nil || json.Unmarshal(reply, &parsed) != nil || (res.StatusCode == http.StatusOK) == (parsed.Code != "") {
 		// A lost or unreadable reply: a pull request may have been created, a read had no effect.
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadGateway)
 		json.NewEncoder(w).Encode(map[string]string{"error": "cloud_unavailable", "message": "Open Machine lost Cloud's reply", "effect": effect})
 		return
 	}
+	b.asks(&parsed.cloudError) // a pull request may wait for its person's approval
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(res.StatusCode)
 	w.Write(reply)

@@ -964,15 +964,13 @@ func (d *daemon) dial(host string, target Host) (*connector.Conn, error) {
 }
 
 // cloudError is a request Cloud refused; one that waits for its person's approval names the
-// request, the number to choose and the seconds left, and an ended pass why it ended.
+// request and the seconds left, and an ended pass why it ended.
 type cloudError struct {
 	Status    int    `json:"-"`
 	Code      string `json:"error"`
 	Message   string `json:"message"`
 	Request   string `json:"request,omitempty"`
-	Number    string `json:"number,omitempty"`
 	ExpiresIn int64  `json:"expires_in,omitempty"`
-	Again     bool   `json:"again,omitempty"` // the broker refused the same request before, which still waits
 	Ended     string `json:"ended,omitempty"`
 }
 
