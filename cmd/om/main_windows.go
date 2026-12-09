@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 
 	"github.com/OpenMachineLabs/openmachine/daemon"
@@ -18,4 +20,11 @@ func init() {
 
 // self is the om.exe on PATH, which the commands om memory and om skills print, memory sync
 // and om memory setup name, whichever om runs.
-func self() string { return filepath.ToSlash(daemon.RootOM()) }
+func self() string {
+	om, err := daemon.RootOM()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "om:", err)
+		os.Exit(1)
+	}
+	return filepath.ToSlash(om)
+}

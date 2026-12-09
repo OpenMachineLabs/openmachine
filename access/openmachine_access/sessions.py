@@ -85,8 +85,8 @@ class GitHub(BaseModel):
                 or not re.fullmatch(r"[0-9a-f]{32}", os.path.basename(routing))):
             raise ValueError("github routing includes one file of the host's routing folder")
         if sys.platform == "win32":
-            # The root om.exe, which only administrators can change; nothing else about it is checked here.
-            if self.client != os.path.join(os.environ.get("ProgramFiles", ""), "OpenMachine", "om.exe"):
+            # The root om.exe, with /, which only administrators can change; nothing else about it is checked here.
+            if self.client != os.path.join(os.environ.get("ProgramFiles", ""), "OpenMachine", "om.exe").replace("\\", "/"):
                 raise ValueError("github routing names the root om.exe as its client")
         elif (not os.path.isabs(self.client) or os.path.normpath(self.client) != self.client
                 or any(char in self.client for char in ':\0"\\') or any(ord(char) < 32 or ord(char) == 127 for char in self.client)):
