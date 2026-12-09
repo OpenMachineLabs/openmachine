@@ -132,12 +132,22 @@ func (c *command) query(folder string, filters []filter, text string, history bo
 			found = append(found, d)
 		}
 	}
+	// A conclusion that names the value a scope filter asks for comes before those that hold
+	// for any, which the filter lists too, so that 50 lines do not hide it.
+	named := func(d *doc) (n int) {
+		for _, f := range filters {
+			if f.key != "project" && slices.Contains(scopeKeys, f.key) && d.str(f.key) != "" {
+				n++
+			}
+		}
+		return n
+	}
 	slices.SortFunc(found, func(a, b *doc) int {
 		if folder == "records" {
 			return cmp.Compare(b.stamp(), a.stamp()) // newest first
 		}
 		// By domain, topic, then age; a topic's scopes apart, so that two in dispute in one domain are on adjacent lines.
-		return cmp.Or(cmp.Compare(a.domain, b.domain), cmp.Compare(a.scope(), b.scope()), cmp.Compare(a.stamp(), b.stamp()))
+		return cmp.Or(cmp.Compare(named(b), named(a)), cmp.Compare(a.domain, b.domain), cmp.Compare(a.scope(), b.scope()), cmp.Compare(a.stamp(), b.stamp()))
 	})
 	c.print(c.stdout, found, 50, "; add a filter")
 	if len(found) == 0 && len(words) > 1 {
@@ -363,7 +373,8 @@ func (c *command) brief() error {
 	}
 	// The bytes are taken in this order: the last two lines, which are always there, the
 	// first, and room for the second head and the count of conclusions not listed; the
-	// person's decisions; om's other lines, from the top; then the other conclusions.
+	// count of the person's decisions for a kind of work, then the others; om's other lines,
+	// from the top; then the other conclusions.
 	last := fit("Before you end a turn, keep what the person decided or prefers beyond this task or asked you to remember, and what your work found or did: "+c.self+" memory guide says how.") +
 		fit("To find more, search in your own words: "+c.self+" memory query knowledge --text WORDS, or query records for notes, runs and task notes; fewer words find more. "+c.self+" memory get ID shows one file whole.")
 	first = fit(first)
@@ -395,21 +406,40 @@ func (c *command) brief() error {
 		return lines
 	}
 	// What the person decided, where it holds here and nothing disputes it, is to follow: a
-	// group's other projects' are those projects'.
+	// group's other projects' are those projects'. One for a kind of work is only counted, for
+	// a task of that kind to read; the others are listed most general first, as each tier holds
+	// for more tasks than the next.
 	var decided, found []*doc
+	kinds := map[string]int{}
 	for _, d := range knowledge {
-		if d.standing == "current" && d.str("basis") == "user_stated" && tier(d) != 2 {
-			decided = append(decided, d)
-		} else {
+		switch {
+		case d.standing != "current" || d.str("basis") != "user_stated" || tier(d) == 2:
 			found = append(found, d)
+		case workloadName.MatchString(d.str("workload")):
+			kinds[d.str("workload")]++
+		default:
+			decided = append(decided, d)
 		}
 	}
+	slices.SortStableFunc(decided, func(a, b *doc) int { return cmp.Compare(tier(b), tier(a)) })
+	held := left
 	left -= len(decisions)
+	unlisted := ""
+	if len(kinds) > 0 && left > 0 {
+		var each []string
+		for _, w := range slices.Sorted(maps.Keys(kinds)) {
+			each = append(each, fmt.Sprintf("%s %d", w, kinds[w]))
+		}
+		if len(each) > briefWorkloads {
+			each = append(each[:briefWorkloads], fmt.Sprintf("and %d more", len(each)-briefWorkloads))
+		}
+		unlisted = fit(fmt.Sprintf("for one kind of work: %s (before a task of that kind: %s memory query knowledge%s basis=user_stated workload=NAME)", strings.Join(each, ", "), c.self, arg))
+	}
 	follow := listed(decided)
-	if follow == "" {
-		left += len(decisions)
+	if follow+unlisted == "" {
+		left = held
 	} else {
-		follow = decisions + follow
+		follow = decisions + follow + unlisted
 	}
 	// With every conclusion listed there is no count, and its room is free.
 	if more == 0 && len(found) == 0 {
