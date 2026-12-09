@@ -3,8 +3,6 @@
 import json
 import os
 from pathlib import Path
-import pwd
-import pty
 import shlex
 import shutil
 import signal
@@ -17,7 +15,13 @@ import unittest
 from openmachine_access import sessions
 from openmachine_access.linux import sandbox
 from openmachine_access.macos import seatbelt as macos
-from test.support.access_sessions import CLIENT_NAME, CONNECTION, HOME, HOMES, USER, SessionFixture, huggingface, members
+from test.support.access_sessions import CLIENT_NAME, CONNECTION, SessionFixture, huggingface, members
+
+if sys.platform != "win32":
+    import pwd
+    import pty
+
+    from test.support.access_sessions import HOME, HOMES, USER
 
 DENIED = "not permitted"
 IDENTITY = ("GIT_AUTHOR_NAME=Fixture GIT_AUTHOR_EMAIL=fixture@example.invalid GIT_COMMITTER_NAME=Fixture "
@@ -27,7 +31,8 @@ IDENTITY = ("GIT_AUTHOR_NAME=Fixture GIT_AUTHOR_EMAIL=fixture@example.invalid GI
 ROUTED = str(sessions.GITHUB_ROUTING / ("a" * 32))
 
 # Sessions take the account's home from the password database, whatever $HOME the caller has.
-ACCOUNT_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)
+if sys.platform != "win32":
+    ACCOUNT_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)
 
 
 def detached(name):
@@ -667,6 +672,7 @@ class RestrictedSessionTests(SessionFixture, unittest.TestCase):
         self.assertFalse((self.root / "escape.txt").exists())
 
 
+@unittest.skipIf(sys.platform == "win32", "Unix only")
 class FullAccessSessionTests(SessionFixture, unittest.TestCase):
     def test_a_full_session_reads_its_huggingface_proof(self):
         bundles, proofs = sessions.HUGGINGFACE_ROUTING, self.root / "proofs"

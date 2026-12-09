@@ -2,17 +2,21 @@
 
 import json
 from pathlib import Path
-import pwd
 import sys
 import unittest
 from unittest.mock import patch
 
 import openmachine_access
-from openmachine_access import restricted, rules, sessions
+from openmachine_access import sessions
 from openmachine_access.__main__ import capabilities
 from openmachine_access.linux import sandbox
 from openmachine_access.macos import seatbelt as macos
 from openmachine_access.foundation.sanitize import Fault
+
+if sys.platform != "win32":
+    import pwd
+
+    from openmachine_access import restricted, rules
 
 VALID = {"protocol": 4, "user": "dev", "lifetime": "life-1", "policy": "read_only", "kind": "exec", "command": "make test",
          "connection": "100.64.0.2 52144 100.64.0.1 22"}
@@ -152,6 +156,7 @@ class RequestTests(unittest.TestCase):
                 patch.object(macos, "user_temp", return_value=Path("/private/var/folders/x/T")):
             self.assertEqual(capabilities()["github_client"], "/private/var/folders/x/T/omc/client/om")
 
+    @unittest.skipIf(sys.platform == "win32", "Unix only")
     def test_on_linux_restricted_policies_follow_the_bubblewrap_probe(self):
         self.enterContext(patch.object(sys, "platform", "linux"))
         self.enterContext(patch.object(rules, "account_home", return_value=Path("/home/dev")))
@@ -166,9 +171,11 @@ class RequestTests(unittest.TestCase):
         self.assertEqual(value["github_client"], "/home/dev/.local/state/openmachine-sandbox/client/om")
 
 
+@unittest.skipIf(sys.platform == "win32", "Unix only")
 class SessionAccountTests(unittest.TestCase):
-    ACCOUNT = pwd.struct_passwd(("dev", "x", 1000, 1000, "", "/home/dev", "/bin/bash"))
-    ROOT = pwd.struct_passwd(("root", "x", 0, 0, "", "/root", "/bin/bash"))
+    if sys.platform != "win32":
+        ACCOUNT = pwd.struct_passwd(("dev", "x", 1000, 1000, "", "/home/dev", "/bin/bash"))
+        ROOT = pwd.struct_passwd(("root", "x", 0, 0, "", "/root", "/bin/bash"))
 
     def account(self, platform, account, user):
         with patch.object(sessions.sys, "platform", platform), patch.object(sessions.os, "getuid", return_value=account.pw_uid), \
@@ -201,6 +208,7 @@ class SessionAccountTests(unittest.TestCase):
         self.assertTrue(environment["PATH"].startswith("/usr/bin:"))  # Linux takes PATH from the system files.
 
 
+@unittest.skipIf(sys.platform == "win32", "Unix only")
 class LaunchAcknowledgmentTests(unittest.TestCase):
     def test_only_an_explicit_pre_exec_errno_proves_nothing_ran(self):
         self.assertEqual(restricted.started({"pid": 41, "start": 7}), restricted.Birth(41, 7))
@@ -213,6 +221,7 @@ class LaunchAcknowledgmentTests(unittest.TestCase):
             self.assertEqual((caught.exception.code, caught.exception.effect), ("launch_unverified", "effect_unknown"))
 
 
+@unittest.skipIf(sys.platform == "win32", "Unix only")
 class SpawnerSelfTestTests(unittest.TestCase):
     """A new instance's spawner is trusted, or killed, only by the birth it reported itself."""
 

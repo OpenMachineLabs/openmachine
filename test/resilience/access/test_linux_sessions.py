@@ -4,7 +4,6 @@ import ctypes
 import json
 import os
 from pathlib import Path
-import pwd
 import shlex
 import shutil
 import signal
@@ -15,8 +14,13 @@ import time
 import unittest
 
 from openmachine_access.linux import sandbox
-from openmachine_access import restricted, sessions
+from openmachine_access import sessions
 from test.support.access_sessions import CLIENT_NAME, SessionFixture, huggingface
+
+if sys.platform != "win32":
+    import pwd
+
+    from openmachine_access import restricted
 
 READ_ONLY = "Read-only file system"
 MISSING = "No such file or directory"
@@ -59,7 +63,8 @@ def landlock_scopes():
 @unittest.skipUnless(sys.platform == "linux" and sandbox.bubblewrap(), "requires a bubblewrap that builds the sandbox")
 class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
     # The sandbox hides /tmp, and no Workspace folder lies there.
-    BASE = pwd.getpwuid(os.getuid()).pw_dir
+    if sys.platform != "win32":
+        BASE = pwd.getpwuid(os.getuid()).pw_dir
 
     def setUp(self):
         super().setUp()

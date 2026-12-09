@@ -14,15 +14,19 @@ import time
 import unittest
 from unittest.mock import patch
 
-from openmachine_access import restricted, rules, sessions
+from openmachine_access import sessions
 from openmachine_access.linux import sandbox
 from openmachine_access.macos import seatbelt as macos
-from openmachine_access.macos import sessions as backend
 from openmachine_access.foundation.sanitize import Fault
+
+if sys.platform != "win32":
+    from openmachine_access import restricted, rules
+    from openmachine_access.macos import sessions as backend
 
 STICKY_ROOT = Path("/tmp").resolve()  # Root-owned and sticky on macOS and Linux.
 
 
+@unittest.skipIf(sys.platform == "win32", "Unix only")
 class PersistentHomeTests(unittest.TestCase):
     def setUp(self):
         name = f"om-access-component-{os.getpid()}-{{uid}}"  # Owned by this process; never another run's home.
@@ -104,6 +108,7 @@ class PersistentHomeTests(unittest.TestCase):
             self.unsafe()
 
 
+@unittest.skipIf(sys.platform == "win32", "Unix only")
 class SkillLinkTests(unittest.TestCase):
     """The default sandbox home links to the account's active skills and loses nothing of its own."""
 
@@ -255,6 +260,7 @@ class SkillLinkTests(unittest.TestCase):
         self.assertEqual(os.readlink(self.home / ".agents/skills"), str(self.linked))
 
 
+@unittest.skipIf(sys.platform == "win32", "Unix only")
 class GitHubClientTests(unittest.TestCase):
     """The om client a session may run is one file that only root or this user can replace."""
 
@@ -370,31 +376,32 @@ class SpawnAcknowledgmentTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
 
-    def spawn(self, argv, birth=restricted.birth, answer=None):
-        """Run one launch as the spawner. With an answer, the command vouches for itself: it sends one byte
-        and executes only once it reads the launcher's, here sent ahead; an empty answer hangs up instead."""
-        launcher, spawner = socket.socketpair()
-        self.addCleanup(launcher.close)
-        self.addCleanup(spawner.close)
-        body = json.dumps({"program": argv[0], "argv": argv, "env": {}, "cwd": str(self.root), "tty": False}).encode()
-        null = os.open(os.devnull, os.O_RDWR)
-        socket.send_fds(launcher, [struct.pack("!I", len(body))], [null, null, null])
-        os.close(null)
-        launcher.sendall(body)
-        if answer is not None:
-            launcher.sendall(answer) if answer else launcher.shutdown(socket.SHUT_WR)
-        with patch.object(restricted, "birth", birth):
-            try:
-                pid = restricted._spawn(spawner, answer is not None)
-            except OSError:
-                pid = None
-        replies = launcher.makefile("rb")
-        if answer is not None:
-            self.assertEqual(replies.read(1), b"\0")  # The command's own byte comes first.
-        frame = json.loads(replies.readline())
-        if pid is not None:
-            os.waitpid(pid, 0)
-        return pid, frame
+    if sys.platform != "win32":
+        def spawn(self, argv, birth=restricted.birth, answer=None):
+            """Run one launch as the spawner. With an answer, the command vouches for itself: it sends one byte
+            and executes only once it reads the launcher's, here sent ahead; an empty answer hangs up instead."""
+            launcher, spawner = socket.socketpair()
+            self.addCleanup(launcher.close)
+            self.addCleanup(spawner.close)
+            body = json.dumps({"program": argv[0], "argv": argv, "env": {}, "cwd": str(self.root), "tty": False}).encode()
+            null = os.open(os.devnull, os.O_RDWR)
+            socket.send_fds(launcher, [struct.pack("!I", len(body))], [null, null, null])
+            os.close(null)
+            launcher.sendall(body)
+            if answer is not None:
+                launcher.sendall(answer) if answer else launcher.shutdown(socket.SHUT_WR)
+            with patch.object(restricted, "birth", birth):
+                try:
+                    pid = restricted._spawn(spawner, answer is not None)
+                except OSError:
+                    pid = None
+            replies = launcher.makefile("rb")
+            if answer is not None:
+                self.assertEqual(replies.read(1), b"\0")  # The command's own byte comes first.
+            frame = json.loads(replies.readline())
+            if pid is not None:
+                os.waitpid(pid, 0)
+            return pid, frame
 
     def test_a_command_that_exits_at_once_still_reports_its_real_birth(self):
         real, seen = restricted.birth, []

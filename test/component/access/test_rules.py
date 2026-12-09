@@ -9,8 +9,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from openmachine_access import rules
 from openmachine_access.__main__ import folders_reply
+
+if sys.platform != "win32":
+    from openmachine_access import rules
 
 
 @unittest.skipUnless(sys.platform == "darwin", "folders resolve through the macOS F_GETPATH")
@@ -239,6 +241,7 @@ class LinuxFolderRuleTests(unittest.TestCase):
         self.assertEqual(self.check(self.code), [self.code])
 
 
+@unittest.skipIf(sys.platform == "win32", "Unix only")
 class WorktreeGrantTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="om-rules-", dir="/tmp")
