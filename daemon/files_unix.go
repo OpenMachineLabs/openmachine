@@ -137,3 +137,6 @@ func stderrDiscarded() bool {
 	}
 	return true
 }
+
+// nodeDir leaves the network node's folder to the connector's own check.
+func nodeDir(string) error { return nil }

@@ -106,3 +106,7 @@ func readChecked(path string, max int64, links uint32) ([]byte, error) {
 // stderrDiscarded is true: on Windows the daemon always logs to daemon.log,
 // and its supervisor keeps standard error only for a crash.
 func stderrDiscarded() bool { return true }
+
+// nodeDir checks the network node's folder as private does, before the connector
+// checks it, so an unsafe one stops om with the line that says how to repair it.
+func nodeDir(dir string) error { return private(dir) }

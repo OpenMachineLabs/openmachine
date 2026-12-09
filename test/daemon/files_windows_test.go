@@ -45,9 +45,11 @@ func grant(t *testing.T, path, sid string) {
 	}
 }
 
-// TestUnsafeState: a state folder another account can change stops om with the line that says how to repair it.
+// TestUnsafeState: a state folder another account can change, om's, device identity's or the network node's, stops om
+// with the line that says how to repair it.
 func TestUnsafeState(t *testing.T) {
-	for _, folder := range []string{".local/state/openmachine-om", ".local/state/openmachine-connector"} {
+	for _, folder := range []string{".local/state/openmachine-om", ".local/state/openmachine-connector",
+		".local/state/openmachine-om/devices/dev_one/network"} {
 		t.Run(folder, func(t *testing.T) {
 			home := t.TempDir()
 			signIn(t, home, "https://cloud.test", "dev_one", make([]byte, ed25519.SeedSize))
