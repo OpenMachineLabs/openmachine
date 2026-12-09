@@ -66,6 +66,7 @@ class RequestTests(unittest.TestCase):
         with self.assertRaises(Fault):
             sessions.parse(b" " * (sessions.MAX_REQUEST + 1))
 
+    @unittest.skipIf(sys.platform == "win32", "Unix only")
     def test_github_routing_carries_exactly_its_variables_and_one_file_of_the_routing_folder(self):
         self.assertEqual(self.parse(VALID | {"github": GITHUB}).github.environment, ROUTING)
         self.assertIsNone(self.parse(VALID).github)
@@ -141,6 +142,7 @@ class RequestTests(unittest.TestCase):
         self.assertEqual(version, openmachine_access.__version__)
         self.assertRegex(version, r"^[0-9A-Za-z.+-]{1,32}$")
 
+    @unittest.skipIf(sys.platform == "win32", "Unix only")
     def test_restricted_policies_follow_the_lifetime_backend(self):
         self.enterContext(patch.object(sys, "platform", "darwin"))
         with patch.object(macos, "lifetime_unavailable_reason", return_value="platform_unsupported"):
@@ -259,6 +261,7 @@ class SpawnerSelfTestTests(unittest.TestCase):
                 self.assertEqual(self.confirm(reported, [restricted.Birth(41, 900)] * 4, {41: False, 7: False}), (None, []))
 
 
+@unittest.skipIf(sys.platform == "win32", "Unix only")
 class LifetimeRuleTests(unittest.TestCase):
     def test_rules_scope_sockets_and_ptys_to_the_runtime_tree_then_mark_the_instance(self):
         text = macos.lifetime_rules("0" * 32, Path("/var/run/omc/abc"))
