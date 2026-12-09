@@ -49,6 +49,17 @@ func openFile(path string, flag int, perm os.FileMode) (*os.File, error) {
 	return f, nil
 }
 
+// truncate cuts f to size through a handle of its own: Go opens a file to
+// append without the right to truncate it on Windows.
+func truncate(f *os.File, size int64) error {
+	w, err := openFile(f.Name(), os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	defer w.Close()
+	return w.Truncate(size)
+}
+
 // regular returns f's information when it is a regular file.
 func regular(f *os.File) (windows.ByHandleFileInformation, error) {
 	var fi windows.ByHandleFileInformation

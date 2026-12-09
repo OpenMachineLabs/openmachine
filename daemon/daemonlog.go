@@ -46,7 +46,7 @@ func (l *daemonLog) Write(b []byte) (int, error) {
 		if !l.open() {
 			return len(b), nil
 		}
-		if !moved && l.f.Truncate(0) == nil { // no earlier file can be kept: start over, within the bound
+		if !moved && truncate(l.f, 0) == nil { // no earlier file can be kept: start over, within the bound
 			l.size = 0
 		}
 	}

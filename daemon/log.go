@@ -229,7 +229,7 @@ func (l *Log) open() (err error) {
 		return err
 	}
 	l.size = int64(bytes.LastIndexByte(held, '\n') + 1)
-	if err := l.file.Truncate(l.size); err != nil {
+	if err := truncate(l.file, l.size); err != nil {
 		return err
 	}
 	l.total -= int64(len(held)) - l.size
@@ -338,7 +338,7 @@ func (l *Log) put(r Record) (err error) {
 		err = l.file.Sync()
 	}
 	if err != nil {
-		l.file.Truncate(l.size)
+		truncate(l.file, l.size)
 		return err
 	}
 	l.lines, l.size, l.total = l.lines+1, l.size+n, l.total+n
