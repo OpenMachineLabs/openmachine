@@ -57,6 +57,7 @@ source moves never rename them.
   structure. Never delete a needed case or lower a check to get a pass.
 - Write docs as the shortest precise text that changes what a reader does:
   state each fact once, in its owner, and link to it.
+- A change to `README.md` changes every `README.<lang>.md` in the same PR.
 
 ## Safety
 
