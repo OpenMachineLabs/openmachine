@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -41,8 +42,12 @@ func TestBindsToInterfaceByRoute(t *testing.T) {
 
 func TestStartRejectsUnsafeConfig(t *testing.T) {
 	dir := t.TempDir()
-	shared := filepath.Join(dir, "shared")
-	if err := os.Mkdir(shared, 0o755); err != nil {
+	shared, file := filepath.Join(dir, "shared"), filepath.Join(dir, "file")
+	if err := os.Mkdir(shared, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	share(t, shared)
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for name, c := range map[string]connector.Config{
@@ -52,6 +57,9 @@ func TestStartRejectsUnsafeConfig(t *testing.T) {
 		"missing hostname":     {Dir: dir, ControlURL: "http://127.0.0.1:1"},
 		"missing state dir":    {Hostname: "n", ControlURL: "http://127.0.0.1:1"},
 		"shared state dir":     {Dir: shared, Hostname: "n", ControlURL: "http://127.0.0.1:1"},
+		"state dir is a file":  {Dir: file, Hostname: "n", ControlURL: "http://127.0.0.1:1"},
+		// This process did not start with TS_DISABLE_FEATURE=useproxy.
+		"proxy with tailscale's lookup": {Dir: dir, Hostname: "n", ControlURL: "http://127.0.0.1:1", Proxy: http.ProxyFromEnvironment},
 	} {
 		if n, err := connector.Start(context.Background(), c); err == nil {
 			n.Close()
@@ -133,6 +141,12 @@ func TestNetworkProof(t *testing.T) {
 		}
 		d.quit()
 		e.quit()
+	})
+
+	t.Run("Config.Proxy chooses the control connection's proxy", func(t *testing.T) {
+		p := h.join("p", "c", "", "TS_DISABLE_FEATURE=useproxy", "OM_TEST_PROXY=1")
+		p.event("proxy "+h.control, 5*time.Second)
+		p.quit()
 	})
 
 	t.Run("undeclared port or peer denied", func(t *testing.T) {
@@ -297,12 +311,14 @@ func startNetwork(t *testing.T, headscale, derper string) *network {
         stunport: %s
 `, region, pinned, derpPort, stunPort))
 	h.write("policy.hujson", policy)
+	// Headscale reads a path as absolute only when it begins with a
+	// separator, so its files are names in h.dir, where it runs.
 	h.config = h.write("config.yaml", fmt.Sprintf(`server_url: %[1]s
 listen_addr: 127.0.0.1:%[2]s
 metrics_listen_addr: 127.0.0.1:%[3]s
 grpc_listen_addr: 127.0.0.1:%[4]s
 noise:
-  private_key_path: %[5]s/noise_private.key
+  private_key_path: noise_private.key
 prefixes:
   v4: 100.64.0.0/10
   v6: fd7a:115c:a1e0::/48
@@ -311,29 +327,29 @@ derp:
   server:
     enabled: false
   urls: []
-  paths: [%[5]s/derp.yaml]
+  paths: [derp.yaml]
   auto_update_enabled: false
 disable_check_updates: true
 database:
   type: sqlite
   sqlite:
-    path: %[5]s/db.sqlite
+    path: db.sqlite
 log:
   level: warn
 policy:
   mode: file
-  path: %[5]s/policy.hujson
+  path: policy.hujson
 dns:
   magic_dns: false
   override_local_dns: false
   nameservers:
     global: []
-unix_socket: %[5]s/headscale.sock
+unix_socket: headscale.sock
 unix_socket_permission: "0700"
 # Leave log upload to each client, so only the connector can disable it.
 logtail:
   enabled: true
-`, h.control, hsPort, freePort(t, "tcp"), freePort(t, "tcp"), h.dir))
+`, h.control, hsPort, freePort(t, "tcp"), freePort(t, "tcp")))
 	h.daemon("headscale", headscale, nil, "-c", h.config, "serve")
 	waitFor(t, 30*time.Second, "headscale health", func() bool {
 		r, err := http.Get(h.control + "/health")
@@ -392,6 +408,7 @@ func (h *network) egress() []string {
 func (h *network) daemon(name, bin string, env []string, args ...string) *exec.Cmd {
 	cmd := exec.Command(bin, args...)
 	cmd.Env = env
+	cmd.Dir = h.dir
 	h.logTo(cmd, name)
 	if err := cmd.Start(); err != nil {
 		h.t.Fatal(err)
@@ -421,6 +438,7 @@ func (h *network) logTo(cmd *exec.Cmd, name string) {
 
 func (h *network) hs(args ...string) []byte {
 	cmd := exec.Command(h.headscale, append([]string{"-c", h.config, "--force", "-o", "json"}, args...)...)
+	cmd.Dir = h.dir
 	out, err := cmd.Output()
 	if err != nil {
 		h.t.Fatalf("headscale %v: %v\n%s%s", args, err, out, stderr(err))
@@ -485,6 +503,9 @@ func (h *network) bin(name string) string {
 		return p
 	}
 	p := h.path("bin-" + name)
+	if runtime.GOOS == "windows" {
+		p += ".exe"
+	}
 	if out, err := exec.Command("go", "build", "-o", p, "./testdata/"+name).CombinedOutput(); err != nil {
 		h.t.Fatalf("build %s: %v\n%s", name, err, out)
 	}

@@ -4,7 +4,8 @@
 // stops allowing the peer with node key KEY; "deny" alone allows every peer.
 // "drop ADDR" dials ADDR, leaves its echo unread and closes the transport
 // underneath the node, which resets it, then revalidates and answers with the
-// connection's remote address.
+// connection's remote address. With OM_TEST_PROXY set, the node reports each
+// URL it asks Config.Proxy about as a "! proxy SCHEME://HOST" line.
 package main
 
 import (
@@ -15,7 +16,9 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -44,12 +47,19 @@ func main() {
 	listen := flag.String("listen", "", "comma-separated echo ports")
 	flag.Parse()
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	n, err := connector.Start(ctx, connector.Config{
+	c := connector.Config{
 		Dir: *dir, ControlURL: *control, Hostname: *hostname,
 		AuthKey: os.Getenv("OM_TEST_AUTH_KEY"), Logf: log.Printf,
 		Allow: func(p connector.Peer) bool { return p.NodeKey != denied.Load() },
-	})
+	}
+	if os.Getenv("OM_TEST_PROXY") != "" {
+		c.Proxy = func(r *http.Request) (*url.URL, error) {
+			say("! proxy %s://%s", r.URL.Scheme, r.URL.Host)
+			return http.ProxyFromEnvironment(r)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	n, err := connector.Start(ctx, c)
 	cancel()
 	if err != nil {
 		log.Fatal(err)

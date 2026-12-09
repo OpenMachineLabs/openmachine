@@ -7,11 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/netip"
+	"net/url"
+	"sync"
+	"sync/atomic"
 
 	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
 	"tailscale.com/client/local"
 	"tailscale.com/envknob"
+	"tailscale.com/feature"
 	"tailscale.com/ipn"
 	"tailscale.com/tsnet"
 )
@@ -25,6 +30,26 @@ import (
 func init() {
 	envknob.SetNoLogsNoSupport()
 	envknob.Setenv("TS_BIND_TO_INTERFACE_BY_ROUTE", "true")
+}
+
+// proxy is the function the latest SetProxy gave; tailscale's proxy hook,
+// which can be set once per process, calls it.
+var proxy atomic.Pointer[func(*http.Request) (*url.URL, error)]
+
+var hookProxy = sync.OnceValue(func() error {
+	if feature.HookProxyFromEnvironment.IsSet() {
+		return errors.New("tailnet: a proxy needs TS_DISABLE_FEATURE=useproxy when the process starts")
+	}
+	feature.HookProxyFromEnvironment.Set(func(r *http.Request) (*url.URL, error) { return (*proxy.Load())(r) })
+	return nil
+})
+
+// SetProxy makes f choose the proxy for every control, DERP and log
+// connection of this process. tsnet's useproxy feature holds the hook unless
+// TS_DISABLE_FEATURE=useproxy kept it from registering.
+func SetProxy(f func(*http.Request) (*url.URL, error)) error {
+	proxy.Store(&f)
+	return hookProxy()
 }
 
 // Peer is a node identified by the control server.
