@@ -53,6 +53,18 @@ func TestWindowsSessions(t *testing.T) {
 		}); !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
 			t.Errorf("the anonymous account opening om's pipe: %v", err)
 		}
+		// Administrators own it, and only SYSTEM and the account may open it.
+		timeout := 5 * time.Second
+		c, err := winio.DialPipe(string(name), &timeout)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sd, err := windows.GetSecurityInfo(windows.Handle(c.(interface{ Fd() uintptr }).Fd()), windows.SE_KERNEL_OBJECT,
+			windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+		c.Close()
+		if want := "O:BAD:P(A;;FA;;;SY)(A;;FA;;;" + account(t).String() + ")"; err != nil || sd.String() != want {
+			t.Errorf("om's pipe has %v, %v; want %s", sd, err, want)
+		}
 		// om proxy refuses a pipe that neither Administrators nor SYSTEM own, as another account's would be.
 		sid := account(t).String()
 		dir, pipe := t.TempDir(), fmt.Sprintf(`\\.\pipe\openmachine-om-%032x`, time.Now().UnixNano())
