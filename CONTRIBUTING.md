@@ -26,7 +26,8 @@ You need Git, Python 3.12 or newer and, for `om`, the Go version in
 or, on Linux, a bubblewrap that can build the sandbox; their tests are skipped
 elsewhere. On Windows, run the checks below in Git Bash from Git for Windows,
 whose bash in `C:\Program Files\Git` stands in for the one om bundles; CI runs
-them elevated, as om runs.
+them elevated, as om runs, and [docs/om.md](docs/om.md#test) lists what
+`go test` needs there.
 
 ```sh
 git clone https://github.com/YOUR-USERNAME/openmachine.git

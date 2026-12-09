@@ -840,3 +840,12 @@ go test ./...                          # om, with stub Core, device identity and
 python -m unittest discover -s test/linux -p 'test_install_script.py'
 node --test test/verifier/verify-logs.test.mjs
 ```
+
+The session tests run two daemons over the Headscale and DERP of the
+[network proof](../connector/README.md#test); without `OM_HEADSCALE` and
+`OM_DERPER` they are skipped and must be reported as not run. On Windows, run
+`go test` elevated in Git Bash with `TS_DISABLE_FEATURE=useproxy`, `OM_BASH`
+set to Git for Windows' folder and `OM_CORE_PYTHON` to a Python with Core
+installed. The session tests there use the real profile and
+`%ProgramFiles%\OpenMachine\om.exe`, so they skip on a PC where Open Machine
+is installed.
