@@ -379,9 +379,9 @@ func TestMemoryGroupSkipped(t *testing.T) {
 	// So may a knowledge folder this om cannot list.
 	if os.Getuid() != 0 {
 		closed := filepath.Join(m.store, "misc", "knowledge")
-		os.Chmod(closed, 0)
+		reopen := memShut(t, closed)
 		m.refused(hides(closed, "notes"), "", "group", "blue", "notes")
-		os.Chmod(closed, 0o700)
+		reopen()
 	}
 
 	// A project whose membership may be damaged joins no group by its name.

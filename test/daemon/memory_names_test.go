@@ -80,7 +80,7 @@ func TestMemoryThisComputer(t *testing.T) {
 	}
 	if os.Getuid() != 0 {
 		m := memHome(t)
-		os.Chmod(filepath.Join(m.home, ".local", "state", "openmachine-om", "names.json"), 0o000)
+		memShut(t, filepath.Join(m.home, ".local", "state", "openmachine-om", "names.json"))
 		if got := m.ok("", "brief"); !strings.Contains(got, " on "+unknown+".\n") {
 			t.Errorf("with names.json unreadable brief printed %q", got)
 		}

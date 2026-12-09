@@ -1396,7 +1396,7 @@ func TestMemoryDamagedAndLater(t *testing.T) {
 	memPut(t, store, "coding", "runs", "RUN-20260101T000000.000000Z-00000005", "kind: \"run\"\n")
 	cited := "K-20260101T000000.000000Z-00000006"
 	memPut(t, store, "coding", "knowledge", cited, "topic: \"cited\"\nclaim: \"Cited.\"\nbasis: \"user_stated\"\nevidence: [\""+damaged+"\", \"RUN-20260101T000000.000000Z-00000001\"]\n")
-	dir := filepath.Join(store, "coding", "records") + "/"
+	dir := filepath.Join(store, "coding", "records") + string(filepath.Separator)
 	skipped := []string{
 		"om: skipped " + dir + "K-20260101T000000.000000Z-00000002.md: a file of prefix K belongs in knowledge; it is left as it is",
 		"om: skipped " + dir + "NOTE-20260101T000000.000000Z-00000003.md: it lacks a key its folder needs; it is left as it is",
@@ -1431,11 +1431,14 @@ func TestMemoryDamagedAndLater(t *testing.T) {
 		os.Remove(dir + name + ".md")
 	}
 	m.refused("RUN-20260101T000000.000000Z-00000001 cannot be read by this om: its file is damaged, or a later om wrote it", "", "get", "RUN-20260101T000000.000000Z-00000001")
-	// A file's name is whatever was put in the folder: the line that skips it is one line, with no control character.
-	loud := memHome(t)
-	memPut(t, loud.store, "coding", "records", "\x1b]0;title\a\nom:\tits own line", "kind: \"note\"\n")
-	if _, _, errs := loud.run("", "brief"); errs != "om: skipped "+filepath.Join(loud.store, "coding", "records")+`/\x1b]0;title\a\nom:\tits own line.md: line 2 is not "key: JSON"; it is left as it is`+"\n" {
-		t.Errorf("a file whose name holds control characters was skipped with %q", errs)
+	// A file's name is whatever was put in the folder: the line that skips it is one line, with no
+	// control character. Windows holds no such name.
+	if runtime.GOOS != "windows" {
+		loud := memHome(t)
+		memPut(t, loud.store, "coding", "records", "\x1b]0;title\a\nom:\tits own line", "kind: \"note\"\n")
+		if _, _, errs := loud.run("", "brief"); errs != "om: skipped "+filepath.Join(loud.store, "coding", "records")+`/\x1b]0;title\a\nom:\tits own line.md: line 2 is not "key: JSON"; it is left as it is`+"\n" {
+			t.Errorf("a file whose name holds control characters was skipped with %q", errs)
+		}
 	}
 	if got := m.ok("", "query", "knowledge", "topic=cited"); got != cited+"\tcurrent\tcoding\tcited\tCited. (evidence missing)\n" {
 		t.Errorf("evidence whose file was deleted printed %q", got)

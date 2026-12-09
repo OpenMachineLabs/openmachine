@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/OpenMachineLabs/openmachine/daemon"
@@ -14,6 +15,34 @@ import (
 
 // shortTemp is where a test makes a home of a short path, or a temporary folder.
 var shortTemp = os.Getenv("TEMP")
+
+// memOM is the om the memory tests start by its full path, as om names the root om.exe, and
+// memWord the shell word a line names it by.
+const (
+	memOM   = "C:/x/bin/om.exe"
+	memWord = "'" + memOM + "'"
+)
+
+// memOnPath returns memOM: om on Windows starts as the root om.exe by its full path, never by
+// a name PATH holds.
+func memOnPath(*testing.T, string) (self, om string) { return memOM, memOM }
+
+// memShut keeps om from reading the file or folder at path until reopen, or the test's end:
+// it holds the one handle Windows then lets open it.
+func memShut(t *testing.T, path string) (reopen func()) {
+	t.Helper()
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := windows.CreateFile(name, windows.GENERIC_READ, 0, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopen = sync.OnceFunc(func() { windows.CloseHandle(h) })
+	t.Cleanup(reopen)
+	return reopen
+}
 
 // lockMemory takes the lock om memory takes on the store's folder root, LockFileEx on its
 // .lock, until unlock.
