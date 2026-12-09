@@ -796,6 +796,33 @@ daemon's socket; only `om uninstall` deletes their files.
   forgets them, or `om uninstall`; Cloud refuses a sign-in that lists more than
   16 stored keys.
 
+## Windows
+
+On Windows `om` runs elevated as the account that installed it, with the bash
+Open Machine bundles (`om daemon -login <name> -bash <folder>`). Core admits
+Full access only: a Read only or Workspace key is refused, never converted.
+
+- **Sessions.** Each channel's Core inherits one end of a named pipe that only
+  SYSTEM and the account can open, and runs in a job of the session's own,
+  which programs may leave. Core replies with the command's process ID, which
+  `om` opens before it closes the pipe. A terminal runs in a pseudo console
+  that `om pty-host` holds. A disconnect, or `om` ending, ends the shell with
+  129, and `&` jobs keep running. INT reaches a terminal as Ctrl+C; other
+  signals are refused. A command longer than Windows allows is refused before
+  it runs, with a hint to send it on stdin.
+- **Environment.** A session gets the account's environment with `HOME`, the
+  bundled bash's folders first on `PATH`, `MSYSTEM=UCRT64` and `PYTHONUTF8=1`.
+  `MSYS2_ARG_CONV_EXCL` keeps `/p:`, `/t:`, `/m:` and `/v:` arguments as
+  Windows programs expect them.
+- **State.** `om`'s state is in the profile, under the same names as
+  elsewhere. `om` stops with a line that says how to repair it when another
+  account can change a state folder. The daemon's socket is a pipe whose name
+  is in the state file `pipe`; a client uses it only when an administrator or
+  SYSTEM owns it.
+- **SSH.** `ssh_config` names the root `%ProgramFiles%\OpenMachine\om.exe`,
+  written with `/`, and its own files as `~/…`, which Windows OpenSSH reads.
+  The card names Windows and adds a Shell and a Tips line.
+
 ## Test
 
 ```bash

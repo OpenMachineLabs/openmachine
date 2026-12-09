@@ -386,7 +386,7 @@ func (d *daemon) Lease() (*Lease, error) {
 func (d *daemon) Devices() []ViewDevice { return d.authority.Devices() }
 
 // alias is the name other machines' ssh gives this one: its alias in the
-// account view, or else its name.
+// account view, or else its name, or else a placeholder.
 func (d *daemon) alias() string {
 	for _, v := range d.Devices() {
 		if v.DeviceID == d.id.DeviceID && v.Alias != nil {
@@ -398,7 +398,7 @@ func (d *daemon) alias() string {
 	if d.applied != nil && d.applied.Machine != nil {
 		return clean(d.applied.Machine.Name)
 	}
-	return "this-machine"
+	return "<name>"
 }
 
 // Approval returns the last lease's approval, if any.

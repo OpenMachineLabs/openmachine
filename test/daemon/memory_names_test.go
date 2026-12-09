@@ -419,7 +419,7 @@ func namesDaemon(t *testing.T, origin, device, names string) string {
 	go func() { runNative(ctx, daemon.Core{Python: filepath.Join(home, "python"), Home: home}); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
 	waitFor(t, 10*time.Second, "the daemon's socket", func() bool {
-		_, err := os.Stat(filepath.Join(daemon.StateDir(home), "daemon.sock"))
+		_, err := os.Stat(filepath.Join(daemon.StateDir(home), socketFile))
 		return err == nil
 	})
 	return path

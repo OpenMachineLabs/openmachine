@@ -45,7 +45,7 @@ func enrollCloud(t *testing.T, enroll func(w http.ResponseWriter)) (*httptest.Se
 // says that no session uses this computer, as none can before it joins.
 func status(t *testing.T, home string) string {
 	t.Helper()
-	c, err := net.Dial("unix", filepath.Join(daemon.StateDir(home), "daemon.sock"))
+	c, err := dialSocket(daemon.StateDir(home))
 	if err != nil {
 		t.Fatal(err)
 	}

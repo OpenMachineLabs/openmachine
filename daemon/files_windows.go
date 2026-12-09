@@ -94,8 +94,12 @@ func intentFile(path string) ([]byte, error) {
 // readChecked reads path, a bounded regular file with links links (any when
 // 0), when neither it nor its folder can be changed by another account.
 func readChecked(path string, max int64, links uint32) ([]byte, error) {
-	if connector.CheckPrivate(filepath.Dir(path)) != nil || connector.CheckPrivate(path) != nil {
-		return nil, errors.New("not a private file")
+	for _, p := range []string{filepath.Dir(path), path} {
+		if err := connector.CheckPrivate(p); errors.As(err, new(*os.PathError)) {
+			return nil, err
+		} else if err != nil {
+			return nil, errors.New(unsafeText(p))
+		}
 	}
 	f, err := os.OpenFile(path, os.O_RDONLY|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {

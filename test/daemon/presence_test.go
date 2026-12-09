@@ -192,7 +192,7 @@ func runDaemon(t *testing.T, origin, device, body string, lifetimes ...string) s
 			t.Fatalf("the daemon ended: %v", ended)
 		default:
 		}
-		_, err := os.Stat(filepath.Join(daemon.StateDir(home), "daemon.sock"))
+		_, err := os.Stat(filepath.Join(daemon.StateDir(home), socketFile))
 		return err == nil
 	})
 	// Its entry listens, so the daemon has read OM_LOCAL_PORT before another of t's sets it anew.
@@ -284,20 +284,19 @@ while [ -e "$HOME/hold" ]; do sleep 0.05; done
 case "$body" in *fail*) exit 3 ;; esac
 printf '%s' "$body"
 `)
-	sock := filepath.Join(daemon.StateDir(home), "daemon.sock")
 	requests := func() int { b, _ := os.ReadFile(filepath.Join(home, "requests")); return bytes.Count(b, []byte("x")) }
 	// check sends raw in one write and ends its side, as a client does, and returns the whole answer.
 	check := func(raw string) chan string {
 		answer := make(chan string, 1)
 		go func() {
-			c, err := net.Dial("unix", sock)
+			c, err := dialSocket(daemon.StateDir(home))
 			if err != nil {
 				answer <- err.Error()
 				return
 			}
 			defer c.Close()
 			io.WriteString(c, raw)
-			c.(*net.UnixConn).CloseWrite()
+			c.CloseWrite()
 			b, _ := io.ReadAll(c)
 			answer <- string(b)
 		}()
@@ -541,7 +540,7 @@ func TestLifetimes(t *testing.T) {
 func TestWatch(t *testing.T) {
 	c, srv := codeCloud(t)
 	home := runDaemon(t, srv.URL, "dev_watch", "exit 1")
-	conn, err := net.Dial("unix", filepath.Join(daemon.StateDir(home), "daemon.sock"))
+	conn, err := dialSocket(daemon.StateDir(home))
 	if err != nil {
 		t.Fatal(err)
 	}

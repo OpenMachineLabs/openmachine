@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -145,7 +144,7 @@ func TestHosts(t *testing.T) {
 	state := daemon.StateDir(home)
 	dial := func(host string) string { // the daemon's answer to a ProxyCommand
 		t.Helper()
-		conn, err := net.Dial("unix", filepath.Join(state, "daemon.sock"))
+		conn, err := dialSocket(state)
 		if err != nil {
 			t.Fatal(err)
 		}

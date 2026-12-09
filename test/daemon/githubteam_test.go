@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -884,8 +883,7 @@ func TestDesktopRequests(t *testing.T) {
 		io.WriteString(w, result)
 	})
 	home := runDaemon(t, origin, "dev_watch", "exit 1")
-	socket := filepath.Join(daemon.StateDir(home), "daemon.sock")
-	conn, err := net.Dial("unix", socket)
+	conn, err := dialSocket(daemon.StateDir(home))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -956,7 +954,7 @@ func TestDesktopRequests(t *testing.T) {
 	// not delayed.
 	decide := func(line string) string {
 		t.Helper()
-		c, err := net.Dial("unix", socket)
+		c, err := dialSocket(daemon.StateDir(home))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1017,7 +1015,7 @@ func TestDialHoldsATeamSession(t *testing.T) {
 	p.write(f)
 	p.applied(t, "r1")
 	dial := func(host string) string {
-		conn, err := net.Dial("unix", filepath.Join(daemon.StateDir(home), "daemon.sock"))
+		conn, err := dialSocket(daemon.StateDir(home))
 		if err != nil {
 			t.Fatal(err)
 		}
