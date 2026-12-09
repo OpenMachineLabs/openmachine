@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
@@ -41,6 +42,13 @@ type Config struct {
 	// Revalidate after its answers change. It may be called concurrently and
 	// should return quickly.
 	Allow func(peer Peer) bool
+	// Proxy, if set, chooses the proxy for control, DERP and log connections,
+	// as http.Transport.Proxy does, in place of tailscale's lookup; tailscale
+	// still authenticates to it. Start fails unless the process started with
+	// TS_DISABLE_FEATURE=useproxy. It is process-wide: every node uses the
+	// latest Proxy given to Start. Give it to the process's first Start, since
+	// tailscale's hooks must not change while a node runs.
+	Proxy func(*http.Request) (*url.URL, error)
 }
 
 // Node is a running network node. Close it to leave the network.
@@ -90,6 +98,11 @@ func Start(ctx context.Context, c Config) (*Node, error) {
 	if err := privateDir(c.Dir); err != nil {
 		return nil, err
 	}
+	if c.Proxy != nil {
+		if err := tailnet.SetProxy(c.Proxy); err != nil {
+			return nil, err
+		}
+	}
 	logf := c.Logf
 	if logf == nil {
 		logf = func(string, ...any) {}
@@ -132,10 +145,10 @@ func privateDir(dir string) error {
 	if err != nil {
 		return err
 	}
-	if !fi.IsDir() || fi.Mode().Perm()&0o077 != 0 {
-		return fmt.Errorf("connector: state directory %s must be an owner-only directory", dir)
+	if !fi.IsDir() {
+		return fmt.Errorf("connector: state directory %s must be a directory", dir)
 	}
-	return nil
+	return private(dir, fi)
 }
 
 // Listen accepts TCP connections on port from current peers.
