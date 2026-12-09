@@ -291,7 +291,10 @@ func TestMemoryRestore(t *testing.T) {
 		t.Errorf("the restore holds %q", b)
 	}
 	v := memView(t, m, 110, 30)
-	v.send("/" + twice + "\r\x1b[B")
+	// An event is old: a search finds it once h shows old files.
+	v.send("/" + twice + "\r")
+	v.screen("0 in use · 2 in all", "Only old files; h shows them")
+	v.send("h\x1b[B")
 	v.screen("undone by  ● restore")
 	v.send("q")
 	// Archived again, it is archived; forgotten, the restore keeps its effect.

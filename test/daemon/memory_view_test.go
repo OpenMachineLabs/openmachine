@@ -48,7 +48,7 @@ func TestMemoryView(t *testing.T) {
 	// Top folders start closed, each counted as a project; with no group, no Groups row and no
 	// project's groups. In one, its conclusion comes first: its claim, properties and the links
 	// to its evidence.
-	v.screen("▸ training", "3 files · 1 project · 1 unreadable", "!Groups", "!no group")
+	v.screen("▸ training", "3 in use · 1 project · 1 unreadable", "!Groups", "!no group")
 	v.send("\x1b[C")
 	v.screen("▾ training")
 	v.send("\x1b[B\x1b[B")
@@ -107,7 +107,7 @@ func TestMemoryView(t *testing.T) {
 	v.send("/batch")
 	v.screen("2 files match")
 	v.send("\x1b[B\x1b[B\r")
-	v.screen("search “batch” · 2 files", "audio_hours_per_wall_sec 0.153 (higher is better)")
+	v.screen("search “batch” · 2 in use", "audio_hours_per_wall_sec 0.153 (higher is better)")
 	// A search finds the note by its text, which shows with its control characters inert.
 	v.send("\x1b")
 	rows = v.screen("!search “batch”")
@@ -122,7 +122,7 @@ func TestMemoryView(t *testing.T) {
 	v.send("/needle\r")
 	page = strings.Join(v.screen("before ·]52;c;aGk=· after ·[2J and ·gnirts·."), "\n")
 	// Combining marks stay with the character before them.
-	if !strings.Contains(page, "needle 中文 cafe\u0301 か\u3099") || !strings.Contains(page, "1 file") ||
+	if !strings.Contains(page, "needle 中文 cafe\u0301 か\u3099") || !strings.Contains(page, "· 1 in use") ||
 		strings.Count(page, "mentions  ● Batch 24") != 1 || !strings.Contains(page, "mentions  ○ missing NOTE-20261201T050000.000000Z-0000000f") {
 		t.Errorf("the search's page:\n%s", page)
 	}
@@ -155,11 +155,11 @@ func TestMemoryView(t *testing.T) {
 	// A property, a phrase and a URL, which is a word since no file has a key https.
 	for search, want := range map[string]string{"[basis:user_stated]": "Batch 24 is the largest that fits", `"held the"`: "An old process held the GPU", "https://example.com/gpu": "An old process held the GPU", "[tags]": "An old process held the GPU"} {
 		v.send("\x1b/" + search + "\r")
-		v.screen("search “"+search+"” · 1 file", want)
+		v.screen("search “"+search+"” · 1 in use", want)
 	}
 	// [key] is any file with the key, also one whose list is empty.
 	v.send("\x1b/-[tags]\r")
-	v.screen("search “-[tags]” · 2 files")
+	v.screen("search “-[tags]” · 2 in use")
 	// What the read could not, it says once the terminal is set back.
 	if code := v.quit(); code != 0 || !strings.HasPrefix(v.errs.String(), "om: skipped ") || !strings.Contains(v.errs.String(), "0000000e.md: line 1 is not ---") || strings.Count(v.errs.String(), "\n") != 1 {
 		t.Errorf("om memory view: exit %d, %q", code, v.errs.String())
@@ -328,7 +328,7 @@ func TestMemoryViewGroups(t *testing.T) {
 			}
 		}
 		page := memPage(v.screen("▾ "+name+" "), 48)
-		if len(page) < 3+len(want) || page[0] != name || !regexp.MustCompile(`^[0-9]+ files?$`).MatchString(page[1]) || !slices.Equal(page[2:2+len(want)], want) || page[2+len(want)] != "" {
+		if len(page) < 3+len(want) || page[0] != name || !regexp.MustCompile(`^[0-9]+ in use( · [0-9]+ in all)?$`).MatchString(page[1]) || !slices.Equal(page[2:2+len(want)], want) || page[2+len(want)] != "" {
 			t.Errorf("%s's page:\n%s\nwant its groups %q", name, strings.Join(page, "\n"), want)
 		}
 	}
@@ -480,18 +480,56 @@ func (v *viewTerm) quit() int {
 }
 
 // A view left open reads the store again when a file is written or forgotten, and keeps the
-// file the person reads.
+// file the person reads while it is in use. Old files and events show only after h.
 func TestMemoryViewReadsAgain(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
 	note := m.new(memDoc(memNote), "record")
 	v := memView(t, m, 110, 30)
 	v.send("\x1b[C\x1b[B\x1b[B\r")
-	v.screen("Training would not start", "1 file ·", "c copy", "The body.")
+	v.screen("Training would not start", "1 in use ·", "c copy", "The body.")
 	m.new(memDoc(memConclusion, `evidence: ["`+note+`"]`), "propose")
-	v.screen("2 files ·", "c copy", note, "evidence for  ● asr-batch-size")
+	v.screen("2 in use ·", "c copy", note, "evidence for  ● asr-batch-size")
 	m.ok("", "forget", note, "--author", "person", "--reason", "it named a private host")
-	v.screen("c copy", note, "!The body.")
+	// Forgotten, the note is old: it leaves the list, and h shows it again with its event.
+	v.screen("1 in use · 3 in all · 1 project", "c copy", "evidence forgotten", "!▾ records")
+	v.send("\x1b")
+	v.screen("h show old", "!old shown")
+	v.send("h")
+	v.screen("1 in use · 3 in all · 1 project · old shown", "h hide old", "▾ records", "▾ events")
+	v.send("h")
+	v.screen("h show old", "!old shown", "!▾ records", "!▾ events")
+	if code := v.quit(); code != 0 {
+		t.Errorf("om memory view: exit %d, %q", code, v.errs.String())
+	}
+}
+
+// Old files show after h, or when a link opens one, which keeps a search the file matches. A
+// narrow window drops the store's path before the counts.
+func TestMemoryViewOldLink(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	old := m.new(memDoc(memConclusion), "propose")
+	m.new(memDoc(memConclusion, `claim: "Batch 20 is the largest that fits."`), "propose", "--supersede", old, "--reason", "r")
+	m.in("scratch")
+	m.new("", "mark", "archive", m.new(memDoc(memConclusion, `topic: "t"`), "propose"), "--author", "a", "--reason", "r")
+	// A project with only old files is listed, and counted, once h shows them.
+	v := memView(t, m, 110, 30)
+	v.screen("~/.openmachine/memory", "1 in use · 4 in all · 1 project", "!▸ scratch")
+	v.send("h")
+	v.screen("1 in use · 4 in all · 2 projects · old shown", "▸ scratch")
+	v.send("h/Batch\r")
+	v.screen("search “Batch” · 1 in use · 3 in all", "Batch 20 is the largest", "!old shown")
+	v.send("l")
+	v.screen("supersedes    ● asr-batch-size")
+	v.send("\r")
+	v.screen("search “Batch” · 1 in use · 3 in all · old shown", "Batch 24 is the largest", "● superseded")
+	if code := v.quit(); code != 0 {
+		t.Errorf("om memory view: exit %d, %q", code, v.errs.String())
+	}
+	// A narrow window drops the store's path before the counts.
+	v = memView(t, m, 60, 20)
+	v.screen("1 in use · 4 in all · 1 project", "!~/.openmachine/memory")
 	if code := v.quit(); code != 0 {
 		t.Errorf("om memory view: exit %d, %q", code, v.errs.String())
 	}

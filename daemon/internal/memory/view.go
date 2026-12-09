@@ -33,7 +33,7 @@ func (c *command) view() error {
 	}
 	// The stamp is taken before the read, so a file written during it is read again.
 	last := stamp(c.root)
-	v := &viewer{open: map[string]bool{}, props: true}
+	v := &viewer{open: map[string]bool{}, props: true, hideOld: true}
 	v.take(newShelf(c.root))
 	// What the last read says on standard error is said once the terminal is set back.
 	defer func() {
@@ -183,6 +183,8 @@ type viewer struct {
 	open     map[string]bool // the folders open, by domain or domain/folder
 	rows     []row           // the list on the left
 	count    int             // the files in it
+	used     int             // of the files the search leaves, those in use
+	total    int             // the files the search leaves
 	sel, top int             // the chosen row, and the first on screen
 	scroll   int             // the first line of the right pane on screen
 	shown    string          // the row the right pane was drawn for
@@ -190,7 +192,7 @@ type viewer struct {
 	reading  bool            // the keys scroll the right pane, not the list
 	zoom     bool            // the right pane at full width, without the list
 	props    bool            // properties shown
-	hideOld  bool            // replaced, superseded and archived files left out
+	hideOld  bool            // only files in use shown: no replaced, superseded or archived file, nor events
 	query    string          // the search: words, "a phrase", key:value or [key:value], each after - to leave out
 	hintAt   [4]int          // the search hints as drawn: from and to column, first row, how many
 	typing   bool            // keys go to the search
@@ -218,7 +220,9 @@ type row struct {
 	depth int
 	key   string // a folder's domain or domain/folder
 	doc   *doc
-	n     int
+	n     int // the files shown in it; for Groups, its groups
+	use   int // of the files the search leaves, those in use
+	all   int // the files the search leaves
 }
 
 func (r row) id() string {
@@ -323,16 +327,23 @@ func (v *viewer) styled() []span {
 	return spans
 }
 
-// files are a folder's files that the search and hideOld leave.
-func (v *viewer) files(key string) []*doc {
-	var found []*doc
+// files are a folder's files that the search and hideOld leave, and of the files the search
+// leaves, how many are in use and how many there are.
+func (v *viewer) files(key string) (found []*doc, use, all int) {
 	terms := v.terms(v.query)
 	for _, d := range v.folders[key] {
-		if !(v.hideOld && old(d)) && v.matches(d, terms) {
+		if !v.matches(d, terms) {
+			continue
+		}
+		all++
+		if inUse(d) {
+			use++
+		}
+		if !v.hideOld || inUse(d) {
 			found = append(found, d)
 		}
 	}
-	return found
+	return found, use, all
 }
 
 // A term is one part of a search: a word or phrase the file holds, or with a key, a value
@@ -482,7 +493,7 @@ func (v *viewer) hints() (string, []hint) {
 	count, first := map[string]int{}, map[string]*doc{}
 	var found []string
 	for _, d := range v.all {
-		if v.hideOld && old(d) {
+		if v.hideOld && !inUse(d) {
 			continue
 		}
 		seen := map[string]bool{}
@@ -555,6 +566,10 @@ func (v *viewer) complete(h hint) {
 
 func old(d *doc) bool { return oneOf("replaced|superseded|archived", d.standing) }
 
+// inUse reports whether d is memory in use: not old, and not an event, which only says what
+// became of another file.
+func inUse(d *doc) bool { return d.folder != "events" && !old(d) }
+
 // build lays out the list again, keeping the chosen row when it is still there, else
 // choosing the first file.
 func (v *viewer) build() {
@@ -562,31 +577,33 @@ func (v *viewer) build() {
 	if r := v.row(); r != nil {
 		keep = r.id()
 	}
-	v.rows, v.count = nil, 0
+	v.rows, v.count, v.used, v.total = nil, 0, 0, 0
 	all := v.query != ""
 	if len(v.in) > 0 && !all {
 		v.rows = append(v.rows, row{key: groupsKey, n: len(v.in)})
 	}
 	for _, domain := range v.domains {
 		var inner []row
-		n := 0
+		n, used, total := 0, 0, 0
 		for _, kind := range kinds {
 			key := domain + "/" + kind
-			files := v.files(key)
+			files, u, a := v.files(key)
+			used, total = used+u, total+a
 			if len(files) == 0 {
 				continue
 			}
 			n += len(files)
-			inner = append(inner, row{depth: 1, key: key, n: len(files)})
+			inner = append(inner, row{depth: 1, key: key, n: len(files), use: u, all: a})
 			for _, d := range files {
 				if v.open[key] || all {
 					inner = append(inner, row{depth: 2, doc: d})
 				}
 			}
 		}
+		v.used, v.total = v.used+used, v.total+total
 		if n > 0 {
 			v.count += n
-			v.rows = append(v.rows, row{key: domain, n: n})
+			v.rows = append(v.rows, row{key: domain, n: n, use: used, all: total})
 			if v.open[domain] || all {
 				v.rows = append(v.rows, inner...)
 			}
@@ -948,12 +965,16 @@ func (v *viewer) follow(d *doc) {
 	v.jump(d)
 }
 
-// jump chooses d in the list, opening its folders, and clearing the search when it hides d.
+// jump chooses d in the list, opening its folders, showing old files when d is old, and
+// clearing the search when it hides d.
 func (v *viewer) jump(d *doc) {
 	v.open[d.domain], v.open[d.domain+"/"+d.folder] = true, true
+	if !inUse(d) {
+		v.hideOld = false
+	}
 	for _, clear := range []bool{false, true} {
 		if clear {
-			v.query, v.hideOld = "", false
+			v.query = ""
 		}
 		v.build()
 		if i := slices.IndexFunc(v.rows, func(r row) bool { return r.doc == d }); i >= 0 {
@@ -1049,6 +1070,14 @@ func when(d *doc, long bool) string {
 // Drawing.
 
 type span struct{ s, style string }
+
+// inUseOf says how many files are in use, and when some are old, how many there are in all.
+func inUseOf(use, all int) string {
+	if use == all {
+		return strconv.Itoa(use) + " in use"
+	}
+	return strconv.Itoa(use) + " in use · " + strconv.Itoa(all) + " in all"
+}
 
 func plural(n int, word string) string {
 	if n == 1 {
@@ -1159,7 +1188,7 @@ var help = [][2]string{
 	{"backspace", "back to the file the link was in"},
 	{"/", "search words, key:value, [key:value], -word"},
 	{"p", "show or hide properties"},
-	{"h", "hide replaced, superseded and archived files"},
+	{"h", "show or hide old files"},
 	{"z", "full width"},
 	{"esc  ←", "back"},
 	{"q", "quit"},
@@ -1173,7 +1202,11 @@ func (v *viewer) drawList(s *screen, w int) {
 		v.top = v.sel - h + 1
 	}
 	v.top = max(0, min(v.top, len(v.rows)-h))
-	if len(v.rows) == 0 {
+	switch {
+	case len(v.rows) > 0:
+	case v.total > 0:
+		s.put(2, 2, w-3, span{"Only old files; h shows them", fg(243)})
+	default:
 		s.put(2, 2, w-3, span{map[bool]string{true: "No file matches", false: "No files yet"}[v.query != ""], fg(243)})
 	}
 	for i := v.top; i < min(len(v.rows), v.top+h); i++ {
@@ -1350,7 +1383,7 @@ func (v *viewer) folder(t *text, r row, w int) {
 		v.groups(t, w)
 		return
 	}
-	t.add(nil, []span{{strings.ReplaceAll(r.key, "/", " › "), bold + fg(255)}}, []span{{plural(r.n, "file"), fg(246)}})
+	t.add(nil, []span{{strings.ReplaceAll(r.key, "/", " › "), bold + fg(255)}}, []span{{inUseOf(r.use, r.all), fg(246)}})
 	if r.depth == 0 && len(v.in) > 0 && r.key != "global" {
 		m := v.member[r.key]
 		if len(groupsIn(m)) == 0 {
@@ -1367,13 +1400,14 @@ func (v *viewer) folder(t *text, r row, w int) {
 	t.add(nil, nil)
 	if r.depth == 0 {
 		for _, kind := range kinds {
-			if n := len(v.files(r.key + "/" + kind)); n > 0 {
-				t.add(nil, []span{{"▸ ", fg(243)}, {kind, fg(250)}, {"  " + strconv.Itoa(n), fg(242)}})
+			if files, _, _ := v.files(r.key + "/" + kind); len(files) > 0 {
+				t.add(nil, []span{{"▸ ", fg(243)}, {kind, fg(250)}, {"  " + strconv.Itoa(len(files)), fg(242)}})
 			}
 		}
 		return
 	}
-	for _, d := range v.files(r.key) {
+	files, _, _ := v.files(r.key)
+	for _, d := range files {
 		t.add(d, wrap([]span{{"● ", fg(hue(d))}, {label(d), fg(252)}, {"  " + when(d, false), fg(241)}}, w)...)
 	}
 }
@@ -1416,21 +1450,32 @@ func (v *viewer) groups(t *text, w int) {
 func (v *viewer) drawBars(s *screen, where string) {
 	s.fill(0, 0, v.w, 1, bg(235))
 	x := s.put(1, 0, v.w, span{" om memory ", bold + fg(235) + bg(110)})
-	s.put(x+2, 0, v.w, span{"~/.openmachine/memory", fg(245)})
-	right := plural(v.count, "file") + " · " + plural(len(v.domains), "project")
+	// The projects listed: one with only old files is hidden with them.
+	projects := 0
+	for _, r := range v.rows {
+		if r.depth == 0 && r.key != groupsKey {
+			projects++
+		}
+	}
+	right := inUseOf(v.used, v.total) + " · " + plural(projects, "project")
 	if len(v.in) > 0 {
 		right += " · " + plural(len(v.in), "group")
 	}
 	if v.query != "" {
-		right = "search “" + strings.TrimSpace(v.query) + "” · " + plural(v.count, "file")
+		right = "search “" + strings.TrimSpace(v.query) + "” · " + inUseOf(v.used, v.total)
 	}
-	if v.hideOld {
-		right += " · old hidden"
+	if !v.hideOld && v.used < v.total {
+		right += " · old shown"
 	}
 	if n := strings.Count(v.said, "\n"); n > 0 {
 		right += " · " + strconv.Itoa(n) + " unreadable"
 	}
-	s.put(max(x+24, v.w-1-cells(right)), 0, v.w, span{right, fg(250)})
+	// The store's path only where the counts leave room for it.
+	from := max(x+2, v.w-1-cells(right))
+	if from >= x+24 {
+		s.put(x+2, 0, v.w, span{"~/.openmachine/memory", fg(245)})
+	}
+	s.put(from, 0, v.w-1-from, span{right, fg(250)})
 	var hints []string
 	switch {
 	case v.typing:
@@ -1440,7 +1485,7 @@ func (v *viewer) drawBars(s *screen, where string) {
 	case v.reading || v.zoom:
 		hints = []string{"↑↓", "scroll", "space", "page", "←", "list", "c", "copy", "z", "full width", "l", "links", "p", "properties", "?", "help"}
 	default:
-		hints = []string{"↑↓", "move", "→←", "open", "enter", "read", "/", "search", "l", "links", "h", "old", "?", "help", "q", "quit"}
+		hints = []string{"↑↓", "move", "→←", "open", "enter", "read", "/", "search", "l", "links", "h", map[bool]string{true: "show old", false: "hide old"}[v.hideOld], "?", "help", "q", "quit"}
 	}
 	if len(v.history) > 0 && !v.typing && v.popup == "" {
 		hints = append([]string{"⌫", "back"}, hints...)
