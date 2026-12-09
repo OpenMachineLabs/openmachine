@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"github.com/OpenMachineLabs/openmachine/daemon"
-	"golang.org/x/sys/unix"
 )
 
 // TestOmProcess is om as Git runs it, when a test's routing names this test binary's client script.
@@ -150,7 +149,7 @@ func git(t *testing.T, env []string, dir string, stderr *os.File, args ...string
 // blocking, as a command's own terminal is: macOS drops what the master has not read yet when a
 // non-blocking slave closes.
 func screen(master, slave *os.File) func() string {
-	unix.SetNonblock(int(slave.Fd()), false)
+	slave.Fd()
 	read := make(chan string, 1)
 	go func() {
 		b, _ := io.ReadAll(master)
@@ -348,8 +347,8 @@ func TestApprovalForAnAgent(t *testing.T) {
 	}
 }
 
-// TestRefusedOrExpiredApproval: om git-credential and om github, asked about at the ticket or the call, print
-// the three lines, then a denied, expired or unavailable request's reason, and stop the command.
+// TestRefusedOrExpiredApproval: om git-credential and om github asked about at the ticket, or om github pr
+// create at the call, print the three lines, then a denied, expired or unavailable request's reason, and stop.
 func TestRefusedOrExpiredApproval(t *testing.T) {
 	for _, c := range []struct {
 		name, want string
@@ -368,12 +367,14 @@ func TestRefusedOrExpiredApproval(t *testing.T) {
 			for _, tty := range []bool{true, false} {
 				t.Run(fmt.Sprint(c.name, " ", command, " terminal=", tty), func(t *testing.T) {
 					cloud := &teamCloud{scriptedCloud: &scriptedCloud{account: strings.Repeat("a", 32), ttl: 15 * time.Minute}, expiry: c.expiry, wait: c.wait}
-					if command == "github call" {
+					mode, args := "read_only", []string{"pr", "list", "--repo", "owner/app"}
+					if command == "github call" { // Cloud asks at the call only about creating a pull request
 						cloud.git = func(w http.ResponseWriter, r *http.Request) { approvalRequired(w, readMessage, c.expiry) }
+						mode, args = "full_access", []string{"pr", "create", "--repo", "owner/app", "--title", "x", "--head", "feature"}
 					} else {
 						cloud.asks.Store(1)
 					}
-					b, capability, _, _ := openBroker(t, cloud, daemon.GitSession{Mode: "read_only"})
+					b, capability, _, _ := openBroker(t, cloud, daemon.GitSession{Mode: mode})
 					for k, v := range b.Environment(capability) {
 						t.Setenv(k, v)
 					}
@@ -385,7 +386,7 @@ func TestRefusedOrExpiredApproval(t *testing.T) {
 					}
 					var stopped bool // by git-credential's quit, which Git obeys, or om github's exit code
 					if command != "git-credential" {
-						stopped = daemon.GitHub([]string{"pr", "list", "--repo", "owner/app"}, &out, stderr) == 1 && out.Len() == 0
+						stopped = daemon.GitHub(args, &out, stderr) == 1 && out.Len() == 0
 					} else {
 						daemon.GitCredential([]string{"get"}, strings.NewReader("protocol=https\nhost="+strings.TrimPrefix(b.URL, "https://")+
 							"\npath=github.com/owner/app\n\n"), &out, stderr)
