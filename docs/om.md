@@ -185,8 +185,8 @@ the machine, and `gh` is not used.
 - A team's machine may need its person's approval in Desktop or the Console.
   `om git-credential` and `om github` then say so on standard error and wait
   up to 5 minutes, with or without a terminal, saying each minute that they
-  still wait. A team's push is held whole, shows the same lines as `remote:`
-  lines and is sent again once approved. The broker asks Cloud about one
+  still wait. A team's push is held whole, shows the same lines after
+  `remote:` and is sent again once approved. The broker asks Cloud about one
   request at a time, at most 20 times a minute.
 
 ## Hugging Face

@@ -307,8 +307,8 @@ func advertise(w http.ResponseWriter, r *http.Request) {
 
 func pkt(s string) string { return fmt.Sprintf("%04x%s", len(s)+4, s) }
 
-// TestApprovalInATerminal: Git gives om its standard error, so a person at a terminal is shown that it waits,
-// and om waits, through the broker, for the approval; then the same command goes on.
+// TestApprovalInATerminal: in a terminal, om shows the three lines and waits, through the broker, for the
+// approval; then the same command goes on.
 func TestApprovalInATerminal(t *testing.T) {
 	cloud := &teamCloud{scriptedCloud: &scriptedCloud{account: strings.Repeat("a", 32), ttl: 15 * time.Minute, git: advertise},
 		expiry: 300, wait: answers("waiting", "approved")}
@@ -327,7 +327,7 @@ func TestApprovalInATerminal(t *testing.T) {
 }
 
 // TestApprovalForAnAgent: without a terminal, as for an AI agent, om says the same and waits, saying
-// each StillEvery that it still waits, and goes on once the person approves, with nobody telling the agent.
+// each StillEvery that it still waits, and goes on once the person approves.
 func TestApprovalForAnAgent(t *testing.T) {
 	cloud := &teamCloud{scriptedCloud: &scriptedCloud{account: strings.Repeat("a", 32), ttl: 15 * time.Minute, git: advertise},
 		expiry: 300, wait: func(n int, w http.ResponseWriter, r *http.Request) {
@@ -348,9 +348,8 @@ func TestApprovalForAnAgent(t *testing.T) {
 	}
 }
 
-// TestRefusedOrExpiredApproval: om git-credential, and om github asked about at its ticket or its call, with or
-// without a terminal, say a refusal's reason after the lines that they wait, as for a request nobody approved in
-// time, and stop the command.
+// TestRefusedOrExpiredApproval: om git-credential and om github, asked about at the ticket or the call, print
+// the three lines, then a denied, expired or unavailable request's reason, and stop the command.
 func TestRefusedOrExpiredApproval(t *testing.T) {
 	for _, c := range []struct {
 		name, want string
