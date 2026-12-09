@@ -14,8 +14,15 @@ should know and could not see in the code, its history or its docs. Keep it
 in the turn that settles it, in your own words: never a transcript, never a
 secret. Your own memory may keep it too; keep it here as well.
 - What the person decides or prefers beyond this task, or asks you to
-  remember: a conclusion with basis user_stated; --global when it holds
-  for all their work. A choice for this task only goes in its task note.
+  remember: a conclusion with basis user_stated, one for each area of their
+  work, such as how to report to them or how UI text reads. Find the area's
+  first: om memory query knowledge basis=user_stated --text WORDS. When one
+  covers it, propose its claim anew with --supersede ID: keep each point of
+  it that still holds, in the person's words where they gave them, and go no
+  wider than they said. --global when it holds for all their work; workload
+  when it holds for one kind of work, such as a platform or a page, which
+  brief then only names. A choice, plan or status of this task goes in its
+  task note.
 - A cause, a limit, a trap, the reason behind a fix: a note, or an inferred
   conclusion when later tasks should rely on it.
 - A measured result: read om memory guide experiment before you record runs.

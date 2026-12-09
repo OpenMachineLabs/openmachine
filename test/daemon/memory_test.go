@@ -1023,8 +1023,15 @@ should know and could not see in the code, its history or its docs. Keep it
 in the turn that settles it, in your own words: never a transcript, never a
 secret. Your own memory may keep it too; keep it here as well.
 - What the person decides or prefers beyond this task, or asks you to
-  remember: a conclusion with basis user_stated; --global when it holds
-  for all their work. A choice for this task only goes in its task note.
+  remember: a conclusion with basis user_stated, one for each area of their
+  work, such as how to report to them or how UI text reads. Find the area's
+  first: om memory query knowledge basis=user_stated --text WORDS. When one
+  covers it, propose its claim anew with --supersede ID: keep each point of
+  it that still holds, in the person's words where they gave them, and go no
+  wider than they said. --global when it holds for all their work; workload
+  when it holds for one kind of work, such as a platform or a page, which
+  brief then only names. A choice, plan or status of this task goes in its
+  task note.
 - A cause, a limit, a trap, the reason behind a fix: a note, or an inferred
   conclusion when later tasks should rely on it.
 - A measured result: read om memory guide experiment before you record runs.
@@ -1609,6 +1616,11 @@ func TestMemoryBrief(t *testing.T) {
 	propose(none, `topic: "g"`, `basis: "inferred"`)
 	propose(nil, `topic: "g"`, `basis: "inferred"`)
 	propose(nil, `topic: "g"`, `basis: "inferred"`, `project: "dungeon"`)
+	// Decisions for one kind of work, here and on any machine, and one of the group's other projects.
+	propose(nil, `topic: "i"`, `workload: "deploy"`)
+	propose(none, `topic: "j"`, `workload: "deploy"`)
+	propose(nil, `topic: "k"`, `workload: "release notes"`)
+	theirs := propose(nil, `topic: "i"`, `workload: "deploy"`, `project: "core"`)
 	// A host name is another machine's, though this computer has it: rented servers often share one.
 	older := "K-20260101T000000.000000Z-00000001"
 	memPut(t, m.store, "coding", "knowledge", older, "topic: \"h\"\nclaim: \"An older fact.\"\nbasis: \"user_stated\"\nmachine: \""+host+".local\"\n")
@@ -1631,11 +1643,13 @@ func TestMemoryBrief(t *testing.T) {
 	// A task note is kept to be searched for: brief neither lists nor counts it.
 	m.new(memDoc(memNote, `kind: "task"`, "source"), "record")
 
-	// The person's decisions: the project's, this computer's, then what holds on any. Then the
-	// group's other projects', which are theirs; other machines counted.
+	// The person's decisions, most general first: what holds on any machine, this computer's,
+	// then the project's; those for one kind of work counted by kind. Then the group's other
+	// projects', which are theirs; other machines counted.
+	kinds := "for one kind of work: deploy 2, 'release notes' 1 (om memory query knowledge basis=user_stated workload=NAME, before a task of that kind)\n"
 	want := "om memory: project inference (group openmachine, with cloud, core), this computer mac-1.\n" +
-		memDecided + line("knowledge", "id="+here) + line("knowledge", "id="+mine) + line("knowledge", "id="+everywhere) +
-		memFound + line("knowledge", "id="+cloud) + line("knowledge", "id="+core) + others +
+		memDecided + line("knowledge", "id="+everywhere) + line("knowledge", "id="+mine) + line("knowledge", "id="+here) + kinds +
+		memFound + line("knowledge", "id="+theirs) + line("knowledge", "id="+cloud) + line("knowledge", "id="+core) + others +
 		line("records", "id="+failed) + line("records", "id="+note) +
 		"1 runs here were rejected or failed (om memory query records project=inference status=rejected,failed): check them before you try a similar change; one on other software or hardware may be worth trying again.\n" +
 		"2 conclusions here wait for the person's yes (om memory query knowledge project=inference standing=pending): ask about one only when your task relies on it.\n" +
@@ -1654,7 +1668,8 @@ func TestMemoryBrief(t *testing.T) {
 	// In a no-project place, what names no project, and project= in each command.
 	m.dir = m.home
 	want = "om memory: no project, this computer mac-1.\n" +
-		memDecided + line("knowledge", "id="+mine) + line("knowledge", "id="+everywhere) + memFound + others +
+		memDecided + line("knowledge", "id="+everywhere) + line("knowledge", "id="+mine) +
+		"for one kind of work: deploy 1 (om memory query knowledge basis=user_stated workload=NAME, before a task of that kind)\n" + memFound + others +
 		line("records", "id="+loose) +
 		"1 conclusions here wait for the person's yes (om memory query knowledge project= standing=pending): ask about one only when your task relies on it.\n" + memLast
 	if out := m.ok("", "brief"); out != want {
@@ -1674,7 +1689,7 @@ func TestMemoryBrief(t *testing.T) {
 		each = append(each, machines[name])
 	}
 	want = "om memory: project inference (group openmachine, with cloud, core), this computer (its Open Machine name cannot be read here).\n" +
-		memDecided + line("knowledge", "id="+here) + line("knowledge", "id="+everywhere) + memFound + line("knowledge", "id="+cloud) + line("knowledge", "id="+core) +
+		memDecided + line("knowledge", "id="+everywhere) + line("knowledge", "id="+here) + kinds + memFound + line("knowledge", "id="+theirs) + line("knowledge", "id="+cloud) + line("knowledge", "id="+core) +
 		"facts about other machines: " + strings.Join(each, ", ") + " (om memory query knowledge project= machine=NAME, when your task uses one)\n"
 	if out := m.ok("", "brief"); !strings.HasPrefix(out, want) {
 		t.Errorf("with the name unknown brief printed\n%s\nwant it to start\n%s", out, want)
@@ -1712,9 +1727,9 @@ func TestMemoryBrief(t *testing.T) {
 		}
 		return listed, len(out), more
 	}
-	// Its 20, core's, this computer's and the one that holds on any.
+	// Its 20, core's two, this computer's and the one that holds on any.
 	listed, size, more := counted(m.ok("", "brief"))
-	if size > 8192 || more == 0 || listed+more != 23 {
+	if size > 8192 || more == 0 || listed+more != 24 {
 		t.Errorf("past 8,192 bytes brief listed %d in %d bytes, and %d more", listed, size, more)
 	}
 	vast := propose(nil, `topic: "vast"`, `task: "`+strings.Repeat("flood ", 3000)+`"`)
@@ -1754,6 +1769,7 @@ func TestMemoryBriefBound(t *testing.T) {
 		put("records", fmt.Sprintf("NOTE-20260103T000000.%06dZ-00000000", i), "kind: \"note\"\ntitle: \""+strings.Repeat("\U0001D11E", 300)+"\"\nproject: \"inference\"\n")
 	}
 	put("records", "TASK-20260104T000000.000000Z-00000000", "kind: \"task\"\ntitle: \"A task.\"\nproject: \"inference\"\n")
+	put("knowledge", "K-20260104T000000.000000Z-00000000", "topic: \"deploy\"\nclaim: \"Deploy on Fridays.\"\nbasis: \"user_stated\"\nworkload: \"deploy\"\nproject: \"inference\"\n")
 	m.ok("", group...)
 	decisions := 0
 	// brief runs it with n decisions of the person's here, and returns what it printed between
@@ -1774,18 +1790,20 @@ func TestMemoryBriefBound(t *testing.T) {
 	more := func(n int) string {
 		return fmt.Sprintf("(%d more here: om memory query knowledge project=%s --text WORDS, when your task may rely on one)\n", n, with)
 	}
+	kind := "for one kind of work: deploy 1 (om memory query knowledge basis=user_stated workload=NAME, before a task of that kind)\n"
 	// With few decisions they are all listed, and om's own lines fill the rest: the fifth note
 	// is cut inside its title, and the group's 20 are counted.
 	rest, listed := brief(12)
 	notes := strings.SplitAfter(rest[strings.Index(rest, "NOTE-"):], "\n")
-	if !strings.Contains(rest, "\tUse tabs.\n"+memFound+more(20)+"facts about other machines: "+machines[2:]+" (") || listed != 12 ||
+	if !strings.Contains(rest, "\tUse tabs.\n"+kind+memFound+more(20)+"facts about other machines: "+machines[2:]+" (") || listed != 12 ||
 		len(notes) != 6 || len(notes[4]) >= len(notes[3]) || !strings.HasSuffix(notes[4], "\U0001D11E\n") {
 		t.Errorf("with 12 decisions brief printed\n%s", rest)
 	}
 	// With more than fit, those that fit are listed first and the rest counted, in a whole line
-	// under the second head, also whole; om's next line is cut where the bytes end.
+	// under the second head, also whole; om's next line is cut where the bytes end. The count
+	// of those for a kind of work goes in before them.
 	rest, listed = brief(500)
-	_, cut, counted := strings.Cut(rest, "\n"+memFound+more(520-listed))
+	_, cut, counted := strings.Cut(rest, "\n"+kind+memFound+more(520-listed))
 	if !strings.HasPrefix(rest, "K-20260105T000000.000499Z-00000000\t") || listed < 20 || !counted ||
 		!strings.HasPrefix("facts about other machines: "+machines[2:], strings.TrimSuffix(cut, "\n")) || strings.Contains(rest, "NOTE-") {
 		t.Errorf("with 500 decisions brief listed %d and printed\n%s", listed, rest)
