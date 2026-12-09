@@ -14,7 +14,8 @@ import (
 // ends.
 type pty struct {
 	cols, rows       uint32
-	in, out, control *os.File // om's ends
+	in, out, control *os.File   // om's ends
+	mu               sync.Mutex // attach and Close run on different goroutines
 	shell            windows.Handle
 	once             sync.Once
 }
@@ -32,6 +33,8 @@ func (t *pty) Write(p []byte) (int, error) { return t.in.Write(p) }
 // pty-host's pipes, as closing the master does on Unix.
 func (t *pty) Close() error {
 	t.once.Do(func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
 		if t.shell != 0 {
 			windows.TerminateProcess(t.shell, 129)
 			windows.CloseHandle(t.shell)
@@ -79,6 +82,8 @@ func (t *pty) pipes() ([3]*os.File, error) {
 // attach keeps shell for Close and gives pty-host, the process host, its
 // own handle to it, which it ends when om goes.
 func (t *pty) attach(shell windows.Handle, host int) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	self := windows.CurrentProcess()
 	if err := windows.DuplicateHandle(self, shell, self, &t.shell, windows.PROCESS_TERMINATE, false, 0); err != nil {
 		return err

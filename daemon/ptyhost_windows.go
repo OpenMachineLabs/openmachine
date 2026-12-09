@@ -44,6 +44,7 @@ func PtyHost(args []string) int {
 			"Core's access launcher could not start: "+err.Error())
 		return 1
 	}
+	windows.CloseHandle(core) // Core holds the only other copy
 	go io.Copy(input, in)
 	drained := make(chan struct{})
 	go func() {
@@ -66,8 +67,8 @@ func PtyHost(args []string) int {
 		for lines := bufio.NewScanner(control); lines.Scan(); {
 			if _, err := fmt.Sscanf(lines.Text(), "resize %d %d", &cols, &rows); err == nil {
 				windows.ResizePseudoConsole(console, size(uint(cols), uint(rows)))
-			} else if _, err := fmt.Sscanf(lines.Text(), "shell %d", &shell); err != nil {
-				shell = 0
+			} else {
+				fmt.Sscanf(lines.Text(), "shell %d", &shell)
 			}
 		}
 		// The daemon closed the terminal, or went.
@@ -90,7 +91,6 @@ func PtyHost(args []string) int {
 // gets the console rather than this process's handles. It returns the
 // console and the pipes to its input and from its output.
 func startConsole(argv []string, size windows.Coord, job, core windows.Handle) (windows.Handle, *os.File, *os.File, error) {
-	defer windows.CloseHandle(core) // Core holds the only other copy
 	var consoleIn, input, output, consoleOut, console windows.Handle
 	if err := windows.CreatePipe(&consoleIn, &input, nil, 0); err != nil {
 		return 0, nil, nil, err
