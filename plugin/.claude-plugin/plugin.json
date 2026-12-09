@@ -1,0 +1,13 @@
+{
+  "name": "openmachine",
+  "version": "0.1.0",
+  "description": "One memory for Claude Code, Codex and your other AI agents, on all your machines.",
+  "author": {
+    "name": "OpenMachine"
+  },
+  "homepage": "https://openmachine.app",
+  "repository": "https://github.com/OpenMachineLabs/openmachine",
+  "license": "Apache-2.0",
+  "keywords": ["memory", "agents", "claude-code", "codex", "skills", "ssh"],
+  "icon": "./icon.png"
+}
