@@ -16,14 +16,15 @@ import (
 var pipeName = regexp.MustCompile(`^\\\\\.\\pipe\\openmachine-om-[0-9a-f]{32}$`)
 
 // listenProxy opens om's pipe, which only SYSTEM and this account can open
-// and no remote client, and names it in the state.
+// and no remote client, and names it in the state. Administrators own it, as
+// clients check, also where UAC is off and the account would own it.
 func (d *daemon) listenProxy() (net.Listener, error) {
 	sddl, err := accountSDDL()
 	if err != nil {
 		return nil, err
 	}
 	name := `\\.\pipe\openmachine-om-` + random()
-	ln, err := winio.ListenPipe(name, &winio.PipeConfig{SecurityDescriptor: sddl, MessageMode: true})
+	ln, err := winio.ListenPipe(name, &winio.PipeConfig{SecurityDescriptor: "O:BA" + sddl, MessageMode: true})
 	if err == nil {
 		if err = d.state.write("pipe", []byte(name)); err != nil {
 			ln.Close()
