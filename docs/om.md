@@ -203,7 +203,9 @@ Tools in sessions use the person's Hugging Face connection through a loopback
 broker. No token is on the machine.
 
 From a Core that lists `huggingface` as `include`, while the source's `allow`
-has `huggingface`, each shell or exec session gets:
+has `huggingface`, each shell or exec session gets the variables below. On
+Windows the broker starts once a request to the Hub has let Windows fetch a
+root it lacks; sessions do not wait for it and get none of them until then.
 
 | Variable | Value |
 | --- | --- |
