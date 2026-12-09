@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -19,7 +20,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -52,14 +52,13 @@ func TestStartRejectsUnsafeConfig(t *testing.T) {
 	}
 	for name, c := range map[string]connector.Config{
 		// An empty URL would make tsnet fall back to Tailscale's control server.
-		"missing control URL":  {Dir: dir, Hostname: "n"},
-		"relative control URL": {Dir: dir, Hostname: "n", ControlURL: "127.0.0.1:1"},
-		"missing hostname":     {Dir: dir, ControlURL: "http://127.0.0.1:1"},
-		"missing state dir":    {Hostname: "n", ControlURL: "http://127.0.0.1:1"},
-		"shared state dir":     {Dir: shared, Hostname: "n", ControlURL: "http://127.0.0.1:1"},
-		"state dir is a file":  {Dir: file, Hostname: "n", ControlURL: "http://127.0.0.1:1"},
-		// This process did not start with TS_DISABLE_FEATURE=useproxy.
-		"proxy with tailscale's lookup": {Dir: dir, Hostname: "n", ControlURL: "http://127.0.0.1:1", Proxy: http.ProxyFromEnvironment},
+		"missing control URL":                       {Dir: dir, Hostname: "n"},
+		"relative control URL":                      {Dir: dir, Hostname: "n", ControlURL: "127.0.0.1:1"},
+		"missing hostname":                          {Dir: dir, ControlURL: "http://127.0.0.1:1"},
+		"missing state dir":                         {Hostname: "n", ControlURL: "http://127.0.0.1:1"},
+		"shared state dir":                          {Dir: shared, Hostname: "n", ControlURL: "http://127.0.0.1:1"},
+		"state dir is a file":                       {Dir: file, Hostname: "n", ControlURL: "http://127.0.0.1:1"},
+		"proxy without TS_DISABLE_FEATURE=useproxy": {Dir: dir, Hostname: "n", ControlURL: "http://127.0.0.1:1", Proxy: http.ProxyFromEnvironment},
 	} {
 		if n, err := connector.Start(context.Background(), c); err == nil {
 			n.Close()
@@ -143,10 +142,34 @@ func TestNetworkProof(t *testing.T) {
 		e.quit()
 	})
 
-	t.Run("Config.Proxy chooses the control connection's proxy", func(t *testing.T) {
-		p := h.join("p", "c", "", "TS_DISABLE_FEATURE=useproxy", "OM_TEST_PROXY=1")
+	t.Run("Config.Proxy is asked for the control URL and keeps proxy auth", func(t *testing.T) {
+		// This proxy refuses every request, and reports a CONNECT's credentials.
+		auth := make(chan string, 16)
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		go http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodConnect {
+				select {
+				case auth <- r.Header.Get("Proxy-Authorization"):
+				default:
+				}
+			}
+			http.Error(w, "refused by test", http.StatusForbidden)
+		}))
+		p := h.join("p", "c", "", "TS_DISABLE_FEATURE=useproxy", "OM_TEST_PROXY=http://user:pass@"+l.Addr().String())
+		defer p.quit()
 		p.event("proxy "+h.control, 5*time.Second)
-		p.quit()
+		select {
+		case got := <-auth:
+			if want := "Basic " + base64.StdEncoding.EncodeToString([]byte("user:pass")); got != want {
+				t.Fatalf("DERP's CONNECT sent Proxy-Authorization %q, want %q", got, want)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("DERP sent no CONNECT to the proxy")
+		}
 	})
 
 	t.Run("undeclared port or peer denied", func(t *testing.T) {
@@ -502,10 +525,7 @@ func (h *network) bin(name string) string {
 	if p, ok := h.built[name]; ok {
 		return p
 	}
-	p := h.path("bin-" + name)
-	if runtime.GOOS == "windows" {
-		p += ".exe"
-	}
+	p := h.path("bin-" + name + exe)
 	if out, err := exec.Command("go", "build", "-o", p, "./testdata/"+name).CombinedOutput(); err != nil {
 		h.t.Fatalf("build %s: %v\n%s", name, err, out)
 	}

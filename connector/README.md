@@ -28,13 +28,9 @@ connection when the peer leaves the network map or, after `Revalidate`, when
 network, such as one racing a peer's removal, fails instead. Restarting from
 the same directory keeps the node's identity.
 
-On Windows the state directory must pass `CheckPrivate`, which om also uses:
-not a link or junction, owned by the account, Administrators or SYSTEM, and
-with no ACE that lets another SID change it.
-
-`Config.Proxy`, when set, chooses the proxy for control, DERP and log
-connections in place of Tailscale's own lookup. The process must start with
-`TS_DISABLE_FEATURE=useproxy`, or `Start` fails.
+On Windows, owner-only means `Dir` passes `CheckPrivate`. `Config.Proxy`
+replaces Tailscale's proxy lookup; the process must start with
+`TS_DISABLE_FEATURE=useproxy`.
 
 Importing the package disables Tailscale log upload and binds each dial to the
 interface that routes to its destination, so control and relays still work

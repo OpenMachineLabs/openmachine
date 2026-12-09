@@ -17,10 +17,10 @@ const writeAccess = windows.FILE_WRITE_DATA | windows.FILE_APPEND_DATA | windows
 	windows.FILE_WRITE_ATTRIBUTES | windows.DELETE | windows.WRITE_DAC | windows.WRITE_OWNER |
 	windows.GENERIC_WRITE | windows.GENERIC_ALL
 
-// CheckPrivate returns an error unless no other Windows account can change
-// path: it is not a reparse point, its owner is this process's account,
-// Administrators or SYSTEM, and no ACE of its DACL, inherited or not, gives
-// any other SID write, delete, WRITE_DAC or WRITE_OWNER.
+// CheckPrivate returns an error if path is a reparse point, if its owner is not
+// this process's account, Administrators or SYSTEM, or if an ACE of its DACL,
+// inherited or not, gives any other SID write, delete, WRITE_DAC or
+// WRITE_OWNER.
 func CheckPrivate(path string) error {
 	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {

@@ -18,6 +18,7 @@ import (
 	"tailscale.com/envknob"
 	"tailscale.com/feature"
 	"tailscale.com/ipn"
+	"tailscale.com/net/tshttpproxy"
 	"tailscale.com/tsnet"
 )
 
@@ -36,17 +37,20 @@ func init() {
 // which can be set once per process, calls it.
 var proxy atomic.Pointer[func(*http.Request) (*url.URL, error)]
 
+// hookProxy sets the hooks tsnet's useproxy feature would set, with
+// tailscale's own proxy authentication.
 var hookProxy = sync.OnceValue(func() error {
-	if feature.HookProxyFromEnvironment.IsSet() {
+	if feature.HookProxyFromEnvironment.IsSet() || feature.HookProxyGetAuthHeader.IsSet() || feature.HookProxySetTransportGetProxyConnectHeader.IsSet() {
 		return errors.New("tailnet: a proxy needs TS_DISABLE_FEATURE=useproxy when the process starts")
 	}
 	feature.HookProxyFromEnvironment.Set(func(r *http.Request) (*url.URL, error) { return (*proxy.Load())(r) })
+	feature.HookProxyGetAuthHeader.Set(tshttpproxy.GetAuthHeader)
+	feature.HookProxySetTransportGetProxyConnectHeader.Set(tshttpproxy.SetTransportGetProxyConnectHeader)
 	return nil
 })
 
-// SetProxy makes f choose the proxy for every control, DERP and log
-// connection of this process. tsnet's useproxy feature holds the hook unless
-// TS_DISABLE_FEATURE=useproxy kept it from registering.
+// SetProxy makes f choose the proxy for this process's control, DERP and log
+// connections.
 func SetProxy(f func(*http.Request) (*url.URL, error)) error {
 	proxy.Store(&f)
 	return hookProxy()

@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"golang.org/x/sys/windows"
@@ -11,7 +12,9 @@ import (
 	"github.com/OpenMachineLabs/openmachine/connector"
 )
 
-// grant adds an ACE that gives sid write access to path and what it will hold.
+const exe = ".exe"
+
+// grant adds an inheritable ACE that gives sid write access to path.
 func grant(t *testing.T, path, sid string) {
 	t.Helper()
 	s, err := windows.StringToSid(sid)
@@ -32,6 +35,7 @@ func grant(t *testing.T, path, sid string) {
 		Inheritance:       windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT,
 		Trustee:           windows.TRUSTEE{TrusteeForm: windows.TRUSTEE_IS_SID, TrusteeValue: windows.TrusteeValueFromSID(s)},
 	}}, dacl)
+	runtime.KeepAlive(s) // the trustee holds s as a uintptr
 	if err != nil {
 		t.Fatal(err)
 	}

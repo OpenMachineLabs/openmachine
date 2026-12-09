@@ -4,8 +4,9 @@
 // stops allowing the peer with node key KEY; "deny" alone allows every peer.
 // "drop ADDR" dials ADDR, leaves its echo unread and closes the transport
 // underneath the node, which resets it, then revalidates and answers with the
-// connection's remote address. With OM_TEST_PROXY set, the node reports each
-// URL it asks Config.Proxy about as a "! proxy SCHEME://HOST" line.
+// connection's remote address. With OM_TEST_PROXY set to a proxy URL, the
+// node sends its https connections, which are DERP's, through that proxy, and
+// reports each URL it asks Config.Proxy about as a "! proxy SCHEME://HOST" line.
 package main
 
 import (
@@ -52,9 +53,16 @@ func main() {
 		AuthKey: os.Getenv("OM_TEST_AUTH_KEY"), Logf: log.Printf,
 		Allow: func(p connector.Peer) bool { return p.NodeKey != denied.Load() },
 	}
-	if os.Getenv("OM_TEST_PROXY") != "" {
+	if p := os.Getenv("OM_TEST_PROXY"); p != "" {
+		proxy, err := url.Parse(p)
+		if err != nil {
+			log.Fatal(err)
+		}
 		c.Proxy = func(r *http.Request) (*url.URL, error) {
 			say("! proxy %s://%s", r.URL.Scheme, r.URL.Host)
+			if r.URL.Scheme == "https" {
+				return proxy, nil
+			}
 			return http.ProxyFromEnvironment(r)
 		}
 	}
