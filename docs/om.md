@@ -275,28 +275,27 @@ while `om memory sync` is on ([Sync](#sync)).
   them, and back them up as any other file. The folder opens in Obsidian to
   read; editing a property there can save the file in a form `om` skips.
 - `om memory view` reads the store in a terminal: its folders on the left,
-  closed at first; on the right the chosen file's title, how it stands in color,
-  its properties, its text and its links, to the files it names and from the
-  files that name it, in a key or as an ID in their text; a link to a file
-  that is missing says `missing`. A click or `l` follows a link and backspace
-  comes back; `?` lists the keys. It lists the files in use, and `h` adds those
-  replaced, superseded or archived, and the events; its counts say how many
-  files are in use and, when some are old, how many in all. While a project is
-  in a group, the first row, `Groups`, opens a page that lists each group and
-  its projects as `groups` does, and
-  the page of a project's folder names its groups with their other projects,
-  or says `no group` or `alone`. A drag on the right copies the text it
-  selects, and `c` the whole file: on a Mac's own screen with `pbcopy`; else in
-  tmux through tmux 3.2 or later (`load-buffer -w`), which passes it on to the
-  terminal; and elsewhere, as over SSH, through the terminal's OSC 52, which
-  Terminal.app lacks and iTerm2 allows only once its settings let apps use the
-  clipboard. A drag with Option or Shift held still selects as the terminal
-  does. It only reads, and needs a terminal; an agent reads with `query` and
-  `get`. While it is open, it reads the store again within about a second of a
-  file being added, renamed or removed there, and keeps the chosen file while
-  it is in use, the search and where the page is. A file edited in place, as
-  in Obsidian, shows
-  its change once its folder changes again or the view is opened again.
+  closed at first; on the right the chosen file's title, how it stands in
+  color, its properties, its text and its links, to the files it names and
+  from the files that name it, in a key or as an ID in their text; a link to a
+  file that is missing says `missing`. A click or `l` follows a link and
+  backspace comes back; `?` lists the keys. It lists the files in use, and `h`
+  adds those replaced, superseded or archived, and the events; its counts say
+  how many files are in use and, when some are old, how many in all. While a
+  project is in a group, the first row, `Groups`, opens a page that lists each
+  group and its projects as `groups` does, and the page of a project's folder
+  names its groups with their other projects, or says `no group` or `alone`. A
+  drag on the right copies the text it selects, and `c` the whole file: on a
+  Mac's own screen with `pbcopy`; else in tmux through tmux 3.2 or later
+  (`load-buffer -w`), which passes it on to the terminal; and elsewhere, as
+  over SSH, through the terminal's OSC 52, which Terminal.app lacks and iTerm2
+  allows only once its settings let apps use the clipboard. A drag with Option
+  or Shift held still selects as the terminal does. It only reads, and needs a
+  terminal; an agent reads with `query` and `get`. While it is open, it reads
+  the store again within about a second of a file being added, renamed or
+  removed there, and keeps the chosen file while it is listed, the search and
+  where the page is. A file edited in place, as in Obsidian, shows its change
+  once its folder changes again or the view is opened again.
 - Its search, `/`, matches every word in a file's text, `"a phrase"` as typed,
   and `key:value` or `[key:value]` in a property, where `key:"value"` is that
   value exactly and `[key]` any file with it; `-` before any of them leaves out

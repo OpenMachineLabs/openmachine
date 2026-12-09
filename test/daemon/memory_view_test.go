@@ -505,19 +505,32 @@ func TestMemoryViewReadsAgain(t *testing.T) {
 	}
 }
 
-// A link to an old file shows old files and keeps a search the file matches.
+// Old files show after h, or when a link opens one, which keeps a search the file matches. A
+// narrow window drops the store's path before the counts.
 func TestMemoryViewOldLink(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
 	old := m.new(memDoc(memConclusion), "propose")
 	m.new(memDoc(memConclusion, `claim: "Batch 20 is the largest that fits."`), "propose", "--supersede", old, "--reason", "r")
+	m.in("scratch")
+	m.new("", "mark", "archive", m.new(memDoc(memConclusion, `topic: "t"`), "propose"), "--author", "a", "--reason", "r")
+	// A project with only old files is listed, and counted, once h shows them.
 	v := memView(t, m, 110, 30)
-	v.send("/Batch\r")
-	v.screen("search “Batch” · 1 in use · 2 in all", "Batch 20 is the largest", "!old shown")
+	v.screen("~/.openmachine/memory", "1 in use · 4 in all · 1 project", "!▸ scratch")
+	v.send("h")
+	v.screen("1 in use · 4 in all · 2 projects · old shown", "▸ scratch")
+	v.send("h/Batch\r")
+	v.screen("search “Batch” · 1 in use · 3 in all", "Batch 20 is the largest", "!old shown")
 	v.send("l")
 	v.screen("supersedes    ● asr-batch-size")
 	v.send("\r")
-	v.screen("search “Batch” · 1 in use · 2 in all · old shown", "Batch 24 is the largest", "● superseded")
+	v.screen("search “Batch” · 1 in use · 3 in all · old shown", "Batch 24 is the largest", "● superseded")
+	if code := v.quit(); code != 0 {
+		t.Errorf("om memory view: exit %d, %q", code, v.errs.String())
+	}
+	// A narrow window drops the store's path before the counts.
+	v = memView(t, m, 60, 20)
+	v.screen("1 in use · 4 in all · 1 project", "!~/.openmachine/memory")
 	if code := v.quit(); code != 0 {
 		t.Errorf("om memory view: exit %d, %q", code, v.errs.String())
 	}

@@ -221,7 +221,7 @@ type row struct {
 	depth int
 	key   string // a folder's domain or domain/folder
 	doc   *doc
-	n     int // the files shown in it
+	n     int // the files shown in it; for Groups, its groups
 	use   int // of the files the search leaves, those in use
 	all   int // the files the search leaves
 }
@@ -1189,7 +1189,7 @@ var help = [][2]string{
 	{"backspace", "back to the file the link was in"},
 	{"/", "search words, key:value, [key:value], -word"},
 	{"p", "show or hide properties"},
-	{"h", "show or hide old files: replaced, superseded, archived, events"},
+	{"h", "show or hide old files"},
 	{"z", "full width"},
 	{"esc  ←", "back"},
 	{"q", "quit"},
