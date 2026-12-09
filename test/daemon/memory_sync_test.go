@@ -1372,6 +1372,7 @@ func TestLogNamesAMemoryExport(t *testing.T) {
 	// launch does, with the memory ExportedMemory names.
 	_, key, _ := ed25519.GenerateKey(nil)
 	l := daemon.OpenLog(filepath.Join(t.TempDir(), "log"), "dev_target", key)
+	t.Cleanup(l.Stop)
 	l.Start()
 	source, s := lease(1)
 	for _, app := range []string{"Memory", "Skills"} {

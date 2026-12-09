@@ -179,6 +179,7 @@ func run(ctx context.Context, core Core, id *Identity, st *state) error {
 	}
 	d := &daemon{id: id, state: st, device: own, core: core, user: name, signer: signer, log: OpenLog(own.path("log"), id.DeviceID, id.Key),
 		netlog: newNetLog(core.Home), coreRead: make(chan struct{}), conns: map[*conn]struct{}{}, streams: map[io.Closer]struct{}{}, lifetimes: map[binding]*lifetime{}}
+	defer d.log.Stop()
 	d.allowed.Store(&map[string]bool{})
 	d.holds = NewHolds(func(target string, open bool) (bool, error) {
 		var r struct {

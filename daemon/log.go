@@ -176,6 +176,18 @@ func (l *Log) Start() {
 	}
 }
 
+// Stop closes the queue's file as the daemon ends, so a later run can take it, or on Windows
+// remove it; the log records nothing more.
+func (l *Log) Stop() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.started = false
+	if l.file != nil {
+		l.file.Close()
+		l.file = nil
+	}
+}
+
 // open opens the queue, cutting a partial last line, and records this start
 // and the end of each connection the last run left open. It requires l.mu,
 // and is tried again at each record until it succeeds.
@@ -290,6 +302,9 @@ func random() string {
 
 // append writes r to the queue, opening it first if an earlier try failed. It requires l.mu.
 func (l *Log) append(r Record) error {
+	if !l.started {
+		return nil
+	}
 	err := l.open()
 	if err == nil {
 		err = l.put(r)

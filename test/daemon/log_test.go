@@ -48,9 +48,22 @@ func readLogVectors(t *testing.T) (logVectors, ed25519.PrivateKey) {
 func openLog(t *testing.T) (*daemon.Log, string) {
 	dir := filepath.Join(t.TempDir(), "log")
 	_, key, _ := ed25519.GenerateKey(nil)
-	l := daemon.OpenLog(dir, "dev_target", key)
+	l := logAt(t, dir, key)
 	l.Start()
 	return l, dir
+}
+
+// logAt opens dir's log of dev_target, as a run of om does, and stops it when t ends.
+func logAt(t *testing.T, dir string, key ed25519.PrivateKey) *daemon.Log {
+	l := daemon.OpenLog(dir, "dev_target", key)
+	t.Cleanup(l.Stop)
+	return l
+}
+
+// restart stops l, as its run of om ends, and opens dir's log again, as the next run does.
+func restart(t *testing.T, l *daemon.Log, dir string, key ed25519.PrivateKey) *daemon.Log {
+	l.Stop()
+	return logAt(t, dir, key)
 }
 
 // held returns the records the log holds that Cloud has not confirmed, and the place of the first.
@@ -165,7 +178,7 @@ func TestLogQueue(t *testing.T) {
 	t.Run("nothing is recorded before a lease has record", func(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "log")
 		_, key, _ := ed25519.GenerateKey(nil)
-		l := daemon.OpenLog(dir, "dev_target", key)
+		l := logAt(t, dir, key)
 		if v := l.Enter(source, s, "Codex"); v != nil || v.Write(big) != nil {
 			t.Fatal("a log that was not started took a connection")
 		}
@@ -186,15 +199,17 @@ func TestLogQueue(t *testing.T) {
 			t.Fatalf("queue.json holds %s", b)
 		}
 		// The queue made, a later run records at once, in the same queue.
-		again, _ := held(t, daemon.OpenLog(dir, "dev_target", key))
+		l = restart(t, l, dir, key)
+		again, _ := held(t, l)
 		if len(again) != 2 || again[1].Type != "boot" || again[1].N != 2 || again[1].Queue != records[0].Queue {
 			t.Fatalf("the next run holds %+v", again)
 		}
 		// With every file gone, places Cloud took would be used again: a new queue.
+		l.Stop()
 		for _, name := range files(dir) {
 			os.Remove(filepath.Join(dir, name))
 		}
-		fresh, from := held(t, daemon.OpenLog(dir, "dev_target", key))
+		fresh, from := held(t, restart(t, l, dir, key))
 		if len(fresh) != 1 || from != 1 || fresh[0].Type != "boot" || len(fresh[0].Queue) != 32 || fresh[0].Queue == records[0].Queue {
 			t.Fatalf("a queue with no file left starts with %+v at %d", fresh, from)
 		}
@@ -212,13 +227,14 @@ func TestLogQueue(t *testing.T) {
 		queue, through := records[0].Queue, records[len(records)-1].N
 		l.Logged(queue, through)
 		// The machine's state goes back to the copy, which held place 1 only.
+		l.Stop()
 		os.RemoveAll(dir)
 		os.CopyFS(dir, os.DirFS(copied))
 		filepath.WalkDir(dir, func(path string, d os.DirEntry, _ error) error {
 			return os.Chmod(path, map[bool]os.FileMode{true: 0o700, false: 0o600}[d.IsDir()])
 		})
 		_, key, _ := ed25519.GenerateKey(nil)
-		l = daemon.OpenLog(dir, "dev_target", key)
+		l = restart(t, l, dir, key)
 		if again, from := held(t, l); from != 1 || again[len(again)-1].N >= through || again[0].Queue != queue {
 			t.Fatalf("the restored queue holds %+v from %d", again, from)
 		}
@@ -315,7 +331,7 @@ func TestLogQueue(t *testing.T) {
 		f.WriteString("not a record\n" + `{"queue":"` + before[0].Queue + `","n":4,"type":"st`)
 		f.Close()
 		_, key, _ := ed25519.GenerateKey(nil)
-		l = daemon.OpenLog(dir, "dev_target", key)
+		l = restart(t, l, dir, key)
 		frame, _ := l.Frame()
 		var boot daemon.Record
 		json.Unmarshal(frame.Records[3], &boot)
@@ -328,7 +344,7 @@ func TestLogQueue(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "log")
 		os.WriteFile(dir, nil, 0o600) // the queue cannot be made
 		_, key, _ := ed25519.GenerateKey(nil)
-		l := daemon.OpenLog(dir, "dev_target", key)
+		l := logAt(t, dir, key)
 		l.Start()
 		v := l.Enter(source, s, "")
 		if err := v.Write(daemon.Record{Type: "start", Kind: "shell"}); err == nil {
@@ -449,7 +465,7 @@ func TestLogVisits(t *testing.T) {
 		ended.Leave()
 		l.Expire(time.Now().Add(time.Hour))
 		_, key, _ := ed25519.GenerateKey(nil)
-		l = daemon.OpenLog(dir, "dev_target", key)
+		l = restart(t, l, dir, key)
 		records, _ := held(t, l)
 		if got, r := types(t, l), records[len(records)-1]; got != "connect, connect, disconnect done, boot, disconnect restart" ||
 			r.Visit != v.ID() || r.Source != "dev_source" || r.Last == "" || r.N != 6 {
@@ -475,7 +491,7 @@ func TestLogVisits(t *testing.T) {
 		os.Rename(queue, queue+".held")
 		os.Mkdir(queue, 0o700) // the queue cannot be read
 		_, key, _ := ed25519.GenerateKey(nil)
-		l = daemon.OpenLog(dir, "dev_target", key)
+		l = restart(t, l, dir, key)
 		live := l.Enter(source, s, "Zed")
 		os.Remove(queue)
 		os.Rename(queue+".held", queue)
@@ -498,7 +514,7 @@ func TestLogVisits(t *testing.T) {
 		l.Enter(source, s, "Codex")
 		os.WriteFile(filepath.Join(dir, "open.json"), []byte("[{"), 0o600)
 		_, key, _ := ed25519.GenerateKey(nil)
-		l = daemon.OpenLog(dir, "dev_target", key)
+		l = restart(t, l, dir, key)
 		if err := l.Enter(source, s, "Zed").Write(daemon.Record{Type: "start", Kind: "shell"}); err != nil {
 			t.Fatal(err)
 		}

@@ -117,6 +117,7 @@ func TestLogNamesAnExportedSkill(t *testing.T) {
 	// launch does: its start, or its block, with the skill ExportedSkill names.
 	_, key, _ := ed25519.GenerateKey(nil)
 	l := daemon.OpenLog(filepath.Join(t.TempDir(), "log"), "dev_target", key)
+	t.Cleanup(l.Stop)
 	l.Start()
 	source, s := lease(1)
 	visit := l.Enter(source, s, "")
