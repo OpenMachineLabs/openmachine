@@ -618,6 +618,9 @@ func TestApp(t *testing.T) {
 			t.Errorf("the app of %v is %s, want %s", tree, got, want)
 		}
 	}
+	if got := app(map[int]proc{100: ssh, 99: {98, "zsh", nil}, 98: {97, "language_server", nil}, 97: {1, "antigravity", []string{"/usr/share/antigravity/antigravity"}}}); got != "Antigravity" {
+		t.Errorf("Linux Antigravity named %s", got)
+	}
 	// Only the 8 processes above ssh are read.
 	deep := map[int]proc{100: ssh, 91: {1, "codex", nil}}
 	for pid := 99; pid > 91; pid-- {
