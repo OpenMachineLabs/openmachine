@@ -26,10 +26,10 @@ func init() {
 }
 
 // memAgents is each agent setup knows, in its order: its name, its folder in the home and
-// the file there its line goes in. Antigravity CLI's is Gemini CLI's.
+// the file there its line goes in. Antigravity's and Antigravity CLI's are Gemini CLI's.
 var memAgents = [][3]string{
 	{"Claude Code", ".claude", ".claude/CLAUDE.md"}, {"Codex", ".codex", ".codex/AGENTS.md"}, {"Gemini CLI", ".gemini", ".gemini/GEMINI.md"},
-	{"Antigravity CLI", ".gemini/antigravity-cli", ".gemini/GEMINI.md"},
+	{"Antigravity", ".gemini/antigravity", ".gemini/GEMINI.md"}, {"Antigravity CLI", ".gemini/antigravity-cli", ".gemini/GEMINI.md"},
 	{"GitHub Copilot", ".copilot", ".copilot/copilot-instructions.md"}, {"OpenCode", ".config/opencode", ".config/opencode/AGENTS.md"}, {"Qwen Code", ".qwen", ".qwen/QWEN.md"},
 	{"Goose", ".config/goose", ".config/goose/.goosehints"}, {"Factory Droid", ".factory", ".factory/AGENTS.md"}, {"Amp", ".config/amp", ".config/amp/AGENTS.md"},
 	{"Crush", ".config/crush", ".config/crush/CRUSH.md"}, {"Zed", ".config/zed", ".config/zed/AGENTS.md"}, {"Kiro", ".kiro", ".kiro/steering/om-memory.md"}, {"Auggie", ".augment", ".augment/rules/om-memory.md"},
@@ -902,7 +902,7 @@ func TestMemorySetupName(t *testing.T) {
 	m.put(".codex/AGENTS.md", "")
 	code, out, errs := m.run("", "setup")
 	shown := strings.NewReplacer("\t", `\t`, "\n", `\n`, "\x1b", `\x1b`).Replace(m.home)
-	if lines := memLines(out); code != 1 || len(lines) != len(memAgents) || len(lines[0]) != 3 || lines[0][2] != shown+"/.claude/CLAUDE.md" || lines[1][1] != "on" || lines[13][2] != shown+"/.augment/rules/om-memory.md" ||
+	if lines := memLines(out); code != 1 || len(lines) != len(memAgents) || len(lines[0]) != 3 || lines[0][2] != shown+"/.claude/CLAUDE.md" || lines[1][1] != "on" || lines[14][2] != shown+"/.augment/rules/om-memory.md" ||
 		errs != "om: cannot write "+shown+"/.claude/settings.json: not a JSON object\n" {
 		t.Errorf("setup in a folder of such a name: exit %d, %q, %q", code, out, errs)
 	}
@@ -919,7 +919,7 @@ func TestMemorySetupMoved(t *testing.T) {
 	m.self = "om"
 	moved := map[string]string{}
 	for i, name := range memMoved {
-		agent := memAgents[[]int{0, 1, 2, 4, 6}[i]]
+		agent := memAgents[[]int{0, 1, 2, 5, 7}[i]]
 		dir := filepath.Join(m.home, "moved", agent[1])
 		t.Setenv(name, dir)
 		if name == "GEMINI_CLI_HOME" {
@@ -973,13 +973,14 @@ func TestMemorySetupMoved(t *testing.T) {
 	if _, stands, _ := m.setup(); stands["OpenCode"] != "on .claude/CLAUDE.md" || m.get(".claude/CLAUDE.md") != "Not read now.\n\n"+line+"\n" || stands["Claude Code"] != "on "+moved["Claude Code"] {
 		t.Errorf("OpenCode is %q, Claude Code %q, and ~/.claude/CLAUDE.md holds %q", stands["OpenCode"], stands["Claude Code"], m.get(".claude/CLAUDE.md"))
 	}
-	// Antigravity CLI reads ~/.gemini/GEMINI.md wherever Gemini CLI's folder is, so its line goes there.
+	// Antigravity and Antigravity CLI read ~/.gemini/GEMINI.md wherever Gemini CLI's folder is, so their line goes there.
+	os.MkdirAll(filepath.Join(m.home, ".gemini/antigravity"), 0o755)
 	os.MkdirAll(filepath.Join(m.home, ".gemini/antigravity-cli"), 0o755)
-	if _, stands, _ := m.setup(); stands["Antigravity CLI"] != "on .gemini/GEMINI.md" || m.get(".gemini/GEMINI.md") != line+"\n" || stands["Gemini CLI"] != "on "+moved["Gemini CLI"] {
-		t.Errorf("Antigravity CLI is %q, Gemini CLI %q, and ~/.gemini/GEMINI.md holds %q", stands["Antigravity CLI"], stands["Gemini CLI"], m.get(".gemini/GEMINI.md"))
+	if _, stands, _ := m.setup(); stands["Antigravity"] != "on .gemini/GEMINI.md" || stands["Antigravity CLI"] != "on .gemini/GEMINI.md" || m.get(".gemini/GEMINI.md") != line+"\n" || stands["Gemini CLI"] != "on "+moved["Gemini CLI"] {
+		t.Errorf("Antigravity is %q, Antigravity CLI %q, Gemini CLI %q, and ~/.gemini/GEMINI.md holds %q", stands["Antigravity"], stands["Antigravity CLI"], stands["Gemini CLI"], m.get(".gemini/GEMINI.md"))
 	}
 	if code, stands, errs := m.setup("--remove"); code != 0 || errs != "" || stands["OpenCode"] != "off .claude/CLAUDE.md" || m.get(".claude/CLAUDE.md") != "Not read now.\n" || m.get(moved["Codex"]) != "" ||
-		stands["Antigravity CLI"] != "off .gemini/GEMINI.md" || m.get(".gemini/GEMINI.md") != "" {
+		stands["Antigravity"] != "off .gemini/GEMINI.md" || stands["Antigravity CLI"] != "off .gemini/GEMINI.md" || m.get(".gemini/GEMINI.md") != "" {
 		t.Errorf("--remove: exit %d, %q, %v", code, errs, stands)
 	}
 }
