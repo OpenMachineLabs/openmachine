@@ -387,6 +387,7 @@ func TestMemoryTool(t *testing.T) {
 		{node, nil, "gemini-cli"},
 		{editor, map[string]string{"CLAUDECODE": "1"}, "unknown"},
 		{agyIDE, map[string]string{"ANTIGRAVITY_AGENT": "1"}, "antigravity"}, // the app is no tool's program
+		{agyIDE, nil, "unknown"},
 		{agyCLI, nil, "antigravity"},
 		{droid, nil, "factory-droid"},
 		{aider, nil, "aider"},

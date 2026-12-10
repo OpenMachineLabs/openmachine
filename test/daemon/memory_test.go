@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -1921,17 +1922,62 @@ func TestMemoryHook(t *testing.T) {
 	}
 	// Any other word, or none, prints nothing an agent would read.
 	for _, words := range [][]string{nil, {"stop"}, {"start", "prompt"}, {"prompt", "--status"}} {
-		if out, errs := hook(words...); out != "" || errs != "om: usage: om memory hook start|prompt\n" {
+		if out, errs := hook(words...); out != "" || errs != "om: usage: om memory hook start|prompt|antigravity\n" {
 			t.Errorf("hook %q printed %q, %q", words, out, errs)
 		}
 	}
+	// Antigravity reads the workspace folder from stdin JSON and returns brief in injectSteps.
+	m.self = "om"
+	repo := filepath.Join(m.home, "agy-repo")
+	m.repo(repo, "git@github.com:team/agy-repo.git")
+	m.dir = repo
+	m.new(memDoc(memConclusion), "propose")
+	_, wantRepo, _ := m.run("", "brief")
+	m.dir = m.home
+	_, wantNone, _ := m.run("", "brief")
+	parseAgy := func(raw string) string {
+		t.Helper()
+		var got struct {
+			InjectSteps []struct {
+				SystemMessage struct {
+					SystemMessage string `json:"systemMessage"`
+				} `json:"systemMessage"`
+			} `json:"injectSteps"`
+		}
+		if err := json.Unmarshal([]byte(raw), &got); err != nil || len(got.InjectSteps) != 1 {
+			t.Fatalf("hook antigravity JSON %q: %v", raw, err)
+		}
+		return got.InjectSteps[0].SystemMessage.SystemMessage
+	}
+	for _, c := range []struct {
+		dir, stdin, want string
+	}{
+		{home, `{"cwd":` + fmt.Sprintf("%q", repo) + `}`, wantRepo},
+		{home, `{"cwd":"","workspacePaths":[` + fmt.Sprintf("%q", repo) + `]}`, wantRepo},
+		{repo, `{"cwd":"","workspacePaths":[]}`, wantNone},
+		{repo, `{"cwd":"."}`, wantNone},
+		{repo, ``, wantNone},
+		{repo, `not json`, wantNone},
+	} {
+		m.dir = c.dir
+		before := m.tree()
+		code, out, errs := m.run(c.stdin, "hook", "antigravity")
+		if after := m.tree(); code != 0 || errs != "" || fmt.Sprint(before) != fmt.Sprint(after) || parseAgy(out) != c.want {
+			t.Errorf("hook antigravity %q in %s: exit %d, %q, %q; want %q", c.stdin, c.dir, code, out, errs, c.want)
+		}
+	}
+	m.dir = home
 	// A store that cannot be read is said on standard error, as brief says it.
 	os.Chmod(m.store, 0)
 	_, want, said := m.run("", "brief")
 	code, out, errs := m.run("", "hook", "start")
+	agyCode, agyOut, agyErrs := m.run(`{"cwd":`+fmt.Sprintf("%q", home)+`}`, "hook", "antigravity")
 	os.Chmod(m.store, 0o700)
 	if code != 0 || out != want || errs != said || !strings.HasPrefix(errs, "om: skipped "+m.store+": ") && os.Geteuid() != 0 { // root reads it all the same
 		t.Errorf("with a store that cannot be read hook start: exit %d, %q, %q; brief prints %q, %q", code, out, errs, want, said)
+	}
+	if agyCode != 0 || parseAgy(agyOut) != want || agyErrs != said {
+		t.Errorf("with a store that cannot be read hook antigravity: exit %d, %q, %q; want %q, %q", agyCode, agyOut, agyErrs, want, said)
 	}
 }
 
@@ -2048,7 +2094,7 @@ const memUsage = `usage: om memory brief                                    what
        om memory export                                   run by your other machines over Open Machine
        om memory view                                     for a person, in a terminal
        om memory setup [--remove | --status]              for a person
-       om memory hook start|prompt                        run by an agent's hooks
+       om memory hook start|prompt|antigravity            run by an agent's hooks
 `
 
 // A write takes its document from the file --file names, so its command is plain words,

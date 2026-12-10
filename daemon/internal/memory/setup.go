@@ -86,15 +86,18 @@ type agent struct {
 	allow    string // the file that says which om memory commands run unasked
 	text     string // all that file holds, when it is om's own; else om adds its values to it
 	hooks    string // the file that has its program run om memory hook: Claude Code's is allow
+	named    bool   // hooks maps hook names to events (Antigravity), not hooks.<Event> groups
 }
 
 var agents = []agent{
 	{name: "Claude Code", variable: "CLAUDE_CONFIG_DIR", folder: ".claude", file: "CLAUDE.md", allow: "settings.json"},
 	{name: "Codex", variable: "CODEX_HOME", folder: ".codex", file: "AGENTS.md", override: "AGENTS.override.md", allow: "rules/om-memory.rules", text: codexRules, hooks: "hooks.json"},
 	{name: "Gemini CLI", variable: "GEMINI_CLI_HOME", under: ".gemini", folder: ".gemini", file: "GEMINI.md", allow: "policies/om-memory.toml", text: geminiPolicy},
-	// Antigravity and Antigravity CLI read Gemini CLI's file in the home, wherever GEMINI_CLI_HOME is.
-	{name: "Antigravity", folder: ".gemini/antigravity", file: "../GEMINI.md"},
-	{name: "Antigravity CLI", folder: ".gemini/antigravity-cli", file: "../GEMINI.md"},
+	// Antigravity, Antigravity IDE and Antigravity CLI read Gemini CLI's file in the home,
+	// wherever GEMINI_CLI_HOME is, and share ~/.gemini/config/hooks.json.
+	{name: "Antigravity", folder: ".gemini/antigravity", file: "../GEMINI.md", hooks: "../config/hooks.json", named: true},
+	{name: "Antigravity IDE", folder: ".gemini/antigravity-ide", file: "../GEMINI.md", hooks: "../config/hooks.json", named: true},
+	{name: "Antigravity CLI", folder: ".gemini/antigravity-cli", file: "../GEMINI.md", hooks: "../config/hooks.json", named: true},
 	{name: "GitHub Copilot", variable: "COPILOT_HOME", folder: ".copilot", file: "copilot-instructions.md"},
 	{name: "OpenCode", folder: ".config/opencode", file: "AGENTS.md", instead: ".claude/CLAUDE.md"},
 	{name: "Qwen Code", variable: "QWEN_HOME", folder: ".qwen", file: "QWEN.md", hooks: "settings.json"},
@@ -110,7 +113,7 @@ var agents = []agent{
 // A kept file is one that turns memory on for an agent.
 type kept struct {
 	path string
-	kind int    // theirs, ours, hooked or settings
+	kind int    // theirs, ours, hooked, settings or named
 	text string // the line, for theirs; all it holds, for ours; om as one shell word, for the others
 	old  bool   // the agent does not read it now: it only loses the line, when memory is turned off
 }
@@ -120,6 +123,7 @@ const (
 	ours            // a file of om's own, which holds only om's text
 	hooked          // an agent's settings, a JSON object that gains om's two hook groups
 	settings        // Claude Code's settings, which gain om's other values too
+	named           // Antigravity's hooks.json, a JSON object that gains om's named hook key
 )
 
 // setup is om memory setup: it turns memory on, or off, for each agent found in the home, or
@@ -183,6 +187,8 @@ func (c *command) setup(remove, status bool) error {
 		}
 		if a.hooks != "" && a.own {
 			files = append(files, kept{path: filepath.Join(dir, a.hooks), kind: ours, text: texts.Replace(kiroHooks)})
+		} else if a.hooks != "" && a.named {
+			files = append(files, kept{path: filepath.Join(dir, a.hooks), kind: named, text: self})
 		} else if a.hooks != "" {
 			files = append(files, kept{path: filepath.Join(dir, a.hooks), kind: hooked, text: self})
 		}
@@ -296,48 +302,59 @@ func (f kept) turned(old []byte, was, on bool) ([]byte, bool, error) {
 	if !was {
 		text = []byte("{}")
 	}
-	// edit has the list that keys name hold what leaf leaves in it.
-	edit := func(keys []string, in bool, leaf func([]json.RawMessage) ([]json.RawMessage, bool)) error {
-		next, did, err := listed(text, keys, 0, in, leaf)
-		if err == nil {
-			text, changed = next, changed || did
+	if f.kind == named {
+		var val []byte
+		if on {
+			val = []byte(`{"SessionStart":[{"type":"command","command":` + quote(hookCommand(f.text, "antigravity")) + `,"timeout":10}]}`)
 		}
-		return err
-	}
-	if f.kind == settings {
-		// Each value is the keys of its list, then itself. An older om's values come out once the
-		// new ones are in, and all of them when memory is turned off.
-		var values [][]string
-		for _, name := range allowed {
-			values = append(values, []string{"permissions", "allow", "Bash(" + f.text + " memory " + name + " *)"})
+		var err error
+		if text, changed, err = keyed(text, "om-memory", val); err != nil {
+			return nil, false, err
 		}
-		for _, name := range drafting {
-			values = append(values, []string{"permissions", "allow", "Bash(" + f.text + " skills " + name + " *)"})
+	} else {
+		// edit has the list that keys name hold what leaf leaves in it.
+		edit := func(keys []string, in bool, leaf func([]json.RawMessage) ([]json.RawMessage, bool)) error {
+			next, did, err := listed(text, keys, 0, in, leaf)
+			if err == nil {
+				text, changed = next, changed || did
+			}
+			return err
 		}
-		for _, om := range []string{f.text, "om"} {
-			for _, name := range asked {
-				values = append(values, []string{"permissions", "ask", "Bash(" + om + " memory " + name + " *)"})
+		if f.kind == settings {
+			// Each value is the keys of its list, then itself. An older om's values come out once the
+			// new ones are in, and all of them when memory is turned off.
+			var values [][]string
+			for _, name := range allowed {
+				values = append(values, []string{"permissions", "allow", "Bash(" + f.text + " memory " + name + " *)"})
+			}
+			for _, name := range drafting {
+				values = append(values, []string{"permissions", "allow", "Bash(" + f.text + " skills " + name + " *)"})
+			}
+			for _, om := range []string{f.text, "om"} {
+				for _, name := range asked {
+					values = append(values, []string{"permissions", "ask", "Bash(" + om + " memory " + name + " *)"})
+				}
+			}
+			for _, folder := range []string{"memory", "scratch", "drafts"} {
+				values = append(values, []string{"sandbox", "filesystem", "allowWrite", "~/.openmachine/" + folder})
+			}
+			n := len(values)
+			values = append(values, []string{"permissions", "allow", "Bash(" + f.text + " memory *)"}, []string{"sandbox", "filesystem", "allowWrite", "~/.openmachine"})
+			for i, value := range values {
+				if err := edit(value[:len(value)-1], on && i < n, valued(value[len(value)-1], on && i < n)); err != nil {
+					return nil, false, err
+				}
 			}
 		}
-		for _, folder := range []string{"memory", "scratch", "drafts"} {
-			values = append(values, []string{"sandbox", "filesystem", "allowWrite", "~/.openmachine/" + folder})
-		}
-		n := len(values)
-		values = append(values, []string{"permissions", "allow", "Bash(" + f.text + " memory *)"}, []string{"sandbox", "filesystem", "allowWrite", "~/.openmachine"})
-		for i, value := range values {
-			if err := edit(value[:len(value)-1], on && i < n, valued(value[len(value)-1], on && i < n)); err != nil {
+		// Each event's list holds om's group once: with no matcher, so at every source of the event.
+		for _, event := range hookEvents {
+			var group []byte
+			if on {
+				group = []byte(`{"hooks":[{"type":"command","command":` + quote(hookCommand(f.text, event[1])) + `,"timeout":10}]}`)
+			}
+			if err := edit([]string{"hooks", event[0]}, on, grouped(group)); err != nil {
 				return nil, false, err
 			}
-		}
-	}
-	// Each event's list holds om's group once: with no matcher, so at every source of the event.
-	for _, event := range hookEvents {
-		var group []byte
-		if on {
-			group = []byte(`{"hooks":[{"type":"command","command":` + quote(hookCommand(f.text, event[1])) + `,"timeout":10}]}`)
-		}
-		if err := edit([]string{"hooks", event[0]}, on, grouped(group)); err != nil {
-			return nil, false, err
 		}
 	}
 	if !changed {
@@ -635,6 +652,52 @@ func listed(raw []byte, keys []string, depth int, in bool, change func([]json.Ra
 	}
 	out.WriteByte('{')
 	for i, m := range list {
+		if i > 0 {
+			out.WriteByte(',')
+		}
+		out.Write(m.name)
+		out.WriteByte(':')
+		out.Write(m.value)
+	}
+	out.WriteByte('}')
+	return out.Bytes(), true, nil
+}
+
+// keyed returns the JSON object raw with its top-level key set to val (or removed when val
+// is nil), and whether that changed it. Every other key and value stays as it is written, in
+// its order.
+func keyed(raw []byte, key string, val []byte) ([]byte, bool, error) {
+	list, ok := members(raw)
+	if !ok {
+		if val != nil {
+			return nil, false, errors.New("not a JSON object")
+		}
+		return raw, false, nil
+	}
+	var next []member
+	placed, changed := val == nil, false
+	for _, m := range list {
+		if m.key != key {
+			next = append(next, m)
+			continue
+		}
+		if placed {
+			changed = true
+		} else {
+			var written bytes.Buffer
+			json.Compact(&written, m.value)
+			next, placed, changed = append(next, member{name: m.name, value: val}), true, changed || !bytes.Equal(written.Bytes(), val)
+		}
+	}
+	if !placed {
+		next, changed = append(next, member{name: []byte(quote(key)), value: val}), true
+	}
+	if !changed {
+		return raw, false, nil
+	}
+	var out bytes.Buffer
+	out.WriteByte('{')
+	for i, m := range next {
 		if i > 0 {
 			out.WriteByte(',')
 		}
