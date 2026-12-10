@@ -435,6 +435,7 @@ than one, the others come out as with `--remove`. On Linux, run
 | Claude Code | `$CLAUDE_CONFIG_DIR`, else `~/.claude` | `CLAUDE.md` | `settings.json` gains `Bash(<om> memory C *)` and `Bash(<om> skills C *)` in `permissions.allow`, and `~/.openmachine/memory`, `~/.openmachine/scratch` and `~/.openmachine/drafts` in `sandbox.filesystem.allowWrite` | `Bash(<om> memory forget *)`, `Bash(<om> memory restore *)`, `Bash(<om> memory sync *)` and the same with bare `om`, in `permissions.ask` |
 | Codex | `$CODEX_HOME`, else `~/.codex` | `AGENTS.override.md` while it holds text, else `AGENTS.md` | `om`'s own `rules/om-memory.rules`: `allow` | the same file: `prompt` |
 | Gemini CLI | `$GEMINI_CLI_HOME/.gemini`, else `~/.gemini` | `GEMINI.md` | `om`'s own `policies/om-memory.toml`: `allow`, priority 100 | the same file: `ask_user`, priority 200 |
+| Antigravity | `~/.gemini/antigravity` | `~/.gemini/GEMINI.md`, Gemini CLI's too unless `GEMINI_CLI_HOME` is set | | |
 | Antigravity CLI | `~/.gemini/antigravity-cli` | `~/.gemini/GEMINI.md`, Gemini CLI's too unless `GEMINI_CLI_HOME` is set | | |
 | GitHub Copilot | `$COPILOT_HOME`, else `~/.copilot` | `copilot-instructions.md` | | |
 | OpenCode | `~/.config/opencode` | `AGENTS.md`; while it has none and `~/.claude/CLAUDE.md` exists, that file, which OpenCode then reads | | |

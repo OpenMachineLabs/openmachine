@@ -92,7 +92,8 @@ var agents = []agent{
 	{name: "Claude Code", variable: "CLAUDE_CONFIG_DIR", folder: ".claude", file: "CLAUDE.md", allow: "settings.json"},
 	{name: "Codex", variable: "CODEX_HOME", folder: ".codex", file: "AGENTS.md", override: "AGENTS.override.md", allow: "rules/om-memory.rules", text: codexRules, hooks: "hooks.json"},
 	{name: "Gemini CLI", variable: "GEMINI_CLI_HOME", under: ".gemini", folder: ".gemini", file: "GEMINI.md", allow: "policies/om-memory.toml", text: geminiPolicy},
-	// Antigravity CLI reads Gemini CLI's file in the home, wherever GEMINI_CLI_HOME is.
+	// Antigravity and Antigravity CLI read Gemini CLI's file in the home, wherever GEMINI_CLI_HOME is.
+	{name: "Antigravity", folder: ".gemini/antigravity", file: "../GEMINI.md"},
 	{name: "Antigravity CLI", folder: ".gemini/antigravity-cli", file: "../GEMINI.md"},
 	{name: "GitHub Copilot", variable: "COPILOT_HOME", folder: ".copilot", file: "copilot-instructions.md"},
 	{name: "OpenCode", folder: ".config/opencode", file: "AGENTS.md", instead: ".claude/CLAUDE.md"},
