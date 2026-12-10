@@ -445,6 +445,8 @@ than one, the others come out as with `--remove`. On Linux, run
 | Claude Code | `$CLAUDE_CONFIG_DIR`, else `~/.claude` | `CLAUDE.md` | `settings.json` gains `Bash(<om> memory C *)` and `Bash(<om> skills C *)` in `permissions.allow`, and `~/.openmachine/memory`, `~/.openmachine/scratch` and `~/.openmachine/drafts` in `sandbox.filesystem.allowWrite` | `Bash(<om> memory forget *)`, `Bash(<om> memory restore *)`, `Bash(<om> memory sync *)` and the same with bare `om`, in `permissions.ask` |
 | Codex | `$CODEX_HOME`, else `~/.codex` | `AGENTS.override.md` while it holds text, else `AGENTS.md` | `om`'s own `rules/om-memory.rules`: `allow` | the same file: `prompt` |
 | Gemini CLI | `$GEMINI_CLI_HOME/.gemini`, else `~/.gemini` | `GEMINI.md` | `om`'s own `policies/om-memory.toml`: `allow`, priority 100 | the same file: `ask_user`, priority 200 |
+| Antigravity | `~/.gemini/antigravity` | `~/.gemini/GEMINI.md`, Gemini CLI's too unless `GEMINI_CLI_HOME` is set | | |
+| Antigravity IDE | `~/.gemini/antigravity-ide` | `~/.gemini/GEMINI.md`, Gemini CLI's too unless `GEMINI_CLI_HOME` is set | | |
 | Antigravity CLI | `~/.gemini/antigravity-cli` | `~/.gemini/GEMINI.md`, Gemini CLI's too unless `GEMINI_CLI_HOME` is set | | |
 | GitHub Copilot | `$COPILOT_HOME`, else `~/.copilot` | `copilot-instructions.md` | | |
 | OpenCode | `~/.config/opencode` | `AGENTS.md`; while it has none and `~/.claude/CLAUDE.md` exists, that file, which OpenCode then reads | | |
@@ -509,11 +511,11 @@ than one, the others come out as with `--remove`. On Linux, run
 - An agent too old to read the file named here prints `on` all the same;
   Crush and Zed read theirs only in recent versions.
 
-Where an agent's program puts a hook's plain output into the model's context,
-`setup` also adds two hooks, so that the agent reads memory without running a
+Where an agent's program can inject a hook's output into the model's context,
+`setup` also adds hooks, so that the agent reads memory without running a
 command. At the start of a session, and after a resume, a clear or a
-compaction, the program runs `<om> memory hook start || true`, which prints
-what `brief` prints there. With each message it runs
+compaction, plain-output hooks run `<om> memory hook start || true`, which
+prints what `brief` prints there, and with each message run
 `<om> memory hook prompt || true`, which prints one line: keep what this turn
 settles before it ends. `om memory hook` always exits 0, so it never stops a
 message. The other agents have the line alone.
@@ -525,6 +527,7 @@ message. The other agents have the line alone.
 | Factory Droid | `settings.json`: the same two groups |
 | Qwen Code | `settings.json`: the same two groups |
 | Kiro | `om`'s own `hooks/om-memory.json`, for Kiro CLI: `SessionStart`, `PostCompact` and `UserPromptSubmit` |
+| Antigravity, Antigravity IDE, Antigravity CLI | `~/.gemini/config/hooks.json`: `SessionStart` under top-level `om-memory` |
 
 - Each group is added last in its list, and every other hook, group and key
   stays as it is. A group that names another `om` is replaced where it is.
@@ -539,6 +542,13 @@ message. The other agents have the line alone.
 - Kiro CLI reads `brief` at a new session and after a compaction, not on a
   resume or a clear. Factory Droid takes an event's hooks from the
   person's `~/.factory/hooks.json` alone while that file names the event.
+- Antigravity runs `<om> memory hook antigravity || true` at a new session
+  only, reading the workspace folder from its JSON input and returning `brief`
+  in `injectSteps`. If the input is invalid or exceeds 1 MiB, the hook returns
+  `{}` and the agent follows `~/.gemini/GEMINI.md`, as it does for compaction
+  and end-of-turn reminders. `setup` edits only its own `SessionStart` command
+  in the `om-memory` group. `--remove` also cleans up after the last Antigravity
+  installation is removed.
 
 ### Sync
 

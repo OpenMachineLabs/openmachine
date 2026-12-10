@@ -374,6 +374,10 @@ func TestMemoryTool(t *testing.T) {
 	nested := map[int]proc{10: {9, "bash", nil}, 9: {8, "codex", nil}, 8: {7, "zsh", nil}, 7: {1, "claude", nil}}
 	node := map[int]proc{10: {9, "bash", nil}, 9: {1, "node", []string{"node", "/usr/lib/node_modules/@google/gemini-cli/bin/gemini"}}}
 	editor := map[int]proc{10: {9, "zsh", nil}, 9: {1, "Code Helper (Plugin)", nil}}
+	agyIDE := map[int]proc{10: {9, "zsh", nil}, 9: {8, "language_server", nil}, 8: {1, "Antigravity", nil}}
+	agyCLI := map[int]proc{10: {9, "sh", nil}, 9: {1, "agy", nil}}
+	droid := map[int]proc{10: {9, "sh", nil}, 9: {1, "droid", nil}}
+	aider := map[int]proc{10: {9, "sh", nil}, 9: {1, "python3", []string{"python3", "/usr/local/bin/aider"}}}
 	none := map[int]proc{}
 	for _, c := range []struct {
 		procs map[int]proc
@@ -384,6 +388,11 @@ func TestMemoryTool(t *testing.T) {
 		{nested, map[string]string{"CLAUDE_CODE_SESSION_ID": "x"}, "codex"}, // a process beats a variable
 		{node, nil, "gemini-cli"},
 		{editor, map[string]string{"CLAUDECODE": "1"}, "unknown"},
+		{agyIDE, map[string]string{"ANTIGRAVITY_AGENT": "1"}, "antigravity"}, // the app is no tool's program
+		{agyIDE, nil, "unknown"},
+		{agyCLI, nil, "antigravity"},
+		{droid, nil, "factory-droid"},
+		{aider, nil, "aider"},
 		{none, map[string]string{"CLAUDE_CODE_CHILD_SESSION": "1"}, "claude-code"},
 		{none, map[string]string{"AMP_CURRENT_THREAD_ID": "t", "CLAUDE_CODE_SESSION_ID": "x"}, "amp"},
 		{none, map[string]string{"QWEN_CODE": "1", "GEMINI_CLI": "1"}, "qwen-code"},

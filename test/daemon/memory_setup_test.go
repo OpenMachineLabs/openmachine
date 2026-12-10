@@ -26,10 +26,10 @@ func init() {
 }
 
 // memAgents is each agent setup knows, in its order: its name, its folder in the home and
-// the file there its line goes in. Antigravity CLI's is Gemini CLI's.
+// the file there its line goes in. Antigravity's, Antigravity IDE's and Antigravity CLI's are Gemini CLI's.
 var memAgents = [][3]string{
 	{"Claude Code", ".claude", ".claude/CLAUDE.md"}, {"Codex", ".codex", ".codex/AGENTS.md"}, {"Gemini CLI", ".gemini", ".gemini/GEMINI.md"},
-	{"Antigravity CLI", ".gemini/antigravity-cli", ".gemini/GEMINI.md"},
+	{"Antigravity", ".gemini/antigravity", ".gemini/GEMINI.md"}, {"Antigravity IDE", ".gemini/antigravity-ide", ".gemini/GEMINI.md"}, {"Antigravity CLI", ".gemini/antigravity-cli", ".gemini/GEMINI.md"},
 	{"GitHub Copilot", ".copilot", ".copilot/copilot-instructions.md"}, {"OpenCode", ".config/opencode", ".config/opencode/AGENTS.md"}, {"Qwen Code", ".qwen", ".qwen/QWEN.md"},
 	{"Goose", ".config/goose", ".config/goose/.goosehints"}, {"Factory Droid", ".factory", ".factory/AGENTS.md"}, {"Amp", ".config/amp", ".config/amp/AGENTS.md"},
 	{"Crush", ".config/crush", ".config/crush/CRUSH.md"}, {"Zed", ".config/zed", ".config/zed/AGENTS.md"}, {"Kiro", ".kiro", ".kiro/steering/om-memory.md"}, {"Auggie", ".augment", ".augment/rules/om-memory.md"},
@@ -115,6 +115,18 @@ priority = 200
     {"name": "om-memory-compact", "trigger": "PostCompact", "action": {"type": "command", "command": "` + memWord + ` memory hook start || true"}, "timeout": 10, "enabled": true},
     {"name": "om-memory-prompt", "trigger": "UserPromptSubmit", "action": {"type": "command", "command": "` + memWord + ` memory hook prompt || true"}, "timeout": 10, "enabled": true}
   ]
+}
+`
+	memAntigravity = `{
+  "om-memory": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "` + memWord + ` memory hook antigravity || true",
+        "timeout": 10
+      }
+    ]
+  }
 }
 `
 )
@@ -285,7 +297,7 @@ func TestMemorySetup(t *testing.T) {
 	theirs := [][3]string{
 		{".claude/CLAUDE.md", "# Mine\n\nUse tabs.\n", "\n" + memLine + "\n"},
 		{".codex/AGENTS.md", "No line break at its end", "\n\n" + memLine},
-		{".gemini/GEMINI.md", "a\r\nb\r\n", "\r\n" + memLine + "\r\n"}, // one line serves Antigravity CLI too
+		{".gemini/GEMINI.md", "a\r\nb\r\n", "\r\n" + memLine + "\r\n"}, // one line serves Antigravity, Antigravity IDE and Antigravity CLI too
 		{".copilot/copilot-instructions.md", "", memLine + "\n"},
 		{".config/opencode/AGENTS.md", "mine\n", "\n" + memLine + "\n"},
 		{".qwen/QWEN.md", "a\r\nb", "\r\n\r\n" + memLine},
@@ -337,7 +349,7 @@ func TestMemorySetup(t *testing.T) {
 		".config/goose/.goosehints": memLine + "\n", ".kiro/steering/om-memory.md": memLine + "\n", ".augment/rules/om-memory.md": memLine + "\n",
 		".codex/rules/om-memory.rules": memRule, ".gemini/policies/om-memory.toml": memPolicy, ".claude/settings.json": gained,
 		// The hooks: a missing file is made for the agents whose own settings hold them, and Kiro CLI's is om's own.
-		".codex/hooks.json": memHooked, ".qwen/settings.json": memHooked, ".factory/settings.json": memHooked, ".kiro/hooks/om-memory.json": memKiro,
+		".codex/hooks.json": memHooked, ".qwen/settings.json": memHooked, ".factory/settings.json": memHooked, ".kiro/hooks/om-memory.json": memKiro, ".gemini/config/hooks.json": memAntigravity,
 	} {
 		if got := m.get(name); got != want {
 			t.Errorf("%s holds %q, want %q", name, got, want)
@@ -366,8 +378,8 @@ func TestMemorySetup(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		file, private = "-rw-rw-rw- ", "d"
 	}
-	for name, want := range map[string]string{".config/goose/.goosehints": file + `""`, ".codex/rules": "d", ".gemini/policies": "d", ".kiro/steering": "d", ".augment/rules": "d",
-		".codex/hooks.json": file + `"{}\n"`, ".qwen/settings.json": file + `"{}\n"`, ".factory/settings.json": file + `"{}\n"`, ".kiro/hooks": "d",
+	for name, want := range map[string]string{".config/goose/.goosehints": file + `""`, ".codex/rules": "d", ".gemini/policies": "d", ".gemini/config": "d", ".kiro/steering": "d", ".augment/rules": "d",
+		".codex/hooks.json": file + `"{}\n"`, ".qwen/settings.json": file + `"{}\n"`, ".factory/settings.json": file + `"{}\n"`, ".gemini/config/hooks.json": file + `"{}\n"`, ".kiro/hooks": "d",
 		".openmachine": private, ".openmachine/memory": private, ".openmachine/scratch": private, ".openmachine/drafts": private} {
 		if made := filepath.Join(m.home, name); first[made] != "" || !strings.HasPrefix(after[made], want) {
 			t.Errorf("after --remove %s, which setup made, is %q; want %q", name, after[made], want)
@@ -572,6 +584,7 @@ func TestMemorySetupAgents(t *testing.T) {
 		"Gemini CLI": {func() {
 			m.put(".gemini/policies/om-memory.toml", strings.ReplaceAll(memPolicy, memWord, "/y/bin/om"))
 		}, "on"},
+		"Antigravity":   {func() { m.put(".gemini/config/hooks.json", "{}") }, "on"},
 		"Factory Droid": {func() { m.put(".factory/settings.json", "{}") }, "on"},
 		"Qwen Code":     {func() { m.put(".qwen/QWEN.md", "") }, "off"},
 		"Kiro":          {func() { m.put(".kiro/steering/om-memory.md", memLine) }, "on"},
@@ -583,8 +596,8 @@ func TestMemorySetupAgents(t *testing.T) {
 		}
 		m.all("on", map[string]string{"OpenCode": ".claude/CLAUDE.md"})
 	}
-	if m.get(".gemini/policies/om-memory.toml") != memPolicy || m.get(".kiro/steering/om-memory.md") != memLine+"\n" || m.get(".claude/settings.json")+"\n" != memMade || m.get(".factory/settings.json")+"\n" != memHooked {
-		t.Errorf("setup did not write what was missing: %q, %q, %q, %q", m.get(".gemini/policies/om-memory.toml"), m.get(".kiro/steering/om-memory.md"), m.get(".claude/settings.json"), m.get(".factory/settings.json"))
+	if m.get(".gemini/policies/om-memory.toml") != memPolicy || m.get(".gemini/config/hooks.json")+"\n" != memAntigravity || m.get(".kiro/steering/om-memory.md") != memLine+"\n" || m.get(".claude/settings.json")+"\n" != memMade || m.get(".factory/settings.json")+"\n" != memHooked {
+		t.Errorf("setup did not write what was missing: %q, %q, %q, %q, %q", m.get(".gemini/policies/om-memory.toml"), m.get(".gemini/config/hooks.json"), m.get(".kiro/steering/om-memory.md"), m.get(".claude/settings.json"), m.get(".factory/settings.json"))
 	}
 }
 
@@ -664,6 +677,13 @@ func TestMemorySetupHooks(t *testing.T) {
 			`{"hooks":[{"type":"command","command":"/x/bin/om memory hook start"}]},{"hooks":[{"type":"command","command":"'/x/bin/om' memory hook start || true"}]},` +
 			`{"hooks":"om memory hook start || true"},"om memory hook start || true",7,null`
 	)
+	indented := func(text string) string {
+		var b bytes.Buffer
+		if err := json.Indent(&b, []byte(text), "", "  "); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
 	for _, c := range []struct{ first, on, off string }{
 		// The person's hooks before and after om's stay where they are. Another om's group, with
 		// its own timeout and matcher, is replaced where it is, and a second one of om's goes.
@@ -679,13 +699,6 @@ func TestMemorySetupHooks(t *testing.T) {
 		{`{"hooks":{"Stop":[]}}`, `{"hooks":{"Stop":[],"SessionStart":[` + start + `],"UserPromptSubmit":[` + prompt + `]}}`, `{"hooks":{"Stop":[]}}`},
 	} {
 		// Each is written as setup indents it.
-		indented := func(text string) string {
-			var b bytes.Buffer
-			if err := json.Indent(&b, []byte(text), "", "  "); err != nil {
-				t.Fatal(err)
-			}
-			return b.String()
-		}
 		m := memSetup(t, "Codex")
 		m.put(".codex/hooks.json", c.first)
 		m.unchanged("--status")
@@ -705,6 +718,88 @@ func TestMemorySetupHooks(t *testing.T) {
 		if code, _, errs := m.unchanged("--remove"); code != 0 || errs != "" {
 			t.Errorf("--remove of %s: exit %d, %q", c.off, code, errs)
 		}
+	}
+
+	// Each Antigravity surface installs the same handler.
+	const handler = `{"type":"command","command":"` + memWord + ` memory hook antigravity || true","timeout":10}`
+	const agy = `"om-memory":{"SessionStart":[` + handler + `]}`
+	for _, agent := range []string{"Antigravity", "Antigravity IDE", "Antigravity CLI"} {
+		m := memSetup(t, agent)
+		m.all("on", nil)
+		if got := m.get(".gemini/config/hooks.json"); got != memAntigravity {
+			t.Errorf("%s alone wrote %q, want %q", agent, got, memAntigravity)
+		}
+		m.all("off", nil, "--remove")
+		if got := m.get(".gemini/config/hooks.json"); got != "{}\n" {
+			t.Errorf("%s --remove left %q", agent, got)
+		}
+	}
+	const (
+		linter = `"lint":{"PostToolUse":[{"matcher":"run_command","hooks":[{"command":"./lint.sh"}]}]}`
+		old    = `{"type":"command","command":"/y/bin/om memory hook antigravity || true"}`
+		custom = `{"type":"command","command":"./my-start.sh"}`
+		stop   = `"Stop":[{"command":"./save-notes.sh"}]`
+	)
+	for _, c := range []struct{ first, on, off string }{
+		// Only the last value of a duplicate key is active. Preserve the person's settings in both.
+		{`{` + linter + `,"om-memory":{` + stop + `},"other":{"Stop":[]},"om-memory":{"enabled":false,"SessionStart":[` + old + `]}}`,
+			`{` + linter + `,"om-memory":{` + stop + `},"other":{"Stop":[]},"om-memory":{"enabled":false,"SessionStart":[` + handler + `]}}`,
+			`{` + linter + `,"om-memory":{` + stop + `},"other":{"Stop":[]},"om-memory":{"enabled":false}}`},
+		{`{"om-memory":{` + stop + `,"SessionStart":[` + custom + `]}}`,
+			`{"om-memory":{` + stop + `,"SessionStart":[` + custom + `,` + handler + `]}}`,
+			`{"om-memory":{` + stop + `,"SessionStart":[` + custom + `]}}`},
+		{`{"om-memory":{"SessionStart":[` + old + `,` + custom + `,` + old + `]}}`,
+			`{"om-memory":{"SessionStart":[` + handler + `,` + custom + `]}}`,
+			`{"om-memory":{"SessionStart":[` + custom + `]}}`},
+		{`{"om-memory":{"SessionStart":[]}}`, `{` + agy + `}`, `{}`},
+	} {
+		m := memSetup(t, "Antigravity")
+		m.put(".gemini/config/hooks.json", c.first)
+		m.unchanged("--status")
+		m.all("on", nil)
+		if got := m.get(".gemini/config/hooks.json"); got != indented(c.on) {
+			t.Errorf("Antigravity setup made of %s\n%s\nwant\n%s", c.first, got, indented(c.on))
+		}
+		if code, _, errs := m.unchanged(); code != 0 || errs != "" {
+			t.Errorf("second Antigravity setup: exit %d, %q", code, errs)
+		}
+		m.all("off", nil, "--remove")
+		if got := m.get(".gemini/config/hooks.json"); got != indented(c.off) {
+			t.Errorf("Antigravity --remove made of %s\n%s\nwant\n%s", c.on, got, indented(c.off))
+		}
+		m.put(".gemini/config/hooks.json", c.off)
+		if code, _, errs := m.unchanged("--remove"); code != 0 || errs != "" {
+			t.Errorf("Antigravity --remove of %s: exit %d, %q", c.off, code, errs)
+		}
+	}
+	// --remove on non-object JSON in Antigravity's hooks.json writes nothing.
+	m := memSetup(t, "Antigravity")
+	m.put(".gemini/config/hooks.json", "[]")
+	if code, _, errs := m.unchanged("--remove"); code != 0 || errs != "" {
+		t.Errorf("Antigravity --remove on []: exit %d, %q", code, errs)
+	}
+}
+
+// A shared hook can outlive the last Antigravity installation.
+func TestMemorySetupRemoveAfterAntigravityUninstall(t *testing.T) {
+	m := memSetup(t, "Antigravity IDE")
+	t.Setenv("GEMINI_CLI_HOME", filepath.Join(m.home, "moved"))
+	const hooks = ".gemini/config/hooks.json"
+	m.put(hooks, `{"mine":{"Stop":[]}}`)
+	if code, _, errs := m.setup(); code != 0 {
+		t.Fatalf("setup: %s", errs)
+	}
+	if err := os.Remove(filepath.Join(m.home, ".gemini/antigravity-ide")); err != nil {
+		t.Fatal(err)
+	}
+	if code, stands, errs := m.setup("--remove"); code != 0 || stands["Antigravity IDE"] != "not found .gemini/GEMINI.md" {
+		t.Fatalf("--remove: exit %d, %v, %s", code, stands, errs)
+	}
+	if got := m.get(hooks); strings.Contains(got, "om-memory") || !strings.Contains(got, `"mine"`) {
+		t.Errorf("after --remove, shared hooks hold %s", got)
+	}
+	if got := m.get(".gemini/GEMINI.md"); got != "" {
+		t.Errorf("after --remove, shared instructions hold %q", got)
 	}
 }
 
@@ -737,13 +832,14 @@ func TestMemorySetupCannotWrite(t *testing.T) {
 		{"Qwen Code", func(m *mem) { m.put(".qwen/settings.json", "{\n  // mine\n  \"model\": \"x\"\n}\n") }, nil, ".qwen/settings.json: not a JSON object", "on"},
 		{"Codex", func(m *mem) { m.put(".codex/hooks.json", "{\"hooks\": []}") }, nil, ".codex/hooks.json: hooks is not a JSON object", "on"},
 		{"Factory Droid", func(m *mem) { m.put(".factory/settings.json", "{\"hooks\": {\"UserPromptSubmit\": {}}}") }, nil, ".factory/settings.json: hooks.UserPromptSubmit is not a JSON list", "on"},
+		{"Antigravity", func(m *mem) { m.put(".gemini/config/hooks.json", "[]") }, nil, ".gemini/config/hooks.json: not a JSON object", "on"},
 		// A file the person made read-only, and a folder om may not write in.
 		{"Claude Code", func(m *mem) {
 			m.put(".claude/CLAUDE.md", "Mine.\n")
 			os.Chmod(filepath.Join(m.home, ".claude/CLAUDE.md"), 0o444)
 		}, nil, ".claude/CLAUDE.md: permission denied", "off"},
-		// Antigravity CLI's line is in Gemini CLI's file, which is named once.
-		{"Gemini CLI", func(m *mem) { m.put(".gemini/GEMINI.md", "Mine.\n"); os.Chmod(filepath.Join(m.home, ".gemini"), 0o555) }, nil, ".gemini/GEMINI.md: permission denied\n.gemini/policies/om-memory.toml: permission denied", "off"},
+		// Antigravity, Antigravity IDE and Antigravity CLI share Gemini CLI's file, which is named once.
+		{"Gemini CLI", func(m *mem) { m.put(".gemini/GEMINI.md", "Mine.\n"); os.Chmod(filepath.Join(m.home, ".gemini"), 0o555) }, nil, ".gemini/GEMINI.md: permission denied\n.gemini/policies/om-memory.toml: permission denied\n.gemini/config/hooks.json: permission denied", "off"},
 		{"Gemini CLI", func(m *mem) { m.all("on", nil); os.Chmod(filepath.Join(m.home, ".gemini"), 0o555) }, []string{"--remove"}, ".gemini/GEMINI.md: permission denied", "on"},
 		{"Kiro", func(m *mem) { m.all("on", nil); os.Chmod(filepath.Join(m.home, ".kiro/steering"), 0o555) }, []string{"--remove"}, ".kiro/steering/om-memory.md: permission denied", "on"},
 		// A file where the store's folder goes: Claude Code is on all the same, and the file stays.
@@ -886,8 +982,8 @@ func TestMemorySetupName(t *testing.T) {
 	m.all("on", map[string]string{"OpenCode": ".claude/CLAUDE.md"}, "--status")
 	m.all("on", map[string]string{"OpenCode": ".claude/CLAUDE.md"})
 	if m.get(".claude/CLAUDE.md") != "Mine.\n\n"+memLine+"\n" || m.get(".codex/rules/om-memory.rules") != memRule || !strings.Contains(m.get(".claude/settings.json"), `Bob'\\''s`) || !strings.Contains(m.get(".claude/settings.json"), `"Bash(`+memWord+` memory brief *)"`) ||
-		!strings.HasSuffix(m.get(".claude/settings.json"), ",\n  "+memHooks+"\n}\n") || m.get(".codex/hooks.json") != memHooked || m.get(".kiro/hooks/om-memory.json") != memKiro {
-		t.Errorf("as another om: %q, %q, %q, %q", m.get(".claude/CLAUDE.md"), m.get(".codex/rules/om-memory.rules"), m.get(".claude/settings.json"), m.get(".codex/hooks.json"))
+		!strings.HasSuffix(m.get(".claude/settings.json"), ",\n  "+memHooks+"\n}\n") || m.get(".codex/hooks.json") != memHooked || m.get(".kiro/hooks/om-memory.json") != memKiro || m.get(".gemini/config/hooks.json") != memAntigravity {
+		t.Errorf("as another om: %q, %q, %q, %q, %q", m.get(".claude/CLAUDE.md"), m.get(".codex/rules/om-memory.rules"), m.get(".claude/settings.json"), m.get(".codex/hooks.json"), m.get(".gemini/config/hooks.json"))
 	}
 	m.all("off", map[string]string{"OpenCode": ".claude/CLAUDE.md"}, "--remove")
 	if m.get(".claude/CLAUDE.md") != "Mine.\n" {
@@ -922,7 +1018,7 @@ func TestMemorySetupName(t *testing.T) {
 	m.put(".codex/AGENTS.md", "")
 	code, out, errs := m.run("", "setup")
 	shown := strings.NewReplacer("\t", `\t`, "\n", `\n`, "\x1b", `\x1b`).Replace(m.home)
-	if lines := memLines(out); code != 1 || len(lines) != len(memAgents) || len(lines[0]) != 3 || lines[0][2] != shown+"/.claude/CLAUDE.md" || lines[1][1] != "on" || lines[13][2] != shown+"/.augment/rules/om-memory.md" ||
+	if lines := memLines(out); code != 1 || len(lines) != len(memAgents) || len(lines[0]) != 3 || lines[0][2] != shown+"/.claude/CLAUDE.md" || lines[1][1] != "on" || lines[15][2] != shown+"/.augment/rules/om-memory.md" ||
 		errs != "om: cannot write "+shown+"/.claude/settings.json: not a JSON object\n" {
 		t.Errorf("setup in a folder of such a name: exit %d, %q, %q", code, out, errs)
 	}
@@ -938,7 +1034,7 @@ func TestMemorySetupMoved(t *testing.T) {
 	m.self = self
 	moved := map[string]string{}
 	for i, name := range memMoved {
-		agent := memAgents[[]int{0, 1, 2, 4, 6}[i]]
+		agent := memAgents[[]int{0, 1, 2, 6, 8}[i]]
 		dir := filepath.Join(m.home, "moved", agent[1])
 		t.Setenv(name, dir)
 		if name == "GEMINI_CLI_HOME" {
@@ -992,13 +1088,18 @@ func TestMemorySetupMoved(t *testing.T) {
 	if _, stands, _ := m.setup(); stands["OpenCode"] != "on .claude/CLAUDE.md" || m.get(".claude/CLAUDE.md") != "Not read now.\n\n"+line+"\n" || stands["Claude Code"] != "on "+moved["Claude Code"] {
 		t.Errorf("OpenCode is %q, Claude Code %q, and ~/.claude/CLAUDE.md holds %q", stands["OpenCode"], stands["Claude Code"], m.get(".claude/CLAUDE.md"))
 	}
-	// Antigravity CLI reads ~/.gemini/GEMINI.md wherever Gemini CLI's folder is, so its line goes there.
+	// Antigravity, Antigravity IDE and Antigravity CLI read ~/.gemini/GEMINI.md and ~/.gemini/config/hooks.json wherever Gemini CLI's folder is.
+	os.MkdirAll(filepath.Join(m.home, ".gemini/antigravity"), 0o755)
+	os.MkdirAll(filepath.Join(m.home, ".gemini/antigravity-ide"), 0o755)
 	os.MkdirAll(filepath.Join(m.home, ".gemini/antigravity-cli"), 0o755)
-	if _, stands, _ := m.setup(); stands["Antigravity CLI"] != "on .gemini/GEMINI.md" || m.get(".gemini/GEMINI.md") != line+"\n" || stands["Gemini CLI"] != "on "+moved["Gemini CLI"] {
-		t.Errorf("Antigravity CLI is %q, Gemini CLI %q, and ~/.gemini/GEMINI.md holds %q", stands["Antigravity CLI"], stands["Gemini CLI"], m.get(".gemini/GEMINI.md"))
+	agyHooks := strings.ReplaceAll(memAntigravity, memOM, om)
+	if _, stands, _ := m.setup(); stands["Antigravity"] != "on .gemini/GEMINI.md" || stands["Antigravity IDE"] != "on .gemini/GEMINI.md" || stands["Antigravity CLI"] != "on .gemini/GEMINI.md" ||
+		m.get(".gemini/GEMINI.md") != line+"\n" || m.get(".gemini/config/hooks.json") != agyHooks || stands["Gemini CLI"] != "on "+moved["Gemini CLI"] {
+		t.Errorf("Antigravity is %q, IDE %q, CLI %q, Gemini CLI %q, GEMINI.md %q, hooks %q", stands["Antigravity"], stands["Antigravity IDE"], stands["Antigravity CLI"], stands["Gemini CLI"], m.get(".gemini/GEMINI.md"), m.get(".gemini/config/hooks.json"))
 	}
 	if code, stands, errs := m.setup("--remove"); code != 0 || errs != "" || stands["OpenCode"] != "off .claude/CLAUDE.md" || m.get(".claude/CLAUDE.md") != "Not read now.\n" || m.get(moved["Codex"]) != "" ||
-		stands["Antigravity CLI"] != "off .gemini/GEMINI.md" || m.get(".gemini/GEMINI.md") != "" {
+		stands["Antigravity"] != "off .gemini/GEMINI.md" || stands["Antigravity IDE"] != "off .gemini/GEMINI.md" || stands["Antigravity CLI"] != "off .gemini/GEMINI.md" ||
+		m.get(".gemini/GEMINI.md") != "" || m.get(".gemini/config/hooks.json") != "{}\n" {
 		t.Errorf("--remove: exit %d, %q, %v", code, errs, stands)
 	}
 }

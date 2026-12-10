@@ -661,6 +661,7 @@ var (
 		{"Codex", "codex"},
 		{"Cursor", "Cursor", "Cursor Helper*", "cursor", "cursor-agent"},
 		{"Windsurf", "Windsurf", "Windsurf Helper*", "windsurf"},
+		{"Antigravity", "Antigravity", "Antigravity Helper*", "antigravity", "agy"},
 		{"VS Code", "Code", "Code Helper*", "code", "code-insiders"},
 		{"Zed", "Zed", "zed"},
 		{"Gemini CLI", "gemini"},
@@ -668,6 +669,7 @@ var (
 		{"Aider", "aider"},
 		{"Goose", "goose"},
 		{"Amp", "amp"},
+		{"Factory Droid", "droid"},
 		{"GitHub Copilot", "copilot"},
 	}
 )

@@ -1,6 +1,8 @@
 package memory
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -30,7 +32,7 @@ const usage = `usage: om memory brief                                    what ho
        om memory export                                   run by your other machines over Open Machine
        om memory view                                     for a person, in a terminal
        om memory setup [--remove | --status]              for a person
-       om memory hook start|prompt                        run by an agent's hooks`
+       om memory hook start|prompt|antigravity            run by an agent's hooks`
 
 // promptLine is what hook prompt prints, around om's name: an agent's program adds it to
 // each message.
@@ -73,16 +75,45 @@ var (
 // counts candidates against.
 func Main(self, home, dir, tool, version string, args []string, stdin io.Reader, stdout, stderr io.Writer, tty *Terminal, grown func() Grown) int {
 	// om memory hook is run by an agent's program at the start of a session, after a compaction
-	// and on each message, and by no agent: start prints what brief prints here, and prompt one
-	// line, reading no file. It never fails its caller, which would refuse the person's message.
+	// and on each message, and by no agent: start prints what brief prints here, prompt one
+	// line reading no file, and antigravity reads the workspace from stdin JSON and wraps brief
+	// in Antigravity's injectSteps JSON. It never fails its caller, which would refuse a message.
 	if len(args) > 0 && args[0] == "hook" {
 		switch {
 		case slices.Equal(args[1:], []string{"start"}):
 			Main(self, home, dir, tool, version, []string{"brief"}, stdin, stdout, stderr, tty, grown)
 		case slices.Equal(args[1:], []string{"prompt"}):
 			fmt.Fprintf(stdout, promptLine, word(self))
+		case slices.Equal(args[1:], []string{"antigravity"}):
+			var in *struct {
+				Cwd            string   `json:"cwd"`
+				WorkspacePaths []string `json:"workspacePaths"`
+			}
+			if stdin == nil {
+				stdin = bytes.NewReader(nil)
+			}
+			const maxInput = 1 << 20
+			data, err := io.ReadAll(io.LimitReader(stdin, maxInput+1))
+			if err != nil || len(data) > maxInput || json.Unmarshal(data, &in) != nil || in == nil {
+				fmt.Fprintln(stdout, "{}")
+				return 0
+			}
+			target := ""
+			switch {
+			case filepath.IsAbs(in.Cwd):
+				target = in.Cwd
+			case len(in.WorkspacePaths) > 0 && filepath.IsAbs(in.WorkspacePaths[0]):
+				target = in.WorkspacePaths[0]
+			}
+			var out bytes.Buffer
+			Main(self, home, target, tool, version, []string{"brief"}, bytes.NewReader(nil), &out, stderr, nil, grown)
+			if out.Len() == 0 {
+				fmt.Fprintln(stdout, "{}")
+			} else {
+				fmt.Fprintf(stdout, "{\"injectSteps\":[{\"systemMessage\":{\"systemMessage\":%s}}]}\n", quote(out.String()))
+			}
 		default:
-			fmt.Fprintln(stderr, "om: usage: om memory hook start|prompt")
+			fmt.Fprintln(stderr, "om: usage: om memory hook start|prompt|antigravity")
 		}
 		return 0
 	}
