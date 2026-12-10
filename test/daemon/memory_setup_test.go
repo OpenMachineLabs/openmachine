@@ -710,10 +710,9 @@ func TestMemorySetupHooks(t *testing.T) {
 		}
 	}
 
-	// Antigravity's hooks.json maps hook names to events: setup owns only the "om-memory" key,
-	// preserving every other named hook in its order. Each of the three Antigravity surfaces
-	// sets up and removes the shared file on its own.
-	const agy = `"om-memory":{"SessionStart":[{"type":"command","command":"/x/bin/om memory hook antigravity || true","timeout":10}]}`
+	// Each Antigravity surface installs the same handler.
+	const handler = `{"type":"command","command":"/x/bin/om memory hook antigravity || true","timeout":10}`
+	const agy = `"om-memory":{"SessionStart":[` + handler + `]}`
 	for _, agent := range []string{"Antigravity", "Antigravity IDE", "Antigravity CLI"} {
 		m := memSetup(t, agent)
 		m.all("on", nil)
@@ -725,10 +724,23 @@ func TestMemorySetupHooks(t *testing.T) {
 			t.Errorf("%s --remove left %q", agent, got)
 		}
 	}
+	const (
+		linter = `"lint":{"PostToolUse":[{"matcher":"run_command","hooks":[{"command":"./lint.sh"}]}]}`
+		old    = `{"type":"command","command":"/y/bin/om memory hook antigravity || true"}`
+		custom = `{"type":"command","command":"./my-start.sh"}`
+		stop   = `"Stop":[{"command":"./save-notes.sh"}]`
+	)
 	for _, c := range []struct{ first, on, off string }{
-		{`{"lint":{"PostToolUse":[{"matcher":"run_command","hooks":[{"command":"./lint.sh"}]}]},"om-memory":{"SessionStart":[{"type":"command","command":"/y/bin/om memory hook antigravity || true"}]},"other":{"Stop":[]},"om-memory":{"enabled":false}}`,
-			`{"lint":{"PostToolUse":[{"matcher":"run_command","hooks":[{"command":"./lint.sh"}]}]},` + agy + `,"other":{"Stop":[]}}`,
-			`{"lint":{"PostToolUse":[{"matcher":"run_command","hooks":[{"command":"./lint.sh"}]}]},"other":{"Stop":[]}}`},
+		// Only the last value of a duplicate key is active. Preserve the person's settings in both.
+		{`{` + linter + `,"om-memory":{` + stop + `},"other":{"Stop":[]},"om-memory":{"enabled":false,"SessionStart":[` + old + `]}}`,
+			`{` + linter + `,"om-memory":{` + stop + `},"other":{"Stop":[]},"om-memory":{"enabled":false,"SessionStart":[` + handler + `]}}`,
+			`{` + linter + `,"om-memory":{` + stop + `},"other":{"Stop":[]},"om-memory":{"enabled":false}}`},
+		{`{"om-memory":{` + stop + `,"SessionStart":[` + custom + `]}}`,
+			`{"om-memory":{` + stop + `,"SessionStart":[` + custom + `,` + handler + `]}}`,
+			`{"om-memory":{` + stop + `,"SessionStart":[` + custom + `]}}`},
+		{`{"om-memory":{"SessionStart":[` + old + `,` + custom + `,` + old + `]}}`,
+			`{"om-memory":{"SessionStart":[` + handler + `,` + custom + `]}}`,
+			`{"om-memory":{"SessionStart":[` + custom + `]}}`},
 		{`{"om-memory":{"SessionStart":[]}}`, `{` + agy + `}`, `{}`},
 	} {
 		m := memSetup(t, "Antigravity")
@@ -755,6 +767,29 @@ func TestMemorySetupHooks(t *testing.T) {
 	m.put(".gemini/config/hooks.json", "[]")
 	if code, _, errs := m.unchanged("--remove"); code != 0 || errs != "" {
 		t.Errorf("Antigravity --remove on []: exit %d, %q", code, errs)
+	}
+}
+
+// A shared hook can outlive the last Antigravity installation.
+func TestMemorySetupRemoveAfterAntigravityUninstall(t *testing.T) {
+	m := memSetup(t, "Antigravity IDE")
+	t.Setenv("GEMINI_CLI_HOME", filepath.Join(m.home, "moved"))
+	const hooks = ".gemini/config/hooks.json"
+	m.put(hooks, `{"mine":{"Stop":[]}}`)
+	if code, _, errs := m.setup(); code != 0 {
+		t.Fatalf("setup: %s", errs)
+	}
+	if err := os.Remove(filepath.Join(m.home, ".gemini/antigravity-ide")); err != nil {
+		t.Fatal(err)
+	}
+	if code, stands, errs := m.setup("--remove"); code != 0 || stands["Antigravity IDE"] != "not found .gemini/GEMINI.md" {
+		t.Fatalf("--remove: exit %d, %v, %s", code, stands, errs)
+	}
+	if got := m.get(hooks); strings.Contains(got, "om-memory") || !strings.Contains(got, `"mine"`) {
+		t.Errorf("after --remove, shared hooks hold %s", got)
+	}
+	if got := m.get(".gemini/GEMINI.md"); got != "" {
+		t.Errorf("after --remove, shared instructions hold %q", got)
 	}
 }
 

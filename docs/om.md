@@ -534,10 +534,11 @@ message. The other agents have the line alone.
   person's `~/.factory/hooks.json` alone while that file names the event.
 - Antigravity runs `<om> memory hook antigravity || true` at a new session
   only, reading the workspace folder from its JSON input and returning `brief`
-  in `injectSteps`. `setup` owns the top-level `om-memory` key in
-  `~/.gemini/config/hooks.json`, replacing or removing it whole while leaving
-  every other hook untouched. Compaction and end-of-turn reminders rely on the
-  line in `~/.gemini/GEMINI.md`.
+  in `injectSteps`. If the input is invalid or exceeds 1 MiB, the hook returns
+  `{}` and the agent follows `~/.gemini/GEMINI.md`, as it does for compaction
+  and end-of-turn reminders. `setup` edits only its own `SessionStart` command
+  in the `om-memory` group. `--remove` also cleans up after the last Antigravity
+  installation is removed.
 
 ### Sync
 

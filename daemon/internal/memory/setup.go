@@ -75,18 +75,18 @@ func hookCommand(om, word string) string { return om + " memory hook " + word + 
 
 // An agent is one whose instructions are a file it reads into every session.
 type agent struct {
-	name     string
-	variable string // moves its folder when set: to its value, then under
-	under    string
-	folder   string // its folder in the home, otherwise
-	file     string // the file the line goes in
-	own      bool   // that file, and its hooks file, are om's own, not the person's
-	override string // the file it reads in place of file, while that holds text
-	instead  string // the file in the home it reads while it has no file
-	allow    string // the file that says which om memory commands run unasked
-	text     string // all that file holds, when it is om's own; else om adds its values to it
-	hooks    string // the file that has its program run om memory hook: Claude Code's is allow
-	named    bool   // hooks maps hook names to events (Antigravity), not hooks.<Event> groups
+	name        string
+	variable    string // moves its folder when set: to its value, then under
+	under       string
+	folder      string // its folder in the home, otherwise
+	file        string // the file the line goes in
+	own         bool   // that file, and its hooks file, are om's own, not the person's
+	override    string // the file it reads in place of file, while that holds text
+	instead     string // the file in the home it reads while it has no file
+	allow       string // the file that says which om memory commands run unasked
+	text        string // all that file holds, when it is om's own; else om adds its values to it
+	hooks       string // the file that has its program run om memory hook: Claude Code's is allow
+	antigravity bool   // uses the shared Antigravity SessionStart hook
 }
 
 var agents = []agent{
@@ -95,9 +95,9 @@ var agents = []agent{
 	{name: "Gemini CLI", variable: "GEMINI_CLI_HOME", under: ".gemini", folder: ".gemini", file: "GEMINI.md", allow: "policies/om-memory.toml", text: geminiPolicy},
 	// Antigravity, Antigravity IDE and Antigravity CLI read Gemini CLI's file in the home,
 	// wherever GEMINI_CLI_HOME is, and share ~/.gemini/config/hooks.json.
-	{name: "Antigravity", folder: ".gemini/antigravity", file: "../GEMINI.md", hooks: "../config/hooks.json", named: true},
-	{name: "Antigravity IDE", folder: ".gemini/antigravity-ide", file: "../GEMINI.md", hooks: "../config/hooks.json", named: true},
-	{name: "Antigravity CLI", folder: ".gemini/antigravity-cli", file: "../GEMINI.md", hooks: "../config/hooks.json", named: true},
+	{name: "Antigravity", folder: ".gemini/antigravity", file: "../GEMINI.md", antigravity: true},
+	{name: "Antigravity IDE", folder: ".gemini/antigravity-ide", file: "../GEMINI.md", antigravity: true},
+	{name: "Antigravity CLI", folder: ".gemini/antigravity-cli", file: "../GEMINI.md", antigravity: true},
 	{name: "GitHub Copilot", variable: "COPILOT_HOME", folder: ".copilot", file: "copilot-instructions.md"},
 	{name: "OpenCode", folder: ".config/opencode", file: "AGENTS.md", instead: ".claude/CLAUDE.md"},
 	{name: "Qwen Code", variable: "QWEN_HOME", folder: ".qwen", file: "QWEN.md", hooks: "settings.json"},
@@ -123,7 +123,7 @@ const (
 	ours            // a file of om's own, which holds only om's text
 	hooked          // an agent's settings, a JSON object that gains om's two hook groups
 	settings        // Claude Code's settings, which gain om's other values too
-	named           // Antigravity's hooks.json, a JSON object that gains om's named hook key
+	named           // Antigravity's hooks.json, which gains om's SessionStart handler
 )
 
 // setup is om memory setup: it turns memory on, or off, for each agent found in the home, or
@@ -149,6 +149,15 @@ func (c *command) setup(remove, status bool) error {
 		"<allowed commands>", joined(self+" memory ", allowed)+", "+joined(self+" skills ", drafting), "<asked commands>", joined(self+" memory ", asked)+", "+joined("om memory ", asked),
 		"<start>", quote(hookCommand(self, "start")), "<prompt>", quote(hookCommand(self, "prompt")))
 	failed := map[string]bool{} // the files that could not be written, each said once
+	turn := func(f kept) {
+		if !status && (remove || !f.old) {
+			if err := f.turn(!remove); err != nil && !failed[f.path] {
+				fmt.Fprintf(c.stderr, "om: cannot write %s: %s\n", oneLine(f.path), reason(err))
+				failed[f.path] = true
+			}
+		}
+	}
+	antigravityFound := false
 	for _, a := range agents {
 		dir := filepath.Join(c.home, a.folder)
 		if moved := os.Getenv(a.variable); moved != "" {
@@ -158,6 +167,7 @@ func (c *command) setup(remove, status bool) error {
 			fmt.Fprintf(c.stdout, "%s\tnot found\t%s\n", a.name, oneLine(filepath.Join(dir, a.file)))
 			continue
 		}
+		antigravityFound = antigravityFound || a.antigravity
 		// The files are chosen before any is written, so a write does not move the line.
 		files := []kept{{path: filepath.Join(dir, a.file), text: line}}
 		switch other, instead := filepath.Join(dir, a.override), filepath.Join(c.home, a.instead); {
@@ -187,18 +197,11 @@ func (c *command) setup(remove, status bool) error {
 		}
 		if a.hooks != "" && a.own {
 			files = append(files, kept{path: filepath.Join(dir, a.hooks), kind: ours, text: texts.Replace(kiroHooks)})
-		} else if a.hooks != "" && a.named {
-			files = append(files, kept{path: filepath.Join(dir, a.hooks), kind: named, text: self})
 		} else if a.hooks != "" {
 			files = append(files, kept{path: filepath.Join(dir, a.hooks), kind: hooked, text: self})
 		}
 		for _, f := range files {
-			if !status && (remove || !f.old) {
-				if err := f.turn(!remove); err != nil && !failed[f.path] {
-					fmt.Fprintf(c.stderr, "om: cannot write %s: %s\n", oneLine(f.path), reason(err))
-					failed[f.path] = true
-				}
-			}
+			turn(f)
 		}
 		// How it stands is read back from the file the line is in, whatever was written: the
 		// line is what has the agent use the store, so while it stays the agent is on, even
@@ -209,6 +212,13 @@ func (c *command) setup(remove, status bool) error {
 			state = "on"
 		}
 		fmt.Fprintf(c.stdout, "%s\t%s\t%s\n", a.name, state, oneLine(files[0].path))
+	}
+	// The shared files can outlive all three agent folders, including when Gemini CLI moved.
+	if antigravityFound || remove {
+		turn(kept{path: filepath.Join(c.home, ".gemini/config/hooks.json"), kind: named, text: self})
+	}
+	if remove && !antigravityFound {
+		turn(kept{path: filepath.Join(c.home, ".gemini/GEMINI.md")})
 	}
 	if len(failed) > 0 {
 		return errSaid
@@ -302,24 +312,28 @@ func (f kept) turned(old []byte, was, on bool) ([]byte, bool, error) {
 	if !was {
 		text = []byte("{}")
 	}
-	if f.kind == named {
-		var val []byte
-		if on {
-			val = []byte(`{"SessionStart":[{"type":"command","command":` + quote(hookCommand(f.text, "antigravity")) + `,"timeout":10}]}`)
+	// edit has the list that keys name hold what leaf leaves in it.
+	edit := func(keys []string, in bool, leaf func([]json.RawMessage) ([]json.RawMessage, bool)) error {
+		next, did, err := listed(text, keys, 0, in, leaf)
+		if err == nil {
+			text, changed = next, changed || did
 		}
-		var err error
-		if text, changed, err = keyed(text, "om-memory", val); err != nil {
+		return err
+	}
+	if f.kind == named {
+		var handler []byte
+		if on {
+			handler = []byte(`{"type":"command","command":` + quote(hookCommand(f.text, "antigravity")) + `,"timeout":10}`)
+		}
+		owned := func(element json.RawMessage) bool {
+			var h struct{ Type, Command string }
+			return json.Unmarshal(element, &h) == nil && (h.Type == "" || h.Type == "command") &&
+				(h.Command == hookCommand(f.text, "antigravity") || omHook(h.Command, "antigravity"))
+		}
+		if err := edit([]string{"om-memory", "SessionStart"}, on, grouped(handler, owned)); err != nil {
 			return nil, false, err
 		}
 	} else {
-		// edit has the list that keys name hold what leaf leaves in it.
-		edit := func(keys []string, in bool, leaf func([]json.RawMessage) ([]json.RawMessage, bool)) error {
-			next, did, err := listed(text, keys, 0, in, leaf)
-			if err == nil {
-				text, changed = next, changed || did
-			}
-			return err
-		}
 		if f.kind == settings {
 			// Each value is the keys of its list, then itself. An older om's values come out once the
 			// new ones are in, and all of them when memory is turned off.
@@ -352,7 +366,7 @@ func (f kept) turned(old []byte, was, on bool) ([]byte, bool, error) {
 			if on {
 				group = []byte(`{"hooks":[{"type":"command","command":` + quote(hookCommand(f.text, event[1])) + `,"timeout":10}]}`)
 			}
-			if err := edit([]string{"hooks", event[0]}, on, grouped(group)); err != nil {
+			if err := edit([]string{"hooks", event[0]}, on, grouped(group, oms)); err != nil {
 				return nil, false, err
 			}
 		}
@@ -543,25 +557,30 @@ func oms(element json.RawMessage) bool {
 		return false
 	}
 	for _, event := range hookEvents {
-		if om, ok := strings.CutSuffix(group.Hooks[0].Command, hookCommand("", event[1])); ok {
-			name, one := spelled(om)
-			return one && filepath.Base(name) == "om"
+		if omHook(group.Hooks[0].Command, event[1]) {
+			return true
 		}
 	}
 	return false
 }
 
+func omHook(command, event string) bool {
+	om, ok := strings.CutSuffix(command, hookCommand("", event))
+	name, one := spelled(om)
+	return ok && one && filepath.Base(name) == "om"
+}
+
 // grouped is the change to an event's list that leaves om's group in it once, as group: in
 // the place of the first of om's, or last when it has none, so that no other group moves:
 // Codex keeps a hook's approval by its place. With no group, om's groups go.
-func grouped(group []byte) func([]json.RawMessage) ([]json.RawMessage, bool) {
+func grouped(group []byte, owned func(json.RawMessage) bool) func([]json.RawMessage) ([]json.RawMessage, bool) {
 	return func(list []json.RawMessage) ([]json.RawMessage, bool) {
 		var next []json.RawMessage
 		placed, changed := group == nil, false
 		for _, element := range list {
 			var written bytes.Buffer
 			switch json.Compact(&written, element); {
-			case !oms(element):
+			case !owned(element):
 				next = append(next, element)
 			case placed:
 				changed = true
@@ -652,52 +671,6 @@ func listed(raw []byte, keys []string, depth int, in bool, change func([]json.Ra
 	}
 	out.WriteByte('{')
 	for i, m := range list {
-		if i > 0 {
-			out.WriteByte(',')
-		}
-		out.Write(m.name)
-		out.WriteByte(':')
-		out.Write(m.value)
-	}
-	out.WriteByte('}')
-	return out.Bytes(), true, nil
-}
-
-// keyed returns the JSON object raw with its top-level key set to val (or removed when val
-// is nil), and whether that changed it. Every other key and value stays as it is written, in
-// its order.
-func keyed(raw []byte, key string, val []byte) ([]byte, bool, error) {
-	list, ok := members(raw)
-	if !ok {
-		if val != nil {
-			return nil, false, errors.New("not a JSON object")
-		}
-		return raw, false, nil
-	}
-	var next []member
-	placed, changed := val == nil, false
-	for _, m := range list {
-		if m.key != key {
-			next = append(next, m)
-			continue
-		}
-		if placed {
-			changed = true
-		} else {
-			var written bytes.Buffer
-			json.Compact(&written, m.value)
-			next, placed, changed = append(next, member{name: m.name, value: val}), true, changed || !bytes.Equal(written.Bytes(), val)
-		}
-	}
-	if !placed {
-		next, changed = append(next, member{name: []byte(quote(key)), value: val}), true
-	}
-	if !changed {
-		return raw, false, nil
-	}
-	var out bytes.Buffer
-	out.WriteByte('{')
-	for i, m := range next {
 		if i > 0 {
 			out.WriteByte(',')
 		}

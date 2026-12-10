@@ -85,12 +85,18 @@ func Main(self, home, dir, tool, version string, args []string, stdin io.Reader,
 		case slices.Equal(args[1:], []string{"prompt"}):
 			fmt.Fprintf(stdout, promptLine, word(self))
 		case slices.Equal(args[1:], []string{"antigravity"}):
-			var in struct {
+			var in *struct {
 				Cwd            string   `json:"cwd"`
 				WorkspacePaths []string `json:"workspacePaths"`
 			}
-			if stdin != nil {
-				_ = json.NewDecoder(io.LimitReader(stdin, 1<<20)).Decode(&in)
+			if stdin == nil {
+				stdin = bytes.NewReader(nil)
+			}
+			const maxInput = 1 << 20
+			data, err := io.ReadAll(io.LimitReader(stdin, maxInput+1))
+			if err != nil || len(data) > maxInput || json.Unmarshal(data, &in) != nil || in == nil {
+				fmt.Fprintln(stdout, "{}")
+				return 0
 			}
 			target := ""
 			switch {

@@ -1956,14 +1956,23 @@ func TestMemoryHook(t *testing.T) {
 		{home, `{"cwd":"","workspacePaths":[` + fmt.Sprintf("%q", repo) + `]}`, wantRepo},
 		{repo, `{"cwd":"","workspacePaths":[]}`, wantNone},
 		{repo, `{"cwd":"."}`, wantNone},
-		{repo, ``, wantNone},
-		{repo, `not json`, wantNone},
 	} {
 		m.dir = c.dir
 		before := m.tree()
 		code, out, errs := m.run(c.stdin, "hook", "antigravity")
 		if after := m.tree(); code != 0 || errs != "" || fmt.Sprint(before) != fmt.Sprint(after) || parseAgy(out) != c.want {
 			t.Errorf("hook antigravity %q in %s: exit %d, %q, %q; want %q", c.stdin, c.dir, code, out, errs, c.want)
+		}
+	}
+	// An unreadable payload leaves Antigravity to get the brief from its instruction file.
+	for name, input := range map[string]string{
+		"empty":              "",
+		"invalid":            "not json",
+		"wrong type":         fmt.Sprintf(`{"cwd":%q,"workspacePaths":42}`, repo),
+		"long first message": fmt.Sprintf(`{"cwd":%q,"lastUserInput":"%s"}`, repo, strings.Repeat("x", 1<<20)),
+	} {
+		if code, out, errs := m.run(input, "hook", "antigravity"); code != 0 || strings.TrimSpace(out) != "{}" || errs != "" {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q", name, code, out, errs)
 		}
 	}
 	m.dir = home
