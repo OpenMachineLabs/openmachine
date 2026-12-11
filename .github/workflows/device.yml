@@ -227,7 +227,7 @@ jobs:
           python scripts/build_bundle.py --target windows-x86_64 --python-archive "$RUNNER_TEMP/python312.tar.gz" --python-sha256 4b6f0beebbb695a0f3ea237b8c3eaa5bd424f47a7bc25b2fbe3a43390c770f08 --output "$out/connector"
           "$RUNNER_TEMP/core/Scripts/python.exe" -m pip wheel --no-deps --no-build-isolation -w "$RUNNER_TEMP/wheel" .
           "$RUNNER_TEMP/core/Scripts/python.exe" scripts/build_runtime_payload.py --target windows-x86_64 --wheel "$(ls "$RUNNER_TEMP"/wheel/*.whl)" --requirements requirements.lock --commit "$GITHUB_SHA" --output "$out/core" --cache "$RUNNER_TEMP/inputs"
-          "$PY314" scripts/build_bash.py --target windows-x86_64 --output "$out/bash" --cache "$RUNNER_TEMP/inputs"
+          "$PY314" scripts/build_bash.py --output "$out/bash" --cache "$RUNNER_TEMP/inputs"
       - name: Test om's Windows folders
         env:
           OM_WINDOWS_BUILD: ${{ runner.temp }}/build

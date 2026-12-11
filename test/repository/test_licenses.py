@@ -1,10 +1,10 @@
 """The license check's reading of license texts and its policy."""
 
 import importlib.util
-import json
 from pathlib import Path
 import tempfile
 import unittest
+import unittest.mock
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("check_licenses", ROOT / "scripts/check_licenses.py")
@@ -92,8 +92,12 @@ class Licenses(unittest.TestCase):
                 self.assertEqual(licenses.refusals(name, "AGPL-3.0-only", licenses.PERMISSIVE | licenses.GNU),
                                  [f"{name}: AGPL-3.0-only is not an allowed license"])
         self.assertTrue(licenses.refusals("rsync", "GPL-3.0-or-later"))  # anything outside the bash
-        sources = json.loads((ROOT / "scripts/bash-inputs.json").read_text())["sources"]
-        self.assertEqual({item["name"] for item in sources}, {name for name, _ in shipped})
+        self.assertEqual(licenses.unsourced(), [])
+        found = licenses.bash_inputs()
+        gpl = next(item for item in found["portable_git"]["packages"] if item["name"] == "bash")
+        del found["sources"][gpl.pop("source")]
+        with unittest.mock.patch.object(licenses, "bash_inputs", return_value=found):
+            self.assertEqual(licenses.unsourced(), ["bash: list its source in scripts/bash-inputs.json"])
 
 
 if __name__ == "__main__":

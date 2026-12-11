@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Build om's bash for Windows from the pinned inputs in bash-inputs.json: the part of Portable Git that agents use,
 with MSYS2's rsync and the libraries it needs, unmodified. Runs on Windows with Python 3.14 or newer, whose tarfile
-reads the packages' zstd; Portable Git unpacks itself.
+reads the packages' zstd; Portable Git unpacks itself. bash-inputs.json also names each kept package and pins the
+source archive of each GPL or LGPL one, which the installer ships beside the bash.
 """
 
 import argparse
@@ -38,8 +39,9 @@ git-mergetool--lib git-quiltimport git-request-pull git-sh-i18n git-sh-setup git
 # Each pattern must match a file. The DLLs that kept programs import are kept too.
 KEEP = (
     "LICENSE.txt", "usr/share/licenses/**/*", "ucrt64/share/licenses/**/*",
-    "etc/fstab", "etc/profile", "etc/msystem", "etc/msystem.d/*", "etc/profile.d/*.sh", "etc/bash.bashrc",
-    "etc/nsswitch.conf", "etc/gitconfig",
+    "etc/fstab", "etc/profile", "etc/msystem", "etc/msystem.d/*", "etc/bash.bashrc", "etc/inputrc", "etc/nsswitch.conf",
+    "etc/gitconfig", "etc/profile.d/aliases.sh", "etc/profile.d/bash_profile.sh", "etc/profile.d/env.sh",
+    "etc/profile.d/gawk.sh", "etc/profile.d/git-prompt.sh", "etc/profile.d/lang.sh",
     *(f"usr/bin/{name}.exe" for name in PROGRAMS), "usr/bin/egrep", "usr/bin/fgrep", "usr/bin/gunzip", "usr/bin/zcat",
     "usr/libexec/getprocaddr64.exe",  # how the MSYS runtime sends Ctrl+C to Windows programs
     "usr/share/terminfo/**/*", "usr/lib/ssh/sftp-server.exe",
@@ -50,7 +52,8 @@ KEEP = (
     "ucrt64/share/git-core/templates/**/*", "ucrt64/share/git/completion/git-completion.bash",
     "ucrt64/share/git/completion/git-prompt.sh",
 )
-# Sourced by login shells and, through BASH_ENV, by om's other shells. Prints T8 after bash's own line.
+# Sourced by login shells and, through BASH_ENV, by om's other shells. Prints bash's usual line, then how to run a
+# PowerShell or cmd command.
 OM_SH = r"""command_not_found_handle() {
 	printf 'bash: %s: command not found\n' "$1" >&2
 	if [[ $1 =~ ^[[:upper:]][[:lower:]]+-[[:upper:]][[:alpha:]]+$ ]]; then
@@ -126,6 +129,11 @@ def build(output: Path, cache: Path) -> None:
         archive = cache / (INPUTS["portable_git"]["sha256"] + ".7z.exe")
         fetch(INPUTS["portable_git"], archive)
         run([archive, "-y", f"-o{root}"])
+        shipped = set((root / "etc/package-versions.txt").read_text().splitlines())
+        stale = [f"{item['name']} {item['version']}" for item in INPUTS["portable_git"]["packages"]
+                 if f"{item['name']} {item['version']}" not in shipped]
+        if stale:
+            raise ValueError(f"Portable Git does not hold {', '.join(stale)}; update bash-inputs.json")
         for item in INPUTS["packages"]:
             archive = cache / (item["sha256"] + ".pkg.tar.zst")
             fetch(item, archive)
@@ -145,12 +153,11 @@ def build(output: Path, cache: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--target", choices=["windows-x86_64"], required=True)
     parser.add_argument("--output", type=Path, required=True, help="A new directory for the bash")
     parser.add_argument("--cache", type=Path, required=True, help="Directory for checksum-verified input archives")
     args = parser.parse_args()
     if sys.platform != "win32" or sys.version_info < (3, 14):
-        parser.error("Build on a host of the target, with Python 3.14 or newer.")
+        parser.error("Build on Windows, with Python 3.14 or newer.")
     build(args.output.resolve(), args.cache.resolve())
     print(args.output.resolve())
 

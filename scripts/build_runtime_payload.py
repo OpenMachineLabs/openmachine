@@ -1,8 +1,9 @@
 """Assemble the runtime for this host's target from pinned inputs and one explicit Core wheel. A Windows runtime is
-only Python with Core installed, which om runs as it is: Core's management, which reads the wheelhouse and the
-manifest, does not run there."""
+only Python with Core installed and its bytecode compiled, which om runs as it is: Core's management, which reads the
+wheelhouse and the manifest, does not run there."""
 
 import argparse
+import contextlib
 from email.parser import BytesParser
 import hashlib
 import json
@@ -114,32 +115,35 @@ def main() -> None:
     if windows:
         # Windows' sockets, pip's temporary files and Core's Path.home() need these.
         env.update({key: os.environ[key] for key in ("SYSTEMROOT", "TEMP", "USERPROFILE")})
-    home = Path(tempfile.mkdtemp()) if windows else output  # of the wheelhouse and lock, which Windows does not keep
-    wheels, lock = home / "wheels", home / "requirements.lock"
-    wheels.mkdir()
-    shutil.copyfile(requirements, lock)
-    shutil.copyfile(wheel, wheels / wheel.name)
-    # Only the producer downloads. Both bootstrap population and user-side
-    # preparation use the complete local wheelhouse without source builds.
-    download_env = {key: value for key, value in env.items() if key != "PIP_NO_INDEX"}
-    run([python, "-I", "-B", "-m", "pip", "download", "--index-url", "https://pypi.org/simple",
-         "--only-binary=:all:", "--no-deps", "--platform", inputs["platform"],
-         "--implementation", "cp", "--python-version", "3.13", "--abi", "cp313",
-         "--dest", str(wheels), "-r", str(lock)], download_env)
-    original_entries = set(scripts.iterdir())
-    run([python, "-I", "-B", "-m", "pip", "install", "--no-index", "--find-links", str(wheels),
-         "--no-deps", "--only-binary=:all:", "--no-compile", "-r", str(lock),
-         "openmachine-access==" + version], env)
-    run([python, "-I", "-B", "-m", "pip", "check"], env)
-    run([python, "-I", "-B", "-m", "openmachine_access", "capabilities"], env)
-    # Generated entry-point scripts contain the build path. The relocatable
-    # bootstrap uses python -m; the final venv creates its own correct entries.
-    for entry in set(scripts.iterdir()) - original_entries:
-        if not entry.is_file() or entry.is_symlink():
-            raise ValueError("Unexpected generated entry point")
-        entry.unlink()
+    # The wheelhouse and lock, which Windows does not keep.
+    with tempfile.TemporaryDirectory() if windows else contextlib.nullcontext(output) as home:
+        wheels, lock = Path(home) / "wheels", Path(home) / "requirements.lock"
+        wheels.mkdir()
+        shutil.copyfile(requirements, lock)
+        shutil.copyfile(wheel, wheels / wheel.name)
+        # Only the producer downloads. Both bootstrap population and user-side
+        # preparation use the complete local wheelhouse without source builds.
+        download_env = {key: value for key, value in env.items() if key != "PIP_NO_INDEX"}
+        run([python, "-I", "-B", "-m", "pip", "download", "--index-url", "https://pypi.org/simple",
+             "--only-binary=:all:", "--no-deps", "--platform", inputs["platform"],
+             "--implementation", "cp", "--python-version", "3.13", "--abi", "cp313",
+             "--dest", str(wheels), "-r", str(lock)], download_env)
+        original_entries = set(scripts.iterdir())
+        run([python, "-I", "-B", "-m", "pip", "install", "--no-index", "--find-links", str(wheels),
+             "--no-deps", "--only-binary=:all:", "--no-compile", "-r", str(lock),
+             "openmachine-access==" + version], env)
+        run([python, "-I", "-B", "-m", "pip", "check"], env)
+        run([python, "-I", "-B", "-m", "openmachine_access", "capabilities"], env)
+        # Generated entry-point scripts contain the build path. The relocatable
+        # bootstrap uses python -m; the final venv creates its own correct entries.
+        for entry in set(scripts.iterdir()) - original_entries:
+            if not entry.is_file() or entry.is_symlink():
+                raise ValueError("Unexpected generated entry point")
+            entry.unlink()
     if windows:
-        shutil.rmtree(home)
+        # Bytecode for every module that Python never checks against its source, so nothing writes it at run time.
+        run([python, "-I", "-B", "-m", "compileall", "-q", "-f", "--invalidation-mode", "unchecked-hash",
+             str(output / "python/Lib")], env)
         print(json.dumps({"payload": str(output), "signed": False}))
         return
     notices = ""

@@ -40,19 +40,26 @@ class WindowsBuild(unittest.TestCase):
         self.assertEqual(subsystems, {"om.exe": 3, "omw.exe": 2})  # console, GUI
         self.assertFalse((connector / "manifest.json").exists())
 
-    def test_core_answers_as_om_runs_it(self):
+    def test_core_answers_as_om_runs_it_and_writes_no_bytecode(self):
         core = BUILD / "core"
+        before = set(core.rglob("*"))
         result = subprocess.run([str(core / "python/python.exe"), "-I", "-X", "utf8", "-m", "openmachine_access",
                                  "capabilities"], check=True, capture_output=True, timeout=60)
         self.assertIn("protocol", json.loads(result.stdout))
+        self.assertEqual(set(core.rglob("*")) - before, set())
         self.assertEqual({path.name for path in core.iterdir()}, {"python"})
+        bytecode = list(core.rglob("*.pyc"))
+        self.assertTrue(bytecode)
+        # The flags of unchecked hash-based bytecode; Python writes timestamp-based (0) bytecode itself.
+        self.assertEqual({path for path in bytecode if path.read_bytes()[4:8] != b"\1\0\0\0"}, set())
 
     def test_bash_keeps_licenses_and_drops_what_agents_do_not_use(self):
         self.assertTrue((self.bash / "LICENSE.txt").is_file())
+        self.assertTrue((self.bash / "etc/inputrc").is_file())  # Home, End and Delete in interactive shells
         for package in ("rsync", "popt", "libxxhash"):
             self.assertTrue(any((self.bash / "usr/share/licenses" / package).iterdir()), package)
         for dropped in ("ucrt64/bin/git-credential-manager.exe", "usr/bin/ssh.exe", "usr/bin/vim.exe", "usr/bin/perl.exe",
-                        "ucrt64/bin/tclsh.exe", "ucrt64/share/doc", "git-bash.exe"):
+                        "etc/profile.d/perlbin.sh", "ucrt64/bin/tclsh.exe", "ucrt64/share/doc", "git-bash.exe"):
             self.assertFalse((self.bash / dropped).exists(), dropped)
         git = [str(self.bash / "ucrt64/bin/git.exe"), "config", "--system", "--get"]
         self.assertEqual([subprocess.run([*git, key], env=self.env, capture_output=True, text=True, check=True).stdout
