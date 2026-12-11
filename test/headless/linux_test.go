@@ -581,6 +581,11 @@ func TestUp(t *testing.T) {
 			want(t, "om up", fmt.Sprint(code, errOut), "1om: the key was refused ("+refusal+"). Create a new key in the Console and run the command again.\n")
 			want(t, "operations left", len(h.record().Operations), 0)
 		}
+		h := newHost(t, "1000", false)
+		h.installed("0.0.16")
+		edit(h.world, func(w *world) { w.Connector.KeyRefusal = "key_mode" })
+		_, errOut, code := h.om("up", "--key", "omkey_secret")
+		want(t, "om up", fmt.Sprint(code, errOut), "1This key gives Read only; a Windows PC uses Full access only. Create a Full access key.\n")
 	})
 
 	t.Run("an interrupted om up is resumed by its recorded ID", func(t *testing.T) {

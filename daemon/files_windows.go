@@ -131,3 +131,9 @@ func logDir(dir string) error {
 	}
 	return connector.CheckPrivate(dir)
 }
+
+// WriteFile replaces the file at path atomically with data, as the daemon
+// writes its state, retrying a rename Windows briefly refuses.
+func WriteFile(path string, data []byte) error {
+	return replace(filepath.Dir(path), filepath.Base(path), data, 0o600)
+}

@@ -449,6 +449,9 @@ func (w *world) connector(home, self string, args []string, value record) (any, 
 	}
 	if (action == "login" || action == "move") && value["key"] != nil && c.Session != "pending" && c.KeyRefusal != "" {
 		op["status"], op["error"] = "rejected", c.KeyRefusal
+		if c.KeyRefusal == "key_mode" {
+			op["message"] = "This key gives Read only; a Windows PC uses Full access only. Create a Full access key."
+		}
 		return op, 0
 	}
 	op["result"] = w.perform(action, value)

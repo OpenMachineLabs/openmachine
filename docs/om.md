@@ -865,6 +865,37 @@ Full access only: a Read only or Workspace key is refused, never converted.
   written with `/`, and its own files as `~/…`, which Windows OpenSSH reads.
   The card names Windows and adds a Shell and a Tips line.
 
+### A Windows PC
+
+Open Machine installs for the signed-in account, which approves its one
+administrator prompt itself, into `%ProgramFiles%\OpenMachine`: from the
+Console's PowerShell line, which runs `scripts/install.ps1` with a key, or
+from the installer. `om`'s commands are Linux's, plus `om set keep-online
+on|off`. In a terminal that is not elevated, `om update` asks the running
+daemon, which runs elevated, to update.
+
+- **Running.** The scheduled task `\OpenMachine\om` starts
+  `omw.exe supervise` at the account's sign-in, unlock and connect, and every
+  5 minutes; it restarts the daemon when it exits. A PC is online only while
+  the account is signed in. An elevated `om status` says when the task is off
+  or missing, and an elevated `om up` repairs it.
+- **Keep online.** On by default: a plugged-in PC never sleeps, and turning it
+  off restores the earlier setting. When someone changes that setting, keep
+  online turns off and `om status` says so.
+- **Updates.** The installer of a newer release runs only after its pointer
+  and manifest verify against the release key and it matches the manifest's
+  SHA-256; `install.ps1` carries the hash of the one it installs. Running
+  programs keep their version, which is deleted once nothing uses it.
+- **Uninstall.** In Settings › Apps, or `om uninstall`. It first removes the
+  PC from the account, and changes nothing when Cloud cannot be reached.
+  Memory and skills in `~/.openmachine` stay.
+- **For agents.** The shell is bash. Run PowerShell as
+  `powershell -NoProfile -Command '…'` and cmd as `cmd //c …`, a `.bat` too.
+  `MSYS_NO_PATHCONV=1` keeps a `/x` argument as it is. `python` may be the
+  Microsoft Store's stub, which only opens the Store. A server that listens on
+  `127.0.0.1` raises no firewall prompt. `explorer.exe <path>` opens a window
+  that someone at the PC can drag files into.
+
 ## Test
 
 ```bash
@@ -879,4 +910,6 @@ The session tests run two daemons over the Headscale and DERP of the
 with `TS_DISABLE_FEATURE=useproxy`, `OM_BASH` set to Git for Windows' folder
 and `OM_CORE_PYTHON` to a venv's Python with Core installed. The session tests
 there use the real profile and `%ProgramFiles%\OpenMachine\om.exe`, so they
-skip on a PC where Open Machine is installed.
+skip on a PC where Open Machine is installed. `om update`'s and keep online's
+tests need an elevated `go test`; keep online's changes the PC's sleep setting
+and puts it back.
