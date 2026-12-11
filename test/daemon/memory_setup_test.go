@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -349,7 +350,8 @@ func TestMemorySetup(t *testing.T) {
 		".config/goose/.goosehints": memLine + "\n", ".kiro/steering/om-memory.md": memLine + "\n", ".augment/rules/om-memory.md": memLine + "\n",
 		".codex/rules/om-memory.rules": memRule, ".gemini/policies/om-memory.toml": memPolicy, ".claude/settings.json": gained,
 		// The hooks: a missing file is made for the agents whose own settings hold them, and Kiro CLI's is om's own.
-		".codex/hooks.json": memHooked, ".qwen/settings.json": memHooked, ".factory/settings.json": memHooked, ".kiro/hooks/om-memory.json": memKiro, ".gemini/config/hooks.json": memAntigravity,
+		".codex/hooks.json": memHook(memHooked), ".qwen/settings.json": memHook(memHooked), ".factory/settings.json": memHook(memHooked), ".kiro/hooks/om-memory.json": memHook(memKiro),
+		".gemini/config/hooks.json": memHook(memAntigravity),
 	} {
 		if got := m.get(name); got != want {
 			t.Errorf("%s holds %q, want %q", name, got, want)
@@ -378,9 +380,13 @@ func TestMemorySetup(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		file, private = "-rw-rw-rw- ", "d"
 	}
-	for name, want := range map[string]string{".config/goose/.goosehints": file + `""`, ".codex/rules": "d", ".gemini/policies": "d", ".gemini/config": "d", ".kiro/steering": "d", ".augment/rules": "d",
-		".codex/hooks.json": file + `"{}\n"`, ".qwen/settings.json": file + `"{}\n"`, ".factory/settings.json": file + `"{}\n"`, ".gemini/config/hooks.json": file + `"{}\n"`, ".kiro/hooks": "d",
-		".openmachine": private, ".openmachine/memory": private, ".openmachine/scratch": private, ".openmachine/drafts": private} {
+	made := map[string]string{".config/goose/.goosehints": file + `""`, ".codex/rules": "d", ".gemini/policies": "d", ".kiro/steering": "d", ".augment/rules": "d",
+		".openmachine": private, ".openmachine/memory": private, ".openmachine/scratch": private, ".openmachine/drafts": private}
+	if runtime.GOOS != "windows" {
+		maps.Copy(made, map[string]string{".gemini/config": "d", ".codex/hooks.json": file + `"{}\n"`, ".qwen/settings.json": file + `"{}\n"`, ".factory/settings.json": file + `"{}\n"`,
+			".gemini/config/hooks.json": file + `"{}\n"`, ".kiro/hooks": "d"})
+	}
+	for name, want := range made {
 		if made := filepath.Join(m.home, name); first[made] != "" || !strings.HasPrefix(after[made], want) {
 			t.Errorf("after --remove %s, which setup made, is %q; want %q", name, after[made], want)
 		} else {
@@ -596,7 +602,11 @@ func TestMemorySetupAgents(t *testing.T) {
 		}
 		m.all("on", map[string]string{"OpenCode": ".claude/CLAUDE.md"})
 	}
-	if m.get(".gemini/policies/om-memory.toml") != memPolicy || m.get(".gemini/config/hooks.json")+"\n" != memAntigravity || m.get(".kiro/steering/om-memory.md") != memLine+"\n" || m.get(".claude/settings.json")+"\n" != memMade || m.get(".factory/settings.json")+"\n" != memHooked {
+	antigravity, factory := memAntigravity, memHooked
+	if runtime.GOOS == "windows" {
+		antigravity, factory = "{}\n", "{}\n" // setup there writes no hooks but Claude Code's
+	}
+	if m.get(".gemini/policies/om-memory.toml") != memPolicy || m.get(".gemini/config/hooks.json")+"\n" != antigravity || m.get(".kiro/steering/om-memory.md") != memLine+"\n" || m.get(".claude/settings.json")+"\n" != memMade || m.get(".factory/settings.json")+"\n" != factory {
 		t.Errorf("setup did not write what was missing: %q, %q, %q, %q, %q", m.get(".gemini/policies/om-memory.toml"), m.get(".gemini/config/hooks.json"), m.get(".kiro/steering/om-memory.md"), m.get(".claude/settings.json"), m.get(".factory/settings.json"))
 	}
 }
@@ -659,6 +669,15 @@ func TestMemorySetupSettings(t *testing.T) {
 	}
 }
 
+// memHook is what a hook file other than Claude Code's holds once setup wrote want: on
+// Windows, where setup only takes om's hooks out of them, nothing.
+func memHook(want string) string {
+	if runtime.GOOS == "windows" {
+		return "(no file)"
+	}
+	return want
+}
+
 // An agent's settings gain om's two hook groups and lose only those: each last in its event's
 // list, or where the first of om's was, once. Every other group, key and value stays, in its order.
 func TestMemorySetupHooks(t *testing.T) {
@@ -698,9 +717,12 @@ func TestMemorySetupHooks(t *testing.T) {
 		{`{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"om memory hook prompt || true"}]}]}}`, `{"hooks":{"SessionStart":[` + start + `],"UserPromptSubmit":[` + prompt + `]}}`, `{}`},
 		{`{"hooks":{"Stop":[]}}`, `{"hooks":{"Stop":[],"SessionStart":[` + start + `],"UserPromptSubmit":[` + prompt + `]}}`, `{"hooks":{"Stop":[]}}`},
 	} {
-		// Each is written as setup indents it.
+		// Each is written as setup indents it. On Windows setup leaves the hooks an earlier om wrote, and --remove takes them out.
 		m := memSetup(t, "Codex")
 		m.put(".codex/hooks.json", c.first)
+		if runtime.GOOS == "windows" {
+			m.put(".codex/hooks.json", indented(c.on))
+		}
 		m.unchanged("--status")
 		m.all("on", nil)
 		if got := m.get(".codex/hooks.json"); got != indented(c.on) {
@@ -720,11 +742,14 @@ func TestMemorySetupHooks(t *testing.T) {
 		}
 	}
 
-	// Each Antigravity surface installs the same handler.
+	// Each Antigravity surface installs the same handler; on Windows, keeps the one an earlier om wrote.
 	const handler = `{"type":"command","command":"` + memWord + ` memory hook antigravity || true","timeout":10}`
 	const agy = `"om-memory":{"SessionStart":[` + handler + `]}`
 	for _, agent := range []string{"Antigravity", "Antigravity IDE", "Antigravity CLI"} {
 		m := memSetup(t, agent)
+		if runtime.GOOS == "windows" {
+			m.put(".gemini/config/hooks.json", memAntigravity)
+		}
 		m.all("on", nil)
 		if got := m.get(".gemini/config/hooks.json"); got != memAntigravity {
 			t.Errorf("%s alone wrote %q, want %q", agent, got, memAntigravity)
@@ -755,6 +780,9 @@ func TestMemorySetupHooks(t *testing.T) {
 	} {
 		m := memSetup(t, "Antigravity")
 		m.put(".gemini/config/hooks.json", c.first)
+		if runtime.GOOS == "windows" {
+			m.put(".gemini/config/hooks.json", indented(c.on))
+		}
 		m.unchanged("--status")
 		m.all("on", nil)
 		if got := m.get(".gemini/config/hooks.json"); got != indented(c.on) {
@@ -855,6 +883,10 @@ func TestMemorySetupCannotWrite(t *testing.T) {
 	} {
 		if strings.Contains(c.errs, "permission denied") && (os.Getuid() == 0 || runtime.GOOS == "windows") {
 			continue // root may write anywhere; Windows keeps a folder writable whatever its mode, and words a refusal otherwise
+		}
+		if hook, _, _ := strings.Cut(c.errs, ":"); runtime.GOOS == "windows" && len(c.args) == 0 &&
+			slices.Contains([]string{".codex/hooks.json", ".qwen/settings.json", ".factory/settings.json", ".gemini/config/hooks.json"}, hook) {
+			continue // setup on Windows does not read the hooks of agents other than Claude Code
 		}
 		m := memSetup(t)
 		m.put(".config/opencode/AGENTS.md", "")
@@ -982,7 +1014,7 @@ func TestMemorySetupName(t *testing.T) {
 	m.all("on", map[string]string{"OpenCode": ".claude/CLAUDE.md"}, "--status")
 	m.all("on", map[string]string{"OpenCode": ".claude/CLAUDE.md"})
 	if m.get(".claude/CLAUDE.md") != "Mine.\n\n"+memLine+"\n" || m.get(".codex/rules/om-memory.rules") != memRule || !strings.Contains(m.get(".claude/settings.json"), `Bob'\\''s`) || !strings.Contains(m.get(".claude/settings.json"), `"Bash(`+memWord+` memory brief *)"`) ||
-		!strings.HasSuffix(m.get(".claude/settings.json"), ",\n  "+memHooks+"\n}\n") || m.get(".codex/hooks.json") != memHooked || m.get(".kiro/hooks/om-memory.json") != memKiro || m.get(".gemini/config/hooks.json") != memAntigravity {
+		!strings.HasSuffix(m.get(".claude/settings.json"), ",\n  "+memHooks+"\n}\n") || m.get(".codex/hooks.json") != memHook(memHooked) || m.get(".kiro/hooks/om-memory.json") != memHook(memKiro) || m.get(".gemini/config/hooks.json") != memHook(memAntigravity) {
 		t.Errorf("as another om: %q, %q, %q, %q, %q", m.get(".claude/CLAUDE.md"), m.get(".codex/rules/om-memory.rules"), m.get(".claude/settings.json"), m.get(".codex/hooks.json"), m.get(".gemini/config/hooks.json"))
 	}
 	m.all("off", map[string]string{"OpenCode": ".claude/CLAUDE.md"}, "--remove")
@@ -1064,7 +1096,7 @@ func TestMemorySetupMoved(t *testing.T) {
 	for name, want := range map[string]string{
 		"moved/.codex/rules/om-memory.rules": strings.ReplaceAll(memRule, memOM, om), "moved/.gemini/.gemini/policies/om-memory.toml": strings.ReplaceAll(memPolicy, memOM, om),
 		"moved/.claude/settings.json": strings.ReplaceAll(memMade, memOM, om), ".qwen/QWEN.md": line + "\n",
-		"moved/.codex/hooks.json": strings.ReplaceAll(memHooked, memOM, om), ".qwen/settings.json": strings.ReplaceAll(memHooked, memOM, om),
+		"moved/.codex/hooks.json": memHook(strings.ReplaceAll(memHooked, memOM, om)), ".qwen/settings.json": memHook(strings.ReplaceAll(memHooked, memOM, om)),
 	} {
 		if got := m.get(name); got != want {
 			t.Errorf("%s holds %q, want %q", name, got, want)
@@ -1092,14 +1124,14 @@ func TestMemorySetupMoved(t *testing.T) {
 	os.MkdirAll(filepath.Join(m.home, ".gemini/antigravity"), 0o755)
 	os.MkdirAll(filepath.Join(m.home, ".gemini/antigravity-ide"), 0o755)
 	os.MkdirAll(filepath.Join(m.home, ".gemini/antigravity-cli"), 0o755)
-	agyHooks := strings.ReplaceAll(memAntigravity, memOM, om)
+	agyHooks := memHook(strings.ReplaceAll(memAntigravity, memOM, om))
 	if _, stands, _ := m.setup(); stands["Antigravity"] != "on .gemini/GEMINI.md" || stands["Antigravity IDE"] != "on .gemini/GEMINI.md" || stands["Antigravity CLI"] != "on .gemini/GEMINI.md" ||
 		m.get(".gemini/GEMINI.md") != line+"\n" || m.get(".gemini/config/hooks.json") != agyHooks || stands["Gemini CLI"] != "on "+moved["Gemini CLI"] {
 		t.Errorf("Antigravity is %q, IDE %q, CLI %q, Gemini CLI %q, GEMINI.md %q, hooks %q", stands["Antigravity"], stands["Antigravity IDE"], stands["Antigravity CLI"], stands["Gemini CLI"], m.get(".gemini/GEMINI.md"), m.get(".gemini/config/hooks.json"))
 	}
 	if code, stands, errs := m.setup("--remove"); code != 0 || errs != "" || stands["OpenCode"] != "off .claude/CLAUDE.md" || m.get(".claude/CLAUDE.md") != "Not read now.\n" || m.get(moved["Codex"]) != "" ||
 		stands["Antigravity"] != "off .gemini/GEMINI.md" || stands["Antigravity IDE"] != "off .gemini/GEMINI.md" || stands["Antigravity CLI"] != "off .gemini/GEMINI.md" ||
-		m.get(".gemini/GEMINI.md") != "" || m.get(".gemini/config/hooks.json") != "{}\n" {
+		m.get(".gemini/GEMINI.md") != "" || m.get(".gemini/config/hooks.json") != memHook("{}\n") {
 		t.Errorf("--remove: exit %d, %q, %v", code, errs, stands)
 	}
 }

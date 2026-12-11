@@ -532,6 +532,8 @@ message. The other agents have the line alone.
 - Each group is added last in its list, and every other hook, group and key
   stays as it is. A group that names another `om` is replaced where it is.
   `--remove` takes out `om`'s groups and any list or object left empty.
+- On Windows `setup` adds Claude Code's hooks only; the other agents get their
+  line, and `--remove` still takes out every hook of `om`'s.
 - Codex runs the hooks only once the person approves them in Codex, which
   asks at its next start, and again when `om`'s path changes. Until then, and
   where an agent's hooks are turned off, the line alone works. `setup` never

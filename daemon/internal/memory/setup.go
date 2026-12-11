@@ -118,7 +118,7 @@ type kept struct {
 	path string
 	kind int    // theirs, ours, hooked, settings or named
 	text string // the line, for theirs; all it holds, for ours; om as one shell word, for the others
-	old  bool   // the agent does not read it now: it only loses the line, when memory is turned off
+	old  bool   // the agent does not read it now, or on Windows it runs no hook of om's: it only loses om's text, when memory is turned off
 }
 
 const (
@@ -160,6 +160,8 @@ func (c *command) setup(remove, status bool) error {
 			}
 		}
 	}
+	// On Windows only Claude Code's hooks are known to run, in Git Bash: the others' are only taken out.
+	windows := runtime.GOOS == "windows"
 	antigravityFound := false
 	for _, a := range agents {
 		dir := filepath.Join(c.home, a.folder)
@@ -199,9 +201,9 @@ func (c *command) setup(remove, status bool) error {
 			}
 		}
 		if a.hooks != "" && a.own {
-			files = append(files, kept{path: filepath.Join(dir, a.hooks), kind: ours, text: texts.Replace(kiroHooks)})
+			files = append(files, kept{path: filepath.Join(dir, a.hooks), kind: ours, text: texts.Replace(kiroHooks), old: windows})
 		} else if a.hooks != "" {
-			files = append(files, kept{path: filepath.Join(dir, a.hooks), kind: hooked, text: self})
+			files = append(files, kept{path: filepath.Join(dir, a.hooks), kind: hooked, text: self, old: windows})
 		}
 		for _, f := range files {
 			turn(f)
@@ -218,7 +220,7 @@ func (c *command) setup(remove, status bool) error {
 	}
 	// The shared files can outlive all three agent folders, including when Gemini CLI moved.
 	if antigravityFound || remove {
-		turn(kept{path: filepath.Join(c.home, ".gemini/config/hooks.json"), kind: named, text: self})
+		turn(kept{path: filepath.Join(c.home, ".gemini/config/hooks.json"), kind: named, text: self, old: windows})
 	}
 	if remove && !antigravityFound {
 		turn(kept{path: filepath.Join(c.home, ".gemini/GEMINI.md")})
