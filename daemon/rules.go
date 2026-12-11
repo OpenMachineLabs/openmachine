@@ -219,9 +219,10 @@ var (
 	starts = map[string]string{"sudo": "is", "doas": "s", "systemd-run": "S", "run0": "", "pkexec": "", "chroot": ""}
 	// psValues holds the names and aliases of powershell's and pwsh's
 	// parameters that take the next word, which a prefix of one names, and
-	// pwshValues pwsh's only.
-	psValues   = strings.Fields("configurationname ec encodedcommand ep executionpolicy if inputformat of outputformat psconsolefile version windowstyle")
-	pwshValues = strings.Fields("configurationfile custompipename settingsfile wd workingdirectory")
+	// pwshValues pwsh's only: Windows PowerShell does not know them, so its
+	// command starts there.
+	psValues   = strings.Fields("configurationname ec encodedcommand ep executionpolicy if inputformat of outputformat psconsolefile version wd windowstyle workingdirectory")
+	pwshValues = strings.Fields("configurationfile custompipename settingsfile")
 	// psKept and cmdKept escape what PowerShell and cmd keep as it is, for a line
 	// they run to be read: a \, and for cmd also ', #, ` and $.
 	psKept  = strings.NewReplacer(`\`, `\\`)
