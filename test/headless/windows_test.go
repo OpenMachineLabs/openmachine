@@ -73,14 +73,14 @@ func me(t *testing.T) *windows.SID {
 }
 
 // TestInstallCheck: om install -check refuses each failing condition with its
-// line, in the Spec's order, and takes a deleted local account's owner as none.
+// line, the Administrator protection one before the account's, and takes a deleted local account's owner as none.
 func TestInstallCheck(t *testing.T) {
 	const (
-		t2 = "Open Machine needs Windows 11 or Windows 10 22H2 on an x64 PC.\n"
-		t3 = "Open Machine installs only for the signed-in Windows account, which must approve the installer as an administrator itself, not with another account's password. Sign in as an administrator, or make this account one, then run the installer again.\n"
-		t4 = "Open Machine is installed for another account on this PC; only that account can uninstall it, in Settings › Apps.\n"
-		t5 = "Open Machine does not work with Administrator protection. Turn it off in Windows Security, then restart Windows.\n"
-		t6 = "Open Machine 0.4.0 is newer than this installer; nothing was changed. Download the latest from openmachine.app.\n"
+		unsupported  = "Open Machine needs Windows 11 or Windows 10 22H2 on an x64 PC.\n"
+		otherSession = "Open Machine installs only for the signed-in Windows account, which must approve the installer as an administrator itself, not with another account's password. Sign in as an administrator, or make this account one, then run the installer again.\n"
+		otherOwner   = "Open Machine is installed for another account on this PC; only that account can uninstall it, in Settings › Apps.\n"
+		protected    = "Open Machine does not work with Administrator protection. Turn it off in Windows Security, then restart Windows.\n"
+		newer        = "Open Machine 0.4.0 is newer than this installer; nothing was changed. Download the latest from openmachine.app.\n"
 	)
 	name, _ := windows.ComputerName()
 	machine, _, _, err := windows.LookupSID("", name)
@@ -103,12 +103,12 @@ func TestInstallCheck(t *testing.T) {
 		installed string
 		want      string
 	}{
-		{name: "an ARM PC", build: 22631, want: t2},
-		{name: "Windows 10 21H2", x64: true, build: 19044, want: t2},
-		{name: "Administrator protection before the account", x64: true, build: 22631, admin: true, other: true, want: t5},
-		{name: "another account's elevation", x64: true, build: 22631, other: true, want: t3},
-		{name: "installed for another account", x64: true, build: 22631, owner: "S-1-5-32-544", want: t4},
-		{name: "a newer version installed", x64: true, build: 22631, owner: "me", installed: "0.4.0", want: t6},
+		{name: "an ARM PC", build: 22631, want: unsupported},
+		{name: "Windows 10 21H2", x64: true, build: 19044, want: unsupported},
+		{name: "Administrator protection before the account", x64: true, build: 22631, admin: true, other: true, want: protected},
+		{name: "another account's elevation", x64: true, build: 22631, other: true, want: otherSession},
+		{name: "installed for another account", x64: true, build: 22631, owner: "S-1-5-32-544", want: otherOwner},
+		{name: "a newer version installed", x64: true, build: 22631, owner: "me", installed: "0.4.0", want: newer},
 		{name: "Windows 10 22H2, first install", x64: true, build: 19045},
 		{name: "a deleted account's install", x64: true, build: 26100, owner: machine.String() + "-4242"},
 		{name: "this account's older install", x64: true, build: 22631, owner: "me", installed: "0.3.19"},
@@ -181,7 +181,7 @@ func (s *supervisor) path(name string) string {
 // start starts a supervisor, ended with the test, with fail as OM_STUB_FAIL.
 func (s *supervisor) start(fail string) *exec.Cmd {
 	cmd := exec.Command(filepath.Join(s.versions, "0.3.20", "connector", "omw.exe"), "supervise")
-	cmd.Env = append(os.Environ(), "USERPROFILE="+s.home, "OM_STUB_DIR="+s.stubs, "OM_STUB_FAIL="+fail)
+	cmd.Env = append(os.Environ(), "TS_DISABLE_FEATURE=", "USERPROFILE="+s.home, "OM_STUB_DIR="+s.stubs, "OM_STUB_FAIL="+fail)
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Start(); err != nil {
@@ -347,9 +347,9 @@ func TestWindowsUpdate(t *testing.T) {
 	}
 	good := sha256.Sum256(installer)
 	const (
-		t22 = "Installing Open Machine 0.3.21. om restarts in a few seconds; running programs keep running.\n"
-		t23 = "Open Machine 0.3.21 did not install (installer exit code 3); 0.3.20 keeps running. Run om update again.\n"
-		t24 = "The downloaded installer does not match the release; nothing was installed.\n"
+		installing = "Installing Open Machine 0.3.21. om restarts in a few seconds; running programs keep running.\n"
+		failed     = "Open Machine 0.3.21 did not install (installer exit code 3); 0.3.20 keeps running. Run om update again.\n"
+		mismatch   = "The downloaded installer does not match the release; nothing was installed.\n"
 	)
 	p := newPC(t, "0.3.20")
 	p.installed("0.3.20", server.URL+"/windows")
@@ -369,14 +369,14 @@ func TestWindowsUpdate(t *testing.T) {
 	}
 
 	publish(bytes.Repeat([]byte{1}, 32))
-	run("", "", t24)
+	run("", "", mismatch)
 	if _, err := os.Stat(filepath.Join(stubs, "setup")); err == nil {
 		t.Fatal("an installer that does not match ran")
 	}
 
 	publish(good[:])
-	run("setup", t22, t23)
-	run("", t22, "")
+	run("setup", installing, failed)
+	run("", installing, "")
 	args, _ := os.ReadFile(filepath.Join(stubs, "setup"))
 	job, _ := os.ReadFile(filepath.Join(stubs, "setup-job"))
 	if string(args) != "/S\n/NS\n/R" || string(job) != "false" {

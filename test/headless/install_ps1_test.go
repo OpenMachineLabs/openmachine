@@ -135,6 +135,9 @@ func record(path, text string) {
 
 // TestInstallScript runs scripts/install.ps1 against a local download storage, and om in a Program Files of its own.
 func TestInstallScript(t *testing.T) {
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		t.Skip("NOT RUN: the script starts the installer elevated, which asks unless the test is elevated")
+	}
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -188,7 +191,7 @@ func TestInstallScript(t *testing.T) {
 		setup, om        bool   // whether the installer and om ran
 	}{
 		{name: "a wrong hash is refused", key: key, served: "another installer", code: 1,
-			stderr: "install.ps1: The downloaded installer does not match the release; nothing was installed.\n"},
+			stderr: "The downloaded installer does not match the release; nothing was installed.\n"},
 		{name: "a failing installer's line and code", key: key, fail: "setup", code: 3,
 			stderr: "Open Machine could not be installed: the stub failed.\n", setup: true},
 		{name: "through iex the shell stays open", iex: true, fail: "setup", code: 3, stdout: "still open\n",

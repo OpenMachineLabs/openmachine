@@ -25,7 +25,7 @@ var Folder = func() string {
 // bundlePython is the Connector folder's interpreter.
 const bundlePython = `python\python.exe`
 
-// unsafeLine is T7.
+// unsafeLine refuses a path another account can change.
 func unsafeLine(path string) error {
 	return whole(path + " can be changed by other accounts, so om stopped. Download Open Machine from openmachine.app and run its installer to repair it.")
 }

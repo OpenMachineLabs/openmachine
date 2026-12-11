@@ -15,7 +15,7 @@ var AdminProtection = func() bool {
 	return err == nil && v == 2
 }
 
-// adminLine is T5.
+// adminLine refuses to work under Administrator protection.
 const adminLine = "Open Machine does not work with Administrator protection. Turn it off in Windows Security, then restart Windows."
 
 // serve repairs the task when elevated, so that it runs om.
@@ -35,8 +35,8 @@ func (m *machine) running() bool {
 	return err == nil
 }
 
-// notRunning is the status line while the daemon does not answer: T25, or
-// T5 under Administrator protection, which an elevated om status leaves to T9.
+// notRunning is the status line while the daemon does not answer; elevated,
+// the task's line in notes says why.
 func (m *machine) notRunning() string {
 	switch {
 	case elevated():
@@ -48,8 +48,8 @@ func (m *machine) notRunning() string {
 }
 
 // notes are om status's lines after what it knows of the machine: Smart App
-// Control (T15), a refusing proxy (T10), a changed sleep setting (T20), a
-// failed update (T23) and, elevated, the task (T9).
+// Control, a refusing proxy, a changed sleep setting, a failed update and,
+// elevated, a task that is off or missing.
 func (m *machine) notes() []string {
 	var notes []string
 	if line := sacLine(daemon.SmartAppControl()); line != "" {
@@ -75,7 +75,7 @@ func (m *machine) notes() []string {
 	return notes
 }
 
-// sacLine is T15 for Smart App Control's state, "" when it is off.
+// sacLine is the line for Smart App Control's state, "" when it is off.
 func sacLine(state int) string {
 	switch state {
 	case 1:

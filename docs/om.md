@@ -867,25 +867,24 @@ Full access only: a Read only or Workspace key is refused, never converted.
 
 ### A Windows PC
 
-Open Machine installs for the signed-in account, which approves its one
-administrator prompt itself, into `%ProgramFiles%\OpenMachine`: from the
-Console's PowerShell line, which runs `scripts/install.ps1` with a key, or
-from the installer. `om`'s commands are Linux's, plus `om set keep-online
+Open Machine installs into `%ProgramFiles%\OpenMachine` for the signed-in
+account, which must approve the one administrator prompt itself: from the
+Console's PowerShell line (`scripts/install.ps1` with a key) or from the
+installer. `om`'s commands are Linux's, plus `om set keep-online
 on|off`. In a terminal that is not elevated, `om update` asks the running
 daemon, which runs elevated, to update.
 
 - **Running.** The scheduled task `\OpenMachine\om` starts
   `omw.exe supervise` at the account's sign-in, unlock and connect, and every
-  5 minutes; it restarts the daemon when it exits. A PC is online only while
+  5 minutes; the supervisor restarts the daemon, waiting longer each time. A PC is online only while
   the account is signed in. An elevated `om status` says when the task is off
   or missing, and an elevated `om up` repairs it.
 - **Keep online.** On by default: a plugged-in PC never sleeps, and turning it
   off restores the earlier setting. When someone changes that setting, keep
   online turns off and `om status` says so.
-- **Updates.** The installer of a newer release runs only after its pointer
-  and manifest verify against the release key and it matches the manifest's
-  SHA-256; `install.ps1` carries the hash of the one it installs. Running
-  programs keep their version, which is deleted once nothing uses it.
+- **Updates.** A newer release's installer runs only once it is verified as on
+  [Linux](#linux); `install.ps1` carries the hash of the one it installs.
+  Running programs keep their version, which is deleted once nothing uses it.
 - **Uninstall.** In Settings › Apps, or `om uninstall`. It first removes the
   PC from the account, and changes nothing when Cloud cannot be reached.
   Memory and skills in `~/.openmachine` stay.
@@ -910,6 +909,6 @@ The session tests run two daemons over the Headscale and DERP of the
 with `TS_DISABLE_FEATURE=useproxy`, `OM_BASH` set to Git for Windows' folder
 and `OM_CORE_PYTHON` to a venv's Python with Core installed. The session tests
 there use the real profile and `%ProgramFiles%\OpenMachine\om.exe`, so they
-skip on a PC where Open Machine is installed. `om update`'s and keep online's
-tests need an elevated `go test`; keep online's changes the PC's sleep setting
-and puts it back.
+skip on a PC where Open Machine is installed. The `om update` and keep-online
+tests need an elevated `go test`; the keep-online test changes the PC's sleep
+setting, then restores it.

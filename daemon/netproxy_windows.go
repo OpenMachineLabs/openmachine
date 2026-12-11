@@ -122,7 +122,7 @@ func SessionProxy(env []string) (add []string, notice string) {
 		}
 		add = append(add, v[0]+"="+u.String())
 		if addr := proxyAddr(u); notice == "" && proxyRefuses(addr) {
-			notice = "Open Machine: your proxy " + addr + " does not accept connections. Start your proxy app, or commands that use it will fail.\r\n"
+			notice = "Open Machine: your proxy " + addr + " refuses connections. Start your proxy app, or commands that use it will fail.\r\n"
 		}
 	}
 	if add != nil {

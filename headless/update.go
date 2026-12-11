@@ -14,7 +14,7 @@ import (
 	"github.com/OpenMachineLabs/openmachine/daemon"
 )
 
-// ReleaseKey is the Ed25519 public key that signs Linux releases, in base64.
+// ReleaseKey is the Ed25519 public key that signs releases, in base64.
 // Cloud carries the same key; its private half exists only where releases are
 // signed. Tests replace it.
 var ReleaseKey = "kfCsrDY+JI5/qVJLQf7xJ10BlHNSt/NrnErRLnopuhs="

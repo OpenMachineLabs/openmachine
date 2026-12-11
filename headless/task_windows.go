@@ -66,12 +66,19 @@ func (m *machine) registerTask() error {
 	for i, c := range text {
 		b[2*i], b[2*i+1] = byte(c), byte(c>>8)
 	}
-	path := m.path("task.xml")
-	if err := os.WriteFile(path, b, 0o600); err != nil {
+	// Only administrators can change a file in the install folder, so the task is the one written.
+	f, err := os.CreateTemp(Folder(), "task-*.xml")
+	if err != nil {
 		return err
 	}
-	defer os.Remove(path)
-	_, err = schtasks("/Create", "/TN", taskName, "/XML", path, "/F")
+	defer os.Remove(f.Name())
+	_, err = f.Write(b)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		_, err = schtasks("/Create", "/TN", taskName, "/XML", f.Name(), "/F")
+	}
 	return err
 }
 

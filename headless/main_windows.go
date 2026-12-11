@@ -131,5 +131,5 @@ func run(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-// whole is a failure whose line is one of the texts Windows users see, printed as it is.
+// whole is a failure whose line is printed as it is, without "om: ".
 func whole(line string) error { return &failure{line: line, whole: true} }

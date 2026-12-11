@@ -223,8 +223,8 @@ func (m *machine) login(connection map[string]any, key, name string) error {
 }
 
 // refused is the line for an owner's refusal of what om was doing: Cloud's
-// code for a key is shown as it is, and its message for a key of another
-// mode than the platform admits (T29).
+// code for a key is shown as it is, and its whole message for a key of a
+// mode the platform does not admit.
 func refused(what string, err error) error {
 	if oe := (*ownerError)(nil); errors.As(err, &oe) && oe.code == "key_mode" && oe.message != "" {
 		return &failure{line: oe.message, whole: true}

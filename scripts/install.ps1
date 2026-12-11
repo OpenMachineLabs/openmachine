@@ -27,7 +27,7 @@ function Install-OpenMachine {
         $setup = Join-Path $dir 'OpenMachine-Setup.exe'
         Invoke-WebRequest -UseBasicParsing -Uri "$downloads/$version/OpenMachine-Setup.exe" -OutFile $setup
         if ((Get-FileHash -Algorithm SHA256 -LiteralPath $setup).Hash -ne $sha256) {
-            throw 'The downloaded installer does not match the release; nothing was installed.'
+            throw [IO.InvalidDataException]'The downloaded installer does not match the release; nothing was installed.'
         }
         $result = Join-Path $dir 'result.txt'
         # A declined administrator prompt throws here.
@@ -52,7 +52,10 @@ function Install-OpenMachine {
         }
     } catch {
         $code = 1
-        [Console]::Error.WriteLine("install.ps1: $($_.Exception.Message)")
+        # The mismatch's line is printed as it is; any other failure says it is this script's.
+        $line = $_.Exception.Message
+        if ($_.Exception -isnot [IO.InvalidDataException]) { $line = "install.ps1: $line" }
+        [Console]::Error.WriteLine($line)
     } finally {
         Remove-Item -LiteralPath $dir -Recurse -Force
     }

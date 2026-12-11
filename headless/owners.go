@@ -35,7 +35,9 @@ func (m *machine) connector(dir string, request any, args ...string) (map[string
 	if json.Unmarshal(out, &reply) == nil && reply != nil {
 		return reply, nil // remove also prints its result when it is incomplete
 	}
-	var refusal struct{ Error struct{ Code, Message string } }
+	var refusal struct {
+		Error struct{ Code, Message string }
+	}
 	if json.Unmarshal(errOut, &refusal) == nil && refusal.Error.Code != "" {
 		return nil, &ownerError{code: refusal.Error.Code, message: refusal.Error.Message}
 	}

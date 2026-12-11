@@ -68,6 +68,8 @@ jobs:
                 python=true windows=true ;;
               scripts/install.sh)
                 python=true ;;
+              scripts/install.ps1)
+                windows=true ;;  # TestInstallScript
               test/daemon/*|test/headless/*)
                 go=true windows=true ;;
               test/vectors/*)

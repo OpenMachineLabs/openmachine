@@ -49,7 +49,7 @@ func LoginName(sam string) string {
 	return "user"
 }
 
-// The lines install -check and uninstall refuse with: T3 and T4.
+// What install -check and uninstall refuse another account's elevation and install with.
 const (
 	sessionLine = "Open Machine installs only for the signed-in Windows account, which must approve the installer as an administrator itself, not with another account's password. Sign in as an administrator, or make this account one, then run the installer again."
 	ownerLine   = "Open Machine is installed for another account on this PC; only that account can uninstall it, in Settings › Apps."
@@ -152,13 +152,18 @@ func (m *machine) stateDirs() []string {
 }
 
 // repair makes dir, when it exists and another account can change it,
-// inherit the profile's permissions again and belong to the account.
+// inherit the profile's permissions again and belong to the account. It
+// never follows a link, which could name any folder.
 func repair(dir string, me *windows.SID) error {
-	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) || connector.CheckPrivate(dir) == nil {
+	fi, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) || err == nil && connector.CheckPrivate(dir) == nil {
 		return nil
 	}
+	if err != nil || fi.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+		return unsafeLine(dir)
+	}
 	for _, args := range [][]string{{"/reset"}, {"/setowner", "*" + me.String()}} {
-		if out, err := exec.Command("icacls", append(append([]string{dir}, args...), "/T", "/C", "/Q")...).CombinedOutput(); err != nil {
+		if out, err := exec.Command("icacls", append(append([]string{dir}, args...), "/T", "/L", "/C", "/Q")...).CombinedOutput(); err != nil {
 			return fmt.Errorf("icacls %s: %v: %s", args[0], err, strings.TrimSpace(string(out)))
 		}
 	}
@@ -175,7 +180,7 @@ func repair(dir string, me *windows.SID) error {
 // it; a step already done is left as it is.
 func (m *machine) install(server, channel, downloads string) error {
 	if !elevated() {
-		return fail("om install is run by Open Machine's installer.")
+		return fail("om install runs only from Open Machine's installer.")
 	}
 	if err := m.check(); err != nil {
 		return err
@@ -373,10 +378,10 @@ func (m *machine) relinkRoot() error {
 // be reached, device identity has turned the machine off, and the task is
 // enabled again.
 func (m *machine) leave() error {
-	m.stopTask()
 	if err := m.take(); err != nil {
 		return err
 	}
+	m.stopTask()
 	reply, err := m.connector(m.bundle, nil, "remove")
 	if err == nil && reply["status"] != "removed" {
 		err = &ownerError{code: text(reply, "errors", "cloud_revocation") + text(reply, "errors", "local_removal")}
@@ -427,16 +432,15 @@ func (m *machine) uninstall() error {
 	daemon.SetKeepOnline(m.state, false)
 	m.lock.Close() // in a state folder it removes
 	m.lock = nil
-	run := []error{removeFirewall(), removePath(), removeRunEntry(), deleteTask(), daemon.RemoveInclude(m.home, m.state),
-		removeIfAny(filepath.Join(Folder(), "om.exe"))}
+	run := []error{endInstalled(), removeFirewall(), removePath(), removeRunEntry(), deleteTask(), daemon.RemoveInclude(m.home, m.state)}
 	for _, dir := range m.stateDirs() {
 		run = append(run, os.RemoveAll(dir))
 	}
-	run = append(run, removeIfAny(ownerPath()), endInstalled())
 	if err := errors.Join(run...); err != nil {
 		return fail("Open Machine could not be removed completely (%v). Uninstall it again.", err)
 	}
-	return nil
+	// Last, so that a failed uninstall can run again: the uninstaller runs this om.exe.
+	return errors.Join(removeIfAny(filepath.Join(Folder(), "om.exe")), removeIfAny(ownerPath()))
 }
 
 func removeIfAny(path string) error {
@@ -459,7 +463,8 @@ func removeRunEntry() error {
 }
 
 // endInstalled ends every process, but this one, whose program is in the
-// install folder: their files are about to be deleted.
+// install folder, and waits up to 5 s for each: their files are about to be
+// deleted.
 func endInstalled() error {
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
@@ -472,14 +477,16 @@ func endInstalled() error {
 		if entry.ProcessID == windows.GetCurrentProcessId() {
 			continue
 		}
-		p, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_TERMINATE, false, entry.ProcessID)
+		p, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, entry.ProcessID)
 		if err != nil {
 			continue
 		}
 		name := make([]uint16, windows.MAX_LONG_PATH)
 		n := uint32(len(name))
 		if windows.QueryFullProcessImageName(p, 0, &name[0], &n) == nil && strings.HasPrefix(strings.ToLower(windows.UTF16ToString(name[:n])), prefix) {
-			windows.TerminateProcess(p, 1)
+			if windows.TerminateProcess(p, 1) == nil {
+				windows.WaitForSingleObject(p, 5000)
+			}
 		}
 		windows.CloseHandle(p)
 	}

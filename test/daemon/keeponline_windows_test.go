@@ -5,27 +5,35 @@ import (
 	"regexp"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/OpenMachineLabs/openmachine/daemon"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
 
-// pluggedSleep is the active scheme's plugged-in sleep timeout, in seconds.
-func pluggedSleep(t *testing.T) int {
+// sleep is the active scheme's sleep timeout plugged in (AC, 0) or on battery (DC, 1), in seconds:
+// the last two values powercfg prints, in that order, whatever Windows' language.
+func sleep(t *testing.T, power int) int {
 	t.Helper()
 	out, err := exec.Command("powercfg", "/q", "SCHEME_CURRENT", "SUB_SLEEP", "STANDBYIDLE").Output()
-	m := regexp.MustCompile(`AC Power Setting Index: 0x([0-9a-f]+)`).FindSubmatch(out)
-	if err != nil || m == nil {
+	m := regexp.MustCompile(`: 0x([0-9a-f]{8})\s`).FindAllSubmatch(out, -1)
+	if err != nil || len(m) < 2 {
 		t.Fatalf("powercfg: %v\n%s", err, out)
 	}
-	n, _ := strconv.ParseInt(string(m[1]), 16, 64)
+	n, _ := strconv.ParseInt(string(m[len(m)-2+power][1]), 16, 64)
 	return int(n)
 }
 
-func setPluggedSleep(t *testing.T, seconds int) {
+func pluggedSleep(t *testing.T) int { return sleep(t, 0) }
+func batterySleep(t *testing.T) int { return sleep(t, 1) }
+
+func setPluggedSleep(t *testing.T, seconds int) { setSleep(t, "/setacvalueindex", seconds) }
+func setBatterySleep(t *testing.T, seconds int) { setSleep(t, "/setdcvalueindex", seconds) }
+
+func setSleep(t *testing.T, command string, seconds int) {
 	t.Helper()
-	for _, args := range [][]string{{"/setacvalueindex", "SCHEME_CURRENT", "SUB_SLEEP", "STANDBYIDLE", strconv.Itoa(seconds)}, {"/setactive", "SCHEME_CURRENT"}} {
+	for _, args := range [][]string{{command, "SCHEME_CURRENT", "SUB_SLEEP", "STANDBYIDLE", strconv.Itoa(seconds)}, {"/setactive", "SCHEME_CURRENT"}} {
 		if out, err := exec.Command("powercfg", args...).CombinedOutput(); err != nil {
 			t.Fatalf("powercfg %s: %v\n%s", args[0], err, out)
 		}
@@ -33,8 +41,7 @@ func setPluggedSleep(t *testing.T, seconds int) {
 }
 
 // TestKeepOnline: on saves the plugged-in sleep timeout and sets it to Never,
-// off restores it, and a policy that sets it leaves it alone. Someone's change
-// while it is on, which the daemon watches for, is checked on a PC.
+// off restores it, and a policy that sets it leaves it alone.
 func TestKeepOnline(t *testing.T) {
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		t.Skip("NOT RUN: the managed case writes a machine policy")
@@ -53,19 +60,64 @@ func TestKeepOnline(t *testing.T) {
 		t.Fatalf("off: %q, %v, sleep %d", line, err, pluggedSleep(t))
 	}
 
-	const policy = `SOFTWARE\Policies\Microsoft\Power\PowerSettings\29F6C1DB-86DA-48C5-9FDB-F2B67B1F44DA`
-	if _, err := registry.OpenKey(registry.LOCAL_MACHINE, policy, registry.QUERY_VALUE); err == nil {
-		t.Fatal("this PC has a sleep policy of its own")
+	// A policy that sets the plugged-in sleep timeout; the test removes it and each key it created.
+	keys := []string{`SOFTWARE\Policies\Microsoft\Power`, `SOFTWARE\Policies\Microsoft\Power\PowerSettings`,
+		`SOFTWARE\Policies\Microsoft\Power\PowerSettings\29F6C1DB-86DA-48C5-9FDB-F2B67B1F44DA`}
+	for _, key := range keys {
+		k, created, err := registry.CreateKey(registry.LOCAL_MACHINE, key, registry.SET_VALUE|registry.QUERY_VALUE)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if created {
+			t.Cleanup(func() { registry.DeleteKey(registry.LOCAL_MACHINE, key) })
+		}
+		if key == keys[len(keys)-1] {
+			if _, _, err := k.GetIntegerValue("ACSettingIndex"); err == nil {
+				t.Fatal("this PC has a sleep policy of its own")
+			}
+			err = k.SetDWordValue("ACSettingIndex", 600)
+			t.Cleanup(func() { // before the key's own cleanup, which runs later
+				if k, err := registry.OpenKey(registry.LOCAL_MACHINE, key, registry.SET_VALUE); err == nil {
+					k.DeleteValue("ACSettingIndex")
+					k.Close()
+				}
+			})
+		}
+		k.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
-	k, _, err := registry.CreateKey(registry.LOCAL_MACHINE, policy, registry.SET_VALUE)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { registry.DeleteKey(registry.LOCAL_MACHINE, policy) })
-	k.SetDWordValue("ACSettingIndex", 600)
-	k.Close()
 	_, err = daemon.SetKeepOnline(dir, true)
 	if want := "This PC's sleep settings are managed by its organization, so Open Machine cannot keep it online."; err == nil || err.Error() != want || pluggedSleep(t) != 1800 {
 		t.Fatalf("managed: %v, sleep %d", err, pluggedSleep(t))
+	}
+}
+
+// TestKeepOnlineWatch: while keep online is on, the daemon turns it off when
+// someone changes the plugged-in sleep timeout, keeping their setting, and
+// not when only the on-battery one changes.
+func TestKeepOnlineWatch(t *testing.T) {
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		t.Skip("NOT RUN: it changes the PC's sleep setting")
+	}
+	before, onBattery := pluggedSleep(t), batterySleep(t)
+	t.Cleanup(func() { setPluggedSleep(t, before); setBatterySleep(t, onBattery) })
+	_, srv := codeCloud(t)
+	dir := daemon.StateDir(runDaemon(t, srv.URL, "dev_power", "exit 1"))
+	if _, err := daemon.SetKeepOnline(dir, true); err != nil {
+		t.Fatal(err)
+	}
+	setBatterySleep(t, onBattery+60)
+	time.Sleep(2 * time.Second)
+	if line := daemon.KeepOnlineChanged(dir); line != "" || pluggedSleep(t) != 0 {
+		t.Fatalf("an on-battery change turned keep online off: %q, sleep %d", line, pluggedSleep(t))
+	}
+	setPluggedSleep(t, 600)
+	waitFor(t, 10*time.Second, "keep online turned off", func() bool {
+		return daemon.KeepOnlineChanged(dir) == "Plugged-in sleep was changed to 10 minutes, so keep online is off."
+	})
+	if pluggedSleep(t) != 600 {
+		t.Fatalf("the person's setting was not kept: %d", pluggedSleep(t))
 	}
 }

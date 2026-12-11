@@ -53,7 +53,8 @@ func (d *daemon) watchMachine(ctx context.Context) {
 }
 
 // addStatus adds Windows' fields to the status line's reply: keep online,
-// the newer release, Smart App Control's state and the refusing proxy.
+// the newer release, Smart App Control's state, the refusing proxy and the
+// last blocked file, which is null until om reads Code Integrity's events.
 func (d *daemon) addStatus(reply map[string]any) {
 	offer.Lock()
 	var update any
@@ -67,10 +68,11 @@ func (d *daemon) addStatus(reply map[string]any) {
 	}
 	p, _ := readPower(d.state.Dir)
 	reply["keep_online"], reply["update"], reply["smart_app_control"], reply["proxy_direct"] = p.State == "on", update, SmartAppControl(), direct
+	reply["blocked"] = nil
 }
 
 // answer starts om update for "update", so an unelevated om update and the
-// tray app update without a UAC prompt.
+// tray app update without an administrator prompt.
 func (d *daemon) answer(request string) []byte {
 	if request != "update" {
 		return nil
@@ -171,7 +173,7 @@ func writePower(dir string, p power) error {
 	return replace(dir, "power.json", b, 0o600)
 }
 
-// sleepText is a plugged-in sleep timeout as T20 names it.
+// sleepText names a plugged-in sleep timeout.
 func sleepText(seconds uint32) string {
 	switch n := (seconds + 30) / 60; {
 	case seconds == 0:
@@ -189,7 +191,7 @@ var (
 )
 
 // SetKeepOnline turns keep online on or off for the om state in dir, and
-// returns T20's line for it, or an error that is T20's line for why not.
+// returns the line that says so, or an error whose line says why not.
 // On saves the active scheme and its plugged-in sleep timeout, then sets
 // that timeout to Never; off restores it while it is still Never.
 func SetKeepOnline(dir string, on bool) (string, error) {
@@ -202,11 +204,12 @@ func SetKeepOnline(dir string, on bool) (string, error) {
 		return "", fmt.Errorf("the power scheme cannot be read (%v)", err)
 	}
 	if !on {
-		if p.State == "on" && p.Scheme == scheme.String() && timeout == 0 && setPlugged(scheme, p.Timeout) == nil {
-			timeout = p.Timeout
-		}
+		// Off is recorded first, so the daemon does not take the restore for someone's change.
 		if err := writePower(dir, power{State: "off"}); err != nil {
 			return "", err
+		}
+		if p.State == "on" && p.Scheme == scheme.String() && timeout == 0 && setPlugged(scheme, p.Timeout) == nil {
+			timeout = p.Timeout
 		}
 		return "Plugged-in sleep is back to " + sleepText(timeout) + ".", nil
 	}
@@ -224,7 +227,7 @@ func SetKeepOnline(dir string, on bool) (string, error) {
 	return "This PC stays online while plugged in: its plugged-in sleep is now Never.", nil
 }
 
-// KeepOnlineChanged is T20's Changed line while someone's change of the
+// KeepOnlineChanged is the line while someone's change of the
 // plugged-in sleep timeout turned keep online off, else "".
 func KeepOnlineChanged(dir string) string {
 	p, _ := readPower(dir)

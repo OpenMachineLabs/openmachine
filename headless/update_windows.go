@@ -1,6 +1,7 @@
 package headless
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -11,11 +12,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"syscall"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
-// mismatchLine is T24.
+// mismatchLine refuses an installer that is not the release's.
 const mismatchLine = "The downloaded installer does not match the release; nothing was installed."
 
 // lastUpdate is updates\last.json: the release whose installer failed last.
@@ -44,9 +46,10 @@ func Offered() (string, error) {
 // update is om update. Elevated, it verifies the release as on Linux,
 // downloads its installer and checks its SHA-256, then runs it silently
 // outside every job and waits; the installer's om install restarts om.
-// Not elevated, it asks the daemon, which runs elevated, to start it.
+// Not elevated, or in a job it cannot leave, as an Open Machine session's,
+// it asks the daemon, which runs elevated, to start it.
 func (m *machine) update() error {
-	if !elevated() {
+	if !elevated() || !canLeaveJob() {
 		return m.askUpdate()
 	}
 	if err := m.take(); err != nil {
@@ -76,12 +79,14 @@ func (m *machine) update() error {
 	dir := m.path(`updates\` + version)
 	defer os.RemoveAll(dir)
 	installer := filepath.Join(dir, setup.File)
-	if err := download(current.Downloads+"/"+version+"/"+setup.File, setup.Bytes, setup.SHA256, installer); err != nil {
-		if errors.Is(err, errMismatch) {
-			return whole(mismatchLine)
-		}
+	held, err := download(current.Downloads+"/"+version+"/"+setup.File, setup.Bytes, setup.SHA256, installer)
+	if errors.Is(err, errMismatch) {
+		return whole(mismatchLine)
+	}
+	if err != nil {
 		return fail("release %s could not be downloaded (%v). Nothing was changed. Run: om update", version, err)
 	}
+	defer held.Close()
 	fmt.Fprintf(m.out, "Installing Open Machine %s. om restarts in a few seconds; running programs keep running.\n", version)
 	m.lock.Close() // the installer's om install takes the installation
 	m.lock = nil
@@ -101,39 +106,62 @@ func (m *machine) update() error {
 
 var errMismatch = errors.New("the installer is not the one its manifest names")
 
-// download writes the file at url, of size bytes, to path, and requires its SHA-256.
-func download(url string, size int64, digest, path string) error {
+// download writes the file at url, of size bytes, to path, and returns it
+// open so that no other program can change or replace it, once the SHA-256
+// of what is there is digest: the file that runs is the file checked.
+func download(url string, size int64, digest, path string) (*os.File, error) {
+	os.RemoveAll(filepath.Dir(path))
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
+		return nil, err
 	}
 	file, err := os.Create(path)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer file.Close()
+	err = fetch(url, size, file)
+	if cerr := file.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return nil, err
+	}
+	name, _ := windows.UTF16PtrFromString(path)
+	h, err := windows.CreateFile(name, windows.GENERIC_READ, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return nil, err
+	}
+	held := os.NewFile(uintptr(h), path)
 	sum := sha256.New()
-	if err := fetch(url, size, io.MultiWriter(file, sum)); err != nil {
-		return err
+	if _, err := io.Copy(sum, held); err != nil || hex.EncodeToString(sum.Sum(nil)) != digest {
+		held.Close()
+		return nil, cmp.Or(err, errMismatch)
 	}
-	if hex.EncodeToString(sum.Sum(nil)) != digest {
-		return errMismatch
-	}
-	return file.Close()
+	return held, nil
 }
 
-// lastUpdate is T23 while the last update's installer failed, else "".
+// canLeaveJob reports whether om can start a program outside its job: it
+// runs in none, or in one that allows it.
+func canLeaveJob() bool {
+	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	if windows.QueryInformationJobObject(0, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits)), nil) != nil {
+		return true // in no job
+	}
+	return limits.BasicLimitInformation.LimitFlags&windows.JOB_OBJECT_LIMIT_BREAKAWAY_OK != 0
+}
+
+// lastUpdate is the line for the last update while its installer failed, else "".
 func (m *machine) lastUpdate() string {
 	var last lastUpdate
 	b, err := os.ReadFile(m.path(`updates\last.json`))
-	if err != nil || json.Unmarshal(b, &last) != nil {
-		return ""
+	if err != nil || json.Unmarshal(b, &last) != nil || !newer(last.Version, m.rec.Release.Version) {
+		return "" // an installer since installed it, or a newer one
 	}
 	return fmt.Sprintf("Open Machine %s did not install (installer exit code %d); %s keeps running. Run om update again.",
 		last.Version, last.Code, m.rec.Release.Version)
 }
 
-// askUpdate asks the daemon to start om update and prints T22 with the
-// release it offers.
+// askUpdate asks the daemon to start om update and prints the release the
+// daemon offers as the one it installs.
 func (m *machine) askUpdate() error {
 	if err := m.load(); err != nil {
 		return err
