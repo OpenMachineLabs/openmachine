@@ -37,6 +37,8 @@ var (
 	showWindow          = user32.NewProc("ShowWindow")
 	setForegroundWindow = user32.NewProc("SetForegroundWindow")
 	setCursorPos        = user32.NewProc("SetCursorPos")
+	getCursorPos        = user32.NewProc("GetCursorPos")
+	windowFromPoint     = user32.NewProc("WindowFromPoint")
 	sendInput           = user32.NewProc("SendInput")
 	postMessage         = user32.NewProc("PostMessageW")
 	openInputDesktop    = user32.NewProc("OpenInputDesktop")
@@ -137,7 +139,9 @@ func Screen(args []string, stdout, stderr *os.File) int {
 	if command != "press" && !st.usable {
 		return fail(st.line)
 	}
-	if security(h) {
+	const root = 2
+	top, _, _ := getAncestor.Call(uintptr(h), root)
+	if security(windows.HWND(top)) {
 		return fail(ownText)
 	}
 	if command == "press" {
@@ -152,24 +156,36 @@ func Screen(args []string, stdout, stderr *os.File) int {
 		}
 		return fail(fmt.Sprintf("om screen press: window %d has no button %q.", h, args[1]))
 	}
-	r := rect(h)
-	var x, y int
-	if command == "click" {
-		var xerr, yerr error
-		x, xerr = strconv.Atoi(args[1])
-		y, yerr = strconv.Atoi(args[2])
-		if xerr != nil || yerr != nil || x < 0 || y < 0 || x >= int(r.Right-r.Left) || y >= int(r.Bottom-r.Top) {
-			return fail(fmt.Sprintf("om screen click: %s, %s is not in window %d, which is %dx%d.", args[1], args[2], h, r.Right-r.Left, r.Bottom-r.Top))
-		}
+	behind := fmt.Sprintf("Windows did not bring window %d to the front, so nothing was sent; try again, or use om screen press for a button.", h)
+	if !front(windows.HWND(top)) {
+		return fail(behind)
 	}
-	if !front(h) {
-		return fail(fmt.Sprintf("Windows did not bring window %d to the front, so nothing was sent; try again, or use om screen press for a button.", h))
+	// A minimized app's content may have been outside its frame until now.
+	if security(windows.HWND(top)) {
+		return fail(ownText)
 	}
 	switch command {
 	case "click":
+		r := rect(h)
+		x, xerr := strconv.Atoi(args[1])
+		y, yerr := strconv.Atoi(args[2])
+		if xerr != nil || yerr != nil || x < 0 || y < 0 || x >= int(r.Right-r.Left) || y >= int(r.Bottom-r.Top) {
+			return fail(fmt.Sprintf("om screen click: %s, %s is not in window %d, which is %dx%d.", args[1], args[2], h, r.Right-r.Left, r.Bottom-r.Top))
+		}
+		// Another window on top there, such as an always-on-top one, would get the click.
+		at := point{r.Left + int32(x), r.Top + int32(y)}
+		under, _, _ := windowFromPoint.Call(uintptr(uint32(at.X)) | uintptr(uint32(at.Y))<<32)
+		if hit, _, _ := getAncestor.Call(under, root); hit != top {
+			return fail(behind)
+		}
+		var now point
+		if ok, _, _ := setCursorPos.Call(uintptr(at.X), uintptr(at.Y)); ok == 0 {
+			return fail(behind)
+		}
+		if getCursorPos.Call(uintptr(unsafe.Pointer(&now))); now != at {
+			return fail(behind)
+		}
 		const leftDown, leftUp = 0x0002, 0x0004
-		r = rect(h) // where front put it
-		setCursorPos.Call(uintptr(int(r.Left)+x), uintptr(int(r.Top)+y))
 		err = send([]mouseInput{{flags: leftDown}, {flags: leftUp}})
 	case "key":
 		err = send(keys)
@@ -238,10 +254,10 @@ func readScreen() (screenState, error) {
 		copy(unsafe.Slice((*byte)(q.into), q.size), unsafe.Slice(buf, min(uintptr(n), q.size)))
 		wtsFreeMemory.Call(uintptr(unsafe.Pointer(buf)))
 	}
-	const disconnected, sessionLocked, remoteDesktop, monitors = 4, 0, 2, 80
+	const disconnected, sessionUnlocked, remoteDesktop, monitors = 4, 1, 2, 80
 	displays, _, _ := getSystemMetrics.Call(monitors)
 	var s screenState
-	switch s.locked = info.flags == sessionLocked; {
+	switch s.locked = info.flags != sessionUnlocked; { // locked, or unknown
 	case info.state == disconnected:
 		s.line = "Disconnected: a whole-screen shot, click, key and type need someone to reconnect or sign in at this PC."
 	case displays == 0:
@@ -331,6 +347,8 @@ func security(h windows.HWND) bool {
 	for _, w := range append(children(h), h) {
 		path := strings.ToLower(image(int(pid(w))))
 		switch {
+		case path == "": // unreadable: perhaps one of them
+			return true
 		case path == system+"consent.exe", path == system+"useraccountcontrolsettings.exe", path == system+"smartscreen.exe",
 			filepath.Base(path) == "sechealthui.exe" && (strings.HasPrefix(path, apps) ||
 				strings.HasPrefix(path, packaged) && strings.HasSuffix(filepath.Dir(path), "_8wekyb3d8bbwe")):
@@ -340,26 +358,28 @@ func security(h windows.HWND) bool {
 	return false
 }
 
-// front brings h's top-level window to the front, as a program the person
+// front brings the top-level window top to the front, as a program the person
 // uses would be: after one harmless key, F24, Windows lets om set the
 // foreground window. It reports whether the window is in front.
-func front(h windows.HWND) bool {
-	const root, restore = 2, 9
-	top, _, _ := getAncestor.Call(uintptr(h), root)
-	if iconic, _, _ := isIconic.Call(top); iconic != 0 {
-		showWindow.Call(top, restore)
+func front(top windows.HWND) bool {
+	const restore = 9
+	if iconic, _, _ := isIconic.Call(uintptr(top)); iconic != 0 {
+		showWindow.Call(uintptr(top), restore)
 	}
 	const f24, up = 0x87, 0x0002
 	send([]keyInput{{typ: 1, vk: f24}, {typ: 1, vk: f24, flags: up}})
-	setForegroundWindow.Call(top)
+	setForegroundWindow.Call(uintptr(top))
 	for range 20 {
-		if uintptr(windows.GetForegroundWindow()) == top {
+		if windows.GetForegroundWindow() == top {
 			return true
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 	return false
 }
+
+// point is a POINT.
+type point struct{ X, Y int32 }
 
 // keyInput and mouseInput are SendInput's INPUT on 64-bit Windows, of 40 bytes.
 type keyInput struct {
@@ -489,7 +509,7 @@ func shot(h windows.HWND) (*img.RGBA, error) {
 		return nil, failed
 	}
 	defer deleteObject.Call(bmp)
-	selectObject.Call(dc, bmp)
+	old, _, _ := selectObject.Call(dc, bmp)
 	if h == 0 {
 		const srcCopy, captureBlt = 0x00CC0020, 0x40000000
 		if ok, _, _ := bitBlt.Call(dc, 0, 0, uintptr(w), uintptr(height), screen, uintptr(x), uintptr(y), srcCopy|captureBlt); ok == 0 {
@@ -501,6 +521,7 @@ func shot(h windows.HWND) (*img.RGBA, error) {
 			return nil, failed
 		}
 	}
+	selectObject.Call(dc, old) // GetDIBits reads a bitmap no DC holds
 	header := struct {
 		size                 uint32
 		width, height        int32

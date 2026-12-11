@@ -38,6 +38,9 @@ func TestScreen(t *testing.T) {
 	if os.Getenv("OM_DESKTOP") != "1" {
 		t.Skip("NOT RUN: set OM_DESKTOP=1 in an elevated process on a signed-in desktop; this test locks the screen")
 	}
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		t.Fatal("run elevated")
+	}
 	if out, _, _ := omScreen(t, "status"); out != "Unlocked.\n" && out != "In a remote desktop session.\n" {
 		t.Fatalf("om screen status = %q; start unlocked", out)
 	}
@@ -98,6 +101,7 @@ func TestScreen(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer destroyWindow.Call(h)
+		omScreen(t, "key", form.id, "end") // the form in front gets the x if om sends it anyway
 		id := strconv.FormatUint(uint64(h), 10)
 		_, errout, code := omScreen(t, "type", id, "x")
 		if want := "Windows did not bring window " + id + " to the front, so nothing was sent; try again, or use om screen press for a button.\n"; code != 1 || errout != want {
@@ -112,6 +116,7 @@ func TestScreen(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// The titles are English Windows'.
 		for _, c := range []struct {
 			program, title string
 			args           []string
@@ -129,10 +134,14 @@ func TestScreen(t *testing.T) {
 			var id string
 			waitFor(t, 30*time.Second, c.title, func() bool { id = windowID(t, c.title); return id != "" })
 			c.args[1] = id
+			// A minimized app's content leaves its frame; om must still see whose it is.
+			const sysCommand, minimize = 0x0112, 0xF020
+			h, _ := strconv.ParseUint(id, 10, 64)
+			postMessage.Call(uintptr(h), sysCommand, minimize, 0)
+			time.Sleep(time.Second)
 			if _, errout, code := omScreen(t, c.args...); code != 1 || errout != "om screen does not act on Windows' own security windows; someone at this PC must.\n" {
 				t.Errorf("om screen %s on %s: exit %d, %q", c.args[0], c.title, code, errout)
 			}
-			h, _ := strconv.ParseUint(id, 10, 64)
 			const close = 0x0010
 			postMessage.Call(uintptr(h), close, 0, 0)
 		}
@@ -177,17 +186,26 @@ func TestScreenPrompt(t *testing.T) {
 	if os.Getenv("OM_DESKTOP") != "1" {
 		t.Skip("NOT RUN: set OM_DESKTOP=1 in an elevated process on a signed-in desktop; this test shows an administrator prompt")
 	}
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		t.Fatal("run elevated: only then can it end the prompt")
+	}
+	prompt := "A Windows administrator prompt is waiting on this PC's screen; someone at this PC must answer it."
+	t.Cleanup(func() {
+		endConsent(t)
+		waitFor(t, 30*time.Second, "the prompt to end", func() bool {
+			out, _, _ := omScreen(t, "status")
+			return !strings.Contains(out, prompt)
+		})
+	})
 	// runas /trustlevel starts the request without this process's elevation.
 	request := exec.Command("runas", "/trustlevel:0x20000", `powershell -NoProfile -Command "Start-Process cmd -Verb RunAs"`)
 	if out, err := request.CombinedOutput(); err != nil {
 		t.Fatalf("runas: %v, %s", err, out)
 	}
-	prompt := "A Windows administrator prompt is waiting on this PC's screen; someone at this PC must answer it."
 	waitFor(t, 30*time.Second, "the administrator prompt", func() bool {
 		out, _, _ := omScreen(t, "status")
 		return strings.HasSuffix(out, "\n"+prompt+"\n")
 	})
-	defer endConsent(t)
 	box := messageBox(t, "OK")
 	if _, errout, code := omScreen(t, "shot", box.id); code != 1 || errout != prompt+"\n" {
 		t.Errorf("with a prompt, om screen shot %s: exit %d, %q", box.id, code, errout)
@@ -337,10 +355,15 @@ func endConsent(t *testing.T) {
 	e := windows.ProcessEntry32{Size: uint32(unsafe.Sizeof(windows.ProcessEntry32{}))}
 	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
 		if strings.EqualFold(windows.UTF16ToString(e.ExeFile[:]), "consent.exe") {
-			if p, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, e.ProcessID); err == nil {
-				windows.TerminateProcess(p, 1)
-				windows.CloseHandle(p)
+			p, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, e.ProcessID)
+			if err != nil {
+				t.Errorf("opening the prompt: %v", err)
+				continue
 			}
+			if err := windows.TerminateProcess(p, 1); err != nil {
+				t.Errorf("ending the prompt: %v", err)
+			}
+			windows.CloseHandle(p)
 		}
 	}
 }

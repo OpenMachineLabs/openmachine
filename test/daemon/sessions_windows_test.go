@@ -187,8 +187,8 @@ func TestWindowsSessions(t *testing.T) {
 			t.Errorf("the last block is %q, want %q", got, smart)
 		}
 		// Windows' own policies and other accounts' processes are not the agents'.
-		daemon.ReportBlock(event(sessions[0].pid, "S-1-5-18", "VerifiedAndReputableDesktop", "{0283ac0f-fff1-49ae-ada1-8a933130cad6}"))
-		daemon.ReportBlock(event(sessions[0].pid, sid, "Microsoft Windows Virtualization Based Security Policy", "{a072029f-588b-4b5e-b7f9-05aad67df687}"))
+		daemon.ReportBlock(event(sessions[1].pid, "S-1-5-18", "Contoso", "{11111111-2222-3333-4444-555555555555}"))
+		daemon.ReportBlock(event(sessions[1].pid, sid, "Microsoft Windows Virtualization Based Security Policy", "{a072029f-588b-4b5e-b7f9-05aad67df687}"))
 		if got := daemon.LastBlock(); got != smart {
 			t.Errorf("after Windows' own blocks the last block is %q, want %q", got, smart)
 		}

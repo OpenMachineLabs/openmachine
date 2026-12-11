@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -22,24 +23,36 @@ var (
 	evtNext      = wevtapi.NewProc("EvtNext")
 	evtRender    = wevtapi.NewProc("EvtRender")
 	evtClose     = wevtapi.NewProc("EvtClose")
-	isInJob      = windows.NewLazySystemDLL("kernel32.dll").NewProc("IsProcessInJob")
 )
 
-// blocks are the sessions running now, each with its job and stderr, and the
-// last blocked-file line om said.
+// blocks knows which running session each process of a session's job belongs
+// to, from the jobs' completion port, and keeps a process that exited for a
+// while, as the event naming it comes after; and the last blocked-file line om
+// said.
 var blocks struct {
 	sync.Mutex
-	live map[*blockTarget]struct{}
-	last string
+	port     windows.Handle
+	sessions map[uintptr]*blockTarget // by completion key
+	pids     map[uint32]*blockPID
+	next     uintptr
+	last     string
 }
 
-// A blockTarget is a running session: its job, which every program it starts
-// stays in, its stderr, and the files it was told about.
+// A blockTarget is a running session: its stderr, and the files it was told
+// about.
 type blockTarget struct {
-	job    windows.Handle
 	stderr *os.File
 	told   map[string]bool
 }
+
+type blockPID struct {
+	session *blockTarget
+	exited  time.Time // zero while it runs
+}
+
+// exitedKept is how long a session's process that exited still counts as the
+// session's, for an event that names it late.
+const exitedKept = 30 * time.Second
 
 // watchBlocks says which file Smart App Control or an App Control policy
 // blocks, from the Code Integrity log's events 3077, which need no elevation.
@@ -141,25 +154,16 @@ func ReportBlock(event []byte) {
 	default:
 		line = "Open Machine: this PC's App Control policy blocked " + file + "; ask whoever manages this PC."
 	}
-	p, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, e.System.Execution.PID)
 	blocks.Lock()
 	blocks.last = line
 	var tell *os.File
-	if err == nil { // else it is gone: in no session
-		defer windows.CloseHandle(p)
-		for t := range blocks.live {
-			var in int32
-			if ok, _, _ := isInJob.Call(uintptr(p), uintptr(t.job), uintptr(unsafe.Pointer(&in))); ok != 0 && in != 0 {
-				if !t.told[file] {
-					t.told[file], tell = true, t.stderr
-				}
-				break
-			}
-		}
+	if p := blocks.pids[e.System.Execution.PID]; p != nil && !p.session.told[file] { // else in no session
+		p.session.told[file], tell = true, p.session.stderr
 	}
 	blocks.Unlock()
 	if tell != nil {
-		tell.WriteString(line + "\r\n") // fails harmlessly if the session's stderr closed meanwhile
+		// Not waiting on a client that reads no more; failing harmlessly once the session's stderr closes.
+		go tell.WriteString(line + "\r\n")
 	}
 }
 
@@ -180,32 +184,76 @@ func addStatus(reply map[string]any) {
 	}
 }
 
-// watchSession sends blocked-file lines for programs in job to stderr until the returned
-// function runs; it keeps its own handles to both.
+// watchSession sends blocked-file lines for the programs of job, a new
+// session's, to stderr until the returned function runs, which a failed start
+// also runs.
 func watchSession(job windows.Handle, stderr *os.File) (func(), error) {
-	self := windows.CurrentProcess()
-	var j, w windows.Handle
-	if err := windows.DuplicateHandle(self, job, self, &j, 0, false, windows.DUPLICATE_SAME_ACCESS); err != nil {
-		return nil, err
-	}
-	if err := windows.DuplicateHandle(self, windows.Handle(stderr.Fd()), self, &w, 0, false, windows.DUPLICATE_SAME_ACCESS); err != nil {
-		windows.CloseHandle(j)
-		return nil, err
-	}
-	t := &blockTarget{job: j, stderr: os.NewFile(uintptr(w), "stderr"), told: map[string]bool{}}
 	blocks.Lock()
-	if blocks.live == nil {
-		blocks.live = map[*blockTarget]struct{}{}
+	defer blocks.Unlock()
+	if blocks.port == 0 {
+		port, err := windows.CreateIoCompletionPort(windows.InvalidHandle, 0, 0, 1)
+		if err != nil {
+			return nil, err
+		}
+		blocks.port, blocks.sessions, blocks.pids = port, map[uintptr]*blockTarget{}, map[uint32]*blockPID{}
+		go readJobs(port)
 	}
-	blocks.live[t] = struct{}{}
-	blocks.Unlock()
+	self := windows.CurrentProcess()
+	var w windows.Handle
+	if err := windows.DuplicateHandle(self, windows.Handle(stderr.Fd()), self, &w, 0, false, windows.DUPLICATE_SAME_ACCESS); err != nil {
+		return nil, err
+	}
+	blocks.next++
+	key, t := blocks.next, &blockTarget{stderr: os.NewFile(uintptr(w), "stderr"), told: map[string]bool{}}
+	port := struct {
+		key  uintptr
+		port windows.Handle
+	}{key, blocks.port}
+	if _, err := windows.SetInformationJobObject(job, windows.JobObjectAssociateCompletionPortInformation, uintptr(unsafe.Pointer(&port)), uint32(unsafe.Sizeof(port))); err != nil {
+		t.stderr.Close()
+		return nil, err
+	}
+	blocks.sessions[key] = t
 	return func() {
 		blocks.Lock()
-		delete(blocks.live, t)
+		delete(blocks.sessions, key)
+		for pid, p := range blocks.pids {
+			if p.session == t {
+				delete(blocks.pids, pid)
+			}
+		}
 		blocks.Unlock()
-		windows.CloseHandle(t.job)
 		t.stderr.Close()
 	}, nil
+}
+
+// readJobs records each process the sessions' jobs start and end.
+func readJobs(port windows.Handle) {
+	const newProcess, exitProcess, abnormalExit = 6, 7, 8
+	for {
+		var msg uint32
+		var key uintptr
+		var pid *windows.Overlapped // the process ID, for these messages
+		if err := windows.GetQueuedCompletionStatus(port, &msg, &key, &pid, windows.INFINITE); err != nil {
+			log.Printf("native: blocked files: %v", err)
+			return
+		}
+		id := uint32(uintptr(unsafe.Pointer(pid)))
+		now := time.Now()
+		blocks.Lock()
+		switch t := blocks.sessions[key]; {
+		case t != nil && msg == newProcess:
+			blocks.pids[id] = &blockPID{session: t}
+		case t != nil && (msg == exitProcess || msg == abnormalExit) && blocks.pids[id] != nil && blocks.pids[id].session == t:
+			blocks.pids[id].exited = now
+		}
+		for id, p := range blocks.pids {
+			if !p.exited.IsZero() && now.Sub(p.exited) > exitedKept {
+				delete(blocks.pids, id)
+			}
+		}
+		blocks.Unlock()
+	}
 }
 
 // dosPath is a path Code Integrity names, such as
