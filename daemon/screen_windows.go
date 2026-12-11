@@ -159,13 +159,16 @@ func Screen(args []string, stdout, stderr *os.File) int {
 	}
 	if command == "press" {
 		for _, b := range children(h) {
-			if pushButton(b) && strings.EqualFold(strings.ReplaceAll(title(b), "&", ""), strings.ReplaceAll(args[1], "&", "")) {
+			if enabled, _, _ := isWindowEnabled.Call(top); enabled != 0 && pushButton(b) && strings.EqualFold(strings.ReplaceAll(title(b), "&", ""), strings.ReplaceAll(args[1], "&", "")) {
 				// WM_COMMAND with BN_CLICKED, what a click sends the button's dialog; unlike BM_CLICK, it works while the dialog is inactive, as when the screen is locked.
 				const wmCommand, clicked, parent = 0x0111, 0, 1
 				id, _, _ := getDlgCtrlID.Call(uintptr(b))
 				owner, _, _ := getAncestor.Call(uintptr(b), parent)
-				for c := class(windows.HWND(owner)); c == "Button" || c == "Static"; c = class(windows.HWND(owner)) { // a group box or panel passes no command on
+				for c := class(windows.HWND(owner)); owner != top && (c == "Button" || c == "Static"); c = class(windows.HWND(owner)) { // a group box or panel passes no command on
 					owner, _, _ = getAncestor.Call(owner, parent)
+				}
+				if owner == 0 {
+					return fail(fmt.Sprintf("om screen press: window %d has no button %q.", h, args[1]))
 				}
 				if ok, _, err := postMessage.Call(owner, wmCommand, id&0xFFFF|clicked<<16, uintptr(b)); ok == 0 {
 					return fail(fmt.Sprintf("om screen press: Windows refused the click on window %d: %v", h, err))
@@ -430,7 +433,7 @@ func front(top windows.HWND) bool {
 	send([]keyInput{{typ: 1, vk: f24}, {typ: 1, vk: f24, flags: up}})
 	setForegroundWindow.Call(uintptr(top))
 	for range 20 {
-		if inFront(top) {
+		if iconic, _, _ := isIconic.Call(uintptr(top)); iconic == 0 && inFront(top) { // restored, as ShowWindowAsync does not wait
 			return true
 		}
 		time.Sleep(50 * time.Millisecond)

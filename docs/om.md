@@ -865,9 +865,10 @@ Full access only: a Read only or Workspace key is refused, never converted.
   The card names Windows and adds a Shell, a Tips and a Screen line.
 - **Blocked files.** When Smart App Control or an App Control policy blocks a
   file a session's program loads or starts, that session's stderr says so,
-  once per file. `om` learns of each block from Code Integrity's event 3077
-  and skips Windows' own policies and other accounts' programs. The socket's `status`
-  reply gives the last such line as `blocked`, or null.
+  once per file, if the program still runs when `om` reads the block. `om`
+  learns of each block from Code Integrity's event 3077 and skips Windows'
+  own policies and other accounts' programs. The socket's `status` reply
+  gives the last such line as `blocked`, or null.
 
 ### om screen
 
@@ -887,8 +888,9 @@ SmartScreen and Windows Security, nor on a window whose program it cannot read.
 
 Coordinates are the screen's own pixels. `click`, `key` and `type` first bring
 the window to the front, and send nothing when Windows keeps it behind or
-hidden, or when another window covers a click's point. They refuse a window
-that runs as administrator, as Windows drops input to it from `om`. `shot ID`,
+hidden, or when another window covers a click's point; `key` stops at the
+first key after the window leaves the front. They refuse a window that runs
+as administrator while `om` does not, as Windows drops input to it. `shot ID`,
 `press`, `click`, `key` and `type` refuse a window that is not responding.
 While an administrator prompt waits, only `status` and `windows` work.
 

@@ -17,7 +17,6 @@ import (
 
 	"github.com/OpenMachineLabs/openmachine/daemon"
 	"golang.org/x/sys/windows"
-	"golang.org/x/sys/windows/registry"
 )
 
 func TestScreenKeys(t *testing.T) {
@@ -152,7 +151,7 @@ func TestScreen(t *testing.T) {
 	})
 
 	t.Run("a window that is not responding", func(t *testing.T) {
-		// A window of this test that takes its messages for a second, then none until the test ends. Listing
+		// A window of this test that takes its messages for a second, then none until the subtest ends. Listing
 		// windows would wait on it, as Windows asks a window of the same process for its title.
 		created, thaw, done := make(chan uintptr), make(chan struct{}), make(chan struct{})
 		go func() {
@@ -191,15 +190,23 @@ func TestScreen(t *testing.T) {
 	})
 
 	t.Run("a window that runs as administrator", func(t *testing.T) {
-		// This test's windows run elevated; om, started through Explorer, does not, unless UAC is off.
-		k, err := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System`, registry.QUERY_VALUE)
+		// This test's windows run elevated; om, started through Explorer, does not, unless Explorer is elevated too.
+		var shell uint32
+		windows.GetWindowThreadProcessId(windows.GetShellWindow(), &shell)
+		p, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, shell)
 		if err != nil {
 			t.Fatal(err)
 		}
-		lua, _, err := k.GetIntegerValue("EnableLUA")
-		k.Close()
-		if err == nil && lua == 0 {
-			t.Skip("NOT RUN: UAC is off, so every program runs as administrator")
+		var token windows.Token
+		err = windows.OpenProcessToken(p, windows.TOKEN_QUERY, &token)
+		windows.CloseHandle(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		elevated := token.IsElevated()
+		token.Close()
+		if elevated {
+			t.Skip("NOT RUN: Explorer runs as administrator, as when UAC is off")
 		}
 		box := messageBox(t, "OK")
 		dir := t.TempDir()
