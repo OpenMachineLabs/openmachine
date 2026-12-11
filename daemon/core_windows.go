@@ -142,17 +142,6 @@ func (c Core) session(r coreRequest, tty *pty, stdio [3]*os.File) (*launched, er
 	cmd.Env, cmd.Dir = append(env, add...), c.Home
 	cmd.SysProcAttr = detached()
 	cmd.SysProcAttr.AdditionalInheritedHandles = inherit
-	unwatch, err := watchSession(job, stderr)
-	if err != nil {
-		windows.CloseHandle(client)
-		return nil, err
-	}
-	started := false
-	defer func() {
-		if !started {
-			unwatch()
-		}
-	}()
 	err = cmd.Start()
 	windows.CloseHandle(client)
 	if err != nil {
@@ -177,10 +166,15 @@ func (c Core) session(r coreRequest, tty *pty, stdio [3]*os.File) (*launched, er
 			windows.CloseHandle(process)
 		}
 	}
+	var unwatch func()
+	if err == nil {
+		if unwatch, err = watchSession(job, stderr); err != nil {
+			windows.CloseHandle(process)
+		}
+	}
 	if err != nil {
 		return nil, &coreDenied{"launch_unverified", fmt.Sprintf("the command Core started could not be opened (%v); it may be running in its lifetime", err), "effect_unknown"}
 	}
-	started = true
 	return &launched{process, unwatch}, nil
 }
 

@@ -887,8 +887,10 @@ SmartScreen and Windows Security, nor on a window whose program it cannot read.
 
 Coordinates are the screen's own pixels. `click`, `key` and `type` first bring
 the window to the front, and send nothing when Windows keeps it behind or
-hidden, or when another window covers a click's point. While
-an administrator prompt waits, only `status` and `windows` work.
+hidden, or when another window covers a click's point. They refuse a window
+that runs as administrator, as Windows drops input to it from `om`. `shot ID`,
+`press`, `click`, `key` and `type` refuse a window that is not responding.
+While an administrator prompt waits, only `status` and `windows` work.
 
 ## Test
 

@@ -16,6 +16,7 @@ import (
 
 	"github.com/OpenMachineLabs/openmachine/daemon"
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 func TestScreenKeys(t *testing.T) {
@@ -146,6 +147,56 @@ func TestScreen(t *testing.T) {
 			}
 			const close = 0x0010
 			postMessage.Call(uintptr(h), close, 0, 0)
+		}
+	})
+
+	t.Run("a window that is not responding", func(t *testing.T) {
+		// A form that takes messages for a second, then none.
+		frozen := showWindow(t, func(title string) string {
+			return "[void][Reflection.Assembly]::LoadWithPartialName('System.Windows.Forms'); $f = New-Object Windows.Forms.Form; " +
+				"$f.Text = '" + title + "'; $f.Show(); foreach ($i in 1..20) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 50 }; Start-Sleep 120"
+		})
+		want := "Window " + frozen.id + " is not responding, so nothing was done; try again later.\n"
+		waitFor(t, 30*time.Second, "Windows to count the window as not responding", func() bool {
+			_, errout, _ := omScreen(t, "shot", frozen.id)
+			return errout == want
+		})
+		if _, errout, code := omScreen(t, "click", frozen.id, "10", "10"); code != 1 || errout != want {
+			t.Errorf("om screen click on a window not responding: exit %d, %q", code, errout)
+		}
+	})
+
+	t.Run("a window that runs as administrator", func(t *testing.T) {
+		// This test's windows run elevated; om, started through Explorer, does not, unless UAC is off.
+		k, err := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System`, registry.QUERY_VALUE)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lua, _, err := k.GetIntegerValue("EnableLUA")
+		k.Close()
+		if err == nil && lua == 0 {
+			t.Skip("NOT RUN: UAC is off, so every program runs as administrator")
+		}
+		box := messageBox(t, "OK")
+		dir := t.TempDir()
+		om := filepath.Join(dir, "om.exe")
+		if out, err := exec.Command("go", "build", "-o", om, "github.com/OpenMachineLabs/openmachine/cmd/om").CombinedOutput(); err != nil {
+			t.Fatalf("go build: %v, %s", err, out)
+		}
+		run := filepath.Join(dir, "click.cmd")
+		script := fmt.Sprintf("@\"%s\" screen click %s 1 1 2> \"%s\"\r\n@echo %%ERRORLEVEL%%> \"%s\"\r\n", om, box.id, filepath.Join(dir, "err"), filepath.Join(dir, "code"))
+		if err := os.WriteFile(run, []byte(script), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := exec.Command("explorer.exe", run).Start(); err != nil {
+			t.Fatal(err)
+		}
+		var code []byte
+		waitFor(t, 30*time.Second, "om screen click, unelevated", func() bool { code, _ = os.ReadFile(filepath.Join(dir, "code")); return len(code) > 0 })
+		errout, _ := os.ReadFile(filepath.Join(dir, "err"))
+		want := "Window " + box.id + " runs as administrator, so Windows drops input to it from om; use om screen press for a button, or someone at this PC must.\n"
+		if strings.TrimSpace(string(code)) != "1" || strings.ReplaceAll(string(errout), "\r\n", "\n") != want {
+			t.Errorf("unelevated om screen click on an elevated window: exit %s, %q", code, errout)
 		}
 	})
 

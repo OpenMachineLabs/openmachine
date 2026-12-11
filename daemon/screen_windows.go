@@ -41,6 +41,7 @@ var (
 	getDlgCtrlID        = user32.NewProc("GetDlgCtrlID")
 	getWindowLong       = user32.NewProc("GetWindowLongPtrW")
 	isWindowEnabled     = user32.NewProc("IsWindowEnabled")
+	isHungAppWindow     = user32.NewProc("IsHungAppWindow")
 	showWindowAsync     = user32.NewProc("ShowWindowAsync")
 	windowFromPoint     = user32.NewProc("WindowFromPoint")
 	sendInput           = user32.NewProc("SendInput")
@@ -126,6 +127,8 @@ func Screen(args []string, stdout, stderr *os.File) int {
 		return fail(st.promptLine())
 	case command == "shot" && h == 0 && !st.usable:
 		return fail(st.line)
+	case command == "shot" && h != 0 && hung(h):
+		return fail(fmt.Sprintf("Window %d is not responding, so nothing was done; try again later.", h))
 	case command == "shot":
 		pic, err := shot(h)
 		if err != nil {
@@ -147,6 +150,12 @@ func Screen(args []string, stdout, stderr *os.File) int {
 	top, _, _ := getAncestor.Call(uintptr(h), root)
 	if security(windows.HWND(top)) {
 		return fail(ownText)
+	}
+	if hung(windows.HWND(top)) {
+		return fail(fmt.Sprintf("Window %d is not responding, so nothing was done; try again later.", h))
+	}
+	if command != "press" && !below(windows.HWND(top)) { // Windows drops input to a window above om, and says nothing
+		return fail(fmt.Sprintf("Window %d runs as administrator, so Windows drops input to it from om; use om screen press for a button, or someone at this PC must.", h))
 	}
 	if command == "press" {
 		for _, b := range children(h) {
@@ -431,6 +440,45 @@ func front(top windows.HWND) bool {
 
 // point is a POINT.
 type point struct{ X, Y int32 }
+
+// hung reports whether h's thread has not taken a message for a while, so
+// drawing or restoring it would wait.
+func hung(h windows.HWND) bool {
+	r, _, _ := isHungAppWindow.Call(uintptr(h))
+	return r != 0
+}
+
+// below reports whether h's program runs at om's integrity level or lower,
+// so its input from om is not dropped; false when its level is unreadable.
+func below(h windows.HWND) bool {
+	mine, err := integrity(windows.GetCurrentProcessToken())
+	if err != nil {
+		return false
+	}
+	p, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid(h))
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(p)
+	var token windows.Token
+	if windows.OpenProcessToken(p, windows.TOKEN_QUERY, &token) != nil {
+		return false
+	}
+	defer token.Close()
+	theirs, err := integrity(token)
+	return err == nil && theirs <= mine
+}
+
+// integrity is a token's integrity level, such as 0x2000 for medium.
+func integrity(t windows.Token) (uint32, error) {
+	b := make([]byte, 64)
+	var n uint32
+	if err := windows.GetTokenInformation(t, windows.TokenIntegrityLevel, &b[0], uint32(len(b)), &n); err != nil {
+		return 0, err
+	}
+	sid := (*windows.Tokenmandatorylabel)(unsafe.Pointer(&b[0])).Label.Sid
+	return sid.SubAuthority(uint32(sid.SubAuthorityCount()) - 1), nil
+}
 
 // inFront reports whether top is the foreground window, and visible, as
 // Windows lets a hidden window be the foreground one.
