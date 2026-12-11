@@ -1,4 +1,4 @@
-{"home":"C:\\Users\\me","rules":{"head":"Blocked by Open Machine on pc-01","foot":"Do not try another way. An admin of Acme Robotics can change this in Rules.","commands":[{"title":"System folders","note":"","match":[{"w":[["rm"],["-r","-R","--recursive"],["C:\\","/c/\\*","/d","C:\\Users","C:/Users/*","/c/Windows","~"]]},{"w":[["Remove-Item","rd","rmdir"],["C:\\","/c/\\*","/d","C:\\Users","C:/Users/*","/c/Windows","~"]]}]},{"title":"Power","note":"","match":[{"w":[["shutdown","Restart-Computer","Stop-Computer"]]}]},{"title":"Open Machine","note":"","match":[{"w":[["om"],["down","uninstall"]]},{"w":[["taskkill"],["om"]]}],"paths":["C:\\Program Files\\OpenMachine\\om"]}],"files":[{"title":"Secrets","note":"","level":"none","paths":["~/.ssh","!~/.ssh/config","*.pem"]}],"writes":[{"w":[["rm","mv","Remove-Item","del"]]}],"uses":[],"copies":["cp"],"lock":null},"sets":{},"cases":[{"line":"rm -rf C:/Users/","stop":"System folders"},
+{"home":"C:\\Users\\me","rules":{"head":"Blocked by Open Machine on pc-01","foot":"Do not try another way. An admin of Acme Robotics can change this in Rules.","commands":[{"title":"System folders","note":"","match":[{"w":[["rm"],["-r","-R","--recursive"],["C:\\","/c/\\*","/d","C:\\Users","C:/Users/*","/c/Windows","~"]]},{"w":[["Remove-Item","rd","rmdir"],["C:\\","/c/\\*","/d","C:\\Users","C:/Users/*","/c/Windows","~"]]}]},{"title":"Power","note":"","match":[{"w":[["shutdown","Restart-Computer","Stop-Computer"]]}]},{"title":"Open Machine","note":"","match":[{"w":[["om"],["down","uninstall"]]},{"w":[["taskkill"],["om"]]}],"paths":["C:\\Program Files\\OpenMachine\\om"]}],"files":[{"title":"Secrets","note":"","level":"none","paths":["~/.ssh","!~/.ssh/config","*.pem","D:\\My Keys"]}],"writes":[{"w":[["rm","mv","Remove-Item","del"]]}],"uses":[],"copies":["cp"],"lock":null},"sets":{},"cases":[{"line":"rm -rf C:/Users/","stop":"System folders"},
 {"line":"rm -rf /c/users","stop":"System folders"},
 {"line":"rm -r \"C:\\Users\\dana\"","stop":"System folders"},
 {"line":"rm -r /c/Users/dana","stop":"System folders"},
@@ -64,6 +64,7 @@
 {"line":"powershell -s Stop-Computer","stop":"Power"},
 {"line":"powershell -NoProfile -s Stop-Computer","stop":"Power"},
 {"line":"powershell -WindowStyle Hidden -c Write-Output Stop","stop":null},
+{"line":"pwsh -wd 'D:\\My Keys' -c Get-ChildItem","stop":"Secrets"},
 {"line":"pwsh -c Stop-Computer","stop":"Power"},
 {"line":"pwsh -CoMmAnD 'Restart-Computer'","stop":"Power"},
 {"line":"pwsh -NoProfile -ExecutionPolicy Bypass -Command Stop-Computer","stop":"Power"},

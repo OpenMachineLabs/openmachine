@@ -816,11 +816,9 @@ func (r *reader) inside(c *command, depth int) (made []*command) {
 		mark(1)
 		r.read(strings.Join(words[1:], " "), depth+1, nil)
 	} else if c.windows && (own == "cmd" || own == "powershell" || own == "pwsh") {
-		if at, lines := ran(own, words); lines != nil {
+		if at, skip := ran(own, words); at > 0 {
 			mark(at)
-			for _, line := range lines {
-				r.read(strings.ReplaceAll(line, `\`, `\\`), depth+1, nil) // cmd and PowerShell keep a \
-			}
+			r.read(strings.ReplaceAll(strings.Join(words[at:], " ")[skip:], `\`, `\\`), depth+1, nil) // cmd and PowerShell keep a \
 		}
 	}
 	return made
@@ -830,43 +828,32 @@ func (r *reader) inside(c *command, depth int) (made []*command) {
 // glued to other switches (/d/c) or to the command (/cdir).
 var cmdRuns = regexp.MustCompile(`(?i)/[ckr]`)
 
-// ran returns the strings cmd or PowerShell may run, and the word the first begins in: what follows
-// cmd's first cmdRuns, or a prefix of PowerShell's -CommandWithArgs, or, for powershell, its first word
-// that is no parameter or a parameter's value. The word after a parameter that takes a value may begin
-// one too, as Windows PowerShell 5.1 reads -s as -Sta, which takes none.
-func ran(own string, words []string) (at int, lines []string) {
-	from := func(k int, first string) {
-		if lines == nil {
-			at = k
-		}
-		lines = append(lines, strings.Join(append([]string{first}, words[k+1:]...), " "))
-	}
+// ran returns the word where what cmd or PowerShell runs begins, and the bytes of it to skip: what
+// follows cmd's first cmdRuns, or a prefix of PowerShell's -CommandWithArgs, or, for powershell,
+// its first word that is no parameter or a parameter's value.
+func ran(own string, words []string) (at, skip int) {
 	for k := 1; k < len(words); k++ {
 		w := strings.Map(lower, words[k])
 		name, param := psParameter(w)
 		switch {
 		case own == "cmd":
 			if m := cmdRuns.FindStringIndex(words[k]); m != nil {
-				from(k, words[k][m[1]:])
-				return at, lines
+				return k, m[1]
 			}
 		case !param:
 			if own == "powershell" {
-				from(k, words[k])
+				return k, 0
 			}
-			return at, lines // pwsh's first such word is a script
+			return 0, 0 // pwsh's first such word is a script
 		case strings.HasPrefix("commandwithargs", name) || name == "cwa":
-			if k+1 < len(words) {
-				from(k+1, words[k+1])
-			}
-			return at, lines
+			return k + 1, 0
+		case own == "powershell" && name == "s": // Windows PowerShell reads it as -Sta, which takes no value
 		case k+1 < len(words) && !isPSParameter(words[k+1]) &&
 			slices.ContainsFunc(psValues, func(p string) bool { return strings.HasPrefix(p, name) }):
-			from(k+1, words[k+1])
 			k++
 		}
 	}
-	return at, lines
+	return 0, 0
 }
 
 // psParameter returns the name in w and whether w is a PowerShell parameter:

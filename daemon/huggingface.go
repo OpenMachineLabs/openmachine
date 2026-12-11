@@ -35,6 +35,9 @@ import (
 // HubOrigin is Hugging Face, where the allow-list's rows without a token go; tests replace it.
 var HubOrigin = "https://huggingface.co"
 
+// errNoHub is systemRoots' error on Windows when the Hub does not answer.
+var errNoHub = errors.New("the Hub does not answer")
+
 // The pace of passes; tests shorten them.
 var (
 	PassEvery = time.Minute // an entry calls pass at most this often, but for one more check after a change

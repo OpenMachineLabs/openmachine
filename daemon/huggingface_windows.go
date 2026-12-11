@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/pem"
+	"fmt"
 	"net/http"
 	"time"
 	"unsafe"
@@ -22,7 +23,7 @@ func systemRoots(client *http.Client) ([]byte, error) {
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errNoHub, err)
 	}
 	res.Body.Close()
 	store, err := windows.CertOpenSystemStore(0, windows.StringToUTF16Ptr("ROOT"))

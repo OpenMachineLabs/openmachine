@@ -40,7 +40,7 @@ var proxyRefusals = struct {
 
 // OwnProxy chooses the proxy for a request of om's own: om's environment's https_proxy with its no_proxy
 // (Windows' environment ignores case), else the account's PAC script, else its fixed proxy with its bypass
-// list. While that proxy refuses connections, om goes direct.
+// list. While that proxy does not accept connections, om goes direct.
 func OwnProxy(req *http.Request) (*url.URL, error) {
 	c := httpproxy.Config{HTTPSProxy: os.Getenv("https_proxy"), NoProxy: os.Getenv("no_proxy")}
 	if c.HTTPSProxy == "" {
@@ -122,7 +122,7 @@ func SessionProxy(env []string) (add []string, notice string) {
 		}
 		add = append(add, v[0]+"="+u.String())
 		if addr := proxyAddr(u); notice == "" && proxyRefuses(addr) {
-			notice = "Open Machine: your proxy " + addr + " refuses connections. Start your proxy app, or commands that use it will fail.\r\n"
+			notice = "Open Machine: your proxy " + addr + " does not accept connections. Start your proxy app, or commands that use it will fail.\r\n"
 		}
 	}
 	if add != nil {

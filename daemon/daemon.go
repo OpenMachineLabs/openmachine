@@ -348,15 +348,15 @@ func (d *daemon) route(ctx context.Context, caps coreCapabilities) {
 var HubRetry = time.Minute
 
 // startHuggingFace starts the Hugging Face broker outside the lock that
-// sessions take; after a failure, Core's next answer starts it again, or on
-// Windows the next HubRetry.
+// sessions take; after a failure, Core's next answer starts it again, or,
+// while the Hub does not answer it on Windows, the next HubRetry.
 func (d *daemon) startHuggingFace(ctx context.Context) {
 	for {
 		hf, err := NewHuggingFace(d.id.Origin, d.id.DeviceID, d.id.Key, CloudClient, d.device.Dir, d.state.path("huggingface-routing"),
 			d.state.path("huggingface-proofs"), d.passBinding)
 		if err != nil {
 			log.Printf("native: Hugging Face broker: %v", err)
-			if runtime.GOOS == "windows" {
+			if errors.Is(err, errNoHub) {
 				if sleep(ctx, HubRetry); ctx.Err() == nil {
 					continue
 				}

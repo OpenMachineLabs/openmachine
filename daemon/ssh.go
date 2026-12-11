@@ -497,7 +497,7 @@ func (s *session) start(r *ssh.Request, kind, command string) {
 	// may send a script only after the reply. Report a launch error as its
 	// result, including Core's effect classification, and a stop as a rule's.
 	r.Reply(true, nil)
-	s.stopped = s.tty != nil // a failed start closed the terminal
+	s.stopped = s.tty != nil // a terminal starts once
 	if err := s.launch(kind, command); err != nil {
 		message, status := fmt.Sprintf("om: %v\r\n", err), uint32(255)
 		if stop := (*Stop)(nil); errors.As(err, &stop) {

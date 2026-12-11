@@ -132,7 +132,7 @@ a Windows machine's cases.
   `/c`, `/k` or `/r`, also glued (`/d/c`, `/cdir`), is checked as a line, as is
   what PowerShell runs after `-Command` or `-CommandWithArgs`, in any prefix or
   switch form, or, for `powershell`, from its first word that is neither a
-  switch nor a switch's value, and from the word after a switch that takes one.
+  switch nor a switch's value.
 
 ## Logs
 

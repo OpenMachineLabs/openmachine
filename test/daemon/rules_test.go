@@ -96,6 +96,15 @@ func TestRulesDecideEachLongLineWithinASecond(t *testing.T) {
 	}
 }
 
+// PowerShell's script is read once, however many of its switches take a value before it.
+func TestRulesReadAPowerShellScriptOnce(t *testing.T) {
+	v := readVectors(t, "rules-windows.json")
+	line := `powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "` + strings.Repeat("Write-Output x; ", 500) + `"`
+	if stop := v.Rules.Check("exec", line, v.Home); stop != nil {
+		t.Errorf("a script of 1,000 words: %#v", stop)
+	}
+}
+
 func TestRulesMessage(t *testing.T) {
 	head, foot := "Blocked by Open Machine on prod-us-01", "Do not try another way. An admin of Acme Robotics can change this in Rules."
 	restart := daemon.CommandRule{Title: "Production restarts", Note: "Ask Dana before restarting anything in production.",
