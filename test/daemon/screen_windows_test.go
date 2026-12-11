@@ -214,20 +214,23 @@ func TestScreen(t *testing.T) {
 		if out, err := exec.Command("go", "build", "-o", om, "github.com/OpenMachineLabs/openmachine/cmd/om").CombinedOutput(); err != nil {
 			t.Fatalf("go build: %v, %s", err, out)
 		}
-		run := filepath.Join(dir, "click.cmd")
-		script := fmt.Sprintf("@\"%s\" screen click %s 1 1 2> \"%s\"\r\n@> \"%s\" echo %%ERRORLEVEL%%\r\n", om, box.id, filepath.Join(dir, "err"), filepath.Join(dir, "code"))
-		if err := os.WriteFile(run, []byte(script), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := exec.Command("explorer.exe", run).Start(); err != nil {
-			t.Fatal(err)
-		}
-		var code []byte
-		waitFor(t, 30*time.Second, "om screen click, unelevated", func() bool { code, _ = os.ReadFile(filepath.Join(dir, "code")); return len(code) > 0 })
-		errout, _ := os.ReadFile(filepath.Join(dir, "err"))
-		want := "Window " + box.id + " runs as administrator, so Windows drops input to it from om; use om screen press for a button, or someone at this PC must.\n"
-		if strings.TrimSpace(string(code)) != "1" || strings.ReplaceAll(string(errout), "\r\n", "\n") != want {
-			t.Errorf("unelevated om screen click on an elevated window: exit %s, %q", code, errout)
+		want := "Window " + box.id + " runs as administrator, so Windows drops input to it from om; someone at this PC must.\n"
+		for _, args := range [][]string{{"click", box.id, "1", "1"}, {"press", box.id, "OK"}} {
+			run := filepath.Join(dir, args[0]+".cmd")
+			errFile, codeFile := filepath.Join(dir, args[0]+".err"), filepath.Join(dir, args[0]+".code")
+			script := fmt.Sprintf("@\"%s\" screen %s 2> \"%s\"\r\n@> \"%s\" echo %%ERRORLEVEL%%\r\n", om, strings.Join(args, " "), errFile, codeFile)
+			if err := os.WriteFile(run, []byte(script), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := exec.Command("explorer.exe", run).Start(); err != nil {
+				t.Fatal(err)
+			}
+			var code []byte
+			waitFor(t, 30*time.Second, "om screen "+args[0]+", unelevated", func() bool { code, _ = os.ReadFile(codeFile); return len(code) > 0 })
+			errout, _ := os.ReadFile(errFile)
+			if strings.TrimSpace(string(code)) != "1" || strings.ReplaceAll(string(errout), "\r\n", "\n") != want {
+				t.Errorf("unelevated om screen %s on an elevated window: exit %s, %q", args[0], code, errout)
+			}
 		}
 	})
 

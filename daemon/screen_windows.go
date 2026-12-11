@@ -154,8 +154,8 @@ func Screen(args []string, stdout, stderr *os.File) int {
 	if hung(windows.HWND(top)) {
 		return fail(fmt.Sprintf("Window %d is not responding, so nothing was done; try again later.", h))
 	}
-	if command != "press" && !below(windows.HWND(top)) { // Windows drops input to a window above om, and says nothing
-		return fail(fmt.Sprintf("Window %d runs as administrator, so Windows drops input to it from om; use om screen press for a button, or someone at this PC must.", h))
+	if !below(windows.HWND(top)) { // Windows drops input to a window above om, and says nothing
+		return fail(fmt.Sprintf("Window %d runs as administrator, so Windows drops input to it from om; someone at this PC must.", h))
 	}
 	if command == "press" {
 		for _, b := range children(h) {
