@@ -29,7 +29,8 @@ func (m *machine) connector(dir string, request any, args ...string) (map[string
 	if request != nil {
 		stdin, _ = json.Marshal(request)
 	}
-	argv := append([]string{filepath.Join(dir, bundlePython), "-I", "-B", filepath.Join(dir, "entry.py")}, args...)
+	argv := append([]string{filepath.Join(dir, bundlePython)}, connectorFlags...)
+	argv = append(append(argv, filepath.Join(dir, "entry.py")), args...)
 	out, errOut, err := m.call(90*time.Second, stdin, argv...)
 	var reply map[string]any
 	if json.Unmarshal(out, &reply) == nil && reply != nil {

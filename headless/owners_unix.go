@@ -22,6 +22,9 @@ import (
 // bundlePython is the Connector bundle's interpreter.
 const bundlePython = "python/bin/python3"
 
+// connectorFlags start the Connector's Python.
+var connectorFlags = []string{"-I", "-B"}
+
 // call runs one owner command with stdin, nothing of om's environment but
 // HOME, and a deadline, and returns its two outputs.
 func (m *machine) call(limit time.Duration, stdin []byte, argv ...string) (stdout, stderr []byte, err error) {

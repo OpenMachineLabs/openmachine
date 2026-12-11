@@ -25,6 +25,10 @@ var Folder = func() string {
 // bundlePython is the Connector folder's interpreter.
 const bundlePython = `python\python.exe`
 
+// connectorFlags start the Connector's Python: -X utf8, because -I ignores
+// PYTHONUTF8 and without it Python writes pipes in the system code page.
+var connectorFlags = []string{"-I", "-X", "utf8", "-B"}
+
 // unsafeLine refuses a path another account can change.
 func unsafeLine(path string) error {
 	return whole(path + " can be changed by other accounts, so om stopped. Download Open Machine from openmachine.app and run its installer to repair it.")
