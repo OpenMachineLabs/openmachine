@@ -8,6 +8,9 @@ import "os"
 // Rename is os.Rename.
 func Rename(from, to string) error { return os.Rename(from, to) }
 
+// RenameIn is r.Rename.
+func RenameIn(r *os.Root, from, to string) error { return r.Rename(from, to) }
+
 // ReadFile is os.ReadFile.
 func ReadFile(name string) ([]byte, error) { return os.ReadFile(name) }
 

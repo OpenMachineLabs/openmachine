@@ -74,10 +74,10 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
         self.home = sandbox.home(self.account) / "home"
         # The host's routing folders and Hugging Face proofs, here inside a control path.
         self.routes, self.bundles, self.proofs = (self.state / name for name in ("github-routing", "huggingface-routing", "huggingface-proofs"))
-        self.prelude = ("from pathlib import Path as _P\nfrom openmachine_access import rules as _r\n"
-                        f"_r.account_home = lambda: _P({str(self.account)!r})\n_r.GITHUB_ROUTING = _P({str(self.routes)!r})\n"
-                        f"_r.HUGGINGFACE_ROUTING = _P({str(self.bundles)!r})\n_r.HUGGINGFACE_PROOFS = _P({str(self.proofs)!r})\n"
-                        "_r.ROUTES = {'github': _r.GITHUB_ROUTING, 'huggingface': _r.HUGGINGFACE_ROUTING}\n")
+        self.prelude = ("from pathlib import Path as _P\nfrom openmachine_access import rules as _r, sessions as _s\n"
+                        f"_r.account_home = lambda: _P({str(self.account)!r})\n_s.GITHUB_ROUTING = _P({str(self.routes)!r})\n"
+                        f"_s.HUGGINGFACE_ROUTING = _P({str(self.bundles)!r})\n_s.HUGGINGFACE_PROOFS = _P({str(self.proofs)!r})\n"
+                        "_s.ROUTES = {'github': _s.GITHUB_ROUTING, 'huggingface': _s.HUGGINGFACE_ROUTING}\n")
 
     def instances(self, lifetime):
         return json.loads((self.state / "code" / lifetime / "record.json").read_text())["instances"]

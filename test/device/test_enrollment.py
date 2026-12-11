@@ -196,14 +196,14 @@ class NativeEnrollment(unittest.IsolatedAsyncioTestCase):
         return {key: receipt[key] for key in ("device_id", "grant_id", "principal_id", "key_fingerprint")} | {
             "hardware_id": "hardware-A"}
 
-    @unittest.skipIf(sys.platform == "win32", "Unix only")
     async def test_signing_in_again_uses_the_device_in_use_and_deletes_the_candidate(self):
         """Signing in to the same account again keeps its device and deletes the new candidate key."""
         await self.start_login()
         session = self.store.read("native-session.json")
         candidate = key_file(key_fingerprint(session["public_key"]))
         self.assertEqual(self.keys(), {candidate})
-        self.assertEqual((self.store.root / candidate).stat().st_mode & 0o777, 0o600)
+        if sys.platform != "win32":  # Windows keeps no Unix mode
+            self.assertEqual((self.store.root / candidate).stat().st_mode & 0o777, 0o600)
         self.assertEqual(session["listed"], [])
         device = self.approve()
         snapshot = await self.companion.snapshot()

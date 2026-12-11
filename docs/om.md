@@ -128,10 +128,11 @@ a Windows machine's cases.
   that does not cover. A script sent whole (`bash -s`), whose input ends within
   300 ms and 65,536 bytes, is checked as a line.
 - On Windows, `C:\x`, `C:/x` and `/c/x` are one path in a line and in a rule,
-  a name's case and `.exe` do not count, and the string that `cmd /c` or `/k`
-  runs is checked as a line, as is what PowerShell runs after `-Command` or
-  `-CommandWithArgs`, in any prefix or switch form, or, for `powershell`, from
-  its first word that is neither a switch nor a switch's value.
+  a name's case and `.exe` do not count, and what `cmd` runs after its first
+  `/c`, `/k` or `/r`, also glued (`/d/c`, `/cdir`), is checked as a line, as is
+  what PowerShell runs after `-Command` or `-CommandWithArgs`, in any prefix or
+  switch form, or, for `powershell`, from its first word that is neither a
+  switch nor a switch's value, and from the word after a switch that takes one.
 
 ## Logs
 
@@ -204,8 +205,9 @@ broker. No token is on the machine.
 
 From a Core that lists `huggingface` as `include`, while the source's `allow`
 has `huggingface`, each shell or exec session gets the variables below. On
-Windows the broker starts once a request to the Hub has let Windows fetch a
-root it lacks; sessions do not wait for it and get none of them until then.
+Windows the broker starts once a request to the Hub, tried each minute until
+it answers, has let Windows fetch a root it lacks; sessions do not wait for it
+and get none of them until then.
 
 | Variable | Value |
 | --- | --- |
@@ -824,7 +826,8 @@ daemon's socket; only `om uninstall` deletes their files.
 ## Windows
 
 On Windows `om` runs elevated as the account that installed it, with the bash
-Open Machine bundles (`om daemon -login <name> -bash <folder>`). Core admits
+Open Machine bundles (`om daemon -login <name> -bash <folder>`), whose git
+`om skills` runs too. Core admits
 Full access only: a Read only or Workspace key is refused, never converted.
 
 - **Sessions.** Each channel's Core inherits one end of a named pipe that only
@@ -835,14 +838,15 @@ Full access only: a Read only or Workspace key is refused, never converted.
   signals are refused. A command longer than Windows allows is refused before
   it runs, with a hint to send it on stdin.
 - **Environment.** A session gets the account's environment with `HOME`, the
-  bundled bash's folders first on `PATH`, `MSYSTEM=UCRT64` and `PYTHONUTF8=1`.
+  bundled bash's folders first on `PATH`, `MSYSTEM=UCRT64`, `PYTHONUTF8=1`
+  and the account's `MSYS` without `noglob`.
   `MSYS2_ARG_CONV_EXCL` keeps `/p:`, `/t:`, `/m:` and `/v:` arguments as
   Windows programs expect them. When the account uses a proxy, the session
   also gets it as `http_proxy`, `https_proxy` and `no_proxy`.
 - **Proxy.** `om`'s own traffic, its network's included, takes `https_proxy`
   from `om`'s environment, else the account's PAC script or fixed proxy, else
-  goes direct. While that proxy refuses connections, `om` goes direct and tries
-  it again each minute.
+  goes direct. While that proxy refuses connections or does not answer in 5 s,
+  `om` goes direct and tries it again each minute.
 - **State.** `om`'s state is in the profile, under the same names as
   elsewhere. `om` stops with a line that says how to repair it when another
   account can change a state folder. The daemon's socket is a pipe whose name

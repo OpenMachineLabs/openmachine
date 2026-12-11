@@ -220,3 +220,23 @@ func TestSkillsWithoutGit(t *testing.T) {
 		t.Errorf("add with the developer tools: exit %d\n%s", code, errs)
 	}
 }
+
+// recover enters a folder's own files as a new version, which refuses a name Windows cannot
+// store; a folder that holds a version kept before such names were refused is still entered.
+func TestSkillsRecoverUnstorable(t *testing.T) {
+	s := skHome(t)
+	store := ".openmachine/skills/personal/"
+	md := skMD("pdf", "# PDF\n")
+	s.write(store+"pdf/SKILL.md", md)
+	s.write(store+"pdf/a:b.md", "x\n")
+	docx := skMD("docx", "# DOCX\n")
+	id := skID("644", "SKILL.md", docx, "644", "a:b.md", "x\n")
+	for _, dir := range []string{store + ".versions/docx/" + id, store + "docx"} {
+		s.write(dir+"/SKILL.md", docx)
+		s.write(dir+"/a:b.md", "x\n")
+	}
+	out := s.ok("", "recover")
+	if !strings.Contains(out, "pdf: a:b.md cannot be a file name on every machine; rename it. It is left as it is.\n") || !strings.Contains(out, "docx from a folder on this machine\n") {
+		t.Errorf("recover printed:\n%s", out)
+	}
+}

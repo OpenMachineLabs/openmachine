@@ -119,6 +119,26 @@ func TestWindowsSessions(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(h.target, "long")); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("a command too long for Windows ran: %v", err)
 		}
+		// A terminal starts once: a shell sent after a start that failed starts nothing.
+		hosts := ptyHosts(t)
+		ch, _ = channel(t, h.dial(t))
+		send(t, ch, "pty-req", ssh.Marshal(struct {
+			Term                      string
+			Cols, Rows, Width, Height uint32
+			Modes                     string
+		}{"xterm", 80, 24, 0, 0, ""}))
+		ch.SendRequest("exec", false, ssh.Marshal(struct{ Command string }{strings.Repeat("x", 32768)}))
+		ch.SendRequest("shell", false, nil)
+		time.Sleep(3 * time.Second)
+		for _, pid := range ptyHosts(t) {
+			if p, err := windows.OpenProcess(windows.SYNCHRONIZE, false, pid); err == nil && !slices.Contains(hosts, pid) {
+				if ev, _ := windows.WaitForSingleObject(p, 30000); ev != windows.WAIT_OBJECT_0 {
+					t.Errorf("a shell after a terminal's failed start left pty-host %d running", pid)
+					windows.TerminateProcess(p, 1)
+				}
+				windows.CloseHandle(p)
+			}
+		}
 		// A file the command creates is the account's, not Administrators'.
 		if _, errout, code := output(t, h.command("ssh", "target.om", "cd && printf x > owned"), ""); code != 0 {
 			t.Fatalf("ssh target.om: exit %d, %s", code, errout)
@@ -185,6 +205,11 @@ func TestWindowsSessions(t *testing.T) {
 			t.Errorf("HOME, PATH's first two folders, cmd //c echo /p:x, PYTHONUTF8 and a PATH entry added later = %q, %s, exit %d; want %q",
 				got, errout, code, want)
 		}
+		// The account's MSYS keeps its options but noglob, with which the runtime would split a quoted argument.
+		accountEnv(t, "MSYS", "winsymlinks:nativestrict noglob")
+		if out, errout, code := output(t, h.command("ssh", "target.om", `printf '%s|' "a b" "$MSYS"`), ""); out != "a b|winsymlinks:nativestrict|" || code != 0 {
+			t.Errorf("with MSYS=noglob a quoted argument and MSYS = %q, %s, exit %d", out, errout, code)
+		}
 	})
 
 	t.Run("ssh config", func(t *testing.T) {
@@ -242,7 +267,8 @@ func TestWindowsSessions(t *testing.T) {
 		shown := len(term.out.String())
 		send(t, term.ch, "signal", ssh.Marshal(struct{ Signal string }{"INT"}))
 		// An interrupt drops what was typed before bash reads it, as in any terminal: type at its next prompt.
-		waitFor(t, 30*time.Second, "a prompt after INT", func() bool { return strings.Contains(term.out.String()[shown:], "$ ") })
+		// The prompt's last line is $, which Windows 10 draws with no space after it.
+		waitFor(t, 30*time.Second, "a prompt after INT", func() bool { return strings.Contains(term.out.String()[shown:], "\n$") })
 		term.run(t, "echo woke-$((6*7))", "woke-42")
 		// A disconnect ends the shell with 129, while its & job and its foreground command keep running, and
 		// pty-host exits once both have ended.
@@ -527,6 +553,26 @@ func anonymously(f func() error) error {
 
 // msys is how Git for Windows' programs name the Windows path p: /c/Users/... for C:\Users\....
 func msys(p string) string { return "/" + strings.ToLower(p[:1]) + filepath.ToSlash(p[2:]) }
+
+// accountEnv sets the account's own variable name in the registry to value until t ends.
+func accountEnv(t *testing.T, name, value string) {
+	k, err := registry.OpenKey(registry.CURRENT_USER, "Environment", registry.QUERY_VALUE|registry.SET_VALUE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { k.Close() })
+	switch old, _, err := k.GetStringValue(name); {
+	case errors.Is(err, registry.ErrNotExist):
+		t.Cleanup(func() { k.DeleteValue(name) })
+	case err != nil:
+		t.Fatal(err)
+	default:
+		t.Cleanup(func() { k.SetStringValue(name, old) })
+	}
+	if err := k.SetStringValue(name, value); err != nil {
+		t.Fatal(err)
+	}
+}
 
 // addPath adds dir to the account's own PATH in the registry until t ends, and returns it.
 func addPath(t *testing.T, dir string) string {

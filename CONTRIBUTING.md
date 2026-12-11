@@ -34,7 +34,7 @@ git remote add upstream https://github.com/OpenMachineLabs/openmachine.git
 git fetch upstream main
 git switch -c fix/your-change upstream/main
 
-python3 -m venv .venv
+python3 -m venv .venv  # on Windows: py -m venv .venv
 . .venv/bin/activate  # on Windows: . .venv/Scripts/activate
 python -m pip install -r requirements.lock -r device/requirements.lock
 ```

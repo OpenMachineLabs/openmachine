@@ -132,7 +132,7 @@ func SessionProxy(env []string) (add []string, notice string) {
 }
 
 // proxyRefuses reports whether the proxy at addr refuses TCP connections: for ProxyRetry after it refused one,
-// and otherwise when a new connection is refused.
+// and otherwise when a new connection is refused or not answered in 5 s.
 func proxyRefuses(addr string) bool {
 	proxyRefusals.Lock()
 	recent := time.Since(proxyRefusals.at[addr]) < ProxyRetry
@@ -145,7 +145,8 @@ func proxyRefuses(addr string) bool {
 	if err == nil {
 		c.Close()
 	}
-	if !errors.Is(err, windows.WSAECONNREFUSED) {
+	var ne net.Error
+	if !errors.Is(err, windows.WSAECONNREFUSED) && !(errors.As(err, &ne) && ne.Timeout()) {
 		return false
 	}
 	proxyRefusals.Lock()

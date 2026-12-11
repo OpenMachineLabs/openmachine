@@ -1,6 +1,7 @@
 """Code session requests, capabilities and lifetime profile rules."""
 
 import json
+import os
 from pathlib import Path
 import sys
 import unittest
@@ -65,6 +66,15 @@ class RequestTests(unittest.TestCase):
                 self.assertEqual((caught.exception.code, caught.exception.effect), ("request_invalid", "known_no_effect"))
         with self.assertRaises(Fault):
             sessions.parse(b" " * (sessions.MAX_REQUEST + 1))
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows only")
+    def test_github_routing_names_the_root_om_exe_on_windows(self):
+        root = os.path.join(os.environ["ProgramFiles"], "OpenMachine", "om.exe").replace("\\", "/")
+        self.assertEqual(self.parse(VALID | {"github": GITHUB | {"client": root}}).github.client, root)
+        for client in (root.replace("/", "\\"), "C:/om/om.exe", "/opt/om/om"):
+            with self.subTest(client=client), self.assertRaises(Fault) as caught:
+                self.parse(VALID | {"github": GITHUB | {"client": client}})
+            self.assertEqual((caught.exception.code, caught.exception.effect), ("request_invalid", "known_no_effect"))
 
     @unittest.skipIf(sys.platform == "win32", "Unix only")
     def test_github_routing_carries_exactly_its_variables_and_one_file_of_the_routing_folder(self):

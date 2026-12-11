@@ -3,11 +3,14 @@ package daemon
 import (
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/OpenMachineLabs/openmachine/daemon"
 	"golang.org/x/sys/windows"
@@ -99,5 +102,28 @@ func TestMemoryAccountHomeOnWindows(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	if home, err := daemon.AccountHome(); err != nil || profile == "" || !strings.EqualFold(home, profile) {
 		t.Errorf("the account's home is %q, %v; want %q", home, err, profile)
+	}
+}
+
+// A file another program holds open for a moment, which Windows lets no rename replace, still
+// takes the stub forget wrote on another machine: the pull waits for it.
+func TestMemorySyncStubOverOpenFile(t *testing.T) {
+	t.Parallel()
+	n := memNet(t, "dev_1", "dev_2")
+	a, b := n.machines[0], n.machines[1]
+	id := a.mem().new(memDoc(memNote), "record")
+	n.converge("the file on both machines", func() bool { return len(b.stored()) == 1 && n.alike(a, b) })
+	path := slices.Collect(maps.Keys(a.stored()))[0]
+	f, err := os.Open(a.path(".openmachine/memory/" + path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(1500*time.Millisecond, func() { f.Close() })
+	if code, _, errs := b.mem().run("", "forget", id, "--author", "bella", "--reason", "asked to"); code != 0 {
+		t.Fatalf("forget: %s", errs)
+	}
+	n.converge("the stub on A", func() bool { return n.alike(a, b) })
+	if slices.ContainsFunc(n.cloud.memReports("dev_1"), func(r *scMemReport) bool { return r.Failed["dev_2"] != "" }) {
+		t.Errorf("A's copy of the stub failed while its file was open")
 	}
 }

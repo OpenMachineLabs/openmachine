@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -815,39 +816,57 @@ func (r *reader) inside(c *command, depth int) (made []*command) {
 		mark(1)
 		r.read(strings.Join(words[1:], " "), depth+1, nil)
 	} else if c.windows && (own == "cmd" || own == "powershell" || own == "pwsh") {
-		if at := ran(own, words); at > 0 {
+		if at, lines := ran(own, words); lines != nil {
 			mark(at)
-			r.read(strings.ReplaceAll(strings.Join(words[at:], " "), `\`, `\\`), depth+1, nil) // cmd and PowerShell keep a \
+			for _, line := range lines {
+				r.read(strings.ReplaceAll(line, `\`, `\\`), depth+1, nil) // cmd and PowerShell keep a \
+			}
 		}
 	}
 	return made
 }
 
-// ran returns where the string cmd or PowerShell runs begins in words, or 0:
-// after cmd's /c or /k, or after a prefix of PowerShell's -CommandWithArgs, or, for
-// powershell, at its first word that is no parameter or a parameter's value.
-func ran(own string, words []string) int {
+// cmdRuns is cmd's switch that runs what follows it: /c, /k or /r, which cmd finds anywhere, also
+// glued to other switches (/d/c) or to the command (/cdir).
+var cmdRuns = regexp.MustCompile(`(?i)/[ckr]`)
+
+// ran returns the strings cmd or PowerShell may run, and the word the first begins in: what follows
+// cmd's first cmdRuns, or a prefix of PowerShell's -CommandWithArgs, or, for powershell, its first word
+// that is no parameter or a parameter's value. The word after a parameter that takes a value may begin
+// one too, as Windows PowerShell 5.1 reads -s as -Sta, which takes none.
+func ran(own string, words []string) (at int, lines []string) {
+	from := func(k int, first string) {
+		if lines == nil {
+			at = k
+		}
+		lines = append(lines, strings.Join(append([]string{first}, words[k+1:]...), " "))
+	}
 	for k := 1; k < len(words); k++ {
 		w := strings.Map(lower, words[k])
 		name, param := psParameter(w)
 		switch {
 		case own == "cmd":
-			if w == "/c" || w == "/k" || w == "//c" || w == "//k" {
-				return k + 1
+			if m := cmdRuns.FindStringIndex(words[k]); m != nil {
+				from(k, words[k][m[1]:])
+				return at, lines
 			}
 		case !param:
 			if own == "powershell" {
-				return k
+				from(k, words[k])
 			}
-			return 0 // pwsh's first such word is a script
+			return at, lines // pwsh's first such word is a script
 		case strings.HasPrefix("commandwithargs", name) || name == "cwa":
-			return k + 1
+			if k+1 < len(words) {
+				from(k+1, words[k+1])
+			}
+			return at, lines
 		case k+1 < len(words) && !isPSParameter(words[k+1]) &&
 			slices.ContainsFunc(psValues, func(p string) bool { return strings.HasPrefix(p, name) }):
+			from(k+1, words[k+1])
 			k++
 		}
 	}
-	return 0
+	return at, lines
 }
 
 // psParameter returns the name in w and whether w is a PowerShell parameter:

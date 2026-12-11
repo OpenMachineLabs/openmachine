@@ -392,7 +392,7 @@ type session struct {
 	ch                 ssh.Channel
 	input              io.Reader // the command's: ch, after what was held of it
 	held               net.Conn  // the pipe ch's input is held in, when it is
-	stopped            bool      // a rule stopped it, and it starts nothing
+	stopped            bool      // it starts nothing more: a rule stopped it, or its terminal started once
 	env                map[string]string
 	term               string
 	tty                *pty     // its terminal, when requested
@@ -497,6 +497,7 @@ func (s *session) start(r *ssh.Request, kind, command string) {
 	// may send a script only after the reply. Report a launch error as its
 	// result, including Core's effect classification, and a stop as a rule's.
 	r.Reply(true, nil)
+	s.stopped = s.tty != nil // a failed start closed the terminal
 	if err := s.launch(kind, command); err != nil {
 		message, status := fmt.Sprintf("om: %v\r\n", err), uint32(255)
 		if stop := (*Stop)(nil); errors.As(err, &stop) {

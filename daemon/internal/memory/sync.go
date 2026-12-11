@@ -711,7 +711,7 @@ func (p *Pull) write(path string, data []byte) (bool, error) {
 		return false, err
 	}
 	defer r.Remove(temporary)
-	if err := r.Rename(temporary, path); err != nil {
+	if err := fsys.RenameIn(r, temporary, path); err != nil {
 		return false, err
 	} else if runtime.GOOS == "windows" {
 		return true, nil // Windows cannot flush a folder

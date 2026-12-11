@@ -177,6 +177,11 @@ func (c *command) candidate(name string) (*version, *refusal) {
 				}
 			}
 		}
+		if most == 0 { // the folder's own files are a new version
+			if v, refused = fresh(name, files); refused != nil {
+				return nil, refused
+			}
+		}
 	}
 	v.source = source{Type: "dir", Path: c.work(name)}
 	if _, ok := v.metadata["openmachine-sources"]; ok {

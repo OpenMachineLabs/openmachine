@@ -127,7 +127,6 @@ class ConnectionStates(IntentFixture, unittest.TestCase):
         self.update(device=self.config["device"], server="https://staging.example")
         self.assertNotEqual(owner.binding(), binding)
 
-    @unittest.skipIf(sys.platform == "win32", "Unix only")
     def test_each_state_in_order(self):
         self.update(enabled=True)
         self.assertEqual(self.state(), ("ready", None))
@@ -159,10 +158,11 @@ class ConnectionStates(IntentFixture, unittest.TestCase):
         # off and error come first.
         self.intent(False, 2)
         self.assertEqual(self.state(), ("off", None))
-        self.path.chmod(0o644)
-        self.assertEqual(self.state(), ("error", "remote_access_invalid"))
-        current = Companion(self.store).connection()["remote_access"]
-        self.assertEqual((current["enabled"], current["admission_blocked"]), (False, True))
+        if sys.platform != "win32":  # Windows keeps no Unix mode
+            self.path.chmod(0o644)
+            self.assertEqual(self.state(), ("error", "remote_access_invalid"))
+            current = Companion(self.store).connection()["remote_access"]
+            self.assertEqual((current["enabled"], current["admission_blocked"]), (False, True))
 
     def test_connector_stopped_follows_enabled_and_admission_follows_ready(self):
         for enabled, intent, stopped, blocked in ((True, True, False, False), (False, True, True, True),

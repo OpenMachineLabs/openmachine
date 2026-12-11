@@ -225,6 +225,19 @@ func TestOwnProxyGoesDirectWhileTheProxyRefusesAndRetriesIt(t *testing.T) {
 	}
 }
 
+// A proxy that does not answer in 5 s counts as one that refuses, for as long.
+func TestOwnProxyGoesDirectWhileTheProxyDoesNotAnswer(t *testing.T) {
+	noProxyEnvironment(t)
+	useProxySettings(t, proxyDirect|proxyFixed, "192.0.2.1:9", "", "") // TEST-NET-1, which nothing answers
+	if got := ownProxy(t, cloudTarget); got != "" {
+		t.Fatalf("a proxy that does not answer gave %q", got)
+	}
+	start := time.Now()
+	if got := ownProxy(t, cloudTarget); got != "" || time.Since(start) > time.Second {
+		t.Fatalf("the next request gave %q after %v", got, time.Since(start))
+	}
+}
+
 func TestCloudClientSendsTheProxyItsUserAndPassword(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

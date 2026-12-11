@@ -45,7 +45,8 @@ func group(*exec.Cmd) {}
 
 // environment is a session's environment, and Core's: the account's own,
 // made from its token so that PATH changes since om started reach new
-// sessions, with the bundled bash first on PATH.
+// sessions, with the bundled bash first on PATH and its MSYS without noglob,
+// with which the runtime would split a quoted argument.
 func (c Core) environment() ([]string, error) {
 	var token windows.Token
 	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_QUERY|windows.TOKEN_DUPLICATE, &token); err != nil {
@@ -74,6 +75,11 @@ func (c Core) environment() ([]string, error) {
 		return slices.ContainsFunc(set, func(s string) bool { return strings.EqualFold(name, s[:strings.IndexByte(s, '=')]) })
 	})
 	path = filepath.Join(c.Bash, `ucrt64\bin`) + ";" + filepath.Join(c.Bash, `usr\bin`) + ";" + path
+	for i, kv := range env {
+		if name, value, _ := strings.Cut(kv, "="); strings.EqualFold(name, "MSYS") {
+			env[i] = name + "=" + strings.Join(slices.DeleteFunc(strings.Fields(value), func(o string) bool { return strings.EqualFold(o, "noglob") }), " ")
+		}
+	}
 	return append(append(env, "PATH="+path), set...), nil
 }
 

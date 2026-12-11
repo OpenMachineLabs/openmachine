@@ -195,6 +195,7 @@ func TestHosts(t *testing.T) {
 		for host, want := range map[string][]string{"gpu-01.acme.om": {"user root\n", "hostkeyalias dev-team.om\n", proxy + "gpu-01.acme.om\n"},
 			"gpu-01.other.om": {proxy + ".om\n"}} {
 			out, err := exec.Command(ssh, "-G", "-F", filepath.Join(state, "ssh_config"), host).Output()
+			out = bytes.ReplaceAll(out, []byte("\r\n"), []byte("\n")) // as Windows' own ssh ends its lines
 			for _, w := range want {
 				if err != nil || !bytes.Contains(out, []byte(w)) {
 					t.Errorf("ssh -G %s: %v, missing %q", host, err, w)

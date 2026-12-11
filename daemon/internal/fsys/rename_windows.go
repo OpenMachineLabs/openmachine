@@ -12,11 +12,16 @@ import (
 // Rename is os.Rename, which replaces a read-only file as on Unix, retried
 // for up to 2 s while another program has the file open without sharing its
 // deletion, as antivirus and indexers do.
-func Rename(from, to string) error {
+func Rename(from, to string) error { return replace(os.Rename, os.Chmod, from, to) }
+
+// RenameIn is Rename inside r.
+func RenameIn(r *os.Root, from, to string) error { return replace(r.Rename, r.Chmod, from, to) }
+
+func replace(rename func(from, to string) error, chmod func(string, os.FileMode) error, from, to string) error {
 	return retry(func() error {
-		err := os.Rename(from, to)
+		err := rename(from, to)
 		if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
-			os.Chmod(to, 0o600) // Windows replaces no read-only file
+			chmod(to, 0o600) // Windows replaces no read-only file
 		}
 		return err
 	})

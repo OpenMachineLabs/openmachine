@@ -357,6 +357,11 @@ func TestLogQueue(t *testing.T) {
 		if records, _ := held(t, l); len(records) != 2 || records[0].Type != "boot" || records[1].Type != "start" {
 			t.Fatalf("the queue holds %+v", records)
 		}
+		// Nor can one be once the log stops, as om ends.
+		l.Stop()
+		if err := v.Write(daemon.Record{Type: "start", Kind: "shell"}); err == nil {
+			t.Fatal("a start after the log stopped returned no error")
+		}
 	})
 }
 

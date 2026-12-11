@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OpenMachineLabs/openmachine/daemon"
 	"golang.org/x/sys/windows"
 )
 
@@ -119,5 +120,32 @@ func TestSkillsLinksAreJunctions(t *testing.T) {
 		if info, err := os.Lstat(s.path(name)); err != nil || info.Mode().Type() != fs.ModeIrregular || s.link(name) != s.path(".openmachine/skills/personal/pdf") {
 			t.Errorf("%s: %v, to %q; want a junction to the working copy", name, err, s.link(name))
 		}
+	}
+}
+
+// This test binary answers om skills too, in the home it is given.
+func init() {
+	om["skills"] = func(args []string) int {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
+		return daemon.Skills("om", home, home, args, os.Stdin, os.Stdout, os.Stderr)
+	}
+}
+
+// An installed om runs the git of the bash installed beside it, which sessions find first on
+// PATH, not the git on its own PATH.
+func TestSkillsRunTheBundledGit(t *testing.T) {
+	s := skHome(t)
+	om := s.program("versions/1/connector/om", "")
+	os.Remove(s.path("versions/1/connector/om.sh")) // with no script beside it, the copy answers as om
+	s.program("versions/1/bash/ucrt64/bin/git", "echo \"$*\" >> "+filepath.ToSlash(s.path("git.log"))+"\n")
+	cmd := exec.Command(om, "skills", "add", "https://git.example.com/team/skills.git")
+	cmd.Env = append(os.Environ(), "USERPROFILE="+s.home, "HOME="+s.home)
+	out, _ := cmd.CombinedOutput()
+	if log, _ := os.ReadFile(s.path("git.log")); !strings.Contains(string(log), "init") {
+		t.Errorf("om skills add ran no git of its bash; it printed:\n%s", out)
 	}
 }

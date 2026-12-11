@@ -303,7 +303,7 @@ func random() string {
 // append writes r to the queue, opening it first if an earlier try failed. It requires l.mu.
 func (l *Log) append(r Record) error {
 	if !l.started {
-		return nil
+		return errors.New("the log has stopped")
 	}
 	err := l.open()
 	if err == nil {

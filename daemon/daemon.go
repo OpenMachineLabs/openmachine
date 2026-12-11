@@ -295,7 +295,7 @@ func (d *daemon) readCore(ctx context.Context) {
 			}
 		} else {
 			d.authority.Core(caps.Version, caps.Policies)
-			d.route(caps)
+			d.route(ctx, caps)
 		}
 		if first {
 			// Sessions waited for the routing the first answer starts, not for a Core that gives none.
@@ -311,15 +311,15 @@ func (d *daemon) readCore(ctx context.Context) {
 // then follows the om Core names for restricted sessions. It starts the
 // Hugging Face broker once, for a Core that takes its environment, and follows
 // whether Core takes a team's machine.
-func (d *daemon) route(caps coreCapabilities) {
+func (d *daemon) route(ctx context.Context, caps coreCapabilities) {
 	d.githubMu.Lock()
 	start := caps.HuggingFace == "include" && d.hf == nil && !d.hfStarts
 	d.hfStarts = d.hfStarts || start
 	d.githubMu.Unlock()
 	if start && runtime.GOOS == "windows" {
-		go d.startHuggingFace() // it asks the Hub first, for up to 30 s, which sessions do not wait for
+		go d.startHuggingFace(ctx) // it asks the Hub first, for up to 30 s, which sessions do not wait for
 	} else if start {
-		d.startHuggingFace()
+		d.startHuggingFace(ctx)
 	}
 	d.githubMu.Lock()
 	defer d.githubMu.Unlock()
@@ -343,17 +343,30 @@ func (d *daemon) route(caps coreCapabilities) {
 	d.github = &githubRouting{b, client, caps.Client}
 }
 
+// HubRetry is how often om on Windows tries again to start the Hugging Face broker, which asks the Hub
+// first; tests shorten it.
+var HubRetry = time.Minute
+
 // startHuggingFace starts the Hugging Face broker outside the lock that
-// sessions take; after a failure, Core's next answer starts it again.
-func (d *daemon) startHuggingFace() {
-	hf, err := NewHuggingFace(d.id.Origin, d.id.DeviceID, d.id.Key, CloudClient, d.device.Dir, d.state.path("huggingface-routing"),
-		d.state.path("huggingface-proofs"), d.passBinding)
-	if err != nil {
-		log.Printf("native: Hugging Face broker: %v", err)
+// sessions take; after a failure, Core's next answer starts it again, or on
+// Windows the next HubRetry.
+func (d *daemon) startHuggingFace(ctx context.Context) {
+	for {
+		hf, err := NewHuggingFace(d.id.Origin, d.id.DeviceID, d.id.Key, CloudClient, d.device.Dir, d.state.path("huggingface-routing"),
+			d.state.path("huggingface-proofs"), d.passBinding)
+		if err != nil {
+			log.Printf("native: Hugging Face broker: %v", err)
+			if runtime.GOOS == "windows" {
+				if sleep(ctx, HubRetry); ctx.Err() == nil {
+					continue
+				}
+			}
+		}
+		d.githubMu.Lock()
+		d.hf, d.hfStarts = hf, false
+		d.githubMu.Unlock()
+		return
 	}
-	d.githubMu.Lock()
-	d.hf, d.hfStarts = hf, false
-	d.githubMu.Unlock()
 }
 
 // githubRouting returns the broker for shell and exec sessions once Core said it takes their Git
