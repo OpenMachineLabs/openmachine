@@ -865,7 +865,7 @@ Full access only: a Read only or Workspace key is refused, never converted.
   The card names Windows and adds a Shell, a Tips and a Screen line.
 - **Blocked files.** When Smart App Control or an App Control policy blocks a
   file a session's program loads or starts, that session's stderr says so,
-  once per file. `om` reads it from Code Integrity's event 3077 and skips
+  once per file. `om` learns of each block from Code Integrity's event 3077 and skips
   Windows' own policies and other accounts' programs. The socket's `status`
   reply gives the last such line as `blocked`, or null.
 
@@ -879,7 +879,7 @@ SmartScreen and Windows Security.
 | --- | --- | --- |
 | `om screen status` | The screen's state, and whether an administrator prompt waits | Works |
 | `om screen windows` | Visible windows, front first: ID, PID, program, size, title | Works |
-| `om screen shot [ID] > a.png` | A PNG of the whole screen, or of one window | One window only |
+| `om screen shot [ID] > shot.png` | A PNG of the whole screen, or of one window | One window only |
 | `om screen press ID TEXT` | Presses the window's standard button with that text | Works |
 | `om screen click ID X Y` | Clicks at X, Y of the window's shot | Refused |
 | `om screen key ID KEY…` | Presses keys such as `enter`, `esc`, `f5`, `ctrl+s`, `alt+f4` | Refused |

@@ -26,7 +26,7 @@ var (
 )
 
 // blocks are the sessions running now, each with its job and stderr, and the
-// last T13 line om said.
+// last blocked-file line om said.
 var blocks struct {
 	sync.Mutex
 	live map[*blockTarget]struct{}
@@ -41,7 +41,7 @@ type blockTarget struct {
 	told   map[string]bool
 }
 
-// watchBlocks says T13 for each file Smart App Control or an App Control policy
+// watchBlocks says which file Smart App Control or an App Control policy
 // blocks, from the Code Integrity log's events 3077, which need no elevation.
 func watchBlocks(ctx context.Context) {
 	signal, err := windows.CreateEvent(nil, 0, 0, nil)
@@ -99,11 +99,11 @@ func renderEvent(e uintptr) ([]byte, error) {
 	return []byte(windows.UTF16ToString(buf)), nil
 }
 
-// ReportBlock says T13 for one Code Integrity event 3077, given as its XML: once
-// per file to the stderr of the session whose job holds the process that
-// loaded or started it, and as the last one for om status. It skips Windows'
-// own policies and other accounts' processes, which no agent of this account
-// ran.
+// ReportBlock says which file one Code Integrity event 3077, given as its XML,
+// names: once per file to the stderr of the session whose job holds the
+// process that loaded or started it, and as the last one for om status. It
+// skips Windows' own policies and other accounts' processes, which no agent of
+// this account ran.
 func ReportBlock(event []byte) {
 	var e struct {
 		System struct {
@@ -159,18 +159,18 @@ func ReportBlock(event []byte) {
 	}
 	blocks.Unlock()
 	if tell != nil {
-		tell.WriteString(line + "\r\n") // after the session ends, to a closed file
+		tell.WriteString(line + "\r\n") // fails harmlessly if the session's stderr closed meanwhile
 	}
 }
 
-// LastBlock is the last T13 line om said, or "".
+// LastBlock is the last blocked-file line om said, or "".
 func LastBlock() string {
 	blocks.Lock()
 	defer blocks.Unlock()
 	return blocks.last
 }
 
-// addStatus adds the last T13 line to the socket's status, as blocked, null
+// addStatus adds the last blocked-file line to the socket's status, as blocked, null
 // before the first.
 func addStatus(reply map[string]any) {
 	if last := LastBlock(); last != "" {
@@ -180,7 +180,7 @@ func addStatus(reply map[string]any) {
 	}
 }
 
-// watchSession sends T13 for programs in job to stderr until the returned
+// watchSession sends blocked-file lines for programs in job to stderr until the returned
 // function runs; it keeps its own handles to both.
 func watchSession(job windows.Handle, stderr *os.File) (func(), error) {
 	self := windows.CurrentProcess()

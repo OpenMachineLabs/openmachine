@@ -102,14 +102,14 @@ func (t *pty) attach(shell windows.Handle, host int) error {
 }
 
 // launched is a session's command, which Core started and om opened by its
-// process ID, and what ends T13 on the session's stderr.
+// process ID, and what ends blocked-file lines on the session's stderr.
 type launched struct {
 	process windows.Handle
 	unwatch func()
 }
 
 // wait waits for the command and returns its exit code; Windows has no exit
-// signal. Then the session's stderr gets no more T13.
+// signal. Then the session's stderr gets no more blocked-file lines.
 func (c *launched) wait() (status int, signal string, dumped bool) {
 	windows.WaitForSingleObject(c.process, windows.INFINITE)
 	c.unwatch()

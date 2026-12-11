@@ -25,38 +25,37 @@ const (
 )
 
 var (
-	user32                = windows.NewLazySystemDLL("user32.dll")
-	gdi32                 = windows.NewLazySystemDLL("gdi32.dll")
-	wtsapi32              = windows.NewLazySystemDLL("wtsapi32.dll")
-	setDpiAwareness       = user32.NewProc("SetProcessDpiAwarenessContext")
-	getWindowText         = user32.NewProc("GetWindowTextW")
-	getWindowRect         = user32.NewProc("GetWindowRect")
-	getSystemMetrics      = user32.NewProc("GetSystemMetrics")
-	getAncestor           = user32.NewProc("GetAncestor")
-	isIconic              = user32.NewProc("IsIconic")
-	showWindow            = user32.NewProc("ShowWindow")
-	setForegroundWindow   = user32.NewProc("SetForegroundWindow")
-	setCursorPos          = user32.NewProc("SetCursorPos")
-	sendInput             = user32.NewProc("SendInput")
-	postMessage           = user32.NewProc("PostMessageW")
-	openInputDesktop      = user32.NewProc("OpenInputDesktop")
-	closeDesktop          = user32.NewProc("CloseDesktop")
-	getUserObjectInfo     = user32.NewProc("GetUserObjectInformationW")
-	getDC                 = user32.NewProc("GetDC")
-	releaseDC             = user32.NewProc("ReleaseDC")
-	printWindow           = user32.NewProc("PrintWindow")
-	createCompatibleDC    = gdi32.NewProc("CreateCompatibleDC")
-	createCompatibleBmp   = gdi32.NewProc("CreateCompatibleBitmap")
-	selectObject          = gdi32.NewProc("SelectObject")
-	bitBlt                = gdi32.NewProc("BitBlt")
-	getDIBits             = gdi32.NewProc("GetDIBits")
-	deleteObject          = gdi32.NewProc("DeleteObject")
-	deleteDC              = gdi32.NewProc("DeleteDC")
-	wtsQuerySession       = wtsapi32.NewProc("WTSQuerySessionInformationW")
-	wtsFreeMemory         = wtsapi32.NewProc("WTSFreeMemory")
-	enumerated            []windows.HWND // what enumerate found; om screen runs on one goroutine
-	enumerate             = windows.NewCallback(func(h windows.HWND, _ uintptr) uintptr { enumerated = append(enumerated, h); return 1 })
-	errNoDesktopForScreen = errors.New("no input desktop")
+	user32              = windows.NewLazySystemDLL("user32.dll")
+	gdi32               = windows.NewLazySystemDLL("gdi32.dll")
+	wtsapi32            = windows.NewLazySystemDLL("wtsapi32.dll")
+	setDpiAwareness     = user32.NewProc("SetProcessDpiAwarenessContext")
+	getWindowText       = user32.NewProc("GetWindowTextW")
+	getWindowRect       = user32.NewProc("GetWindowRect")
+	getSystemMetrics    = user32.NewProc("GetSystemMetrics")
+	getAncestor         = user32.NewProc("GetAncestor")
+	isIconic            = user32.NewProc("IsIconic")
+	showWindow          = user32.NewProc("ShowWindow")
+	setForegroundWindow = user32.NewProc("SetForegroundWindow")
+	setCursorPos        = user32.NewProc("SetCursorPos")
+	sendInput           = user32.NewProc("SendInput")
+	postMessage         = user32.NewProc("PostMessageW")
+	openInputDesktop    = user32.NewProc("OpenInputDesktop")
+	closeDesktop        = user32.NewProc("CloseDesktop")
+	getUserObjectInfo   = user32.NewProc("GetUserObjectInformationW")
+	getDC               = user32.NewProc("GetDC")
+	releaseDC           = user32.NewProc("ReleaseDC")
+	printWindow         = user32.NewProc("PrintWindow")
+	createCompatibleDC  = gdi32.NewProc("CreateCompatibleDC")
+	createCompatibleBmp = gdi32.NewProc("CreateCompatibleBitmap")
+	selectObject        = gdi32.NewProc("SelectObject")
+	bitBlt              = gdi32.NewProc("BitBlt")
+	getDIBits           = gdi32.NewProc("GetDIBits")
+	deleteObject        = gdi32.NewProc("DeleteObject")
+	deleteDC            = gdi32.NewProc("DeleteDC")
+	wtsQuerySession     = wtsapi32.NewProc("WTSQuerySessionInformationW")
+	wtsFreeMemory       = wtsapi32.NewProc("WTSFreeMemory")
+	enumerated          []windows.HWND // what enumerate found; om screen runs on one goroutine
+	enumerate           = windows.NewCallback(func(h windows.HWND, _ uintptr) uintptr { enumerated = append(enumerated, h); return 1 })
 )
 
 // Screen runs om screen: it reads and drives this Windows session's desktop
@@ -183,7 +182,7 @@ func Screen(args []string, stdout, stderr *os.File) int {
 
 // screenState is what this session's screen lets om screen do.
 type screenState struct {
-	line   string // T16's line
+	line   string // what om screen status prints first
 	usable bool   // a whole-screen shot, click, key and type can work
 	locked bool
 	prompt bool // an administrator prompt waits on the secure desktop
@@ -404,7 +403,7 @@ func ParseKeys(name string) ([]keyInput, error) {
 	for _, m := range parts[:len(parts)-1] {
 		vk, ok := modifiers[m]
 		if !ok {
-			return nil, fmt.Errorf("%q is not ctrl, alt, shift or win, in %q", m, name)
+			return nil, fmt.Errorf("%q in %q is not ctrl, alt, shift or win.", m, name)
 		}
 		held = append(held, vk)
 	}
@@ -420,7 +419,7 @@ func ParseKeys(name string) ([]keyInput, error) {
 	case strings.HasPrefix(last, "f") && err == nil && n >= 1 && n <= 24:
 		vk = uint16(0x70 + n - 1)
 	default:
-		return nil, fmt.Errorf("unknown key %q", name)
+		return nil, fmt.Errorf("%q is not a key such as enter, f5, a or ctrl+s.", name)
 	}
 	held = append(held, vk)
 	const extendedKey, up = 0x0001, 0x0002
@@ -455,6 +454,10 @@ func typed(text string) []keyInput {
 // shot is the whole screen, or h's window drawn with its full content, at its
 // own pixels.
 func shot(h windows.HWND) (*img.RGBA, error) {
+	failed := errors.New("Windows could not copy the screen")
+	if h != 0 {
+		failed = fmt.Errorf("Windows could not draw window %d", h)
+	}
 	var x, y, w, height int32
 	if h == 0 {
 		const left, top, width, tall = 76, 77, 78, 79 // the virtual screen, every monitor
@@ -467,30 +470,30 @@ func shot(h windows.HWND) (*img.RGBA, error) {
 		w, height = r.Right-r.Left, r.Bottom-r.Top
 	}
 	if w <= 0 || height <= 0 {
-		return nil, errNoDesktopForScreen
+		return nil, failed
 	}
 	screen, _, _ := getDC.Call(0)
 	if screen == 0 {
-		return nil, errNoDesktopForScreen
+		return nil, failed
 	}
 	defer releaseDC.Call(0, screen)
 	dc, _, _ := createCompatibleDC.Call(screen)
 	defer deleteDC.Call(dc)
 	bmp, _, _ := createCompatibleBmp.Call(screen, uintptr(w), uintptr(height))
 	if dc == 0 || bmp == 0 {
-		return nil, errors.New("Windows could not make a bitmap of that size")
+		return nil, failed
 	}
 	defer deleteObject.Call(bmp)
 	selectObject.Call(dc, bmp)
 	if h == 0 {
 		const srcCopy, captureBlt = 0x00CC0020, 0x40000000
-		if ok, _, err := bitBlt.Call(dc, 0, 0, uintptr(w), uintptr(height), screen, uintptr(x), uintptr(y), srcCopy|captureBlt); ok == 0 {
-			return nil, err
+		if ok, _, _ := bitBlt.Call(dc, 0, 0, uintptr(w), uintptr(height), screen, uintptr(x), uintptr(y), srcCopy|captureBlt); ok == 0 {
+			return nil, failed
 		}
 	} else {
 		const renderFullContent = 2
-		if ok, _, err := printWindow.Call(uintptr(h), dc, renderFullContent); ok == 0 {
-			return nil, err
+		if ok, _, _ := printWindow.Call(uintptr(h), dc, renderFullContent); ok == 0 {
+			return nil, failed
 		}
 	}
 	header := struct {
@@ -502,8 +505,8 @@ func shot(h windows.HWND) (*img.RGBA, error) {
 		used, important      uint32
 	}{size: 40, width: w, height: -height, planes: 1, bits: 32} // top-down, BGRA
 	pic := img.NewRGBA(img.Rect(0, 0, int(w), int(height)))
-	if n, _, err := getDIBits.Call(dc, bmp, 0, uintptr(height), uintptr(unsafe.Pointer(&pic.Pix[0])), uintptr(unsafe.Pointer(&header)), 0); n == 0 {
-		return nil, err
+	if n, _, _ := getDIBits.Call(dc, bmp, 0, uintptr(height), uintptr(unsafe.Pointer(&pic.Pix[0])), uintptr(unsafe.Pointer(&header)), 0); n == 0 {
+		return nil, failed
 	}
 	for i := 0; i < len(pic.Pix); i += 4 {
 		pic.Pix[i], pic.Pix[i+2], pic.Pix[i+3] = pic.Pix[i+2], pic.Pix[i], 0xFF
