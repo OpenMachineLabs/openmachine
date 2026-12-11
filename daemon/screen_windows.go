@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -374,6 +375,12 @@ func security(h windows.HWND) bool {
 		switch {
 		case path == "": // unreadable: perhaps one of them
 			return true
+		case path == system+"dllhost.exe":
+			// The UAC settings run in a COM surrogate of their own.
+			args := commandLine(int(pid(w)))
+			if args == nil || slices.ContainsFunc(args, func(a string) bool { return strings.EqualFold(a, "/Processid:{EA2C6B24-C590-457B-BAC8-4A0F9B13B5B8}") }) {
+				return true
+			}
 		case path == system+"consent.exe", path == system+"useraccountcontrolsettings.exe", path == system+"smartscreen.exe",
 			filepath.Base(path) == "sechealthui.exe" && (strings.HasPrefix(path, apps) ||
 				strings.HasPrefix(path, packaged) && strings.HasSuffix(filepath.Dir(path), "_8wekyb3d8bbwe")):
