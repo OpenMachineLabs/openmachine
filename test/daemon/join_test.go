@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -45,7 +46,7 @@ func enrollCloud(t *testing.T, enroll func(w http.ResponseWriter)) (*httptest.Se
 // says that no session uses this computer, as none can before it joins.
 func status(t *testing.T, home string) string {
 	t.Helper()
-	c, err := net.Dial("unix", filepath.Join(daemon.StateDir(home), "daemon.sock"))
+	c, err := dialSocket(daemon.StateDir(home))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,8 +133,12 @@ func TestJoinStatus(t *testing.T) {
 		home := runDaemon(t, cloud.URL, "dev_join", "exit 1")
 		waitFor(t, 20*time.Second, "network_unreachable", func() bool { return status(t, home) == "network_unreachable" })
 		line := logs.String()
+		refused := "connection refused"
+		if runtime.GOOS == "windows" {
+			refused = "actively refused" // Windows' words for it
+		}
 		if !strings.Contains(line, "the private network's control cannot be reached within 2s: fetch control key") ||
-			!strings.Contains(line, "connection refused") {
+			!strings.Contains(line, refused) {
 			t.Errorf("the log does not say why: %s", line)
 		}
 		// The node's own log is there too, with no secret and no home.
@@ -228,7 +233,7 @@ func TestDaemonLog(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]string{"error": "network_unavailable", "message": "The private network is not available."})
 	})
 	start := func(t *testing.T, stderr *syncBuffer, env ...string) (home string, done chan struct{}) {
-		home, err := os.MkdirTemp("/tmp", "oml-") // the socket path has a 104-byte limit on macOS
+		home, err := os.MkdirTemp(shortTemp, "oml-") // the socket path has a 104-byte limit on macOS
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -258,12 +263,15 @@ func TestDaemonLog(t *testing.T) {
 	t.Run("a discarded standard error", func(t *testing.T) {
 		home, _ := start(t, nil)
 		waitFor(t, 15*time.Second, "the log", func() bool { return strings.Contains(file(home, "daemon.log"), why) })
-		if fi, err := os.Stat(filepath.Join(daemon.StateDir(home), "daemon.log")); err != nil || fi.Mode().Perm() != 0o600 {
+		if fi, err := os.Stat(filepath.Join(daemon.StateDir(home), "daemon.log")); err != nil || runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 { // Windows has no modes
 			t.Errorf("daemon.log: %v, %v", fi.Mode(), err)
 		}
 	})
 
 	t.Run("a kept standard error", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("NOT RUN: on Windows the daemon always logs to daemon.log")
+		}
 		var stderr syncBuffer
 		home, _ := start(t, &stderr)
 		waitFor(t, 15*time.Second, "the log", func() bool { return strings.Contains(stderr.String(), why) })
@@ -313,6 +321,17 @@ func TestRedactNetwork(t *testing.T) {
 	} {
 		if got := daemon.RedactNetwork(tc.line, home, key); got != tc.want {
 			t.Errorf("RedactNetwork(%q) = %q, want %q", tc.line, got, tc.want)
+		}
+	}
+	// A Windows profile in the three forms its programs write.
+	for line, want := range map[string]string{
+		`state C:\Users\alice\.local\state\x`: `state ~\.local\state\x`,
+		"git C:/Users/alice/repo":             "git ~/repo",
+		"bash /c/Users/alice/repo":            "bash ~/repo",
+		`other C:\Users\alicex\file`:          `other C:\Users\alicex\file`,
+	} {
+		if got := daemon.RedactNetwork(line, `C:\Users\alice`, key); got != want {
+			t.Errorf("RedactNetwork(%q) = %q, want %q", line, got, want)
 		}
 	}
 }

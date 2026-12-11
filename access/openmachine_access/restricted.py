@@ -176,8 +176,8 @@ def _scope(request: sessions.SessionRequest, state: Path) -> "rules.Scope | None
 
 
 def routes(request: sessions.SessionRequest) -> set[str]:
-    """The routing folders (rules.ROUTES) a request's session reads; an instance is reused only with them all."""
-    return {name for name in rules.ROUTES if getattr(request, name) is not None}
+    """The routing folders (sessions.ROUTES) a request's session reads; an instance is reused only with them all."""
+    return {name for name in sessions.ROUTES if getattr(request, name) is not None}
 
 
 def _record(lifetime: sessions.Lifetime, request: sessions.SessionRequest) -> dict:

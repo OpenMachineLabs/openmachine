@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -19,7 +20,9 @@ SPEC.loader.exec_module(rules)
 RUNNER_SPEC = importlib.util.spec_from_file_location("run_tests", ROOT / "scripts/run_tests.py")
 runner = importlib.util.module_from_spec(RUNNER_SPEC)
 RUNNER_SPEC.loader.exec_module(runner)
-DEVICE_JOBS = ("go", "python", "licenses", "verifier", "pin")
+DEVICE_JOBS = ("go", "python", "licenses", "verifier", "pin", "windows")
+# The bash a workflow step runs: on Windows, Git for Windows', which the runner has; a bare bash there is WSL's.
+BASH = r"C:\Program Files\Git\bin\bash.exe" if sys.platform == "win32" else "bash"
 
 
 def select_device_jobs(event: str, *paths: str) -> dict:
@@ -39,7 +42,7 @@ def select_device_jobs(event: str, *paths: str) -> dict:
             (repo / path).write_text("change\n")
         subprocess.run([*git, "add", "--", *paths], env=env, check=True)
         subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "change"], env=env, check=True)
-        subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script], cwd=repo, env=env, check=True,
+        subprocess.run([BASH, "-e", "-o", "pipefail", "-c", script], cwd=repo, env=env, check=True,
                        capture_output=True)
         output = dict(line.split("=", 1) for line in (repo / ".output").read_text().splitlines())
     return {job for job in DEVICE_JOBS if output[job] == "true"}
@@ -238,19 +241,23 @@ class RepositoryChecks(unittest.TestCase):
         for paths, jobs in [
             (("README.md", "docs/om.md", "docs/\u4e2d\u6587 notes.md", ".github/AGENTS.md", "assets/x.png"), set()),
             (("test/README.md",), set()),
-            (("access/openmachine_access/cli.py", "test/unit/access/test_x.py", "connector/go.mod"), set()),
+            (("access/openmachine_access/cli.py", "test/unit/access/test_x.py", "connector/go.mod"), {"windows"}),
             (("connector/node.go",), set()),  # its release, not its change, checks the pin
-            (("daemon/local.go",), {"go", "licenses"}),
-            (("go.mod",), {"go", "licenses", "pin"}),
-            (("go.sum",), {"go", "licenses", "pin"}),
-            (("test/daemon/x_test.go",), {"go"}),
-            (("device/openmachine_device/store.py",), {"python"}),
+            (("daemon/local.go",), {"go", "licenses", "windows"}),
+            (("go.mod",), {"go", "licenses", "pin", "windows"}),
+            (("go.sum",), {"go", "licenses", "pin", "windows"}),
+            (("test/daemon/x_test.go",), {"go", "windows"}),
+            (("device/openmachine_device/store.py",), {"python", "windows"}),
             (("scripts/install.sh",), {"python"}),
-            (("access/openmachine_access/__init__.py",), {"python", "pin"}),
-            (("device/requirements.lock",), {"python", "licenses"}),
-            (("requirements.lock", "THIRD_PARTY_LICENSES.md"), {"licenses"}),
+            (("access/openmachine_access/__init__.py",), {"python", "pin", "windows"}),
+            (("device/requirements.lock",), {"python", "licenses", "windows"}),
+            (("requirements.lock", "THIRD_PARTY_LICENSES.md"), {"licenses", "windows"}),
+            (("THIRD_PARTY_LICENSES.md",), {"licenses"}),
+            (("pyproject.toml", "scripts/run_tests.py"), {"windows"}),
+            (("scripts/check_dco.py",), {"windows"}),
+            (("scripts/check_licenses.py",), {"licenses", "windows"}),
             (("scripts/verify-logs.mjs",), {"verifier"}),
-            (("test/vectors/logs.json",), {"go", "python", "verifier"}),
+            (("test/vectors/logs.json",), {"go", "python", "verifier", "windows"}),
             ((".github/workflows/device.yml",), everything),
             (("README.md", "new/unknown.txt"), everything),
         ]:
@@ -264,7 +271,7 @@ class RepositoryChecks(unittest.TestCase):
         self.assertEqual(select_device_jobs("workflow_dispatch", "README.md"), everything)
         self.assertEqual(select_device_jobs("push", "README.md"), everything)  # no readable range
         workflow = (ROOT / ".github/workflows/device.yml").read_text()
-        self.assertIn("    if: always()\n    needs: [changes, go, python, verifier, licenses, pin]\n", workflow)
+        self.assertIn("    if: always()\n    needs: [changes, go, python, windows, verifier, licenses, pin]\n", workflow)
         self.assertIn('test "$CHANGES" = success', workflow)
         for job in DEVICE_JOBS:
             self.assertIn("${{ needs.changes.outputs.%s }}:${{ needs.%s.result }}" % (job, job), workflow)

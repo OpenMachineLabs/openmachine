@@ -206,7 +206,9 @@ func (s *Sync) Apply(r *Report, body []byte, fresh, daily bool) (*Outcome, error
 	}
 
 	now := c.sys.Now()
+	crossed := false // a command changed the lock since the report
 	_, err = c.commit(func(l *lock) error {
+		crossed = !bytes.Equal(l.bytes(), r.lock.bytes())
 		s.tidy(l)
 		at := stamp(now)
 		if !fresh && l.Account != nil && l.Account.Device == s.m.Device && l.Account.Code == nil {
@@ -250,6 +252,9 @@ func (s *Sync) Apply(r *Report, body []byte, fresh, daily bool) (*Outcome, error
 		return nil, err
 	}
 	out.Changed = !bytes.Equal(read, s.seen)
+	if crossed {
+		s.seen = read // so the next look at the lock finds what the command changed, even after a pass's last round
+	}
 	out.Waiting = slices.ContainsFunc(steps, func(st *step) bool { return st.waiting != "" && st.waiting != "connections" })
 	return out, nil
 }

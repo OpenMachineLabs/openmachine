@@ -32,8 +32,9 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
 )
 
 const (
@@ -321,7 +322,7 @@ func (b *Broker) Open(s GitSession) (string, func()) {
 	file := filepath.Join(b.proofs, capability)
 	if s.Mode == "full_access" {
 		g.proof = secret()
-		f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+		f, err := openFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err == nil {
 			_, err = f.WriteString(g.proof)
 			if cerr := f.Close(); err == nil {
@@ -389,7 +390,7 @@ func (b *Broker) route(g *gitSession) {
 			err = os.Chmod(f.Name(), 0o644)
 		}
 		if err == nil {
-			err = os.Rename(f.Name(), g.route)
+			err = fsys.Rename(f.Name(), g.route)
 		}
 		if err != nil {
 			os.Remove(f.Name())

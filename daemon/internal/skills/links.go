@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -71,18 +72,19 @@ func (s *store) link(path, work string, recorded bool) (string, error) {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return isFailed, err
 	}
-	if err := os.Symlink(work, path); err != nil {
+	if err := newLink(work, path); err != nil {
 		return isFailed, err
 	}
 	return isLinked, nil
 }
 
-// cause is why a file operation failed, without the paths its error names.
+// cause is why a file operation failed, without the paths its error names or the period that
+// ends a Windows system message.
 func cause(err error) string {
 	for inner := errors.Unwrap(err); inner != nil; inner = errors.Unwrap(err) {
 		err = inner
 	}
-	return err.Error()
+	return strings.TrimSuffix(err.Error(), ".")
 }
 
 // A stray is a link of om's in an agents' folder for a name the lock does not hold.
@@ -224,7 +226,7 @@ func (c *command) relink(active map[string]bool) {
 	}
 	for name, wanted := range active {
 		if path := filepath.Join(dir, name); wanted && target(path) == "" && os.MkdirAll(dir, 0o755) == nil {
-			os.Symlink(c.work(name), path)
+			newLink(c.work(name), path)
 		}
 	}
 }

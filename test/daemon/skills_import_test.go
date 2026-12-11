@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -47,9 +48,9 @@ func TestSkillsImportsEachKind(t *testing.T) {
 	if got := s.read(".agents/skills/packed/docs/more.md") + s.read(".agents/skills/zipped/notes.txt"); got != "more\nnotes\n" {
 		t.Errorf("the archives' other files hold %q", got)
 	}
-	// The store is the person's alone, and so is the lock.
+	// The store is the person's alone, and so is the lock, by a mode Windows does not keep.
 	for name, want := range map[string]os.FileMode{".openmachine/skills": 0o700, ".openmachine/skills.lock": 0o600} {
-		if info, err := os.Stat(s.path(name)); err != nil || info.Mode().Perm() != want {
+		if info, err := os.Stat(s.path(name)); err != nil || info.Mode().Perm() != want && runtime.GOOS != "windows" {
 			t.Errorf("%s: %v, %v", name, info.Mode().Perm(), err)
 		}
 	}
@@ -75,7 +76,7 @@ func TestSkillsSeveral(t *testing.T) {
 		"2 skills in a folder on this machine. None installed; name the ones to add:\n" +
 		"  alpha  beta\n" +
 		"  cannot be added: old-tools: old-tools/extra holds another SKILL.md; a skill cannot hold a skill.\n" +
-		"  /x/bin/om skills add " + dir + " --skill alpha --skill beta      or --all\n"
+		"  /x/bin/om skills add " + skWord(dir) + " --skill alpha --skill beta      or --all\n"
 	if out != want {
 		t.Fatalf("add printed:\n%s\nwant:\n%s", out, want)
 	}
@@ -97,7 +98,7 @@ func TestSkillsSeveral(t *testing.T) {
 		"alpha from a folder on this machine\n",
 		"beta from a folder on this machine\n",
 		"    script   run.sh\n",
-		"Not installed. Show the person the lines above; after their yes:\n  /x/bin/om skills add " + dir + " --all --yes --version alpha@" + alpha + "\n",
+		"Not installed. Show the person the lines above; after their yes:\n  /x/bin/om skills add " + skWord(dir) + " --all --yes --version alpha@" + alpha + "\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("add --all printed:\n%s\nwithout %q", out, want)
@@ -249,6 +250,9 @@ func TestSkillsRefused(t *testing.T) {
 		{archive("not-utf8", skEntry{name: "skill/\xff.txt", text: "x"}), "skill/\ufffd.txt cannot be a file name on every machine; rename it."},
 		{archive("case", skEntry{name: "skill/Notes.md", text: "x"}, skEntry{name: "skill/notes.md", text: "y"}), "skill/notes.md cannot be a file name on every machine; rename it."},
 		{archive("form", skEntry{name: "skill/caf\u00e9.md", text: "x"}, skEntry{name: "skill/cafe\u0301.md", text: "y"}), "skill/caf\u00e9.md cannot be a file name on every machine; rename it."},
+		{archive("colon", skEntry{name: "skill/a:b.md", text: "x"}), "skill/a:b.md cannot be a file name on every machine; rename it."},
+		{archive("device", skEntry{name: "skill/docs/Con.txt", text: "x"}), "skill/docs/Con.txt cannot be a file name on every machine; rename it."},
+		{archive("trailing-dot", skEntry{name: "skill/notes./a.md", text: "x"}), "skill/notes./a.md cannot be a file name on every machine; rename it."},
 		{archive("long-path", skEntry{name: "skill/" + long + strings.Repeat("c", 20) + ".md", text: "x"}), "skill/" + long + strings.Repeat("c", 20) + ".md cannot be a file name on every machine; rename it."},
 		{archive("elf", skEntry{name: "skill/bin/tool", text: "\x7fELF\x02\x01\x01\x00rest"}), "skill/bin/tool is a compiled program; a skill cannot hold one."},
 		{archive("mach-o", skEntry{name: "skill/tool", text: "\xcf\xfa\xed\xfe\x0c\x00\x00\x01rest"}), "skill/tool is a compiled program; a skill cannot hold one."},

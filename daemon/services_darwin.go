@@ -10,9 +10,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// listening lists the TCP sockets in LISTEN state with lsof, which sees this
+// Listening lists the TCP sockets in LISTEN state with lsof, which sees this
 // user's processes, each with its executable, and the ephemeral range.
-func listening(ctx context.Context) ([]Listener, int, int, error) {
+func Listening(ctx context.Context) ([]Listener, int, int, error) {
 	first, err := unix.SysctlUint32("net.inet.ip.portrange.first")
 	if err != nil {
 		return nil, 0, 0, err

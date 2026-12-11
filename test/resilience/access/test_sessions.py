@@ -3,8 +3,6 @@
 import json
 import os
 from pathlib import Path
-import pwd
-import pty
 import shlex
 import shutil
 import signal
@@ -14,20 +12,27 @@ import sys
 import time
 import unittest
 
-from openmachine_access import rules, sessions
+from openmachine_access import sessions
 from openmachine_access.linux import sandbox
 from openmachine_access.macos import seatbelt as macos
-from test.support.access_sessions import CLIENT_NAME, CONNECTION, HOME, HOMES, USER, SessionFixture, huggingface, members
+from test.support.access_sessions import CLIENT_NAME, CONNECTION, SessionFixture, huggingface, members
+
+if sys.platform != "win32":
+    import pwd
+    import pty
+
+    from test.support.access_sessions import HOME, HOMES, USER
 
 DENIED = "not permitted"
 IDENTITY = ("GIT_AUTHOR_NAME=Fixture GIT_AUTHOR_EMAIL=fixture@example.invalid GIT_COMMITTER_NAME=Fixture "
             "GIT_COMMITTER_EMAIL=fixture@example.invalid")
 
 # A routing file of the host's routing folder, which a Full Access session's Git reads as the host left it.
-ROUTED = str(rules.GITHUB_ROUTING / ("a" * 32))
+ROUTED = str(sessions.GITHUB_ROUTING / ("a" * 32))
 
 # Sessions take the account's home from the password database, whatever $HOME the caller has.
-ACCOUNT_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)
+if sys.platform != "win32":
+    ACCOUNT_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)
 
 
 def detached(name):
@@ -46,9 +51,9 @@ class RestrictedSessionTests(SessionFixture, unittest.TestCase):
         self.routes, self.bundles, self.proofs = (self.state / name for name in ("github-routing", "huggingface-routing", "huggingface-proofs"))
         for path in (self.routes, self.bundles, self.proofs):
             path.mkdir(mode=0o700)
-        self.prelude = (f"from openmachine_access import rules as _r; _r.GITHUB_ROUTING = _r.Path({str(self.routes)!r}); "
-                        f"_r.HUGGINGFACE_ROUTING = _r.Path({str(self.bundles)!r}); _r.HUGGINGFACE_PROOFS = _r.Path({str(self.proofs)!r}); "
-                        "_r.ROUTES = {'github': _r.GITHUB_ROUTING, 'huggingface': _r.HUGGINGFACE_ROUTING}; ")
+        self.prelude = (f"from openmachine_access import rules as _r, sessions as _s; _s.GITHUB_ROUTING = _s.Path({str(self.routes)!r}); "
+                        f"_s.HUGGINGFACE_ROUTING = _s.Path({str(self.bundles)!r}); _s.HUGGINGFACE_PROOFS = _s.Path({str(self.proofs)!r}); "
+                        "_s.ROUTES = {'github': _s.GITHUB_ROUTING, 'huggingface': _s.HUGGINGFACE_ROUTING}; ")
         # om's folder as every launcher of this test sees it, never the account's own.
         self.account = self.root / "account"
         self.prelude += f"_r.account_store = lambda: _r.Path({str(self.account / '.openmachine')!r}); "
@@ -667,11 +672,12 @@ class RestrictedSessionTests(SessionFixture, unittest.TestCase):
         self.assertFalse((self.root / "escape.txt").exists())
 
 
+@unittest.skipIf(sys.platform == "win32", "Unix only")
 class FullAccessSessionTests(SessionFixture, unittest.TestCase):
     def test_a_full_session_reads_its_huggingface_proof(self):
-        bundles, proofs = rules.HUGGINGFACE_ROUTING, self.root / "proofs"
+        bundles, proofs = sessions.HUGGINGFACE_ROUTING, self.root / "proofs"
         proofs.mkdir(mode=0o700)
-        prelude = f"from openmachine_access import rules as _r; _r.HUGGINGFACE_PROOFS = _r.Path({str(proofs)!r}); "
+        prelude = f"from openmachine_access import sessions as _s; _s.HUGGINGFACE_PROOFS = _s.Path({str(proofs)!r}); "
         (proofs / ("b" * 32)).write_text("c" * 43)
         process, reply = self.start(self.request(self.lifetime(), "full_access", "exec", "cat $HF_TOKEN_PATH; echo; echo $HF_ENDPOINT",
                                                  huggingface=huggingface(True, bundles, proofs)), prelude)

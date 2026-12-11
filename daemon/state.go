@@ -10,12 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
-	"syscall"
 	"time"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
 	"golang.org/x/crypto/ssh"
-	"golang.org/x/sys/unix"
 )
 
 // state is private Code state: this computer's daemon socket and SSH
@@ -26,47 +24,29 @@ type state struct {
 }
 
 // openState opens dir, creating it owner-only if missing, and takes it for
-// this process: another daemon on the same state is refused. The lock file
-// holds the owner's process ID, for om to end it.
+// this process: another daemon on the same state is refused. On Unix the lock
+// file holds the owner's process ID, for om to end it.
 func openState(dir string) (*state, error) {
 	if err := private(dir); err != nil {
 		return nil, err
 	}
-	lock, err := os.OpenFile(filepath.Join(dir, "daemon.lock"), os.O_RDWR|os.O_CREATE|unix.O_NOFOLLOW, 0o600)
+	lock, err := openFile(filepath.Join(dir, "daemon.lock"), os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, err
 	}
 	// om probes this lock for an instant to see whether a daemon runs: only one that stays is another daemon.
-	for attempt := 0; unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil; attempt++ {
+	for attempt := 0; tryLock(lock) != nil; attempt++ {
 		if attempt == 10 {
 			lock.Close()
 			return nil, fmt.Errorf("native: another om daemon owns %s", dir)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if err = lock.Truncate(0); err == nil {
-		_, err = lock.WriteAt([]byte(strconv.Itoa(os.Getpid())), 0)
-	}
-	if err != nil {
+	if err := ownLock(lock); err != nil {
 		lock.Close()
 		return nil, err
 	}
 	return &state{Dir: dir, lock: lock}, nil
-}
-
-// private creates dir owner-only if missing and requires an owner-only directory of this user.
-func private(dir string) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	fi, err := os.Lstat(dir)
-	if err != nil {
-		return err
-	}
-	if st := fi.Sys().(*syscall.Stat_t); !fi.IsDir() || fi.Mode().Perm()&0o077 != 0 || st.Uid != uint32(os.Getuid()) {
-		return fmt.Errorf("%w: Code state %s must be an owner-only directory of this user", errRecovery, dir)
-	}
-	return nil
 }
 
 // device returns the Code state of one device: its SSH
@@ -120,22 +100,12 @@ func replace(dir, name string, data []byte, perm os.FileMode) error {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(f.Name(), filepath.Join(dir, name))
+		err = fsys.Rename(f.Name(), filepath.Join(dir, name))
 	}
 	if err != nil {
 		return err
 	}
 	return syncDir(dir)
-}
-
-// syncDir makes dir's entries durable.
-func syncDir(dir string) error {
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
 }
 
 func (s *state) readJSON(name string, max int64, v any) error {

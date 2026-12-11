@@ -23,7 +23,6 @@ import (
 	"unicode/utf8"
 
 	shapes "github.com/OpenMachineLabs/openmachine/daemon/internal/secret"
-	"golang.org/x/sys/unix"
 )
 
 // The bounds of a machine's log.
@@ -177,6 +176,18 @@ func (l *Log) Start() {
 	}
 }
 
+// Stop closes the queue's file as the daemon ends, so a later run can take it, or on Windows
+// remove it; the log records nothing more.
+func (l *Log) Stop() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.started = false
+	if l.file != nil {
+		l.file.Close()
+		l.file = nil
+	}
+}
+
 // open opens the queue, cutting a partial last line, and records this start
 // and the end of each connection the last run left open. It requires l.mu,
 // and is tried again at each record until it succeeds.
@@ -192,7 +203,7 @@ func (l *Log) open() (err error) {
 			l.file, l.files, l.total = nil, nil, 0
 		}
 	}()
-	if err := private(l.dir); err != nil {
+	if err := logDir(l.dir); err != nil {
 		return err
 	}
 	st := &state{Dir: l.dir}
@@ -230,7 +241,7 @@ func (l *Log) open() (err error) {
 		return err
 	}
 	l.size = int64(bytes.LastIndexByte(held, '\n') + 1)
-	if err := l.file.Truncate(l.size); err != nil {
+	if err := truncate(l.file, l.size); err != nil {
 		return err
 	}
 	l.total -= int64(len(held)) - l.size
@@ -256,7 +267,7 @@ func (l *Log) open() (err error) {
 
 // create opens the queue's file whose first place is first, making it durably if it is new.
 func (l *Log) create(first int64) (*os.File, error) {
-	f, err := os.OpenFile(filepath.Join(l.dir, strconv.FormatInt(first, 10)), os.O_RDWR|os.O_APPEND|os.O_CREATE|unix.O_NOFOLLOW, 0o600)
+	f, err := openFile(filepath.Join(l.dir, strconv.FormatInt(first, 10)), os.O_RDWR|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -291,6 +302,9 @@ func random() string {
 
 // append writes r to the queue, opening it first if an earlier try failed. It requires l.mu.
 func (l *Log) append(r Record) error {
+	if !l.started {
+		return errors.New("the log has stopped")
+	}
 	err := l.open()
 	if err == nil {
 		err = l.put(r)
@@ -339,7 +353,7 @@ func (l *Log) put(r Record) (err error) {
 		err = l.file.Sync()
 	}
 	if err != nil {
-		l.file.Truncate(l.size)
+		truncate(l.file, l.size)
 		return err
 	}
 	l.lines, l.size, l.total = l.lines+1, l.size+n, l.total+n

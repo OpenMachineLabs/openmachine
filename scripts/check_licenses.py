@@ -79,11 +79,11 @@ def license_files(directory: Path) -> list[Path]:
 
 
 def go_modules() -> dict[tuple[str, str], str]:
-    """Each third-party module the macOS and Linux builds of om link, with every license in the license files of
-    each linked package's directory and the directories above it, up to the module's root."""
+    """Each third-party module the macOS, Linux and Windows builds of om link, with every license in the license
+    files of each linked package's directory and the directories above it, up to the module's root."""
     own = re.search(r"^module (\S+)$", (ROOT / "go.mod").read_text(), re.MULTILINE)[1]
     directories = {}
-    for system in ("linux", "darwin"):
+    for system in ("linux", "darwin", "windows"):
         environment = {**os.environ, "GOOS": system, "CGO_ENABLED": "1", "GOFLAGS": "-mod=readonly", "GOWORK": "off"}
         listing = subprocess.run(["go", "list", "-deps", "-f",
                                   "{{with .Module}}{{if not .Main}}{{.Path}}\t{{.Version}}\t{{.Dir}}\t{{$.Dir}}{{end}}{{end}}",
@@ -188,7 +188,7 @@ def runtimes() -> list[str]:
 
 
 def render(go: dict, python: dict[str, dict], source: dict) -> str:
-    lines = ["## Go modules linked into `om` on macOS and Linux", ""]
+    lines = ["## Go modules linked into `om` on macOS, Linux and Windows", ""]
     lines += [f"- `{path}` {version} ({found})" for (path, version), found in sorted(go.items())]
     for lock, packages in python.items():
         lines += ["", f"## Python packages pinned in `{lock}`", ""]

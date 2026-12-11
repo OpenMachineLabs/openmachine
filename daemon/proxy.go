@@ -7,10 +7,15 @@ import (
 	"io"
 	"net"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 )
+
+// daemonConn is a connection to the local daemon, which can half-close.
+type daemonConn interface {
+	net.Conn
+	CloseWrite() error
+}
 
 // Proxy is the ProxyCommand: it asks the local daemon, over its owner-only
 // socket, for an SSH stream to host and copies it between stdin and stdout.
@@ -18,9 +23,9 @@ import (
 // ssh's bytes it tells the target which app ran ssh,
 // in a line an older target's SSH server skips.
 func Proxy(state, host string, stdin io.Reader, stdout io.Writer) error {
-	c, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: filepath.Join(state, socketName), Net: "unix"})
+	c, err := dialDaemon(state)
 	if err != nil {
-		return errors.New("the Open Machine Code service is not running on this computer")
+		return err
 	}
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(40 * time.Second))
@@ -35,7 +40,7 @@ func Proxy(state, host string, stdin io.Reader, stdout io.Writer) error {
 	if err != nil || line != "ok\n" {
 		return errors.New("the Open Machine Code service did not answer")
 	}
-	if _, err := fmt.Fprintf(c, "OM-APP %s\r\n", App(os.Getppid(), process)); err != nil {
+	if _, err := fmt.Fprintf(c, "OM-APP %s\r\n", App(os.Getppid(), Process)); err != nil {
 		return err
 	}
 	c.SetDeadline(time.Time{})

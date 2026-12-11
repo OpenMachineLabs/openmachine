@@ -5,7 +5,10 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/netip"
@@ -38,7 +41,7 @@ type sk struct {
 // neither om nor Git reads or writes the home of whoever runs the tests.
 func skHome(t *testing.T) *sk {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "om")
+	dir, err := os.MkdirTemp(shortTemp, "om")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +98,7 @@ func (s *sk) write(name, text string) string {
 
 // read reads the file name in the home, "" when it is not there.
 func (s *sk) read(name string) string {
-	data, _ := os.ReadFile(s.path(name))
+	data, _ := skReadFile(s.path(name))
 	return string(data)
 }
 
@@ -341,6 +344,16 @@ func (s *sk) version(out string) string {
 	return m[1]
 }
 
+// skID is the ID of a version of files, each a mode, a path and a text, given by path: the
+// SHA-256 of one line a file.
+func skID(files ...string) string {
+	lines := sha256.New()
+	for i := 0; i+2 < len(files); i += 3 {
+		fmt.Fprintf(lines, "%s %x %s\n", files[i], sha256.Sum256([]byte(files[i+2])), files[i+1])
+	}
+	return hex.EncodeToString(lines.Sum(nil))
+}
+
 // install adds source off a terminal as an agent does: once to read what it prints, then
 // with --yes and the version printed. It returns that version's 16 characters.
 func (s *sk) install(source string, flags ...string) string {
@@ -358,7 +371,7 @@ func TestSkillsAddShowsThenInstalls(t *testing.T) {
 	want := "frontend-design from a folder on this machine\n" +
 		"  2 files, 99 bytes, version " + version + ". No findings. Checks catch obvious problems only.\n" +
 		"Not installed. Show the person the lines above; after their yes:\n" +
-		"  /x/bin/om skills add " + dir + " --yes --version " + version + "\n"
+		"  /x/bin/om skills add " + skWord(dir) + " --yes --version " + version + "\n"
 	if out != want {
 		t.Fatalf("add printed:\n%s\nwant:\n%s", out, want)
 	}

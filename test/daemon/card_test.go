@@ -105,6 +105,11 @@ func TestCard(t *testing.T) {
 			system: "macOS", term: "dumb", has: []string{"\r\nLogs        " + mac.Links.Logs + "\r\n"}, hasNot: []string{"Machine     "}},
 		{name: "a link with a space", m: with(mac, func(m *daemon.Machine) { m.Links.Logs = mac.Links.Logs + " x" }), mode: "full_access",
 			system: "macOS", term: "dumb", has: []string{"\r\nMachine     " + mac.Links.Machine + "\r\n"}, hasNot: []string{"Logs        "}},
+		{name: "a Windows PC", m: gpu, mode: "full_access", system: "Windows", term: "xterm-256color", cols: 80,
+			has: []string{grey("Personal · Windows"), "\r\n  " + grey("Logs") + "     " + gpu.Links.Logs + "\r\n  " + grey("Shell") +
+				"    bash; PowerShell: powershell -NoProfile -Command '…'; cmd: cmd //c …\r\n  " + grey("Tips") +
+				"     MSYS_NO_PATHCONV=1 keeps /x arguments; run a .bat with cmd //c x.bat; python may be the Microsoft Store stub; " +
+				"servers on 127.0.0.1 avoid the firewall prompt\r\n\r\n"}},
 		{name: "a link over 2048 bytes", m: with(mac, func(m *daemon.Machine) {
 			m.Links.Machine = "https://console.openmachine.app/machines/" + strings.Repeat("a", 2048)
 		}),

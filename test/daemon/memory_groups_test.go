@@ -5,6 +5,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -102,8 +103,9 @@ func TestMemoryGroups(t *testing.T) {
 	if out := m.ok(memDoc(memNote), "record"); strings.Count(out, "\n") != 2 {
 		t.Errorf("a project named by its path printed %q", out)
 	}
-	// A join that cannot be written leaves the write, and says why on stderr.
-	if os.Getuid() != 0 {
+	// A join that cannot be written leaves the write, and says why on stderr. Windows keeps a
+	// folder writable whatever its mode.
+	if os.Getuid() != 0 && runtime.GOOS != "windows" {
 		os.MkdirAll(filepath.Join(m.store, "acme-x"), 0o700)
 		os.Mkdir(filepath.Join(m.store, "acme-x", "knowledge"), 0o500)
 		m.in("acme-x")
@@ -243,8 +245,9 @@ no group:   blog dotfiles fib-1c2d3e4f notes-site pixel-farm splitter starfall
 		}
 	}
 
-	// A member folder that cannot be written stops the change part way; the same command again finishes it.
-	if os.Getuid() != 0 {
+	// A member folder that cannot be written stops the change part way; the same command again
+	// finishes it. Windows keeps a folder writable whatever its mode.
+	if os.Getuid() != 0 && runtime.GOOS != "windows" {
 		for _, p := range []string{"p-one", "p-two", "p-three"} {
 			m.new(memDoc(memNote, `project: "`+p+`"`), "record")
 		}
@@ -379,9 +382,9 @@ func TestMemoryGroupSkipped(t *testing.T) {
 	// So may a knowledge folder this om cannot list.
 	if os.Getuid() != 0 {
 		closed := filepath.Join(m.store, "misc", "knowledge")
-		os.Chmod(closed, 0)
+		reopen := memShut(t, closed)
 		m.refused(hides(closed, "notes"), "", "group", "blue", "notes")
-		os.Chmod(closed, 0o700)
+		reopen()
 	}
 
 	// A project whose membership may be damaged joins no group by its name.

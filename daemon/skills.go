@@ -47,9 +47,21 @@ var SkillsHost = func() SkillsSystem {
 		in, _ := stdin.(*os.File)
 		return in != nil && terminal(in) && terminal(stdout)
 	}}
-	if runtime.GOOS == "darwin" {
+	switch runtime.GOOS {
+	case "darwin":
 		// macOS answers /usr/bin/git with a window that offers to install it, unless xcode-select finds the tools.
 		host.Git, host.XcodeSelect = "/usr/bin/git", "/usr/bin/xcode-select"
+	case "windows":
+		// The git of the bash installed beside om, versions\<version>\bash, which sessions find first on PATH.
+		// An om that is not installed, as in tests, runs the git on PATH.
+		if exe, err := os.Executable(); err == nil {
+			if exe, err = filepath.EvalSymlinks(exe); err == nil {
+				git := filepath.Join(filepath.Dir(filepath.Dir(exe)), `bash\ucrt64\bin\git.exe`)
+				if _, err := os.Stat(git); err == nil {
+					host.Git = git
+				}
+			}
+		}
 	}
 	return host
 }

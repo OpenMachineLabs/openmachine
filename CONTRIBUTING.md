@@ -24,7 +24,8 @@ You need Git, Python 3.12 or newer and, for `om`, the Go version in
 [`go.mod`](go.mod) and Node.js 24, which one of its tests and
 `scripts/verify-logs.mjs` run. Restricted Core sessions need macOS Seatbelt
 or, on Linux, a bubblewrap that can build the sandbox; their tests are skipped
-elsewhere. Windows is not supported.
+elsewhere. On Windows, run the checks below elevated in Git for Windows' Git
+Bash, as CI does; [docs/om.md](docs/om.md#test) lists what `go test` needs.
 
 ```sh
 git clone https://github.com/YOUR-USERNAME/openmachine.git
@@ -33,8 +34,8 @@ git remote add upstream https://github.com/OpenMachineLabs/openmachine.git
 git fetch upstream main
 git switch -c fix/your-change upstream/main
 
-python3 -m venv .venv
-. .venv/bin/activate
+python3 -m venv .venv  # on Windows: py -m venv .venv
+. .venv/bin/activate  # on Windows: . .venv/Scripts/activate
 python -m pip install -r requirements.lock -r device/requirements.lock
 ```
 

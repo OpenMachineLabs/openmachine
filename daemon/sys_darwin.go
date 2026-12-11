@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"regexp"
@@ -75,3 +76,6 @@ func peerUID(c syscall.Conn) (uint32, error) {
 	})
 	return uid, err
 }
+
+// ownPeer accepts every peer: om checks its pages' peers on Linux and Windows only.
+func ownPeer(net.Conn) bool { return true }

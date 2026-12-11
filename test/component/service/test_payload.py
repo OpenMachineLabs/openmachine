@@ -3,6 +3,7 @@
 import hashlib
 import os
 from pathlib import Path
+import sys
 import unittest
 from unittest.mock import Mock, patch
 
@@ -11,6 +12,7 @@ from openmachine_access.service import payload
 from test.support.payload_cases import PayloadCaseFixture
 
 
+@unittest.skipIf(sys.platform == "win32", "Unix only")
 class PayloadTests(PayloadCaseFixture, unittest.TestCase):
     def test_manifest_binds_all_bytes_paths_modes_and_links(self):
         self.assertEqual(payload.verify(self.source, self.digest), self.manifest)

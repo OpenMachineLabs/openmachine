@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -152,7 +153,7 @@ func TestSkillsGrowBrief(t *testing.T) {
 		t.Errorf("in another project brief printed %q", got)
 	}
 	// A temporary place has a store of its own, and none of these lines.
-	temporary, err := os.MkdirTemp("/tmp", "omtmp")
+	temporary, err := os.MkdirTemp(shortTemp, "omtmp")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +245,7 @@ func TestSkillsGrowRecord(t *testing.T) {
 		}
 	}
 	// A temporary place has a store of its own, and no candidate.
-	temporary, err := os.MkdirTemp("/tmp", "omtmp")
+	temporary, err := os.MkdirTemp(shortTemp, "omtmp")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +302,7 @@ func TestSkillsGrowRecord(t *testing.T) {
 	os.Chmod(locked, 0)
 	_, out, _ := g.m.run(note(also), "record")
 	os.Chmod(locked, 0o700)
-	if strings.Count(out, "\n") != 2 && os.Geteuid() != 0 { // root reads it all the same
+	if strings.Count(out, "\n") != 2 && os.Geteuid() != 0 && runtime.GOOS != "windows" { // root reads it all the same, and Windows keeps no mode
 		t.Errorf("with a folder of the store it cannot read record printed %q", out)
 	}
 	if got, want := said(note(also, `skill: "ios-release"`))+said(note(also)), fix+strings.Replace(draft(5, 4), w, "android-play-upload", 1); got != want {
@@ -379,7 +380,7 @@ func TestSkillsDraft(t *testing.T) {
 	ids := []string{first, g.note(growAt(6, 15), w, "corrected"), g.note(growAt(7, 10), w, "verified")}
 	more := g.three(also, 8)
 	// A temporary place gets no draft, asked for or not.
-	temporary, err := os.MkdirTemp("/tmp", "omtmp")
+	temporary, err := os.MkdirTemp(shortTemp, "omtmp")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -432,7 +433,7 @@ func TestSkillsDraft(t *testing.T) {
 	if got := g.brief(other); got+"\n" != waits {
 		t.Errorf("in another project brief printed %q", got)
 	}
-	temporary, err = os.MkdirTemp("/tmp", "omtmp")
+	temporary, err = os.MkdirTemp(shortTemp, "omtmp")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -53,7 +53,7 @@ type haul struct {
 // the skill's own name makes the folder; dir, that folder's path in the source.
 func judge(folder, dir string, files []file, from source) found {
 	f := found{name: folder, dir: dir}
-	v, refused := check(folder, files)
+	v, refused := fresh(folder, files)
 	if refused != nil {
 		if f.name == "" {
 			if i := slices.IndexFunc(files, func(f file) bool { return f.path == skillFile }); i >= 0 {

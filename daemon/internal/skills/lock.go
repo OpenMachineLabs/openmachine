@@ -13,8 +13,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
 )
 
 // format is the skills.lock this om writes. A later one refuses every write.
@@ -263,7 +264,7 @@ const (
 // readLock reads the lock at path. A missing one is an empty lock; whether its skills were
 // lost with it is its caller's to find.
 func readLock(path string) (*lock, int) {
-	data, err := os.ReadFile(path)
+	data, err := fsys.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return parseLock(nil)
 	} else if err != nil {
@@ -340,7 +341,7 @@ func writeWhole(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(temporary, path)
+	return fsys.Rename(temporary, path)
 }
 
 // random is a few random characters for a temporary name.
@@ -356,12 +357,7 @@ func exclusive(path string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	for {
-		if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != syscall.EINTR {
-			break
-		}
-	}
-	if err != nil {
+	if err := lockFile(f); err != nil {
 		f.Close()
 		return nil, err
 	}

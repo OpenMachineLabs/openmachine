@@ -100,7 +100,7 @@ func (n *skNet) add(id string) *skMachine {
 // idle gives the account one more machine whose sync has not started.
 func (n *skNet) idle(id string) *skMachine {
 	n.t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "om")
+	dir, err := os.MkdirTemp(shortTemp, "om")
 	if err != nil {
 		n.t.Fatal(err)
 	}
@@ -138,6 +138,7 @@ func (n *skNet) machine(s *sk, id string) *skMachine {
 	}
 	m := &skMachine{sk: s, n: n, id: id, key: key, signer: signer, ln: ln, times: skTimes, leased: true, signedIn: true, account: "bella", cut: map[string]bool{}}
 	m.log = daemon.OpenLog(filepath.Join(n.t.TempDir(), "log"), id, key)
+	n.t.Cleanup(m.log.Stop)
 	m.log.Start()
 	n.cloud.set(func() { n.cloud.keys[id] = public })
 	n.mu.Lock()

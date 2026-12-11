@@ -25,7 +25,7 @@ Core's modules, in `access/openmachine_access/`:
 
 | Module | Responsibility |
 | --- | --- |
-| `__main__.py`, `sessions.py`, `restricted.py`, `rules.py`, `git.py`, `linux/`, `macos/` | The launch boundary `python -I -m openmachine_access`: `capabilities`, `session` and `folders`; session requests, lifetimes and Full access admission; the Workspace folder rule and worktree grants; the macOS Seatbelt profile and the Linux bubblewrap sandbox. |
+| `__main__.py`, `sessions.py`, `restricted.py`, `rules.py`, `git.py`, `linux/`, `macos/`, `windows/` | The launch boundary `python -I -m openmachine_access`: `capabilities`, `session` and `folders`; session requests, lifetimes and Full access admission; the Workspace folder rule and worktree grants; the macOS Seatbelt profile, the Linux bubblewrap sandbox and starting the command on Windows. |
 | `service/` | Management on macOS and Linux: payload targets and verification, installation, the selection, original operations and their retention. |
 | `cli.py` | The `manage` command. |
 | `config.py` | The machines-only configuration. |
@@ -34,7 +34,7 @@ Core's modules, in `access/openmachine_access/`:
 | Command | Caller | Purpose |
 | --- | --- | --- |
 | `python -I -m openmachine_access capabilities` | `om` | Core's version, access protocol, session kinds and policies |
-| `python -I -m openmachine_access session --control-fd N` | `om` | Admit one session channel |
+| `python -I -m openmachine_access session --control-fd N`; on Windows `python -I -X utf8 -m openmachine_access session --control-handle H --bash DIR` | `om` | Admit one session channel |
 | `python -I -m openmachine_access folders` | `om`, for the app | Check Workspace folders: one JSON request on stdin |
 | `python -I -B -m openmachine_access.cli --config C --state-dir S manage --contract 1 <action>` | the app, `om` on Linux | `status`, `configure`, `install`, `update`, `operation`, `continue` |
 

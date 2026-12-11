@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -18,7 +19,6 @@ import (
 	"time"
 
 	"github.com/OpenMachineLabs/openmachine/daemon"
-	"golang.org/x/sys/unix"
 )
 
 // memCode is the code of a path or a name: the first 8 hex digits of its SHA-256.
@@ -26,6 +26,9 @@ func memCode(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:4])
 }
+
+// memRoot is the root of the file system that holds path: /, or on Windows its drive's, such as C:\.
+func memRoot(path string) string { return filepath.VolumeName(path) + string(filepath.Separator) }
 
 var memHeader = regexp.MustCompile(`^om memory: (?:nothing kept for )?(?:project (.+?)|no project)(?: \(groups? .*\))?(?:, this computer | on )`)
 
@@ -97,7 +100,7 @@ func TestMemoryPlaceNames(t *testing.T) {
 		filepath.Join(home, "Desktop"):                    "",
 		filepath.Join(home, "Documents"):                  "",
 		filepath.Join(home, "Downloads"):                  "",
-		"/":                                               "",
+		memRoot(home):                                     "",
 		filepath.Join(home, "Desktop", "sub"):             "sub-" + memCode(filepath.Join(home, "Desktop", "sub")),
 	}
 	os.MkdirAll(filepath.Join(home, "Desktop", "sub"), 0o700)
@@ -213,7 +216,7 @@ func TestMemoryNoProject(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
 	scratch := filepath.Join(m.home, "Library", "Application Support", "Claude", "scratch-workspaces", "a", "b", "scratch-2026-12-04-befd2a")
-	none := []string{m.home, filepath.Join(m.home, "Desktop"), filepath.Join(m.home, "Documents"), filepath.Join(m.home, "Downloads"), scratch, "/"}
+	none := []string{m.home, filepath.Join(m.home, "Desktop"), filepath.Join(m.home, "Documents"), filepath.Join(m.home, "Downloads"), scratch, memRoot(m.home)}
 	for _, dir := range none[1:5] {
 		os.MkdirAll(dir, 0o700)
 	}
@@ -488,11 +491,11 @@ func TestMemoryTemporary(t *testing.T) {
 	scratch := filepath.Join(m.home, ".openmachine", "scratch")
 	// Entries a new one leaves: one with no .place, a name of other than 16 hex digits, another
 	// root's, and a live folder's.
-	gone := filepath.Join(tmp, "gone")
+	gone, _ := json.Marshal(filepath.Join(tmp, "gone"))
 	for name, place := range map[string]string{
 		"0123456789abcdef": "",
-		"notes":            `{"path":"` + gone + `","dev":1,"ino":1,"root_dev":1}`,
-		"fedcba9876543210": `{"path":"` + gone + `","dev":1,"ino":1,"root_dev":4294967295}`,
+		"notes":            `{"path":` + string(gone) + `,"dev":1,"ino":1,"root_dev":1}`,
+		"fedcba9876543210": `{"path":` + string(gone) + `,"dev":1,"ino":1,"root_dev":4294967295}`,
 	} {
 		os.MkdirAll(filepath.Join(scratch, name), 0o700)
 		if place != "" {
@@ -546,7 +549,12 @@ func TestMemoryTemporary(t *testing.T) {
 		t.Fatalf("no .place names %s", first)
 	}
 	// The folder made again is another: it reads empty, and the next new entry removes the old one.
-	held, _ := os.Open(first) // so that the new folder cannot have its inode
+	// It is held open so that the new folder cannot have its inode; Windows removes no folder held
+	// open, and gives a new one another file ID.
+	var held *os.File
+	if runtime.GOOS != "windows" {
+		held, _ = os.Open(first)
+	}
 	os.RemoveAll(first)
 	m.repo(first, "")
 	held.Close()
@@ -587,7 +595,11 @@ func TestMemoryTemporary(t *testing.T) {
 	go func() { _, _, errs := other.run(memDoc(memNote), "record"); done <- errs }()
 	select {
 	case errs := <-done:
-		if !strings.HasPrefix(errs, "om: cannot write "+filepath.Join(other.home, ".openmachine", "scratch")+"/") || !strings.Contains(errs, ": file exists.") {
+		exists := ": file exists."
+		if runtime.GOOS == "windows" {
+			exists = ": Cannot create a file when that file already exists. If"
+		}
+		if !strings.HasPrefix(errs, "om: cannot write "+filepath.Join(other.home, ".openmachine", "scratch")+string(filepath.Separator)) || !strings.Contains(errs, exists) {
 			t.Errorf("a write under a scratch link to nothing printed %q", errs)
 		}
 	case <-time.After(10 * time.Second):
@@ -596,7 +608,7 @@ func TestMemoryTemporary(t *testing.T) {
 
 	// view reads the person's store.
 	master, slave := terminalPair(t)
-	unix.IoctlSetWinsize(int(master.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: 20, Col: 100})
+	setSize(master, 100, 20)
 	var mu sync.Mutex
 	var screen strings.Builder
 	go func() {

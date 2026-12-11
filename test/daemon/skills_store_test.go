@@ -145,40 +145,6 @@ func TestSkillsLinksWithoutClaude(t *testing.T) {
 	}
 }
 
-// A link that cannot be written is reported after the commit: the skill is installed, the
-// command exits 1, and sync makes the link once it can.
-func TestSkillsLinkNotWritten(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root writes any folder")
-	}
-	s := skHome(t)
-	dir := s.skill("src/pdf")
-	version := s.version(s.ok("", "add", dir))
-	if err := os.MkdirAll(s.path(".agents/skills"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(s.path(".agents/skills"), 0o555); err != nil {
-		t.Fatal(err)
-	}
-	code, out, errs := s.run("", "add", dir, "--yes", "--version", version)
-	if code != 1 || !strings.HasSuffix(out, "installed pdf: ~/.claude/skills\n") || errs != "om: cannot link ~/.agents/skills/pdf: permission denied. /x/bin/om skills sync makes it once it can.\n" {
-		t.Fatalf("add: exit %d\n%s%s", code, out, errs)
-	}
-	e := s.lock().Skills["personal/pdf"]
-	if e.Digest == nil || !slices.Equal(e.Links, []string{"~/.claude/skills/pdf"}) || s.read(".claude/skills/pdf/SKILL.md") == "" {
-		t.Fatalf("the skill is not installed:\n%s", s.read(".openmachine/skills.lock"))
-	}
-	if code, out, errs := s.run("", "sync"); code != 1 || out != "pdf\n  ~/.agents/skills  failed: permission denied\n  ~/.claude/skills  linked\n" || !strings.HasPrefix(errs, "om: cannot link ~/.agents/skills/pdf: ") {
-		t.Errorf("sync: exit %d\n%s%s", code, out, errs)
-	}
-	if err := os.Chmod(s.path(".agents/skills"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if out := s.ok("", "sync"); out != "pdf\n  ~/.agents/skills  linked\n  ~/.claude/skills  linked\n" {
-		t.Errorf("sync printed:\n%s", out)
-	}
-}
-
 // Each machine keeps a skill's ten last used versions, each once; show reads any of them,
 // rollback names one, and remove takes the skill off this machine.
 func TestSkillsVersions(t *testing.T) {
@@ -569,6 +535,52 @@ func TestSkillsEdited(t *testing.T) {
 	}
 }
 
+// A version with an executable file keeps the ID it has on Linux wherever its files are read
+// again, as on Windows, which keeps no exec bit: an edit keeps the bit, and a file the person
+// adds has none.
+func TestSkillsExecBit(t *testing.T) {
+	s := skHome(t)
+	md := skMD("pdf", "# PDF\n")
+	v := s.server()
+	v.commit("github.com/example/pdf", "main", "pdf/SKILL.md", md, "pdf/run.sh", "echo run\n")
+	// Git on Windows takes no bit from a file, so the repository is given it, as on Linux.
+	s.gitIn(s.path("work/github.com/example/pdf"), "update-index", "--chmod=+x", "pdf/run.sh")
+	commit := v.commit("github.com/example/pdf", "main")
+	first := skID("644", "SKILL.md", md, "755", "run.sh", "echo run\n")
+	if got := s.version(s.ok("", "add", "example/pdf")); got != first[:16] {
+		t.Fatalf("add read version %s; want %s", got, first[:16])
+	}
+	s.ok("", "add", "example/pdf", "--yes", "--version", first[:16]) // run.sh is a script: held for review
+	if code, _, errs := s.run("", "export", "pdf@sha256:"+first); code != 0 {
+		t.Fatalf("export of the version held: exit %d, %q", code, errs)
+	}
+	// The Console's Install, as a later om writes it here.
+	store := ".openmachine/skills/personal/"
+	if err := os.MkdirAll(s.path(store+".versions/pdf"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(s.path(store+".staged/"+first+"/pdf"), s.path(store+".versions/pdf/"+first)); err != nil {
+		t.Fatal(err)
+	}
+	flags := []any{map[string]any{"rule": "script", "path": "run.sh", "line": 0}}
+	s.entry("pdf", func(e map[string]any) {
+		delete(e, "review")
+		e["digest"] = "sha256:" + first
+		e["approved"] = map[string]any{"via": "web", "by": "acct_1", "at": "2026-12-02T09:00:00Z", "flags": flags}
+		e["versions"] = []any{map[string]any{"digest": "sha256:" + first, "at": "2026-12-02T09:00:00Z", "commit": commit, "flags": flags}}
+	})
+	s.ok("", "sync")
+	if out := s.ok("", "list"); !strings.HasPrefix(out, "pdf  active  version "+first[:7]) {
+		t.Fatalf("list printed:\n%s", out)
+	}
+	s.write(".agents/skills/pdf/run.sh", "echo edited\n")
+	s.write(".agents/skills/pdf/notes.txt", "notes\n")
+	second := skID("644", "SKILL.md", md, "644", "notes.txt", "notes\n", "755", "run.sh", "echo edited\n")
+	if got := s.version(s.ok("", "update", "pdf")); got != second[:16] {
+		t.Errorf("update read the edit as version %s; want %s", got, second[:16])
+	}
+}
+
 // With the kept files of the version in use gone, its copy is taken as edited unless it is
 // that version still: no other version is put over it, and update keeps it.
 func TestSkillsEditedWithItsVersionGone(t *testing.T) {
@@ -640,35 +652,5 @@ func TestSkillsCopyGone(t *testing.T) {
 	gone()
 	if out := s.ok("", "remove", "pdf"); strings.Contains(out, "edit") {
 		t.Errorf("remove of a copy that is gone printed:\n%s", out)
-	}
-}
-
-// A link that cannot be deleted leaves the skill in the lock, and nothing is said to be
-// removed.
-func TestSkillsRemoveLinkNotDeleted(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root writes any folder")
-	}
-	s := skHome(t)
-	s.install(s.skill("src/pdf"))
-	before := s.read(".openmachine/skills.lock")
-	if err := os.Chmod(s.path(".claude/skills"), 0o555); err != nil {
-		t.Fatal(err)
-	}
-	code, out, errs := s.run("", "remove", "pdf", "--yes")
-	if code != 1 || strings.Contains(out, "removed") || errs != "om: Its link ~/.claude/skills/pdf cannot be deleted: permission denied.\n" {
-		t.Errorf("remove: exit %d\n%s%s", code, out, errs)
-	}
-	if s.read(".openmachine/skills.lock") != before || !s.exists(".openmachine/skills/personal/pdf/SKILL.md") {
-		t.Errorf("a remove that failed changed the lock:\n%s", s.read(".openmachine/skills.lock"))
-	}
-	if err := os.Chmod(s.path(".claude/skills"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if out := s.ok("", "sync"); out != "pdf\n  ~/.agents/skills  linked\n  ~/.claude/skills  linked\n" {
-		t.Errorf("sync printed:\n%s", out)
-	}
-	if out := s.ok("", "remove", "pdf", "--yes"); !strings.HasSuffix(out, "removed pdf from this machine\n") || len(s.links()) != 0 {
-		t.Errorf("remove printed:\n%s", out)
 	}
 }

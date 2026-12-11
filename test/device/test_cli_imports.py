@@ -20,7 +20,9 @@ sys.path.insert(0, sys.argv.pop(1))
 sys.argv[0] = "openmachine-connector"
 
 def local_only(event, args):
-    if event in {"socket.connect", "subprocess.Popen"}:
+    # asyncio's Windows event loop connects a socket pair to itself over loopback.
+    loopback = sys.platform == "win32" and event == "socket.connect" and args[1][0] == "127.0.0.1"
+    if event in {"socket.connect", "subprocess.Popen"} and not loopback:
         raise AssertionError("The local fixture must not connect or start a process")
 
 sys.addaudithook(local_only)
@@ -42,10 +44,11 @@ class LocalCLI(unittest.TestCase):
         self.desktop = Store(self.root / "desktop")
 
     def cli(self, *arguments, value=None, returncode=0):
+        # As om runs it: without -X utf8, Python on Windows writes a pipe in the system code page.
         result = subprocess.run(
-            [sys.executable, "-I", "-B", "-c", CLI_PROBE, str(ROOT / "device"),
+            [sys.executable, "-X", "utf8", "-I", "-B", "-c", CLI_PROBE, str(ROOT / "device"),
              "--state-dir", str(self.store.root), *arguments],
-            input="" if value is None else json.dumps(value), text=True,
+            input="" if value is None else json.dumps(value), encoding="utf-8",
             capture_output=True, timeout=10, check=False,
         )
         self.assertEqual(result.returncode, returncode, result.stderr)
@@ -76,6 +79,15 @@ class LocalCLI(unittest.TestCase):
                 recovered = json.loads(self.cli("companion", "operation", value={"operation_id": identity}).stdout)
                 self.assertEqual(recovered, result)
         self.assertFalse(self.store.read("config.json")["enabled"])
+
+    def test_a_team_named_in_any_script_prints_through_a_pipe(self):
+        self.store.write("config.json", {"version": 1, "server": ORIGIN, "enabled": False})
+        identity = "c" * 32
+        self.store.write(f"companion-{identity}.json", {
+            "operation_id": identity, "action": "move", "status": "verified",
+            "result": {"status": "active", "account": {"principal_id": "team-T", "name": "张三"}}})
+        printed = self.cli("companion", "operation", value={"operation_id": identity}).stdout
+        self.assertEqual(json.loads(printed)["result"]["account"]["name"], "张三")
 
     def test_local_rejection_preserves_its_code(self):
         self.store.write("config.json", {"version": 1, "server": ORIGIN, "enabled": False})

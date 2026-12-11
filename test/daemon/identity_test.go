@@ -101,7 +101,7 @@ func TestIdentity(t *testing.T) {
 	})
 
 	t.Run("an unsafe identity means sign-in, and is never repaired", func(t *testing.T) {
-		for name, spoil := range map[string]func(dir string){
+		unsafe := map[string]func(dir string){
 			"a group-readable seed": func(dir string) { os.Chmod(filepath.Join(dir, key), 0o640) },
 			"a short seed":          func(dir string) { os.WriteFile(filepath.Join(dir, key), seed[:31], 0o600) },
 			"a linked seed": func(dir string) {
@@ -111,7 +111,12 @@ func TestIdentity(t *testing.T) {
 			"an open directory":   func(dir string) { os.Chmod(dir, 0o755) },
 			"no device":           func(dir string) { rewrite(dir, map[string]any{"device": nil}) },
 			"a plain HTTP origin": func(dir string) { rewrite(dir, map[string]any{"server": "http://cloud.test"}) },
-		} {
+		}
+		if runtime.GOOS == "windows" { // Windows has no modes; TestUnsafeState opens this folder to other accounts there
+			delete(unsafe, "a group-readable seed")
+			delete(unsafe, "an open directory")
+		}
+		for name, spoil := range unsafe {
 			dir, _ := setup(t)
 			spoil(dir)
 			before, _ := os.Lstat(filepath.Join(dir, key))
@@ -160,7 +165,7 @@ func TestIdentity(t *testing.T) {
 	})
 
 	t.Run("an intent that cannot be read safely is offline", func(t *testing.T) {
-		for name, spoil := range map[string]func(intent string){
+		unsafe := map[string]func(intent string){
 			"a wider mode":      func(intent string) { os.Chmod(intent, 0o640) },
 			"a narrower mode":   func(intent string) { os.Chmod(intent, 0o400) },
 			"a second link":     func(intent string) { os.Link(intent, intent+".copy") },
@@ -176,7 +181,13 @@ func TestIdentity(t *testing.T) {
 				os.Rename(parent, parent+"-real")
 				os.Symlink(parent+"-real", parent)
 			},
-		} {
+		}
+		if runtime.GOOS == "windows" { // Windows has no modes
+			delete(unsafe, "a wider mode")
+			delete(unsafe, "a narrower mode")
+			delete(unsafe, "an open parent")
+		}
+		for name, spoil := range unsafe {
 			dir, intent := setup(t)
 			id, err := daemon.ReadIdentity(dir)
 			if err != nil {

@@ -9,20 +9,17 @@ import (
 	"net"
 	"net/netip"
 	"os"
-	"os/exec"
 	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/OpenMachineLabs/openmachine/connector"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/skills"
 	"golang.org/x/crypto/ssh"
-	"golang.org/x/sys/unix"
 )
 
 const (
@@ -43,13 +40,6 @@ var (
 	envValue = regexp.MustCompile(`^[A-Za-z0-9._@-]{0,128}$`)
 	// skillExport is the one command that fetches a skill's version from this machine.
 	skillExport = regexp.MustCompile(`^om skills export (([a-z0-9]+(?:-[a-z0-9]+)*)@sha256:[0-9a-f]{64})$`)
-	// signals are those a client may send, the ones Core's launcher forwards to the command.
-	signals = map[string]syscall.Signal{"ABRT": syscall.SIGABRT, "ALRM": syscall.SIGALRM, "HUP": syscall.SIGHUP,
-		"INT": syscall.SIGINT, "QUIT": syscall.SIGQUIT, "TERM": syscall.SIGTERM, "USR1": syscall.SIGUSR1, "USR2": syscall.SIGUSR2}
-	// exits names the signals RFC 4254 reports by name.
-	exits = map[syscall.Signal]string{syscall.SIGABRT: "ABRT", syscall.SIGALRM: "ALRM", syscall.SIGFPE: "FPE",
-		syscall.SIGHUP: "HUP", syscall.SIGILL: "ILL", syscall.SIGINT: "INT", syscall.SIGKILL: "KILL", syscall.SIGPIPE: "PIPE",
-		syscall.SIGQUIT: "QUIT", syscall.SIGSEGV: "SEGV", syscall.SIGTERM: "TERM", syscall.SIGUSR1: "USR1", syscall.SIGUSR2: "USR2"}
 )
 
 // admission is the authority one new SSH transport, channel or stream is admitted under.
@@ -401,14 +391,14 @@ type session struct {
 	c                  *conn
 	ch                 ssh.Channel
 	input              io.Reader // the command's: ch, after what was held of it
-	held               *os.File  // the pipe ch's input is held in, when it is
-	stopped            bool      // a rule stopped it, and it starts nothing
+	held               net.Conn  // the pipe ch's input is held in, when it is
+	stopped            bool      // it starts nothing more: a rule stopped it, or its terminal started once
 	env                map[string]string
 	term               string
-	master, slave      *os.File // its terminal, when requested
+	tty                *pty     // its terminal, when requested
 	stdin, out, errout *os.File // its pipes otherwise
 	mu                 sync.Mutex
-	cmd                *exec.Cmd
+	cmd                *launched
 	done               bool   // the command exited
 	endGitHub          func() // ends the session's GitHub access, when it has any
 }
@@ -434,11 +424,8 @@ func (c *conn) session(nch ssh.NewChannel) {
 	if s.endGitHub != nil {
 		s.endGitHub() // a detached job keeps running, but its GitHub access ends with the session
 	}
-	if s.master != nil {
-		s.master.Close() // hangs up the terminal, as sshd does when its client goes
-	}
-	if s.cmd == nil && s.slave != nil {
-		s.slave.Close()
+	if s.tty != nil {
+		s.tty.Close() // hangs up the terminal, as sshd does when its client goes
 	}
 }
 
@@ -455,16 +442,15 @@ func (s *session) request(r *ssh.Request) {
 		if p.Term == "" {
 			p.Term = "dumb" // a client without TERM
 		}
-		if err == nil && s.cmd == nil && s.master == nil && termName.MatchString(p.Term) {
-			if s.master, s.slave, err = openTerminal(p.Modes); err == nil {
+		if err == nil && s.cmd == nil && s.tty == nil && termName.MatchString(p.Term) {
+			if s.tty, err = openTerminal(p.Modes, p.Cols, p.Rows); err == nil {
 				s.term, ok = p.Term, true
-				setSize(s.master, p.Cols, p.Rows)
 			}
 		}
 	case "window-change":
 		var p struct{ Cols, Rows, Width, Height uint32 }
-		if s.master != nil && ssh.Unmarshal(r.Payload, &p) == nil {
-			ok = setSize(s.master, p.Cols, p.Rows) == nil
+		if s.tty != nil && ssh.Unmarshal(r.Payload, &p) == nil {
+			ok = s.tty.resize(p.Cols, p.Rows) == nil
 		}
 	case "env":
 		var p struct{ Name, Value string }
@@ -491,12 +477,9 @@ func (s *session) request(r *ssh.Request) {
 		fmt.Fprintf(s.ch.Stderr(), "om: subsystem %q is not supported\r\n", p.Name)
 	case "signal":
 		var p struct{ Signal string }
-		if ssh.Unmarshal(r.Payload, &p) == nil && signals[p.Signal] != 0 {
-			sig := signals[p.Signal]
+		if ssh.Unmarshal(r.Payload, &p) == nil {
 			s.mu.Lock()
-			if s.cmd != nil && !s.done {
-				ok = s.cmd.Process.Signal(sig) == nil // the launcher forwards it to the command
-			}
+			ok = s.cmd != nil && !s.done && s.signal(p.Signal)
 			s.mu.Unlock()
 		}
 	}
@@ -514,10 +497,13 @@ func (s *session) start(r *ssh.Request, kind, command string) {
 	// may send a script only after the reply. Report a launch error as its
 	// result, including Core's effect classification, and a stop as a rule's.
 	r.Reply(true, nil)
+	s.stopped = s.tty != nil // a terminal starts once
 	if err := s.launch(kind, command); err != nil {
 		message, status := fmt.Sprintf("om: %v\r\n", err), uint32(255)
 		if stop := (*Stop)(nil); errors.As(err, &stop) {
 			message, status, s.stopped = stop.Message, 126, true
+		} else if denied := (*coreDenied)(nil); errors.As(err, &denied) && denied.Code == "command_too_long" {
+			message = fmt.Sprintf("This command is longer than Windows allows (32,767 characters); send it on stdin instead: ssh %s.om bash -s < script\r\n", s.c.d.alias())
 		}
 		io.WriteString(s.ch.Stderr(), message)
 		s.ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{status}))
@@ -534,14 +520,11 @@ func (s *session) start(r *ssh.Request, kind, command string) {
 func (s *session) check(adm *admission, kind, line string) (script []byte, err error) {
 	d, rules := s.c.d, adm.lease.Target.Rules
 	stop := rules.Check(kind, line, d.core.Home)
-	if stop == nil && s.master != nil { // a terminal is a conversation, which only a lock stops
+	if stop == nil && s.tty != nil { // a terminal is a conversation, which only a lock stops
 		stop = rules.Check("shell", "", d.core.Home)
 	}
-	if stop == nil && rules != nil && (kind == "shell" && s.master == nil || kind == "exec" && SendsScript(line)) {
-		if script, err = s.hold(); err != nil {
-			return nil, err
-		}
-		if script != nil {
+	if stop == nil && rules != nil && (kind == "shell" && s.tty == nil || kind == "exec" && SendsScript(line, d.core.Home)) {
+		if script = s.hold(); script != nil {
 			stop = rules.Check("exec", string(script), d.core.Home)
 		} else {
 			stop = rules.Check("shell", "", d.core.Home)
@@ -557,23 +540,20 @@ func (s *session) check(adm *admission, kind, line string) (script []byte, err e
 // bytes, else nil: a conversation. What it read stays the command's input. It
 // holds once: a request after a failed launch finds the input held, and
 // checked, already.
-func (s *session) hold() ([]byte, error) {
+func (s *session) hold() []byte {
 	if s.held != nil {
-		return nil, nil
+		return nil
 	}
-	r, w, err := os.Pipe()
-	if err != nil {
-		return nil, err
-	}
+	r, w := net.Pipe() // which has read deadlines on every platform
 	go func() { io.Copy(w, s.ch); w.Close() }()
 	r.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
 	script, err := io.ReadAll(io.LimitReader(r, 65537))
 	r.SetReadDeadline(time.Time{})
 	s.held, s.input = r, io.MultiReader(bytes.NewReader(script), r)
 	if err != nil || len(script) > 65536 {
-		return nil, nil
+		return nil
 	}
-	return script, nil
+	return script
 }
 
 // ExportedSkill names the skill version a session of kind exports with command,
@@ -613,17 +593,9 @@ func (s *session) launch(kind, command string) (err error) {
 	}
 	notice, _ := adm.lease.Target.notice()
 	line := v.Notice(kind, notice) // also when the card replaces it, so that a later exec prints none
-	if kind == "shell" && s.master != nil && adm.lease.Machine != nil {
-		cols := 0
-		control(s.master, func(fd uintptr) error {
-			size, err := unix.IoctlGetWinsize(int(fd), unix.TIOCGWINSZ)
-			if err == nil {
-				cols = int(size.Col)
-			}
-			return err
-		})
-		system := map[string]string{"darwin": "macOS", "linux": "Linux"}[runtime.GOOS]
-		if card := Card(adm.lease.Machine, adm.policy.Mode, adm.policy.Folders, notice != "", system, s.term, cols); card != "" {
+	if kind == "shell" && s.tty != nil && adm.lease.Machine != nil {
+		system := map[string]string{"darwin": "macOS", "linux": "Linux", "windows": "Windows"}[runtime.GOOS]
+		if card := Card(adm.lease.Machine, adm.policy.Mode, adm.policy.Folders, notice != "", system, s.term, s.tty.width()); card != "" {
 			line = card
 		}
 	}
@@ -643,7 +615,7 @@ func (s *session) launch(kind, command string) (err error) {
 		v.Refuse("channel", reasonOf(err), err.Error())
 		return err
 	}
-	if s.master != nil {
+	if s.tty != nil {
 		r.Terminal = 1
 	}
 	if err := v.Write(r); err != nil {
@@ -717,9 +689,8 @@ func (s *session) launch(kind, command string) (err error) {
 		}
 	}
 	var stdio [3]*os.File
-	if s.master != nil {
+	if s.tty != nil {
 		req.Terminal = &coreTerminal{s.term}
-		stdio = [3]*os.File{s.slave, s.slave, s.slave}
 	} else {
 		var in, out, errout [2]*os.File
 		for _, p := range []*[2]*os.File{&in, &out, &errout} {
@@ -737,16 +708,21 @@ func (s *session) launch(kind, command string) (err error) {
 		stdio = [3]*os.File{in[0], out[1], errout[1]}
 		s.stdin, s.out, s.errout = in[1], out[0], errout[0]
 	}
-	cmd, err := d.core.session(req, stdio)
-	for _, f := range slices.Compact(stdio[:]) {
-		f.Close() // the command holds its own ends
+	cmd, err := d.core.session(req, s.tty, stdio)
+	for _, f := range stdio {
+		if f != nil {
+			f.Close() // the command holds its own ends
+		}
 	}
 	if err != nil {
 		var denied *coreDenied
 		if errors.As(err, &denied) && (denied.Code == "lifetime_terminated" || denied.Code == "lifetime_changed") {
 			d.retire(lt)
 		}
-		for _, f := range []*os.File{s.master, s.stdin, s.out, s.errout} {
+		if s.tty != nil {
+			s.tty.Close()
+		}
+		for _, f := range []*os.File{s.stdin, s.out, s.errout} {
 			if f != nil {
 				f.Close()
 			}
@@ -764,48 +740,43 @@ func (s *session) launch(kind, command string) (err error) {
 // with standard SSH EOF and hangup semantics; nothing is replayed.
 func (s *session) run() {
 	var output sync.WaitGroup
-	if s.master != nil {
-		go io.Copy(s.master, s.input)
+	if s.tty != nil {
+		go io.Copy(s.tty, s.input)
 		output.Add(1)
-		go func() { io.Copy(s.ch, s.master); output.Done() }()
+		go func() { io.Copy(s.ch, s.tty); output.Done() }()
 	} else {
 		go func() { io.Copy(s.stdin, s.input); s.stdin.Close() }()
 		output.Add(2)
 		go func() { io.Copy(s.ch, s.out); s.out.Close(); output.Done() }()
 		go func() { io.Copy(s.ch.Stderr(), s.errout); s.errout.Close(); output.Done() }()
 	}
-	s.cmd.Wait()
+	status, signal, dumped := s.cmd.wait()
 	s.mu.Lock()
 	s.done = true
 	s.mu.Unlock()
 	drained := make(chan struct{})
 	go func() { output.Wait(); close(drained) }()
-	if s.master != nil {
+	if s.tty != nil {
 		// Detached work may hold the terminal open; like sshd, stop at the command's exit.
 		select {
 		case <-drained:
 		case <-time.After(drainTimeout):
 		}
-		s.master.Close()
+		s.tty.Close()
 	} else {
 		<-drained
 	}
-	ws := s.cmd.ProcessState.Sys().(syscall.WaitStatus)
 	end := Record{Type: "end", Session: s.id}
 	s.ch.CloseWrite()
-	if name, named := exits[ws.Signal()]; ws.Signaled() && named {
-		end.Signal = name
+	if signal != "" {
+		end.Signal = signal
 		s.ch.SendRequest("exit-signal", false, ssh.Marshal(struct {
 			Signal     string
 			CoreDumped bool
 			Error      string
 			Lang       string
-		}{end.Signal, ws.CoreDump(), "", ""}))
+		}{end.Signal, dumped, "", ""}))
 	} else {
-		status := ws.ExitStatus()
-		if ws.Signaled() {
-			status = 128 + int(ws.Signal()) // as a shell reports a signal without a standard name
-		}
 		end.Exit = &status
 		s.ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{uint32(status)}))
 	}

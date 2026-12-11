@@ -8,16 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/url"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
-
-	"golang.org/x/sys/unix"
 )
 
 // Identity is this device's registration, owned by the Python Connector.
@@ -42,6 +38,7 @@ var (
 	identifier   = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 	revisionForm = regexp.MustCompile(`^(0|[1-9][0-9]*)$`)
 	fingerprint  = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	machineID    = regexp.MustCompile(`^[0-9a-f]{32}$`) // a hardware ID on Linux and Windows
 )
 
 // connectorConfig is the part of the Connector's config.json Code reads.
@@ -63,7 +60,8 @@ type connectorConfig struct {
 
 // HardwareID returns this machine's hardware ID: its IOPlatformUUID on macOS;
 // on Linux the file hardware-id in the Connector's state directory dir if it
-// exists, else /etc/machine-id. It is read once per
+// exists, else /etc/machine-id; on Windows its MachineGuid in lower case
+// without dashes. It is read once per
 // process and directory, retried until read, and never leaves this machine.
 // Tests replace it.
 var HardwareID = func() func(dir string) (string, error) {
@@ -184,78 +182,14 @@ func cloudOrigin(value string) (string, error) {
 	return u.Scheme + "://" + u.Host, nil
 }
 
-// readPrivate reads a bounded, owner-only regular file from an owner-only
-// directory, following no link.
-func readPrivate(dir, name string, max int64) ([]byte, error) {
-	d, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return nil, err
-	}
-	defer unix.Close(d)
-	if mode, _, err := owned(d, unix.S_IFDIR); err != nil || mode&0o077 != 0 {
-		return nil, errors.New("not an owner-only directory")
-	}
-	return readAt(d, name, max, func(mode uint32, links uint64) bool { return mode&0o077 == 0 })
-}
-
-// owned stats fd, which must be of type kind and owned by this user, and
-// returns its permission bits.
-func owned(fd int, kind uint32) (uint32, unix.Stat_t, error) {
-	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil {
-		return 0, st, err
-	}
-	if uint32(st.Mode)&unix.S_IFMT != kind || st.Uid != uint32(os.Getuid()) {
-		return 0, st, errors.New("not owned")
-	}
-	return uint32(st.Mode) & 0o7777, st, nil
-}
-
-// readAt reads name in dir: a bounded regular file of this user, whose mode and link count ok accepts.
-func readAt(dir int, name string, max int64, ok func(mode uint32, links uint64) bool) ([]byte, error) {
-	fd, err := unix.Openat(dir, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return nil, err
-	}
-	f := os.NewFile(uintptr(fd), name)
-	defer f.Close()
-	mode, st, err := owned(fd, unix.S_IFREG)
-	if err != nil || st.Size > max || !ok(mode, uint64(st.Nlink)) {
-		return nil, errors.New("not a bounded private file")
-	}
-	b, err := io.ReadAll(io.LimitReader(f, max+1))
-	if err != nil || int64(len(b)) > max {
-		return nil, errors.New("unreadable")
-	}
-	return b, nil
-}
-
 // readIntent reads Desktop's remote-access intent as the Connector's
-// remote_access.read_intent does: an exact absolute path walked without
-// following links, an owner-only parent, a single-link 0600 file and an exact
-// format.
+// remote_access.read_intent does: an exact absolute path, a private file and
+// an exact format.
 func readIntent(path string) (bool, error) {
 	if path == "" || !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.ContainsRune(path, 0) {
 		return false, errors.New("invalid intent path")
 	}
-	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
-	fd, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return false, err
-	}
-	for _, part := range parts[:len(parts)-1] {
-		next, err := unix.Openat(fd, part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-		unix.Close(fd)
-		if err != nil {
-			return false, err
-		}
-		fd = next
-	}
-	defer unix.Close(fd)
-	if mode, _, err := owned(fd, unix.S_IFDIR); err != nil || mode != 0o700 {
-		return false, errors.New("intent parent is not owner-only")
-	}
-	raw, err := readAt(fd, parts[len(parts)-1], 4096, func(mode uint32, links uint64) bool { return mode == 0o600 && links == 1 })
+	raw, err := intentFile(path)
 	if err != nil {
 		return false, err
 	}

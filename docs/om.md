@@ -99,8 +99,9 @@ carry no keys, URL queries or home path.
 
 ## Pages on localhost
 
-`om` listens on `127.0.0.1:11400` and `[::1]:11400`, and on Linux serves only
-its own OS user. `localhost:11400/<alias>/<port>` opens that port of a host.
+`om` listens on `127.0.0.1:11400` and `[::1]:11400`, and on Linux and Windows
+serves only its own OS user. `localhost:11400/<alias>/<port>` opens that port
+of a host.
 Each opened port gets a port of its own on `127.0.0.1`, over an OM SSH
 connection of its own, as `-L` does, once the person has agreed to that page;
 until then nothing reaches the machine. A page's server gets only the cookies
@@ -113,7 +114,9 @@ can.
 Rules are what an account blocks on its machines. They arrive in the lease, so
 its revision covers them; Core is not told.
 [`test/vectors/rules.json`](../test/vectors/rules.json) holds the built-in
-rules with their text and the cases every matcher must pass.
+rules with their text and the cases every matcher must pass;
+[`test/vectors/rules-windows.json`](../test/vectors/rules-windows.json) holds
+a Windows machine's cases.
 
 - `om` checks a new session after admitting it and before Core runs it: an
   `exec` by its command line, read as a POSIX shell reads it; a terminal, a
@@ -124,6 +127,15 @@ rules with their text and the cases every matcher must pass.
 - A rule reads only the command line. [SECURITY.md](../SECURITY.md) says what
   that does not cover. A script sent whole (`bash -s`), whose input ends within
   300 ms and 65,536 bytes, is checked as a line.
+- On Windows, `C:\x`, `C:/x` and `/c/x` are one path in a line and in a rule,
+  a name's case and `.exe` do not count. What `cmd` runs after its first `/c`,
+  `/k` or `/r`, also glued (`/d/c`, `/cdir`), and after the next one when bash
+  makes the first a path (`/c` is `C:/`), is checked split at each `&` and
+  `|`. What PowerShell runs after `-Command` or `-CommandWithArgs`, in any
+  prefix or switch form, or, for `powershell`, from its first word that is
+  neither a switch nor a switch's value, is checked as a line, and so, for
+  `powershell`, is what follows `-WorkingDirectory`: Windows 10's PowerShell
+  does not know it and starts its command there.
 
 ## Logs
 
@@ -195,7 +207,10 @@ Tools in sessions use the person's Hugging Face connection through a loopback
 broker. No token is on the machine.
 
 From a Core that lists `huggingface` as `include`, while the source's `allow`
-has `huggingface`, each shell or exec session gets:
+has `huggingface`, each shell or exec session gets the variables below. On
+Windows the broker starts once a request to the Hub, tried each minute until
+it answers, has let Windows fetch a root it lacks; sessions do not wait for it
+and get none of them until then.
 
 | Variable | Value |
 | --- | --- |
@@ -203,7 +218,7 @@ has `huggingface`, each shell or exec session gets:
 | `SSL_CERT_FILE` | `huggingface-routing/ca.pem` in `om`'s state: the system certificates, then the broker's; restricted work reads it |
 | `HF_TOKEN_PATH` (Full access) | the session's capability, in a file in `huggingface-proofs` that restricted work cannot read |
 | `HF_TOKEN` (Read only, Workspace) | the session's capability |
-| `HF_HUB_DISABLE_XET=1` (macOS) | Xet there trusts only the Keychain, so uploads use LFS |
+| `HF_HUB_DISABLE_XET=1` (macOS, Windows) | Xet there trusts only the system's store, so uploads use LFS |
 
 - The capability lasts as long as the session's lifetime, so detached jobs
   keep it; the Cloud pass behind it can end sooner. If the broker's port is
@@ -527,13 +542,16 @@ message. The other agents have the line alone.
 - Each group is added last in its list, and every other hook, group and key
   stays as it is. A group that names another `om` is replaced where it is.
   `--remove` takes out `om`'s groups and any list or object left empty.
+- On Windows `setup` adds Claude Code's hooks only; the other agents get their
+  line, and `--remove` still takes out every hook of `om`'s.
 - Codex runs the hooks only once the person approves them in Codex, which
   asks at its next start, and again when `om`'s path changes. Until then, and
   where an agent's hooks are turned off, the line alone works. `setup` never
   approves a hook.
 - A settings file that holds comments, as Factory Droid's and Qwen Code's
-  may, is not plain JSON and gets no hooks: `setup` names it as it does any
-  file it cannot write, and its line still works.
+  may, is not plain JSON and gets no hooks: `setup` (on Windows only
+  `--remove`) names it as it does any file it cannot write, and its line
+  still works.
 - Kiro CLI reads `brief` at a new session and after a compaction, not on a
   resume or a clear. Factory Droid takes an event's hooks from the
   person's `~/.factory/hooks.json` alone while that file names the event.
@@ -643,8 +661,8 @@ exits 3, printing nothing, for a version this machine does not hold.
   path outside the skill; a file name not every machine can hold; a
   credentials file (`.env*`, `*.key`, `.ssh/`...); a compiled program; over
   512 files, 16 MiB, or 1 MiB a file; over 100 findings; a name already here
-  from another source. `.git/`, `__MACOSX/`, `.DS_Store`, `__pycache__/` and
-  `*.pyc`, in any case, are left out.
+  from another source. `.git/`, `__MACOSX/`, `.DS_Store`, `.om-exec`,
+  `__pycache__/` and `*.pyc`, in any case, are left out.
 - **Checks** read the files and run nothing; they catch obvious problems only:
 
   | Rule | Finds |
@@ -813,6 +831,39 @@ daemon's socket; only `om uninstall` deletes their files.
   forgets them, or `om uninstall`; Cloud refuses a sign-in that lists more than
   16 stored keys.
 
+## Windows
+
+On Windows `om` runs elevated as the account that installed it, with the bash
+Open Machine bundles (`om daemon -login <name> -bash <folder>`), whose git
+`om skills` runs too. Core admits
+Full access only: a Read only or Workspace key is refused, never converted.
+
+- **Sessions.** Each channel's Core inherits one end of a named pipe that only
+  SYSTEM and the account can open, and runs in a job of the session's own,
+  which programs cannot leave. A terminal runs in a pseudo console that
+  `om pty-host` holds. A disconnect, or `om` ending, ends only the shell, with
+  129; the programs it started keep running. INT reaches a terminal as Ctrl+C; other
+  signals are refused. A command longer than Windows allows is refused before
+  it runs, with a hint to send it on stdin.
+- **Environment.** A session gets the account's environment with `HOME`, the
+  bundled bash's folders first on `PATH`, `MSYSTEM=UCRT64`, `PYTHONUTF8=1`
+  and the account's `MSYS` without `noglob`.
+  `MSYS2_ARG_CONV_EXCL` keeps `/p:`, `/t:`, `/m:` and `/v:` arguments as
+  Windows programs expect them. When the account uses a proxy, the session
+  also gets it as `http_proxy`, `https_proxy` and `no_proxy`.
+- **Proxy.** `om`'s own traffic, its network's included, takes `https_proxy`
+  from `om`'s environment, else the account's PAC script or fixed proxy, else
+  goes direct. While that proxy refuses connections or does not answer in 5 s,
+  `om` goes direct and tries it again each minute.
+- **State.** `om`'s state is in the profile, under the same names as
+  elsewhere. `om` stops with a line that says how to repair it when another
+  account can change a state folder. The daemon's socket is a pipe whose name
+  is in the state file `pipe`; a client uses it only when Administrators or
+  SYSTEM own it.
+- **SSH.** `ssh_config` names the root `%ProgramFiles%\OpenMachine\om.exe`,
+  written with `/`, and its own files as `~/…`, which Windows OpenSSH reads.
+  The card names Windows and adds a Shell and a Tips line.
+
 ## Test
 
 ```bash
@@ -820,3 +871,11 @@ go test ./...                          # om, with stub Core, device identity and
 python -m unittest discover -s test/linux -p 'test_install_script.py'
 node --test test/verifier/verify-logs.test.mjs
 ```
+
+The session tests run two daemons over the Headscale and DERP of the
+[network proof](../connector/README.md#test); without `OM_HEADSCALE` and
+`OM_DERPER` they are skipped. On Windows, run `go test` elevated in Git Bash
+with `TS_DISABLE_FEATURE=useproxy`, `OM_BASH` set to Git for Windows' folder
+and `OM_CORE_PYTHON` to a venv's Python with Core installed. The session tests
+there use the real profile and `%ProgramFiles%\OpenMachine\om.exe`, so they
+skip on a PC where Open Machine is installed.

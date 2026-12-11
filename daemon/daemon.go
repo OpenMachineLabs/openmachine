@@ -39,8 +39,7 @@ func StateDir(home string) string { return filepath.Join(home, ".local/state/ope
 const GitHubRouting = "github-routing"
 
 const (
-	codePort   = 22
-	socketName = "daemon.sock"
+	codePort = 22
 	// proxyGrace bounds a ProxyCommand's stream once its side has ended, as when
 	// ssh is killed: SSH needs no half-close, and a vanished target answers none.
 	proxyGrace = 5 * time.Second
@@ -68,6 +67,7 @@ type daemon struct {
 	githubMu  sync.Mutex
 	github    *githubRouting // the broker, or nil until Core answers and without its support
 	hf        *HuggingFace   // the Hugging Face broker, or nil until Core answers and without its support
+	hfStarts  bool           // the broker is starting
 	team      bool           // Core takes whether this is a team's machine
 	foldersMu sync.Mutex     // folder checks run one at a time
 	keyMu     sync.Mutex     // open_key is made once
@@ -104,6 +104,7 @@ func Run(ctx context.Context, core Core) error {
 	} else if err != nil {
 		return err
 	}
+	defer st.lock.Close() // so the state can be taken again, or removed on Windows
 	dir := filepath.Join(core.Home, ".local/state/openmachine-connector")
 	id, err := ReadIdentity(dir)
 	if err != nil {
@@ -157,6 +158,10 @@ func run(ctx context.Context, core Core, id *Identity, st *state) error {
 	if u.Uid == "0" && runtime.GOOS != "linux" {
 		return errors.New("native: OM SSH runs only as a non-root user")
 	}
+	name := u.Username
+	if runtime.GOOS == "windows" {
+		name = core.Login // Windows names the account DOMAIN\name
+	}
 	own, err := st.device(id.DeviceID, id.stored)
 	if err != nil {
 		return err
@@ -173,8 +178,9 @@ func run(ctx context.Context, core Core, id *Identity, st *state) error {
 	if err != nil {
 		return err
 	}
-	d := &daemon{id: id, state: st, device: own, core: core, user: u.Username, signer: signer, log: OpenLog(own.path("log"), id.DeviceID, id.Key),
+	d := &daemon{id: id, state: st, device: own, core: core, user: name, signer: signer, log: OpenLog(own.path("log"), id.DeviceID, id.Key),
 		netlog: newNetLog(core.Home), coreRead: make(chan struct{}), conns: map[*conn]struct{}{}, streams: map[io.Closer]struct{}{}, lifetimes: map[binding]*lifetime{}}
+	defer d.log.Stop()
 	d.allowed.Store(&map[string]bool{})
 	d.holds = NewHolds(func(target string, open bool) (bool, error) {
 		var r struct {
@@ -289,7 +295,7 @@ func (d *daemon) readCore(ctx context.Context) {
 			}
 		} else {
 			d.authority.Core(caps.Version, caps.Policies)
-			d.route(caps)
+			d.route(ctx, caps)
 		}
 		if first {
 			// Sessions waited for the routing the first answer starts, not for a Core that gives none.
@@ -305,26 +311,24 @@ func (d *daemon) readCore(ctx context.Context) {
 // then follows the om Core names for restricted sessions. It starts the
 // Hugging Face broker once, for a Core that takes its environment, and follows
 // whether Core takes a team's machine.
-func (d *daemon) route(caps coreCapabilities) {
+func (d *daemon) route(ctx context.Context, caps coreCapabilities) {
+	d.githubMu.Lock()
+	start := caps.HuggingFace == "include" && d.hf == nil && !d.hfStarts
+	d.hfStarts = d.hfStarts || start
+	d.githubMu.Unlock()
+	if start && runtime.GOOS == "windows" {
+		go d.startHuggingFace(ctx) // it asks the Hub first, for up to 30 s, which sessions do not wait for
+	} else if start {
+		d.startHuggingFace(ctx)
+	}
 	d.githubMu.Lock()
 	defer d.githubMu.Unlock()
 	d.team = caps.Team == "include"
-	if caps.HuggingFace == "include" && d.hf == nil {
-		hf, err := NewHuggingFace(d.id.Origin, d.id.DeviceID, d.id.Key, CloudClient, d.device.Dir, d.state.path("huggingface-routing"),
-			d.state.path("huggingface-proofs"), d.passBinding)
-		if err != nil {
-			log.Printf("native: Hugging Face broker: %v", err)
-		}
-		d.hf = hf
-	}
 	if gh := d.github; gh != nil {
 		d.github = &githubRouting{gh.broker, gh.client, caps.Client}
 		return
 	}
-	client, err := os.Executable()
-	if err == nil {
-		client, err = filepath.EvalSymlinks(client)
-	}
+	client, err := omClient()
 	if caps.GitHub != "include" || err != nil {
 		if err != nil {
 			log.Printf("native: GitHub broker: %v", err)
@@ -339,6 +343,32 @@ func (d *daemon) route(caps coreCapabilities) {
 	d.github = &githubRouting{b, client, caps.Client}
 }
 
+// HubRetry is how often om on Windows tries again to start the Hugging Face broker, which asks the Hub
+// first; tests shorten it.
+var HubRetry = time.Minute
+
+// startHuggingFace starts the Hugging Face broker outside the lock that
+// sessions take; after a failure, Core's next answer starts it again, or,
+// while the Hub does not answer it on Windows, the next HubRetry.
+func (d *daemon) startHuggingFace(ctx context.Context) {
+	for {
+		hf, err := NewHuggingFace(d.id.Origin, d.id.DeviceID, d.id.Key, CloudClient, d.device.Dir, d.state.path("huggingface-routing"),
+			d.state.path("huggingface-proofs"), d.passBinding)
+		if err != nil {
+			log.Printf("native: Hugging Face broker: %v", err)
+			if errors.Is(err, errNoHub) {
+				if sleep(ctx, HubRetry); ctx.Err() == nil {
+					continue
+				}
+			}
+		}
+		d.githubMu.Lock()
+		d.hf, d.hfStarts = hf, false
+		d.githubMu.Unlock()
+		return
+	}
+}
+
 // githubRouting returns the broker for shell and exec sessions once Core said it takes their Git
 // routing; it is nil while Core gives no answer or has no such support. A session started while
 // Core is first asked waits for its answer.
@@ -350,8 +380,8 @@ func (d *daemon) githubRouting() *githubRouting {
 }
 
 // huggingFace returns the Hugging Face broker once Core said it takes its environment; nil while
-// Core gives no answer or has no such support. A session started while Core is first asked waits for
-// its answer.
+// Core gives no answer, has no such support or, on Windows, the broker is starting. A session started
+// while Core is first asked waits for its answer.
 func (d *daemon) huggingFace() *HuggingFace {
 	<-d.coreRead
 	d.githubMu.Lock()
@@ -384,6 +414,22 @@ func (d *daemon) Lease() (*Lease, error) {
 
 // Devices returns the machines of the last lease's view.
 func (d *daemon) Devices() []ViewDevice { return d.authority.Devices() }
+
+// alias is the name other machines' ssh gives this one: its alias in the
+// account view, or else its name, or else a placeholder.
+func (d *daemon) alias() string {
+	for _, v := range d.Devices() {
+		if v.DeviceID == d.id.DeviceID && v.Alias != nil {
+			return *v.Alias
+		}
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.applied != nil && d.applied.Machine != nil {
+		return clean(d.applied.Machine.Name)
+	}
+	return "<name>"
+}
 
 // Approval returns the last lease's approval, if any.
 func (d *daemon) Approval() *Approval { return d.authority.Approval() }
@@ -561,7 +607,10 @@ func start(ctx context.Context, cfg connector.Config, nl *netLog) (*connector.No
 func (d *daemon) join(ctx context.Context, e *enrollment) (*connector.Node, error) {
 	dir := d.device.path("network")
 	cfg := connector.Config{Dir: dir, ControlURL: e.ControlURL, Hostname: "om", // the control server's node name; nothing reads it
-		Allow: func(p connector.Peer) bool { return (*d.allowed.Load())[p.NodeKey] }}
+		Allow: func(p connector.Peer) bool { return (*d.allowed.Load())[p.NodeKey] }, Proxy: nodeProxy}
+	if err := nodeDir(dir); err != nil {
+		return nil, err
+	}
 	var resumed error // why the node held here did not start
 	if e.ControlURL != "" {
 		node, err := start(ctx, cfg, d.netlog)
@@ -718,19 +767,6 @@ func disconnected(where string) error {
 	return fmt.Errorf("%s is disconnected from Open Machine", where)
 }
 
-// listenProxy opens the daemon's owner-only socket for local ProxyCommands.
-func (d *daemon) listenProxy() (*net.UnixListener, error) {
-	path := d.state.path(socketName)
-	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSocket != 0 {
-		os.Remove(path) // a previous daemon's; this one holds the state lock
-	}
-	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
-	if err == nil {
-		err = os.Chmod(path, 0o600)
-	}
-	return ln, err
-}
-
 // SocketDeadline bounds a request on the daemon's socket until its answer, or
 // its folder check, starts; tests shorten it before a daemon starts.
 var SocketDeadline = 30 * time.Second
@@ -741,9 +777,9 @@ var SocketDeadline = 30 * time.Second
 // JSON line now and one after every change, until the client closes, and
 // "decide" with Cloud's answer to the person's decision, for processes of this
 // user only.
-func (d *daemon) serveProxy(ln *net.UnixListener, deadline time.Duration) {
+func (d *daemon) serveProxy(ln net.Listener, deadline time.Duration) {
 	for {
-		uc, err := ln.AcceptUnix()
+		uc, err := ln.Accept()
 		if errors.Is(err, net.ErrClosed) {
 			return
 		} else if err != nil {
@@ -752,7 +788,7 @@ func (d *daemon) serveProxy(ln *net.UnixListener, deadline time.Duration) {
 		}
 		go func() {
 			defer uc.Close()
-			if uid, err := peerUID(uc); err != nil || uid != uint32(os.Getuid()) {
+			if !sameUser(uc) {
 				return
 			}
 			uc.SetDeadline(time.Now().Add(deadline))
@@ -845,7 +881,7 @@ func (d *daemon) serveProxy(ln *net.UnixListener, deadline time.Duration) {
 // second to answer, so a check that waited still gets its answer. It needs no
 // lease: it is local and reads only metadata. Any failure answers
 // folders_unavailable.
-func (d *daemon) folders(uc *net.UnixConn, r io.Reader) []byte {
+func (d *daemon) folders(uc net.Conn, r io.Reader) []byte {
 	request, err := io.ReadAll(io.LimitReader(r, maxFolders+1))
 	if err == nil && len(request) <= maxFolders {
 		d.foldersMu.Lock()

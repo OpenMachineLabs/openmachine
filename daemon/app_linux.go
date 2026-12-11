@@ -8,9 +8,9 @@ import (
 	"strings"
 )
 
-// process reads a process's parent, name and arguments from /proc; an
+// Process reads a process's parent, name and arguments from /proc; an
 // unreadable one has no parent.
-func process(pid int) (parent int, name string, args []string) {
+func Process(pid int) (parent int, name string, args []string) {
 	stat, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
 	open, end := bytes.IndexByte(stat, '('), bytes.LastIndexByte(stat, ')') // the name may hold either
 	if open < 0 || end < open {

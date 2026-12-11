@@ -7,10 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -26,7 +26,7 @@ func TestInclude(t *testing.T) {
 		state = daemon.StateDir(home)
 		os.MkdirAll(state, 0o700)
 		os.WriteFile(filepath.Join(state, "ssh_config"), []byte("Match host dev-1.om\n  User omuser\n  Port 2222\n"), 0o600)
-		return home, state, "Include \"" + filepath.Join(state, "ssh_config") + "\"\n"
+		return home, state, includeLine(state)
 	}
 	include := func(t *testing.T, home, state string) {
 		t.Helper()
@@ -47,10 +47,12 @@ func TestInclude(t *testing.T) {
 		if string(got) != line+mine {
 			t.Fatalf("config = %q", got)
 		}
-		if fi, _ := os.Stat(config); fi.Mode().Perm() != 0o640 {
+		if fi, _ := os.Stat(config); runtime.GOOS != "windows" && fi.Mode().Perm() != 0o640 { // Windows has no modes
 			t.Fatalf("mode = %v, want 0640", fi.Mode().Perm())
 		}
-		if ssh, err := exec.LookPath("ssh"); err == nil {
+		if runtime.GOOS == "windows" {
+			t.Log("NOT RUN: ssh reads ~ in the Include as the account's profile, not this test's home")
+		} else if ssh, err := exec.LookPath("ssh"); err == nil {
 			// .om names get OM's values even over the user's Host *; other hosts keep theirs.
 			for host, want := range map[string]string{"dev-1.om": "user omuser\nport 2222\n", "other": "user me\nport 2200\n"} {
 				out, err := exec.Command(ssh, "-G", "-F", config, host).Output()
@@ -81,7 +83,8 @@ func TestInclude(t *testing.T) {
 		dir, _ := os.Stat(filepath.Join(home, ".ssh"))
 		file, _ := os.Stat(filepath.Join(home, ".ssh/config"))
 		got, _ := os.ReadFile(filepath.Join(home, ".ssh/config"))
-		if dir == nil || dir.Mode().Perm() != 0o700 || file == nil || file.Mode().Perm() != 0o600 || string(got) != line {
+		if dir == nil || file == nil || string(got) != line ||
+			runtime.GOOS != "windows" && (dir.Mode().Perm() != 0o700 || file.Mode().Perm() != 0o600) { // Windows has no modes
 			t.Fatalf("~/.ssh %v, config %v %q", dir, file, got)
 		}
 	})
@@ -121,6 +124,10 @@ func TestInclude(t *testing.T) {
 		}
 
 		// A linked ~/.ssh, as GNU Stow folds it, holds a regular config: it gains the line.
+		if runtime.GOOS == "windows" {
+			t.Log("NOT RUN: GNU Stow folds ~/.ssh on Unix; om on Windows refuses a linked ~/.ssh")
+			return
+		}
 		home, state, line = setup(t)
 		dotfiles = filepath.Join(home, "dotfiles")
 		os.MkdirAll(dotfiles, 0o700)
@@ -145,7 +152,7 @@ func TestHosts(t *testing.T) {
 	state := daemon.StateDir(home)
 	dial := func(host string) string { // the daemon's answer to a ProxyCommand
 		t.Helper()
-		conn, err := net.Dial("unix", filepath.Join(state, "daemon.sock"))
+		conn, err := dialSocket(state)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -175,7 +182,7 @@ func TestHosts(t *testing.T) {
 	p.changed()
 	p.lease(p.renewal(), "r2", 60000, lease)
 	p.applied(t, "r2")
-	include := "Include \"" + filepath.Join(state, "ssh_config") + "\"\n"
+	include := includeLine(state)
 	waitFor(t, 10*time.Second, "the Include", func() bool { b, _ := os.ReadFile(filepath.Join(home, ".ssh/config")); return string(b) == include })
 	if config := file("ssh_config"); !strings.Contains(config, "Match host gpu-01.om,gpu-01.om.\n  User root\n  HostKeyAlias dev-gpu.om\n") ||
 		strings.Contains(config, "dev-mac") || file("known_hosts") != "dev-gpu.om "+key+"\ndev-team.om "+key+"\n" {
@@ -184,10 +191,11 @@ func TestHosts(t *testing.T) {
 	// OpenSSH reads the two-label name as the team's machine, under its canonical host key, and any other
 	// name of two labels as the block the daemon refuses.
 	if ssh, err := exec.LookPath("ssh"); err == nil {
-		proxy := " proxy -state '" + state + "' "
+		proxy := " proxy -state " + proxyState(state) + " "
 		for host, want := range map[string][]string{"gpu-01.acme.om": {"user root\n", "hostkeyalias dev-team.om\n", proxy + "gpu-01.acme.om\n"},
 			"gpu-01.other.om": {proxy + ".om\n"}} {
 			out, err := exec.Command(ssh, "-G", "-F", filepath.Join(state, "ssh_config"), host).Output()
+			out = bytes.ReplaceAll(out, []byte("\r\n"), []byte("\n")) // as Windows' own ssh ends its lines
 			for _, w := range want {
 				if err != nil || !bytes.Contains(out, []byte(w)) {
 					t.Errorf("ssh -G %s: %v, missing %q", host, err, w)

@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
 )
 
 // A store is what one command read of the folder: <domain>/records, knowledge and events.
@@ -92,7 +94,7 @@ func read(path string, whole bool) (*doc, error) {
 	} else if !info.Mode().IsRegular() || info.Size() > maxDoc {
 		return nil, errors.New("it is not a file of at most 1 MiB")
 	}
-	f, err := os.Open(path)
+	f, err := fsys.Open(path) // on Windows, forget may be renaming it
 	if err != nil {
 		return nil, err
 	}
@@ -226,10 +228,20 @@ func create(dir, id, text string) error {
 	return os.Link(temporary, filepath.Join(dir, id+".md"))
 }
 
-// unwritable says that path could not be written, and how a sandbox may allow it.
+// unwritable says that path could not be written, and how a sandbox may allow it; it wraps the
+// system's error.
 func unwritable(path string, err error) error {
-	return fmt.Errorf("cannot write %s: %w. If you run in a sandbox, ask the person to allow writes to ~/.openmachine/memory and ~/.openmachine/scratch", path, cause(err))
+	return refusal{"cannot write " + path + ": " + reason(err) + ". If you run in a sandbox, ask the person to allow writes to ~/.openmachine/memory and ~/.openmachine/scratch", cause(err)}
 }
+
+// A refusal has its own text and wraps the system's error.
+type refusal struct {
+	text string
+	err  error
+}
+
+func (r refusal) Error() string { return r.text }
+func (r refusal) Unwrap() error { return r.err }
 
 // cause is the error under err, whose text is the system's own words without the path.
 func cause(err error) error {
@@ -239,7 +251,8 @@ func cause(err error) error {
 	return err
 }
 
-func reason(err error) string { return cause(err).Error() }
+// reason is cause's text, without the period that ends a Windows system message.
+func reason(err error) string { return strings.TrimSuffix(cause(err).Error(), ".") }
 
 // stamp says when the store's folders last changed: a file written, renamed or removed in one
 // changes its time, and a new project the store's. A folder whose time is within a second of

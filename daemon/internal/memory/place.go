@@ -11,9 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
-	"syscall"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/secret"
 )
@@ -27,7 +25,7 @@ type place struct {
 	legacy string // what an older om called the project here: the folder holding the nearest .git
 	code   string // CODE: of top's path
 	coded  string // in a place whose name has no letter a-z or digit, the code of its English name
-	none   bool   // a place of no project: the home, its Desktop, Documents or Downloads, /, a Claude app scratch workspace
+	none   bool   // a place of no project: the home, its Desktop, Documents or Downloads, a root as / or C:\, a Claude app scratch workspace
 	temp   string // the temporary root the place is in, or ""
 	key    string // the place's own store, in a temporary root: its path, device and inode
 	dev    uint64
@@ -38,7 +36,6 @@ var (
 	// codedName is a project named NAME-CODE, by a path or an English name.
 	codedName = regexp.MustCompile(`^(.*)-([0-9a-f]{8})$`)
 	notSlug   = regexp.MustCompile(`[^a-z0-9]+`)
-	macTemp   = regexp.MustCompile(`^/private/var/folders/[^/]+/[^/]+/T(/|$)`)
 	english   = regexp.MustCompile(`^[a-z0-9 -]+$`)
 )
 
@@ -58,7 +55,7 @@ func locate(dir, home string) *place {
 	for d := dir; ; d = filepath.Dir(d) {
 		// A .git folder without HEAD, as a sandbox leaves one to mount, is passed, as git passes it.
 		if info, err := os.Stat(filepath.Join(d, ".git")); err == nil && (!info.IsDir() || isFile(filepath.Join(d, ".git", "HEAD"))) {
-			if c, top, legacy := repository(d, info.IsDir()); c != "" && top != home && top != "/" {
+			if c, top, legacy := repository(d, info.IsDir()); c != "" && top != home && filepath.Dir(top) != top {
 				common, p.top, p.legacy = c, top, legacy
 			}
 			break
@@ -68,7 +65,7 @@ func locate(dir, home string) *place {
 		}
 	}
 	// The Claude app gives each session without a folder a scratch workspace of its own there.
-	p.none = common == "" && (dir == "/" || dir == home || filepath.Dir(dir) == home && oneOf("Desktop|Documents|Downloads", filepath.Base(dir)) ||
+	p.none = common == "" && (filepath.Dir(dir) == dir || dir == home || filepath.Dir(dir) == home && oneOf("Desktop|Documents|Downloads", filepath.Base(dir)) ||
 		within(dir, filepath.Join(home, "Library", "Application Support", "Claude", "scratch-workspaces")))
 	p.name = printed(filepath.Base(p.top))
 	if common != "" {
@@ -86,9 +83,7 @@ func locate(dir, home string) *place {
 		}
 	}
 	if p.temp = tempRoot(cmp.Or(common, dir), home); p.temp != "" {
-		var st syscall.Stat_t
-		syscall.Stat(p.top, &st)
-		p.dev, p.ino = uint64(st.Dev), st.Ino
+		p.dev, p.ino, _, _ = fileID(p.top)
 		sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%d", p.top, p.dev, p.ino)))
 		p.key = hex.EncodeToString(sum[:8])
 	}
@@ -205,25 +200,10 @@ func remoteName(url string) string {
 	return name
 }
 
-// tempRoot is the temporary root path is in, or "" when it is in none or in the home: /tmp,
-// /var/tmp, /dev/shm and a Mac's per-user temporary folder, with their links resolved.
-func tempRoot(path, home string) string {
-	if within(path, home) {
-		return ""
-	}
-	if m := macTemp.FindString(path); runtime.GOOS == "darwin" && m != "" {
-		return strings.TrimSuffix(m, "/")
-	}
-	for _, name := range []string{"/tmp", "/var/tmp", "/dev/shm"} {
-		if root, err := filepath.EvalSymlinks(name); err == nil && within(path, root) {
-			return root
-		}
-	}
-	return ""
-}
-
 // within reports whether path is root or in it.
-func within(path, root string) bool { return path == root || strings.HasPrefix(path, root+"/") }
+func within(path, root string) bool {
+	return path == root || strings.HasPrefix(path, root+string(filepath.Separator))
+}
 
 func hash8(s string) string {
 	sum := sha256.Sum256([]byte(s))
@@ -352,21 +332,20 @@ func (c *command) claim() error {
 	entries, _ := os.ReadDir(scratch)
 	for _, e := range entries {
 		var was placeFile
-		var st syscall.Stat_t
 		b, err := os.ReadFile(filepath.Join(scratch, e.Name(), ".place"))
 		if len(e.Name()) != 16 || strings.Trim(e.Name(), "0123456789abcdef") != "" || err != nil || json.Unmarshal(b, &was) != nil || was.Path == "" {
 			continue
 		}
-		if r := tempRoot(was.Path, c.home); r == "" || syscall.Stat(r, &st) != nil || uint64(st.Dev) != was.RootDev {
+		r := tempRoot(was.Path, c.home)
+		if dev, _, _, err := fileID(r); r == "" || err != nil || dev != was.RootDev {
 			continue // a root on another device now, as a sandbox's own /tmp
 		}
-		if err := syscall.Lstat(was.Path, &st); errors.Is(err, fs.ErrNotExist) || err == nil && (uint64(st.Dev) != was.Dev || st.Ino != was.Ino) {
+		if dev, ino, _, err := fileID(was.Path); errors.Is(err, fs.ErrNotExist) || err == nil && (dev != was.Dev || ino != was.Ino) {
 			os.RemoveAll(filepath.Join(scratch, e.Name()))
 		}
 	}
-	var root syscall.Stat_t
-	syscall.Stat(c.place.temp, &root)
-	b, _ := json.Marshal(placeFile{c.place.top, c.place.dev, c.place.ino, uint64(root.Dev)})
+	rootDev, _, _, _ := fileID(c.place.temp)
+	b, _ := json.Marshal(placeFile{c.place.top, c.place.dev, c.place.ino, rootDev})
 	err := os.MkdirAll(c.root, 0o700)
 	if err == nil {
 		err = os.WriteFile(filepath.Join(c.root, ".place"), append(b, '\n'), 0o600)

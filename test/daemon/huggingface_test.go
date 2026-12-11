@@ -292,9 +292,13 @@ func refused(t *testing.T, method string, status int, header http.Header, body s
 	}
 }
 
+// mode fails unless path, not followed, has the mode want: on Windows, which keeps no Unix permissions, its type.
 func mode(t *testing.T, path string, want os.FileMode) {
 	t.Helper()
 	info, err := os.Lstat(path)
+	if err == nil && runtime.GOOS == "windows" {
+		want = want.Type() | info.Mode().Perm()
+	}
 	if err != nil || info.Mode() != want {
 		t.Fatalf("%s: %v %v, want %v", path, info, err, want)
 	}
@@ -352,7 +356,11 @@ func TestHuggingFaceBrokerKeepsItsPortKeyAndPassesAcrossARestart(t *testing.T) {
 	mode(t, env["HF_TOKEN_PATH"], 0o400)
 	bundle, _ := os.ReadFile(filepath.Join(m.routing(), "ca.pem"))
 	cert := served(t, h.URL)
-	if system := bytes.TrimRight(systemBundle(t), "\n"); !bytes.Equal(bundle, append(append(system, '\n'), cert...)) {
+	if runtime.GOOS == "windows" { // its roots come from its store, as TestHuggingFaceRootsOnWindows checks
+		if !bytes.HasSuffix(bundle, append([]byte("-----END CERTIFICATE-----\n"), cert...)) {
+			t.Fatal("the bundle is not the system roots, then the broker's certificate")
+		}
+	} else if system := bytes.TrimRight(systemBundle(t), "\n"); !bytes.Equal(bundle, append(append(system, '\n'), cert...)) {
 		t.Fatal("the bundle is not the system bundle, then the broker's certificate")
 	}
 	url := h.URL
@@ -428,7 +436,7 @@ func TestHuggingFaceEnvironmentPerPolicyAndPlatform(t *testing.T) {
 	want := map[string][]string{"full": {"HF_ENDPOINT", "HF_TOKEN_PATH", "SSL_CERT_FILE"}, "restricted": {"HF_ENDPOINT", "HF_TOKEN", "SSL_CERT_FILE"}}
 	for name, env := range map[string]map[string]string{"full": full, "restricted": restricted} {
 		keys := want[name]
-		if runtime.GOOS == "darwin" {
+		if runtime.GOOS != "linux" {
 			keys = append(keys, "HF_HUB_DISABLE_XET")
 			if env["HF_HUB_DISABLE_XET"] != "1" {
 				t.Errorf("%s: HF_HUB_DISABLE_XET %q", name, env["HF_HUB_DISABLE_XET"])
@@ -808,7 +816,11 @@ func TestHuggingFaceNoneRowsGoStraightOut(t *testing.T) {
 			t.Fatalf("%s: %d", r.path, status)
 		}
 	}
-	if want := []string{"GET /api/agent-harnesses  ", `POST /api/complete_multipart?uploadId=1  {"parts":[]}`}; !slices.Equal(got, want) {
+	want := []string{"GET /api/agent-harnesses  ", `POST /api/complete_multipart?uploadId=1  {"parts":[]}`}
+	if runtime.GOOS == "windows" { // the broker's start, for Windows to check the Hub and fetch a root it lacks
+		want = append([]string{"HEAD /  "}, want...)
+	}
+	if !slices.Equal(got, want) {
 		t.Fatalf("Hugging Face got %q, want %q", got, want)
 	}
 	status, header, out := hfDo(t, client, "POST", h.URL+"/api/complete_multipart", "", make([]byte, 1<<20+1))

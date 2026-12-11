@@ -9,8 +9,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
 )
 
 // The line that has an agent use the store is these two around om's name, as one shell word:
@@ -115,7 +118,7 @@ type kept struct {
 	path string
 	kind int    // theirs, ours, hooked, settings or named
 	text string // the line, for theirs; all it holds, for ours; om as one shell word, for the others
-	old  bool   // the agent does not read it now: it only loses the line, when memory is turned off
+	old  bool   // the agent does not read it now, or it holds hooks setup does not add on Windows: it only loses om's text, when memory is turned off
 }
 
 const (
@@ -157,6 +160,8 @@ func (c *command) setup(remove, status bool) error {
 			}
 		}
 	}
+	// On Windows only Claude Code's hooks are known to run, in Git Bash: the others' are only taken out.
+	windows := runtime.GOOS == "windows"
 	antigravityFound := false
 	for _, a := range agents {
 		dir := filepath.Join(c.home, a.folder)
@@ -196,9 +201,9 @@ func (c *command) setup(remove, status bool) error {
 			}
 		}
 		if a.hooks != "" && a.own {
-			files = append(files, kept{path: filepath.Join(dir, a.hooks), kind: ours, text: texts.Replace(kiroHooks)})
+			files = append(files, kept{path: filepath.Join(dir, a.hooks), kind: ours, text: texts.Replace(kiroHooks), old: windows})
 		} else if a.hooks != "" {
-			files = append(files, kept{path: filepath.Join(dir, a.hooks), kind: hooked, text: self})
+			files = append(files, kept{path: filepath.Join(dir, a.hooks), kind: hooked, text: self, old: windows})
 		}
 		for _, f := range files {
 			turn(f)
@@ -215,7 +220,7 @@ func (c *command) setup(remove, status bool) error {
 	}
 	// The shared files can outlive all three agent folders, including when Gemini CLI moved.
 	if antigravityFound || remove {
-		turn(kept{path: filepath.Join(c.home, ".gemini/config/hooks.json"), kind: named, text: self})
+		turn(kept{path: filepath.Join(c.home, ".gemini/config/hooks.json"), kind: named, text: self, old: windows})
 	}
 	if remove && !antigravityFound {
 		turn(kept{path: filepath.Join(c.home, ".gemini/GEMINI.md")})
@@ -422,7 +427,7 @@ func replace(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), path)
+	return fsys.Rename(f.Name(), path)
 }
 
 // unbroken is one line of a file without its line break.
@@ -549,8 +554,7 @@ func valued(value string, in bool) func([]json.RawMessage) ([]json.RawMessage, b
 }
 
 // oms reports whether an element of an event's list is om's group: one whose hooks hold
-// exactly one handler, and its command is om memory hook start or prompt, then || true, for
-// any om: one shell word whose file name is om.
+// exactly one handler, whose command is omHook's for start or prompt.
 func oms(element json.RawMessage) bool {
 	var group struct{ Hooks []struct{ Command string } }
 	if json.Unmarshal(element, &group) != nil || len(group.Hooks) != 1 {
@@ -564,10 +568,13 @@ func oms(element json.RawMessage) bool {
 	return false
 }
 
+// omHook reports whether command is om memory hook for event, then || true, for any
+// om: one shell word whose file name is om, or om.exe on Windows.
 func omHook(command, event string) bool {
 	om, ok := strings.CutSuffix(command, hookCommand("", event))
 	name, one := spelled(om)
-	return ok && one && filepath.Base(name) == "om"
+	file := filepath.Base(name)
+	return ok && one && (file == "om" || runtime.GOOS == "windows" && file == "om.exe")
 }
 
 // grouped is the change to an event's list that leaves om's group in it once, as group: in

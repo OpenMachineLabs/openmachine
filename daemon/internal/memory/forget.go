@@ -10,9 +10,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"syscall"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
 )
 
 // stays are the keys of each folder's files that a stub keeps, in its order: those that say
@@ -38,11 +39,8 @@ func (c *command) forget(id, author, why string) error {
 		return err
 	}
 	// Forgets run one at a time, so each reads what the one before it wrote.
-	if root, err := os.Open(c.root); err == nil {
-		defer root.Close()
-		if err := syscall.Flock(int(root.Fd()), syscall.LOCK_EX); err != nil {
-			return unwritable(c.root, err)
-		}
+	if lock, err := lockRoot(c.root); err == nil {
+		defer lock.Close()
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return unwritable(c.root, err)
 	}
@@ -83,11 +81,11 @@ func (c *command) forget(id, author, why string) error {
 	if err := os.Remove(filepath.Join(dir, "."+id+".tmp")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return unwritable(dir, err)
 	}
-	info, err := os.Lstat(path)
+	_, _, names, err := fileID(path)
 	if err != nil {
 		return unwritable(path, err)
 	}
-	others := uint64(info.Sys().(*syscall.Stat_t).Nlink) - 1
+	others := names - 1
 	if err := c.stub(d, dir, author, why); err != nil {
 		return unwritable(path, err)
 	}
@@ -148,7 +146,7 @@ func (c *command) stub(d *doc, dir, author, why string) error {
 		err = closed
 	}
 	if err == nil {
-		err = os.Rename(f.Name(), filepath.Join(dir, d.id+".md"))
+		err = fsys.Rename(f.Name(), filepath.Join(dir, d.id+".md"))
 	}
 	if err == nil {
 		err = syncDir(dir)
@@ -158,16 +156,6 @@ func (c *command) stub(d *doc, dir, author, why string) error {
 
 func allIDs(ids []string) bool {
 	return len(ids) > 0 && !slices.ContainsFunc(ids, func(id string) bool { return !idForm.MatchString(id) })
-}
-
-// syncDir keeps what was linked or renamed in dir on the disk.
-func syncDir(dir string) error {
-	f, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return f.Sync()
 }
 
 // restore is om memory restore: on the person's word, one event that has an archived record or

@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
 )
 
 // A candidate is a skill recover found in the store that the lock does not hold: what would
@@ -125,7 +127,7 @@ func (c *command) recover() error {
 				aside = at + "-" + strconv.Itoa(i)
 			}
 			// A lock that is no file, such as a folder, has no link: it is moved aside.
-			if os.Link(c.lockFile(), aside) != nil && os.Rename(c.lockFile(), aside) != nil {
+			if os.Link(c.lockFile(), aside) != nil && fsys.Rename(c.lockFile(), aside) != nil {
 				return errUnwritable
 			}
 			said = slices.Insert(said, 0, func() {
@@ -173,6 +175,11 @@ func (c *command) candidate(name string) (*version, *refusal) {
 				if checked, refused := check(name, held.files); refused == nil {
 					v, most = checked, len(held.files)
 				}
+			}
+		}
+		if most == 0 { // the folder's own files are a new version
+			if v, refused = fresh(name, files); refused != nil {
+				return nil, refused
 			}
 		}
 	}

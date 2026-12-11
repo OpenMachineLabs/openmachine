@@ -277,7 +277,7 @@ func (d *daemon) readRequestsNow() {
 // decide answers the socket line decide {"request","decision"} with
 // Cloud's {result} or {error: {code, message}}, within 35 seconds, then reads
 // the requests at once.
-func (d *daemon) decide(uc *net.UnixConn, line string) []byte {
+func (d *daemon) decide(uc net.Conn, line string) []byte {
 	uc.SetDeadline(time.Now().Add(35 * time.Second))
 	var c struct {
 		Request  string `json:"request"`

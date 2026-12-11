@@ -7,13 +7,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -39,7 +39,7 @@ func TestOmProcess(t *testing.T) {
 // omClient writes the client a session's routing runs: this test binary as om, in a directory whose
 // name Git's configuration must quote and escape.
 func omClient(t *testing.T) string {
-	dir := filepath.Join(t.TempDir(), `o"m\x`)
+	dir := filepath.Join(t.TempDir(), clientFolder)
 	os.Mkdir(dir, 0o755)
 	path := filepath.Join(dir, "om")
 	script := fmt.Sprintf("#!/bin/sh\nOM_TEST_PROCESS=1 exec '%s' -test.run='^TestOmProcess$' -- \"$@\"\n", os.Args[0])
@@ -211,7 +211,7 @@ func TestRoutingFileFollowsTheSourcesAllow(t *testing.T) {
 	if got := listed(); !slices.Equal(got, want) || filepath.Base(proofs) != "proofs" {
 		t.Fatalf("routing\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if fi, err := os.Stat(file); err != nil || fi.Mode().Perm() != 0o644 {
+	if fi, err := os.Stat(file); err != nil || runtime.GOOS != "windows" && fi.Mode().Perm() != 0o644 {
 		t.Fatalf("routing file %v %v", fi, err)
 	}
 	// Its source's allow loses github: the file goes, and the broker refuses without asking Cloud.
@@ -281,7 +281,7 @@ func TestGitReadsTheRoutingWhenItStarts(t *testing.T) {
 	}
 	allow.Store(true)
 	b.Reroute()
-	os.Chmod(b.Environment(capability)["GIT_CONFIG_VALUE_0"], 0)
+	unreadable(t, b.Environment(capability)["GIT_CONFIG_VALUE_0"])
 	if _, errout, err := git(t, env, repo, nil, "status"); err == nil || !strings.Contains(errout, "Permission denied") {
 		t.Fatalf("an unreadable file: %q %v", errout, err)
 	}
@@ -884,8 +884,7 @@ func TestDesktopRequests(t *testing.T) {
 		io.WriteString(w, result)
 	})
 	home := runDaemon(t, origin, "dev_watch", "exit 1")
-	socket := filepath.Join(daemon.StateDir(home), "daemon.sock")
-	conn, err := net.Dial("unix", socket)
+	conn, err := dialSocket(daemon.StateDir(home))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -956,7 +955,7 @@ func TestDesktopRequests(t *testing.T) {
 	// not delayed.
 	decide := func(line string) string {
 		t.Helper()
-		c, err := net.Dial("unix", socket)
+		c, err := dialSocket(daemon.StateDir(home))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1017,7 +1016,7 @@ func TestDialHoldsATeamSession(t *testing.T) {
 	p.write(f)
 	p.applied(t, "r1")
 	dial := func(host string) string {
-		conn, err := net.Dial("unix", filepath.Join(daemon.StateDir(home), "daemon.sock"))
+		conn, err := dialSocket(daemon.StateDir(home))
 		if err != nil {
 			t.Fatal(err)
 		}

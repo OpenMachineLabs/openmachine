@@ -1,29 +1,34 @@
 """Code session requests, capabilities and lifetime profile rules."""
 
 import json
+import os
 from pathlib import Path
-import pwd
 import sys
 import unittest
 from unittest.mock import patch
 
 import openmachine_access
-from openmachine_access import restricted, rules, sessions
+from openmachine_access import sessions
 from openmachine_access.__main__ import capabilities
 from openmachine_access.linux import sandbox
 from openmachine_access.macos import seatbelt as macos
 from openmachine_access.foundation.sanitize import Fault
 
+if sys.platform != "win32":
+    import pwd
+
+    from openmachine_access import restricted, rules
+
 VALID = {"protocol": 4, "user": "dev", "lifetime": "life-1", "policy": "read_only", "kind": "exec", "command": "make test",
          "connection": "100.64.0.2 52144 100.64.0.1 22"}
 FOLDERS = ["/Users/dev/code", "/Users/dev/Documents/notes"]
 BROKER = "https://127.0.0.1:41234"
-FILE = str(rules.GITHUB_ROUTING / ("0123456789abcdef" * 2))
+FILE = str(sessions.GITHUB_ROUTING / ("0123456789abcdef" * 2))
 ROUTING = {"OM_BROKER": BROKER, "OM_BROKER_CAPABILITY": "c" * 43, "GIT_CONFIG_COUNT": "1",
            "GIT_CONFIG_KEY_0": "include.path", "GIT_CONFIG_VALUE_0": FILE}
 GITHUB = {"environment": ROUTING, "client": "/opt/om/om"}
-BUNDLE = str(rules.HUGGINGFACE_ROUTING / "ca.pem")
-PROOF = str(rules.HUGGINGFACE_PROOFS / ("0123456789abcdef" * 2))
+BUNDLE = str(sessions.HUGGINGFACE_ROUTING / "ca.pem")
+PROOF = str(sessions.HUGGINGFACE_PROOFS / ("0123456789abcdef" * 2))
 
 
 class RequestTests(unittest.TestCase):
@@ -62,10 +67,20 @@ class RequestTests(unittest.TestCase):
         with self.assertRaises(Fault):
             sessions.parse(b" " * (sessions.MAX_REQUEST + 1))
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows only")
+    def test_github_routing_names_the_root_om_exe_on_windows(self):
+        root = os.path.join(os.environ["ProgramFiles"], "OpenMachine", "om.exe").replace("\\", "/")
+        self.assertEqual(self.parse(VALID | {"github": GITHUB | {"client": root}}).github.client, root)
+        for client in (root.replace("/", "\\"), "C:/om/om.exe", "/opt/om/om"):
+            with self.subTest(client=client), self.assertRaises(Fault) as caught:
+                self.parse(VALID | {"github": GITHUB | {"client": client}})
+            self.assertEqual((caught.exception.code, caught.exception.effect), ("request_invalid", "known_no_effect"))
+
+    @unittest.skipIf(sys.platform == "win32", "Unix only")
     def test_github_routing_carries_exactly_its_variables_and_one_file_of_the_routing_folder(self):
         self.assertEqual(self.parse(VALID | {"github": GITHUB}).github.environment, ROUTING)
         self.assertIsNone(self.parse(VALID).github)
-        folder = str(rules.GITHUB_ROUTING)
+        folder = str(sessions.GITHUB_ROUTING)
         changes = [{"PATH": "/tmp"}, {"LD_PRELOAD": "x"}, {"OM_BROKER_OTHER": "x"}, {"OM_BROKER": "https://localhost:41234"},
                    {"OM_BROKER": "http://127.0.0.1:41234"}, {"OM_BROKER": "https://127.0.0.1:0"},
                    {"OM_BROKER": "https://127.0.0.1:65536"}, {"OM_BROKER_CAPABILITY": "short"},
@@ -82,6 +97,17 @@ class RequestTests(unittest.TestCase):
             self.assertEqual((caught.exception.code, caught.exception.effect), ("request_invalid", "known_no_effect"))
         self.assertEqual(self.parse(VALID | {"github": GITHUB | {"environment": ROUTING | {"OM_BROKER": "https://127.0.0.1:65535"}}})
                          .github.environment["OM_BROKER"], "https://127.0.0.1:65535")
+        # Routing values may hold any character but controls, as a profile such as /home/张三 needs.
+        for name in ("张三", "a\x1bb"):
+            routing = Path("/home", name, "github-routing")
+            environment = ROUTING | {"GIT_CONFIG_VALUE_0": str(routing / ("0123456789abcdef" * 2))}
+            with self.subTest(name=name), patch.object(sessions, "GITHUB_ROUTING", routing):
+                if name == "张三":
+                    self.assertEqual(self.parse(VALID | {"github": GITHUB | {"environment": environment}}).github.environment,
+                                     environment)
+                else:
+                    with self.assertRaises(Fault):
+                        self.parse(VALID | {"github": GITHUB | {"environment": environment}})
         missing = dict(ROUTING)
         del missing["GIT_CONFIG_VALUE_0"]
         for github in ({"environment": missing, "client": "/opt/om/om"}, GITHUB | {"client": "om"},
@@ -92,8 +118,8 @@ class RequestTests(unittest.TestCase):
                 self.parse(VALID | {"github": github})
 
     def test_huggingface_carries_exactly_the_variables_of_its_policy_and_platform(self):
-        for platform in ("darwin", "linux"):
-            xet = {"HF_HUB_DISABLE_XET": "1"} if platform == "darwin" else {}
+        for platform in ("darwin", "linux", "win32"):
+            xet = {"HF_HUB_DISABLE_XET": "1"} if platform != "linux" else {}
             full = {"HF_ENDPOINT": BROKER, "SSL_CERT_FILE": BUNDLE, "HF_TOKEN_PATH": PROOF} | xet
             restricted = {"HF_ENDPOINT": BROKER, "SSL_CERT_FILE": BUNDLE, "HF_TOKEN": "c" * 43} | xet
             valid = [(VALID | {"policy": "full_access"}, full), (VALID, restricted),
@@ -104,14 +130,14 @@ class RequestTests(unittest.TestCase):
                         self.assertEqual(self.parse(request | {"huggingface": {"environment": environment}}).huggingface.environment,
                                          environment)
                 full_access, read_only = VALID | {"policy": "full_access"}, VALID
-                folder = str(rules.HUGGINGFACE_PROOFS)
+                folder = str(sessions.HUGGINGFACE_PROOFS)
                 for request, environment, change in [
                     *((full_access, full, change) for change in (
                         {"HF_TOKEN": "c" * 43}, {"PATH": "/tmp"}, {"HF_HOME": "/tmp"}, {"HF_HUB_DISABLE_XET": "0"},
                         {"HF_ENDPOINT": "https://localhost:41234"}, {"HF_ENDPOINT": "http://127.0.0.1:41234"},
                         {"HF_ENDPOINT": "https://127.0.0.1:65536"}, {"HF_ENDPOINT": "https://127.0.0.1:0"},
                         {"HF_ENDPOINT": "https://huggingface.co"}, {"SSL_CERT_FILE": "/etc/ssl/cert.pem"},
-                        {"SSL_CERT_FILE": str(rules.GITHUB_ROUTING / "ca.pem")},
+                        {"SSL_CERT_FILE": str(sessions.GITHUB_ROUTING / "ca.pem")},
                         *({"HF_TOKEN_PATH": value} for value in (
                             FILE, f"{folder}/../{'a' * 32}", f"{folder}/x/{'a' * 32}", f"{folder}/{'a' * 31}",
                             f"{folder}/{'A' * 32}", f"/tmp/{'a' * 32}", f"{folder}/{'a' * 32}/", f"{folder}x/{'a' * 32}")))),
@@ -127,7 +153,7 @@ class RequestTests(unittest.TestCase):
                               {"environment": full | {"HF_ENDPOINT": BROKER + "\n"}}):
                     with self.subTest(platform=platform, value=value), self.assertRaises(Fault):
                         self.parse(full_access | {"huggingface": value})
-            other = "linux" if platform == "darwin" else "darwin"  # the other platform's Xet setting
+            other = "linux" if platform != "linux" else "darwin"  # a platform with the other Xet setting
             with patch.object(sys, "platform", other), self.assertRaises(Fault):
                 self.parse(VALID | {"huggingface": {"environment": restricted}})
         self.assertEqual(capabilities()["huggingface"], "include")
@@ -137,6 +163,7 @@ class RequestTests(unittest.TestCase):
         self.assertEqual(version, openmachine_access.__version__)
         self.assertRegex(version, r"^[0-9A-Za-z.+-]{1,32}$")
 
+    @unittest.skipIf(sys.platform == "win32", "Unix only")
     def test_restricted_policies_follow_the_lifetime_backend(self):
         self.enterContext(patch.object(sys, "platform", "darwin"))
         with patch.object(macos, "lifetime_unavailable_reason", return_value="platform_unsupported"):
@@ -152,6 +179,7 @@ class RequestTests(unittest.TestCase):
                 patch.object(macos, "user_temp", return_value=Path("/private/var/folders/x/T")):
             self.assertEqual(capabilities()["github_client"], "/private/var/folders/x/T/omc/client/om")
 
+    @unittest.skipIf(sys.platform == "win32", "Unix only")
     def test_on_linux_restricted_policies_follow_the_bubblewrap_probe(self):
         self.enterContext(patch.object(sys, "platform", "linux"))
         self.enterContext(patch.object(rules, "account_home", return_value=Path("/home/dev")))
@@ -166,9 +194,11 @@ class RequestTests(unittest.TestCase):
         self.assertEqual(value["github_client"], "/home/dev/.local/state/openmachine-sandbox/client/om")
 
 
+@unittest.skipIf(sys.platform == "win32", "Unix only")
 class SessionAccountTests(unittest.TestCase):
-    ACCOUNT = pwd.struct_passwd(("dev", "x", 1000, 1000, "", "/home/dev", "/bin/bash"))
-    ROOT = pwd.struct_passwd(("root", "x", 0, 0, "", "/root", "/bin/bash"))
+    if sys.platform != "win32":
+        ACCOUNT = pwd.struct_passwd(("dev", "x", 1000, 1000, "", "/home/dev", "/bin/bash"))
+        ROOT = pwd.struct_passwd(("root", "x", 0, 0, "", "/root", "/bin/bash"))
 
     def account(self, platform, account, user):
         with patch.object(sessions.sys, "platform", platform), patch.object(sessions.os, "getuid", return_value=account.pw_uid), \
@@ -201,6 +231,7 @@ class SessionAccountTests(unittest.TestCase):
         self.assertTrue(environment["PATH"].startswith("/usr/bin:"))  # Linux takes PATH from the system files.
 
 
+@unittest.skipIf(sys.platform == "win32", "Unix only")
 class LaunchAcknowledgmentTests(unittest.TestCase):
     def test_only_an_explicit_pre_exec_errno_proves_nothing_ran(self):
         self.assertEqual(restricted.started({"pid": 41, "start": 7}), restricted.Birth(41, 7))
@@ -213,6 +244,7 @@ class LaunchAcknowledgmentTests(unittest.TestCase):
             self.assertEqual((caught.exception.code, caught.exception.effect), ("launch_unverified", "effect_unknown"))
 
 
+@unittest.skipIf(sys.platform == "win32", "Unix only")
 class SpawnerSelfTestTests(unittest.TestCase):
     """A new instance's spawner is trusted, or killed, only by the birth it reported itself."""
 
@@ -250,6 +282,7 @@ class SpawnerSelfTestTests(unittest.TestCase):
                 self.assertEqual(self.confirm(reported, [restricted.Birth(41, 900)] * 4, {41: False, 7: False}), (None, []))
 
 
+@unittest.skipIf(sys.platform == "win32", "Unix only")
 class LifetimeRuleTests(unittest.TestCase):
     def test_rules_scope_sockets_and_ptys_to_the_runtime_tree_then_mark_the_instance(self):
         text = macos.lifetime_rules("0" * 32, Path("/var/run/omc/abc"))

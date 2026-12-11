@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -77,9 +78,10 @@ func TestMemoryThisComputer(t *testing.T) {
 			t.Errorf("names %.40q: this computer's host name was written %s", c.names, got)
 		}
 	}
-	if os.Getuid() != 0 {
+	// A names.json this account cannot read, which no mode makes on Windows.
+	if os.Getuid() != 0 && runtime.GOOS != "windows" {
 		m := memHome(t)
-		os.Chmod(filepath.Join(m.home, ".local", "state", "openmachine-om", "names.json"), 0o000)
+		memShut(t, filepath.Join(m.home, ".local", "state", "openmachine-om", "names.json"))
 		if got := m.ok("", "brief"); !strings.Contains(got, " on "+unknown+".\n") {
 			t.Errorf("with names.json unreadable brief printed %q", got)
 		}
@@ -411,7 +413,7 @@ func TestMemoryTool(t *testing.T) {
 // namesDaemon runs device's daemon until t ends, in a new home whose state holds names, if
 // any, as an earlier daemon left it, and returns the path of its names.json once it listens.
 func namesDaemon(t *testing.T, origin, device, names string) string {
-	home, err := os.MkdirTemp("/tmp", "omd-")
+	home, err := os.MkdirTemp(shortTemp, "omd-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -421,14 +423,14 @@ func namesDaemon(t *testing.T, origin, device, names string) string {
 	os.MkdirAll(filepath.Dir(path), 0o700)
 	os.WriteFile(path, []byte(names), 0o600)
 	signIn(t, home, origin, device, make([]byte, ed25519.SeedSize))
-	os.WriteFile(filepath.Join(home, "python"), []byte("#!/bin/sh\nexit 1"), 0o700)
+	core := coreScript(t, home, "exit 1")
 	ownEntry(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { runNative(ctx, daemon.Core{Python: filepath.Join(home, "python"), Home: home}); close(done) }()
+	go func() { runNative(ctx, core); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
 	waitFor(t, 10*time.Second, "the daemon's socket", func() bool {
-		_, err := os.Stat(filepath.Join(daemon.StateDir(home), "daemon.sock"))
+		_, err := os.Stat(filepath.Join(daemon.StateDir(home), socketFile))
 		return err == nil
 	})
 	return path
@@ -442,7 +444,7 @@ func TestMemoryNamesDaemon(t *testing.T) {
 	holds := func(t *testing.T, path, what, want string) {
 		t.Helper()
 		waitFor(t, 10*time.Second, what, func() bool { b, _ := os.ReadFile(path); return string(b) == want })
-		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		if info, err := os.Stat(path); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 { // Windows has no modes
 			t.Errorf("%s: names.json %v, %v", what, info, err)
 		}
 	}

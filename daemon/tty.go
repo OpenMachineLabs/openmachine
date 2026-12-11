@@ -1,3 +1,5 @@
+//go:build !windows
+
 package daemon
 
 import (
@@ -25,17 +27,46 @@ var (
 		93: unix.PARODD}
 )
 
-// openTerminal returns a new terminal pair with a pty-req's encoded modes.
-func openTerminal(modes string) (master, slave *os.File, err error) {
-	if master, slave, err = openPTY(); err != nil {
-		return nil, nil, err
+// pty is a session's pseudo-terminal: the daemon's master and, until
+// the command starts, its slave.
+type pty struct{ master, slave *os.File }
+
+// openTerminal returns a new terminal with a pty-req's encoded modes and size.
+func openTerminal(modes string, cols, rows uint32) (*pty, error) {
+	master, slave, err := openPTY()
+	if err != nil {
+		return nil, err
 	}
 	if err = setModes(slave, modes); err != nil {
 		master.Close()
 		slave.Close()
-		return nil, nil, err
+		return nil, err
 	}
-	return master, slave, nil
+	setSize(master, cols, rows)
+	return &pty{master, slave}, nil
+}
+
+func (t *pty) Read(p []byte) (int, error)  { return t.master.Read(p) }
+func (t *pty) Write(p []byte) (int, error) { return t.master.Write(p) }
+
+// Close hangs the terminal up, as sshd does when its client goes.
+func (t *pty) Close() error {
+	t.slave.Close()
+	return t.master.Close()
+}
+
+func (t *pty) resize(cols, rows uint32) error { return setSize(t.master, cols, rows) }
+
+// width is the terminal's width in columns, or 0 when unknown.
+func (t *pty) width() (cols int) {
+	control(t.master, func(fd uintptr) error {
+		size, err := unix.IoctlGetWinsize(int(fd), unix.TIOCGWINSZ)
+		if err == nil {
+			cols = int(size.Col)
+		}
+		return err
+	})
+	return cols
 }
 
 // setModes applies RFC 4254 encoded terminal modes to the terminal f.

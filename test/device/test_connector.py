@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from types import SimpleNamespace
 import unittest
@@ -48,6 +49,7 @@ class PrivateState(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.store = Store(self.root / "state")
 
+    @unittest.skipIf(sys.platform == "win32", "Unix only")
     def test_internal_connector_has_no_gui_command_or_implicit_window(self):
         import io
         import runpy
@@ -87,6 +89,7 @@ class PrivateState(unittest.TestCase):
         self.assertEqual(timed["X-OM-Signature"], vector["signature_v2"])
         self.assertEqual(timed["X-OM-Time"], str(vector["time"]))
 
+    @unittest.skipIf(sys.platform == "win32", "Unix only")
     def test_a_key_file_is_named_by_its_fingerprint_and_unsafe_permissions_are_not_repaired(self):
         identity = Identity.create(self.store)
         self.assertEqual(Identity.load(self.store, identity.fingerprint).public_key, identity.public_key)
@@ -131,6 +134,13 @@ class PrivateState(unittest.TestCase):
                 self.assertEqual(refused.exception.code, "hardware_unavailable")
             self.assertEqual(stored.read_text(), "not an ID")
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows only")
+    def test_a_windows_hardware_id_is_the_machine_guid(self):
+        query = subprocess.run(["reg", "query", r"HKLM\SOFTWARE\Microsoft\Cryptography", "/v", "MachineGuid", "/reg:64"],
+                               capture_output=True, text=True, check=True).stdout
+        guid = re.search(r"MachineGuid\s+REG_SZ\s+(\S+)", query)[1]
+        self.assertEqual(hardware_id(self.store), guid.replace("-", "").lower())
+
     def test_a_created_file_is_published_whole_or_not_at_all(self):
         store = Store(self.root / "atomic")
         real = os.fdopen
@@ -168,6 +178,37 @@ class PrivateState(unittest.TestCase):
                 with self.store.lock("operation.lock"):
                     self.fail("A second owner acquired the same lock")
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows only")
+    def test_windows_refuses_a_junction_as_the_state_folder(self):
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(self.store.root), str(elsewhere)], capture_output=True, check=True)
+        with self.assertRaises(ConnectorError) as refused:
+            self.store.write("config.json", {"version": 1})
+        self.assertEqual(refused.exception.code, "unsafe_local_state")
+        self.assertEqual(os.listdir(elsewhere), [])
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows only")
+    def test_windows_state_keeps_the_profiles_permissions(self):
+        """A mode would give OWNER RIGHTS access, which om refuses."""
+        self.store.write("config.json", {"version": 1})
+        (self.root / "plain").mkdir()
+        listed = [subprocess.run(["icacls", str(path)], capture_output=True, text=True, check=True).stdout.replace(str(path), "", 1)
+                  for path in (self.store.root, self.root / "plain")]
+        self.assertEqual(listed[0], listed[1])
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows only")
+    def test_windows_retries_a_replace_while_the_file_is_open(self):
+        """om opens state without FILE_SHARE_DELETE, which refuses a replace until it closes the file."""
+        self.store.write("config.json", {"version": 1})
+        held = open(self.store.root / "config.json", "rb")
+        closing = threading.Timer(0.5, held.close)
+        closing.start()
+        self.addCleanup(closing.join)
+        self.store.write("config.json", {"version": 2})
+        self.assertEqual(self.store.read("config.json"), {"version": 2})
+
+    @unittest.skipIf(sys.platform == "win32", "Unix only")
     def test_build_manifest_declares_only_connector_protocols(self):
         from runpy import run_path
         inventory = run_path(str(ROOT / "scripts/build_bundle.py"))["inventory"]
@@ -179,6 +220,7 @@ class PrivateState(unittest.TestCase):
                                          "product", "version", "platform", "architecture", "python_archive_sha256",
                                          "files", "links"})
 
+    @unittest.skipIf(sys.platform == "win32", "Unix only")
     def test_bundle_bytecode_is_reproducible_and_read_by_a_run_that_writes_none(self):
         from runpy import run_path
         compile_bytecode = run_path(str(ROOT / "scripts/build_bundle.py"))["compile_bytecode"]
@@ -198,11 +240,13 @@ class PrivateState(unittest.TestCase):
                               str(bundle / "app")], capture_output=True, text=True, check=True)
         self.assertRegex(run.stderr, r"__pycache__/module\.[^ ]+\.pyc matches ")
 
+    @unittest.skipIf(sys.platform == "win32", "Unix only")
     def test_bundle_takes_the_repository_version(self):
         from runpy import run_path
         version = run_path(str(ROOT / "scripts/build_bundle.py"))["release_version"]()
         self.assertEqual(version, run_path(str(ROOT / "access/openmachine_access/__init__.py"))["__version__"])
 
+    @unittest.skipIf(sys.platform == "win32", "Unix only")
     def test_bundle_inventory_binds_every_file(self):
         bundle = write_bundle(self.root / "bundle", "0.1.0")
         verify_bundle(bundle)
@@ -210,6 +254,7 @@ class PrivateState(unittest.TestCase):
         with self.assertRaises(ConnectorError):
             verify_bundle(bundle)
 
+    @unittest.skipIf(sys.platform == "win32", "Unix only")
     def test_retire_generated_bytecode_without_trusting_it_as_install_input(self):
         bundle = write_bundle(self.root / "bundle", "0.1.0")
         cache = bundle / "__pycache__/entry.cpython-312.pyc"
@@ -228,6 +273,7 @@ class PrivateState(unittest.TestCase):
             verify_bundle(bundle, retiring=True)
 
 
+@unittest.skipIf(sys.platform == "win32", "Unix only")
 class RetainedBundle(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="upgrade-")
@@ -449,6 +495,7 @@ class RetainedBundle(unittest.TestCase):
         self.assertEqual(install(self.store, self.first)["status"], "installed")
 
 
+@unittest.skipIf(sys.platform == "win32", "Unix only")
 class LinuxBundle(unittest.TestCase):
     """A Linux bundle is retained under ~/.local/share and runs only on its own platform."""
 
@@ -608,6 +655,26 @@ class CloudTransport(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len(connections), 1)
             await asyncio.wait_for(closed.wait(), 5)
 
+    async def test_on_windows_cloud_is_reached_through_the_proxy_om_passes(self):
+        """om sets OPENMACHINE_PROXY on Windows only; elsewhere it is not read."""
+        heads = []
+        async def serve(reader, writer):
+            heads.append(await reader.readuntil(b"\r\n\r\n"))
+            await reader.readexactly(2)
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}")
+            await writer.drain()
+            writer.close()
+        server = await asyncio.start_server(serve, "127.0.0.1", 0)
+        address, route = f"127.0.0.1:{server.sockets[0].getsockname()[1]}", "/api/devices/device-A/challenge"
+        async with server:
+            for platform, target in (("win32", f"http://{address}{route}"), ("linux", route)):
+                with self.subTest(platform=platform), patch("openmachine_device.cloud.sys", SimpleNamespace(platform=platform)), \
+                        patch.dict(os.environ, {"OPENMACHINE_PROXY": f"http://om:secret@{address}"}):
+                    async with Cloud(f"http://{address}") as cloud:
+                        self.assertEqual(await cloud.request("POST", route, body=b"{}"), {})
+                    self.assertTrue(heads[-1].startswith(f"POST {target} HTTP/1.1".encode()), heads[-1])
+                    self.assertEqual(b"Basic b206c2VjcmV0" in heads[-1], platform == "win32")  # om:secret
+
     async def test_a_skewed_clock_is_corrected_once_and_never_read_as_revocation(self):
         """Cloud's time from native_clock_skew signs the one retry; a second skew stays that error."""
         client_type = httpx.AsyncClient
@@ -678,6 +745,7 @@ class DeviceRevocation(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(cloud.requests), 2)
 
 
+@unittest.skipIf(sys.platform == "win32", "Unix only")
 class Removal(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.temporary = tempfile.TemporaryDirectory(dir=tempfile.gettempdir(), prefix="dr-")

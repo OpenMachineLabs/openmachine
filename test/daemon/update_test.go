@@ -206,7 +206,8 @@ func TestUpdateRequest(t *testing.T) {
 		// A Mac, and a bare om, have no headless.json.
 		ask(p, id)
 		p.changed()
-		p.write(map[string]any{"type": "renewed", "seq": p.renewal(), "ttl_ms": 60000})
+		p.lease(p.renewal(), "r2", 60000, granted())
+		p.applied(t, "r2") // acknowledged once the request before it was read; a renewal may come sooner
 		if n := started.Load(); n != 0 {
 			t.Fatalf("started %d updates without headless.json", n)
 		}

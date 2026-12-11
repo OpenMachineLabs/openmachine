@@ -7,7 +7,6 @@ import (
 	"maps"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -269,8 +268,9 @@ func TestMemoryRecord(t *testing.T) {
 	if want := "---\nid: \"" + id + "\"\ncreated: \"" + created + "\"\nom_tool: \"test-tool\"\nom_version: \"0.0.0\"\nom_machine: \"Alice's Mac\"\nom_machine_id: \"dev_1\"\n" + front + "\nbaseline_value: 0.153\nchange_pct: 24.84\n---\n" + body; string(got) != want {
 		t.Errorf("stored %q, want %q", got, want)
 	}
+	// On Windows the profile's access list keeps them private, not a mode.
 	for path, mode := range map[string]fs.FileMode{path: 0o600, filepath.Dir(path): 0o700, filepath.Dir(filepath.Dir(path)): 0o700, store: 0o700} {
-		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != mode {
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != mode && runtime.GOOS != "windows" {
 			t.Errorf("%s: %v, %v; want mode %o", path, info, err, mode)
 		}
 	}
@@ -544,9 +544,10 @@ func TestMemoryRefusals(t *testing.T) {
 		"npm_config_registry_url ASIAN_LANGUAGES_BENCHMARK_SUBSET sk-learn-classifier-benchmark pypi-simple-index-mirror\n"
 	m.new(ordinary, "record")
 
-	// The system's refusal says what to ask the person for.
+	// The system's refusal says what to ask the person for. Windows keeps a folder writable
+	// whatever its mode.
 	sandbox := ". If you run in a sandbox, ask the person to allow writes to ~/.openmachine/memory and ~/.openmachine/scratch\n"
-	if os.Geteuid() != 0 {
+	if os.Geteuid() != 0 && runtime.GOOS != "windows" {
 		dir := filepath.Join(store, "inference", "records")
 		os.Chmod(dir, 0o500)
 		code, out, errs := m.run(memDoc(memNote), "record")
@@ -575,7 +576,11 @@ func TestMemoryRefusals(t *testing.T) {
 	if err := os.Symlink(filepath.Join(unplugged.home, "unplugged"), filepath.Join(unplugged.home, ".openmachine")); err != nil {
 		t.Fatal(err)
 	}
-	if code, out, errs := unplugged.run(memDoc(memNote), "record"); code != 1 || out != "" || !strings.HasSuffix(errs, ".md: file exists"+sandbox) {
+	exists := ".md: file exists"
+	if runtime.GOOS == "windows" {
+		exists = ".md: Cannot create a file when that file already exists"
+	}
+	if code, out, errs := unplugged.run(memDoc(memNote), "record"); code != 1 || out != "" || !strings.HasSuffix(errs, exists+sandbox) {
 		t.Errorf("a link to nothing: exit %d, %q, %q", code, out, errs)
 	}
 }
@@ -758,11 +763,15 @@ func TestMemoryRetestAndEvidence(t *testing.T) {
 		t.Errorf("archived evidence printed %q", got)
 	}
 	if records := filepath.Join(store, "inference", "records"); os.Geteuid() != 0 {
-		os.Chmod(records, 0)
+		reopen := memShut(t, records)
 		_, out, errs := m.run("", "query", "knowledge", "topic=b")
 		code, _, refusal := m.run("", "get", last)
-		os.Chmod(records, 0o700)
-		if strings.Contains(out, "evidence") || errs != "om: skipped "+records+": permission denied; it is left as it is\n" {
+		reopen()
+		why := "permission denied"
+		if runtime.GOOS == "windows" {
+			why = "The process cannot access the file because it is being used by another process"
+		}
+		if strings.Contains(out, "evidence") || errs != "om: skipped "+records+": "+why+"; it is left as it is\n" {
 			t.Errorf("evidence in a folder that cannot be listed: %q, %q", out, errs)
 		}
 		if code != 1 || !strings.HasSuffix(refusal, "om: "+last+" cannot be read by this om: its file is damaged, or a later om wrote it\n") {
@@ -1438,7 +1447,7 @@ func TestMemoryDamagedAndLater(t *testing.T) {
 	memPut(t, store, "coding", "runs", "RUN-20260101T000000.000000Z-00000005", "kind: \"run\"\n")
 	cited := "K-20260101T000000.000000Z-00000006"
 	memPut(t, store, "coding", "knowledge", cited, "topic: \"cited\"\nclaim: \"Cited.\"\nbasis: \"user_stated\"\nevidence: [\""+damaged+"\", \"RUN-20260101T000000.000000Z-00000001\"]\n")
-	dir := filepath.Join(store, "coding", "records") + "/"
+	dir := filepath.Join(store, "coding", "records") + string(filepath.Separator)
 	skipped := []string{
 		"om: skipped " + dir + "K-20260101T000000.000000Z-00000002.md: a file of prefix K belongs in knowledge; it is left as it is",
 		"om: skipped " + dir + "NOTE-20260101T000000.000000Z-00000003.md: it lacks a key its folder needs; it is left as it is",
@@ -1473,11 +1482,14 @@ func TestMemoryDamagedAndLater(t *testing.T) {
 		os.Remove(dir + name + ".md")
 	}
 	m.refused("RUN-20260101T000000.000000Z-00000001 cannot be read by this om: its file is damaged, or a later om wrote it", "", "get", "RUN-20260101T000000.000000Z-00000001")
-	// A file's name is whatever was put in the folder: the line that skips it is one line, with no control character.
-	loud := memHome(t)
-	memPut(t, loud.store, "coding", "records", "\x1b]0;title\a\nom:\tits own line", "kind: \"note\"\n")
-	if _, _, errs := loud.run("", "brief"); errs != "om: skipped "+filepath.Join(loud.store, "coding", "records")+`/\x1b]0;title\a\nom:\tits own line.md: line 2 is not "key: JSON"; it is left as it is`+"\n" {
-		t.Errorf("a file whose name holds control characters was skipped with %q", errs)
+	// A file's name is whatever was put in the folder: the line that skips it is one line, with no
+	// control character. Windows holds no such name.
+	if runtime.GOOS != "windows" {
+		loud := memHome(t)
+		memPut(t, loud.store, "coding", "records", "\x1b]0;title\a\nom:\tits own line", "kind: \"note\"\n")
+		if _, _, errs := loud.run("", "brief"); errs != "om: skipped "+filepath.Join(loud.store, "coding", "records")+`/\x1b]0;title\a\nom:\tits own line.md: line 2 is not "key: JSON"; it is left as it is`+"\n" {
+			t.Errorf("a file whose name holds control characters was skipped with %q", errs)
+		}
 	}
 	if got := m.ok("", "query", "knowledge", "topic=cited"); got != cited+"\tcurrent\tcoding\tcited\tCited. (evidence missing)\n" {
 		t.Errorf("evidence whose file was deleted printed %q", got)
@@ -2026,11 +2038,11 @@ func TestMemoryHook(t *testing.T) {
 	}
 	m.dir = home
 	// A store that cannot be read is said on standard error, as brief says it.
-	os.Chmod(m.store, 0)
+	reopen := memShut(t, m.store)
 	_, want, said := m.run("", "brief")
 	code, out, errs := m.run("", "hook", "start")
 	agyCode, agyOut, agyErrs := m.run(`{"cwd":`+fmt.Sprintf("%q", home)+`}`, "hook", "antigravity")
-	os.Chmod(m.store, 0o700)
+	reopen()
 	if code != 0 || out != want || errs != said || !strings.HasPrefix(errs, "om: skipped "+m.store+": ") && os.Geteuid() != 0 { // root reads it all the same
 		t.Errorf("with a store that cannot be read hook start: exit %d, %q, %q; brief prints %q, %q", code, out, errs, want, said)
 	}
@@ -2177,33 +2189,30 @@ func TestMemoryFile(t *testing.T) {
 		t.Errorf("propose --file printed %q", id)
 	}
 	// What cannot be read, or is no document, is refused as on standard input, and named on one line.
+	// Windows says each in its own words, and no file name there holds a tab.
+	gone, none, folder := "no such file or directory", "no such file or directory", "is a directory"
+	if runtime.GOOS == "windows" {
+		gone, none, folder = "The filename, directory name, or volume label syntax is incorrect", "The system cannot find the file specified", "Incorrect function"
+	}
 	missing := filepath.Join(t.TempDir(), "no\tfile.md")
-	m.refused("cannot read "+strings.Replace(missing, "\t", `\t`, 1)+": no such file or directory", memDoc(memNote), "record", "--file", missing)
-	m.refused("cannot read : no such file or directory", memDoc(memNote), "record", "--file", "")
-	m.refused("the input is not a document: it cannot be read: is a directory", memDoc(memNote), "record", "--file", t.TempDir())
+	m.refused("cannot read "+strings.Replace(missing, "\t", `\t`, 1)+": "+gone, memDoc(memNote), "record", "--file", missing)
+	m.refused("cannot read : "+none, memDoc(memNote), "record", "--file", "")
+	m.refused("the input is not a document: it cannot be read: "+folder, memDoc(memNote), "record", "--file", t.TempDir())
 	m.refused("the input is not a document: line 1 is not ---", memDoc(memNote), "propose", "--file", file("x.md", "x\n"))
 	m.refused("the input is not a document: it is over 1 MiB", "", "record", "--file", file("big.md", memDoc(memNote)+strings.Repeat("x", 1<<20)))
 }
 
-// The store is in the home the user database names, whatever $HOME says, as in a Read only or
-// Workspace session, whose HOME is its sandbox home.
-func TestMemoryAccountHome(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	u, err := user.LookupId(strconv.Itoa(os.Getuid()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if home, err := daemon.AccountHome(); err != nil || home != u.HomeDir || home == os.Getenv("HOME") {
-		t.Errorf("the account's home is %q, %v; want %q", home, err, u.HomeDir)
-	}
-}
-
-// The memory package stays apart from the daemon: it imports the standard library and the secret shapes.
+// The memory package stays apart from the daemon: it imports the standard library, Windows' system calls on
+// Windows, the file operations and the secret shapes.
 func TestMemoryBoundary(t *testing.T) {
 	t.Parallel()
 	const module = "github.com/OpenMachineLabs/openmachine/daemon/internal/"
 	out, err := exec.Command("go", "list", "-deps", "-f", "{{if not .Standard}}{{.ImportPath}}{{end}}", module+"memory").Output()
-	if got := strings.Fields(string(out)); err != nil || !slices.Equal(got, []string{module + "secret", module + "memory"}) {
+	want := []string{module + "fsys", module + "secret", module + "memory"}
+	if runtime.GOOS == "windows" {
+		want = append([]string{"golang.org/x/sys/windows"}, want...)
+	}
+	if got := strings.Fields(string(out)); err != nil || !slices.Equal(got, want) {
 		t.Errorf("the memory package's imports: %v, %v", got, err)
 	}
 }

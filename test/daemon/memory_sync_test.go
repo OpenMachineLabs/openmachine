@@ -23,7 +23,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -238,14 +237,14 @@ func (m *skMachine) haltMemory() {
 // mem is the machine's store as om memory runs on it, in its folder work: a repository whose
 // project is app.
 func (m *skMachine) mem() *mem {
-	s := &mem{t: m.t, home: m.home, store: m.path(".openmachine/memory"), self: "/x/bin/om", dir: m.path("work")}
+	s := &mem{t: m.t, home: m.home, store: m.path(".openmachine/memory"), self: memOM, dir: m.path("work")}
 	if !m.exists("work/.git/HEAD") {
 		s.repo(s.dir, "https://github.com/alice/app.git")
 	}
 	return s
 }
 
-// stored are the files of the machine's store, as on the disk, by path in the store.
+// stored are the files of the machine's store, as on the disk, by path in the store, with /.
 func (m *skMachine) stored() map[string]string {
 	files := map[string]string{}
 	root := m.path(".openmachine/memory")
@@ -253,7 +252,7 @@ func (m *skMachine) stored() map[string]string {
 		if err == nil && d.Type().IsRegular() && !strings.HasPrefix(d.Name(), ".") {
 			b, _ := os.ReadFile(path)
 			rel, _ := filepath.Rel(root, path)
-			files[rel] = string(b)
+			files[filepath.ToSlash(rel)] = string(b)
 		}
 		return nil
 	})
@@ -411,6 +410,9 @@ func TestMemorySyncForgets(t *testing.T) {
 	if !strings.Contains(stub, "om_forgotten_reason: ") || strings.Contains(stub, "The body.") || c.stored()[path] != text {
 		t.Fatalf("B's stub %q, C's file %q", stub, c.stored()[path])
 	}
+	if slices.ContainsFunc(n.cloud.memReports("dev_1"), func(r *scMemReport) bool { return r.Failed["dev_2"] != "" }) {
+		t.Errorf("A's copy of the stub from B failed")
+	}
 	c.mem().ok("", "sync", "on")
 	n.converge("C took the stub", func() bool { return n.alike(a, b, c) })
 	if a.stored()[path] != stub || c.stored()[path] != stub {
@@ -550,12 +552,12 @@ func TestMemorySyncRefuses(t *testing.T) {
 	// A temporary file of a killed write.
 	temporary := a.write(".openmachine/memory/app/records/."+id(11)+".tmp", "half")
 	served("a temporary file", memTar(t, memEntry{name: "app/records/" + id(11) + ".md", text: memNoteText(id(11))}))
-	if a.stored()["app/records/"+id(11)+".md"] != memNoteText(id(11)) || a.exists(strings.TrimPrefix(temporary, a.home+"/")) {
+	if a.stored()["app/records/"+id(11)+".md"] != memNoteText(id(11)) || a.exists(strings.TrimPrefix(temporary, a.home+string(filepath.Separator))) {
 		t.Errorf("after a temporary file: %v", a.stored())
 	}
 
-	// A write that fails.
-	if os.Getuid() != 0 {
+	// A write that fails: Windows keeps a folder writable whatever its mode.
+	if os.Getuid() != 0 && runtime.GOOS != "windows" {
 		os.Chmod(a.path(".openmachine/memory/app/records"), 0o500)
 		r := served("a write that fails", memTar(t, memEntry{name: "app/records/" + id(12) + ".md", text: memNoteText(id(12))}))
 		os.Chmod(a.path(".openmachine/memory/app/records"), 0o700)
@@ -627,41 +629,6 @@ func TestMemorySyncSecondOfAnID(t *testing.T) {
 		defer b.n.mu.Unlock()
 		return len(b.manifests) > 0 && strings.Contains(string(b.manifests[len(b.manifests)-1]), "zed/records/"+id+".md\t")
 	})
-}
-
-// A folder of records the store cannot look at may hold any ID, so a pull writes no new file
-// while it is shut, and never a second file of an ID that folder holds.
-func TestMemorySyncHeldInAShutFolder(t *testing.T) {
-	if os.Getuid() == 0 {
-		t.Skip("root looks in any folder")
-	}
-	t.Parallel()
-	n := memNet(t, "dev_1", "dev_2")
-	a, b := n.machines[0], n.machines[1]
-	n.converge("both reported", func() bool { return n.alike(a, b) })
-	id := memNoteID(time.Now().Add(-time.Hour), 1)
-	b.write(".openmachine/memory/aaa/records/"+id+".md", memNoteText(id))
-	shut := b.path(".openmachine/memory/aaa/records")
-	os.Chmod(shut, 0o600)
-	t.Cleanup(func() { os.Chmod(shut, 0o700) })
-	a.write(".openmachine/memory/app/records/"+id+".md", memNoteText(id))
-	first := a.mem().new(memDoc(memNote), "record")
-	asked := len(a.memExports())
-	n.converge("B asked A", func() bool { return len(a.memExports()) > asked })
-	if got := b.stored(); len(got) != 1 {
-		t.Errorf("B wrote beside a folder it cannot look in: %v", got)
-	}
-	os.Chmod(shut, 0o700)
-	second := a.mem().new(memDoc(memNote, `title: "Second"`), "record")
-	n.converge("A's records on B", func() bool {
-		got := b.stored()
-		_, one := got["app/records/"+first+".md"]
-		_, two := got["app/records/"+second+".md"]
-		return one && two
-	})
-	if _, ok := b.stored()["app/records/"+id+".md"]; ok || strings.Contains(b.read(".openmachine/memory-received"), id) {
-		t.Errorf("B took a second file of an ID it holds: %v", b.stored())
-	}
 }
 
 // A lease of another account that comes while a copy is under way stops it before it writes.
@@ -791,9 +758,9 @@ func TestMemorySyncRemove(t *testing.T) {
 	// Stopped part way.
 	b.mem().ok("", "sync", "on")
 	n.converge("all back on B", func() bool { return maps.Equal(b.stored(), a.stored()) })
-	if os.Getuid() != 0 {
+	if os.Getuid() != 0 && runtime.GOOS != "windows" {
 		folder := b.path(".openmachine/memory/app/records")
-		// A file or a folder it cannot look at, or a file it cannot delete.
+		// A file or a folder it cannot look at, or a file it cannot delete: modes Windows does not keep.
 		for _, c := range []struct {
 			path string
 			mode os.FileMode
@@ -851,7 +818,7 @@ func TestMemorySyncCommand(t *testing.T) {
 		}
 	}
 	// A temporary folder: sync and export use the person's store.
-	temporary, err := os.MkdirTemp("/tmp", "om")
+	temporary, err := os.MkdirTemp(shortTemp, "om")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -912,8 +879,8 @@ func TestMemorySyncCommand(t *testing.T) {
 	if code, out, errs := export(m.dir, ""); code != 1 || out != "" || errs != "" {
 		t.Errorf("export with sync off: %d %q %q", code, out, errs)
 	}
-	// A write that fails.
-	if os.Getuid() != 0 {
+	// A write that fails: Windows keeps a folder writable whatever its mode.
+	if os.Getuid() != 0 && runtime.GOOS != "windows" {
 		os.Chmod(filepath.Join(m.home, ".openmachine"), 0o500)
 		code, out, errs := m.run("", "sync", "on")
 		os.Chmod(filepath.Join(m.home, ".openmachine"), 0o700)
@@ -973,16 +940,11 @@ func TestMemorySyncAccount(t *testing.T) {
 	// An off while the daemon waits to fill in the account.
 	b.set(func() { b.team, b.tagless = false, false })
 	n.cloud.set(func() { n.cloud.machine("dev_2").team = false })
-	root, err := os.Open(b.path(".openmachine/memory"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer root.Close()
-	syscall.Flock(int(root.Fd()), syscall.LOCK_EX)
+	unlock := lockMemory(t, b.path(".openmachine/memory"))
 	b.write(".openmachine/memory-sync.json", `{"v":1,"on":true,"account":"","removed":false}`+"\n")
 	time.Sleep(10 * b.times.Poll)
 	b.write(".openmachine/memory-sync.json", `{"v":1,"on":false,"account":"","removed":false}`+"\n")
-	syscall.Flock(int(root.Fd()), syscall.LOCK_UN)
+	unlock()
 	for range 3 {
 		n.settle()
 	}
@@ -1413,6 +1375,7 @@ func TestLogNamesAMemoryExport(t *testing.T) {
 	// launch does, with the memory ExportedMemory names.
 	_, key, _ := ed25519.GenerateKey(nil)
 	l := daemon.OpenLog(filepath.Join(t.TempDir(), "log"), "dev_target", key)
+	t.Cleanup(l.Stop)
 	l.Start()
 	source, s := lease(1)
 	for _, app := range []string{"Memory", "Skills"} {

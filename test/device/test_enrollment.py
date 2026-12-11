@@ -202,7 +202,8 @@ class NativeEnrollment(unittest.IsolatedAsyncioTestCase):
         session = self.store.read("native-session.json")
         candidate = key_file(key_fingerprint(session["public_key"]))
         self.assertEqual(self.keys(), {candidate})
-        self.assertEqual((self.store.root / candidate).stat().st_mode & 0o777, 0o600)
+        if sys.platform != "win32":  # Windows keeps no Unix mode
+            self.assertEqual((self.store.root / candidate).stat().st_mode & 0o777, 0o600)
         self.assertEqual(session["listed"], [])
         device = self.approve()
         snapshot = await self.companion.snapshot()
@@ -465,6 +466,7 @@ class NativeEnrollment(unittest.IsolatedAsyncioTestCase):
                                                   ("b" * 32, "linux", "linux", "key_invalid"),
                                                   # This computer already holds eight accounts' devices.
                                                   ("d" * 32, "linux", "linux", "native_device_limit"),
+                                                  ("e" * 32, "win32", "windows", "key_invalid"),
                                                   ("c" * 32, "linux", "linux", None)):
             self.cloud.refuse_key = refusal
             request = self.request(identity, device_name="My server", key=key)

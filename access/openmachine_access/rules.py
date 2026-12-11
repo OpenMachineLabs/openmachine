@@ -6,19 +6,12 @@ import os
 import pwd
 import sys
 from pathlib import Path
-from typing import Annotated
-
-from pydantic import Field
 
 from openmachine_access import git
 from openmachine_access.linux import sandbox
 from openmachine_access.macos import seatbelt
 from openmachine_access.config import DEFAULT_CONFIG, DEFAULT_STATE
 from openmachine_access.foundation.sanitize import Fault
-
-# An absolute path without NUL or control characters; the folder rule decides everything else.
-Folder = Annotated[str, Field(max_length=1024, pattern=r"^/[^\x00-\x1f\x7f]*$")]
-Folders = Annotated[list[Folder], Field(min_length=1, max_length=32)]
 
 
 class FolderFault(Fault):
@@ -68,15 +61,6 @@ class Scope:
                     continue
                 found.append(path)
         return found
-
-
-# The host's routing folders, by the request block that needs each: Git routing files, one per routed session,
-# and the Hugging Face broker's certificate bundle. Restricted work reads them, inside the denied control paths,
-# and writes nothing there; it never reads the Hugging Face proofs of Full Access sessions.
-GITHUB_ROUTING = DEFAULT_STATE.parent / "openmachine-om" / "github-routing"
-HUGGINGFACE_ROUTING = DEFAULT_STATE.parent / "openmachine-om" / "huggingface-routing"
-HUGGINGFACE_PROOFS = DEFAULT_STATE.parent / "openmachine-om" / "huggingface-proofs"
-ROUTES = {"github": GITHUB_ROUTING, "huggingface": HUGGINGFACE_ROUTING}
 
 
 def control_paths(state: Path) -> tuple[Path, ...]:

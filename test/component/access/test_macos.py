@@ -2,15 +2,19 @@
 
 from pathlib import Path
 import re
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from openmachine_access import restricted
 from openmachine_access.macos import seatbelt
 from openmachine_access.foundation.sanitize import Fault
 
+if sys.platform != "win32":
+    from openmachine_access import restricted
 
+
+@unittest.skipIf(sys.platform == "win32", "Unix only")
 class ProfileTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="om-profile-", dir="/tmp")

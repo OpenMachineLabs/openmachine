@@ -176,7 +176,7 @@ def _start_instance(bubblewrap: Path, scope: "rules.Scope | None", state: Path, 
                                 "writable, or change it in the Console.", effect="known_no_effect") from error
             hidden = [*sandbox.read_denials(rules.account_home()), *rules.control_paths(state), state, *others]
             # A routing folder is mounted only if it is there when the instance starts.
-            routes = {name: Path(os.path.realpath(path)) for name, path in rules.ROUTES.items()}
+            routes = {name: Path(os.path.realpath(path)) for name, path in sessions.ROUTES.items()}
             routes = {name: path for name, path in routes.items() if path.is_dir()}
             arguments = sandbox.arguments(home=home, roots=roots, hidden=hidden, private=private, client=client,
                                           routing=list(routes.values()))

@@ -15,7 +15,7 @@ import (
 // skillsLogHome returns a home, a short path under /tmp, whose skills.lock is lock; "" leaves it without one.
 func skillsLogHome(t *testing.T, lock string) string {
 	t.Helper()
-	home, err := os.MkdirTemp("/tmp", "om")
+	home, err := os.MkdirTemp(shortTemp, "om")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,6 +117,7 @@ func TestLogNamesAnExportedSkill(t *testing.T) {
 	// launch does: its start, or its block, with the skill ExportedSkill names.
 	_, key, _ := ed25519.GenerateKey(nil)
 	l := daemon.OpenLog(filepath.Join(t.TempDir(), "log"), "dev_target", key)
+	t.Cleanup(l.Stop)
 	l.Start()
 	source, s := lease(1)
 	visit := l.Enter(source, s, "")

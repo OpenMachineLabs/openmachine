@@ -4,7 +4,6 @@ import ctypes
 import json
 import os
 from pathlib import Path
-import pwd
 import shlex
 import shutil
 import signal
@@ -15,8 +14,13 @@ import time
 import unittest
 
 from openmachine_access.linux import sandbox
-from openmachine_access import restricted, sessions
+from openmachine_access import sessions
 from test.support.access_sessions import CLIENT_NAME, SessionFixture, huggingface
+
+if sys.platform != "win32":
+    import pwd
+
+    from openmachine_access import restricted
 
 READ_ONLY = "Read-only file system"
 MISSING = "No such file or directory"
@@ -59,7 +63,8 @@ def landlock_scopes():
 @unittest.skipUnless(sys.platform == "linux" and sandbox.bubblewrap(), "requires a bubblewrap that builds the sandbox")
 class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
     # The sandbox hides /tmp, and no Workspace folder lies there.
-    BASE = pwd.getpwuid(os.getuid()).pw_dir
+    if sys.platform != "win32":
+        BASE = pwd.getpwuid(os.getuid()).pw_dir
 
     def setUp(self):
         super().setUp()
@@ -69,10 +74,10 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
         self.home = sandbox.home(self.account) / "home"
         # The host's routing folders and Hugging Face proofs, here inside a control path.
         self.routes, self.bundles, self.proofs = (self.state / name for name in ("github-routing", "huggingface-routing", "huggingface-proofs"))
-        self.prelude = ("from pathlib import Path as _P\nfrom openmachine_access import rules as _r\n"
-                        f"_r.account_home = lambda: _P({str(self.account)!r})\n_r.GITHUB_ROUTING = _P({str(self.routes)!r})\n"
-                        f"_r.HUGGINGFACE_ROUTING = _P({str(self.bundles)!r})\n_r.HUGGINGFACE_PROOFS = _P({str(self.proofs)!r})\n"
-                        "_r.ROUTES = {'github': _r.GITHUB_ROUTING, 'huggingface': _r.HUGGINGFACE_ROUTING}\n")
+        self.prelude = ("from pathlib import Path as _P\nfrom openmachine_access import rules as _r, sessions as _s\n"
+                        f"_r.account_home = lambda: _P({str(self.account)!r})\n_s.GITHUB_ROUTING = _P({str(self.routes)!r})\n"
+                        f"_s.HUGGINGFACE_ROUTING = _P({str(self.bundles)!r})\n_s.HUGGINGFACE_PROOFS = _P({str(self.proofs)!r})\n"
+                        "_s.ROUTES = {'github': _s.GITHUB_ROUTING, 'huggingface': _s.HUGGINGFACE_ROUTING}\n")
 
     def instances(self, lifetime):
         return json.loads((self.state / "code" / lifetime / "record.json").read_text())["instances"]
@@ -137,23 +142,24 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
         self.assertIn(MISSING, err)
         self.assertIn(READ_ONLY, err)
 
-    @unittest.skipUnless(os.getuid() == 0, "requires root")
-    def test_root_has_no_capabilities_and_reads_no_system_secrets(self):
-        reply, code, out, err = self.session(self.lifetime(), command=(
-            "id -u; touch $HOME/mine && chown 1 $HOME/mine; echo chown=$?; mount -t tmpfs none /mnt; echo mount=$?; "
-            "cat /etc/shadow /etc/gshadow /etc/sudoers; ls -A /etc/sudoers.d | wc -l; echo x >> /etc/passwd; "
-            # Root owns the kernel's controls, and ownership alone would write them: the same value back.
-            "for control in kernel/core_pattern kernel/modprobe kernel/sysrq; do "
-            "cat /proc/sys/$control >> /proc/sys/$control || echo refused 1>&2; done; "
-            f"python3 -c {shlex.quote(WRITABLE_CONTROLS)}; true"))
-        self.assertEqual((reply["status"], code), ("admitted", 0), err)
-        self.assertEqual(out.split()[0], "0")
-        self.assertNotIn("chown=0", out)
-        self.assertNotIn("mount=0", out)
-        self.assertEqual(out.split()[3:], ["0"], out + err)  # Nothing of the secrets, and an empty directory.
-        self.assertIn(READ_ONLY, err)
-        self.assertEqual(err.count("refused"), 3, err)
-        self.assertNotIn("WRITABLE", out)
+    if sys.platform != "win32":
+        @unittest.skipUnless(os.getuid() == 0, "requires root")
+        def test_root_has_no_capabilities_and_reads_no_system_secrets(self):
+            reply, code, out, err = self.session(self.lifetime(), command=(
+                "id -u; touch $HOME/mine && chown 1 $HOME/mine; echo chown=$?; mount -t tmpfs none /mnt; echo mount=$?; "
+                "cat /etc/shadow /etc/gshadow /etc/sudoers; ls -A /etc/sudoers.d | wc -l; echo x >> /etc/passwd; "
+                # Root owns the kernel's controls, and ownership alone would write them: the same value back.
+                "for control in kernel/core_pattern kernel/modprobe kernel/sysrq; do "
+                "cat /proc/sys/$control >> /proc/sys/$control || echo refused 1>&2; done; "
+                f"python3 -c {shlex.quote(WRITABLE_CONTROLS)}; true"))
+            self.assertEqual((reply["status"], code), ("admitted", 0), err)
+            self.assertEqual(out.split()[0], "0")
+            self.assertNotIn("chown=0", out)
+            self.assertNotIn("mount=0", out)
+            self.assertEqual(out.split()[3:], ["0"], out + err)  # Nothing of the secrets, and an empty directory.
+            self.assertIn(READ_ONLY, err)
+            self.assertEqual(err.count("refused"), 3, err)
+            self.assertNotIn("WRITABLE", out)
 
     def test_the_unreadable_areas_and_the_control_paths_are_empty(self):
         for item in sandbox.HOME_DENIED:

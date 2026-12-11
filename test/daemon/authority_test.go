@@ -631,6 +631,7 @@ func start(t *testing.T) (*cloud, *enforcer, *daemon.Authority) {
 	c, srv := codeCloud(t)
 	_, key, _ := ed25519.GenerateKey(nil)
 	e := &enforcer{events: make(chan string, 16), release: make(chan struct{}), log: daemon.OpenLog(filepath.Join(t.TempDir(), "log"), "dev", key)}
+	t.Cleanup(e.log.Stop)
 	a := daemon.NewAuthority(srv.URL, "dev", key, e, e.log, srv.Client())
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)

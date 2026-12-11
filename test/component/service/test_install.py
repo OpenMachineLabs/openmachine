@@ -3,6 +3,7 @@
 import json
 import shutil
 import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -11,6 +12,7 @@ from openmachine_access.service import state as service_state
 from test.support.payload_cases import PayloadCaseFixture
 
 
+@unittest.skipIf(sys.platform == "win32", "Unix only")
 class InstallTests(PayloadCaseFixture, unittest.TestCase):
     def setUp(self):
         super().setUp()

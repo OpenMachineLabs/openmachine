@@ -4,14 +4,15 @@
 // credential helper and fixed GitHub operations of its broker. It also keeps what an
 // agent tried and learned on this computer, in files of the person's own.
 //
-//	om daemon -core-python PATH [-core-state DIR] [-core-config FILE]
+//	om daemon -core-python PATH [-core-state DIR] [-core-config FILE] [-login NAME -bash DIR]
 //	om proxy [-state DIR] HOST
 //	om git-credential get|store|erase
 //	om github pr create|view|list ... | ci [REF]
 //	om memory brief|guide|record|propose|mark|get|query|groups|group|forget|restore|sync|export|view|setup ...
 //
 // The daemon takes its state and the Connector's identity from HOME. On
-// Linux every other command is the headless product's.
+// Linux every other command is the headless product's; on Windows the daemon
+// starts om pty-host for each terminal.
 package main
 
 import (
@@ -21,14 +22,10 @@ import (
 	"log"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"runtime"
-	"slices"
-	"strings"
 	"syscall"
 
 	"github.com/OpenMachineLabs/openmachine/daemon"
-	"github.com/OpenMachineLabs/openmachine/linux"
 )
 
 // hardwareID, set only by test builds (-ldflags -X main.hardwareID=...), replaces this machine's hardware ID.
@@ -37,13 +34,16 @@ var hardwareID string
 // accountHome, set only by test builds (-ldflags -X main.accountHome=...), replaces the home the user database names.
 var accountHome string
 
+// platform runs a command only this platform's om has, and reports false for any other.
+var platform = func([]string) (int, bool) { return 0, false }
+
 func main() {
 	if hardwareID != "" {
 		daemon.HardwareID = func(string) (string, error) { return hardwareID, nil }
 	}
 	home, _ := os.UserHomeDir()
-	if runtime.GOOS == "linux" && (len(os.Args) < 2 || !slices.Contains([]string{"daemon", "proxy", "git-credential", "github", "memory", "skills"}, os.Args[1])) {
-		os.Exit(linux.Main(os.Args[1:], os.Stdout, os.Stderr))
+	if code, ok := platform(os.Args[1:]); ok {
+		os.Exit(code)
 	}
 	if len(os.Args) < 2 {
 		usage()
@@ -54,11 +54,16 @@ func main() {
 		python := flags.String("core-python", "", "Core's Python interpreter")
 		coreState := flags.String("core-state", "", "Core's state directory, if not its default")
 		coreConfig := flags.String("core-config", "", "Core's configuration, if not its default")
+		login, bash := new(string), new(string)
+		if runtime.GOOS == "windows" {
+			login = flags.String("login", "", "the login name its SSH server accepts")
+			bash = flags.String("bash", "", "the bundled bash's folder")
+		}
 		flags.Parse(os.Args[2:])
-		if *python == "" || flags.NArg() != 0 {
+		if *python == "" || flags.NArg() != 0 || runtime.GOOS == "windows" && (*login == "" || *bash == "") {
 			usage()
 		}
-		core := daemon.Core{Python: *python, Home: home}
+		core := daemon.Core{Python: *python, Home: home, Login: *login, Bash: *bash}
 		if *coreConfig != "" {
 			core.Args = append(core.Args, "--config", *coreConfig)
 		}
@@ -86,12 +91,7 @@ func main() {
 	case "github":
 		os.Exit(daemon.GitHub(os.Args[2:], os.Stdout, os.Stderr))
 	case "memory", "skills":
-		// The commands om memory and om skills print start with the name om was started by, so
-		// an agent that copies one runs this om, whatever PATH holds.
-		self := os.Args[0]
-		if abs, err := filepath.Abs(self); err == nil && strings.Contains(self, "/") {
-			self = abs
-		}
+		self := self()
 		account, err := daemon.AccountHome()
 		if accountHome != "" {
 			account, err = accountHome, nil

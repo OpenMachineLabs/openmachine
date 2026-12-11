@@ -511,7 +511,7 @@ def execute_plan(root: Path, plan: dict) -> dict:
             environment = temporary / "venv"
             stages["environment"] = run_command([sys.executable, "-m", "venv", str(environment)],
                                                 cwd=root, stage="create isolated environment")
-            python = environment / "bin/python"
+            python = environment / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
             stages["dependencies"] = run_command([str(python), "-m", "pip", "install", "-r", str(root / "requirements.lock")],
                                                  cwd=root, stage="install locked dependencies")
             wheels = temporary / "wheels"

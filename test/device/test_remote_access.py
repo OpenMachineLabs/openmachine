@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import AsyncMock, patch
@@ -65,6 +66,7 @@ class IntentPolicy(IntentFixture, unittest.TestCase):
             with self.assertRaises(ConnectorError):
                 remote_access.read_intent(path)
 
+    @unittest.skipIf(sys.platform == "win32", "Unix only")
     def test_missing_invalid_and_unsafe_intent_fail_closed_without_repair(self):
         self.path.chmod(0o644)
         self.assertFalse(remote_access.policy(self.config)["enabled"])
@@ -81,6 +83,16 @@ class IntentPolicy(IntentFixture, unittest.TestCase):
         self.assertFalse(remote_access.policy(self.config)["enabled"])
         self.assertFalse(self.path.exists())
         self.intent(True, 1)
+        original = self.path.with_name("original.json")
+        self.path.rename(original)
+        self.path.symlink_to(original)
+        self.assertFalse(remote_access.policy(self.config)["enabled"])
+        self.path.unlink()
+        os.link(original, self.path)
+        self.assertFalse(remote_access.policy(self.config)["enabled"])
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows only")
+    def test_windows_refuses_a_linked_intent(self):
         original = self.path.with_name("original.json")
         self.path.rename(original)
         self.path.symlink_to(original)
@@ -146,10 +158,11 @@ class ConnectionStates(IntentFixture, unittest.TestCase):
         # off and error come first.
         self.intent(False, 2)
         self.assertEqual(self.state(), ("off", None))
-        self.path.chmod(0o644)
-        self.assertEqual(self.state(), ("error", "remote_access_invalid"))
-        current = Companion(self.store).connection()["remote_access"]
-        self.assertEqual((current["enabled"], current["admission_blocked"]), (False, True))
+        if sys.platform != "win32":  # Windows keeps no Unix mode
+            self.path.chmod(0o644)
+            self.assertEqual(self.state(), ("error", "remote_access_invalid"))
+            current = Companion(self.store).connection()["remote_access"]
+            self.assertEqual((current["enabled"], current["admission_blocked"]), (False, True))
 
     def test_connector_stopped_follows_enabled_and_admission_follows_ready(self):
         for enabled, intent, stopped, blocked in ((True, True, False, False), (False, True, True, True),

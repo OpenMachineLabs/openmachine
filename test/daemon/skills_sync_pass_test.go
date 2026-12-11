@@ -410,6 +410,26 @@ func TestSkillsCrossingACommand(t *testing.T) {
 	if !b.has("notes", notes) || !b.linked("local") || b.entry("pdf").Off {
 		t.Fatalf("B after the fetch:\n%s", b.read(".openmachine/skills.lock"))
 	}
+
+	// A command that crosses each of a pass's three reports is reported too, the last one by the next pass.
+	n.settle()
+	crossing := []string{"enable", "disable", "enable"}
+	b.set(func() {
+		b.posted = func(route string) {
+			if route == "skills" && len(crossing) > 0 {
+				b.ok("", crossing[0], "pdf")
+				crossing = crossing[1:]
+			}
+		}
+	})
+	b.ok("", "disable", "pdf")
+	n.until("three reports crossed by a command", func() bool {
+		var left int
+		b.set(func() { left = len(crossing) })
+		return left == 0
+	})
+	b.set(func() { b.posted = nil })
+	n.until("the last command's report", func() bool { e := n.cloud.last("dev_2", "pdf"); return e != nil && !e.Off })
 }
 
 // TestSkillsWaitOnBackoff is acceptance 10's holder that does not answer, the holder whose

@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -61,7 +62,8 @@ func TestMemoryForget(t *testing.T) {
 		strings.Join(lines[2], "\t") != "mentioned in "+mention || !strings.HasSuffix(lines[3][0], " archive person: forgotten") || !strings.HasSuffix(out, "\n"+memForgotten) {
 		t.Errorf("forget printed %q", out)
 	}
-	// The stub: the keys that stay, in order, provenance without the machine's name, the forget, and no body; 0600.
+	// The stub: the keys that stay, in order, provenance without the machine's name, the forget, and no body; 0600
+	// but on Windows, where the profile's access list keeps it private.
 	keys := func(id string, stay ...string) bool {
 		b, _ := os.ReadFile(m.path(id))
 		var got []string
@@ -77,7 +79,7 @@ func TestMemoryForget(t *testing.T) {
 		!strings.Contains(string(b), "\nkind: \"note\"\nom_tool: \"test-tool\"\nom_version: \"0.0.0\"\n") {
 		t.Errorf("the stub holds %q", b)
 	}
-	if info, _ := os.Stat(m.path(note)); info.Mode() != 0o600 {
+	if info, _ := os.Stat(m.path(note)); info.Mode() != 0o600 && runtime.GOOS != "windows" {
 		t.Errorf("the stub has mode %v", info.Mode())
 	}
 	// Its text is in no file; reads hide it, --history marks it, and a conclusion that cites it says so.
