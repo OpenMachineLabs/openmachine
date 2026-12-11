@@ -38,6 +38,7 @@ var (
 	setForegroundWindow = user32.NewProc("SetForegroundWindow")
 	setCursorPos        = user32.NewProc("SetCursorPos")
 	getCursorPos        = user32.NewProc("GetCursorPos")
+	getDlgCtrlID        = user32.NewProc("GetDlgCtrlID")
 	windowFromPoint     = user32.NewProc("WindowFromPoint")
 	sendInput           = user32.NewProc("SendInput")
 	postMessage         = user32.NewProc("PostMessageW")
@@ -147,8 +148,11 @@ func Screen(args []string, stdout, stderr *os.File) int {
 	if command == "press" {
 		for _, b := range children(h) {
 			if class(b) == "Button" && strings.EqualFold(strings.ReplaceAll(title(b), "&", ""), strings.ReplaceAll(args[1], "&", "")) {
-				const bmClick = 0x00F5
-				if ok, _, err := postMessage.Call(uintptr(b), bmClick, 0, 0); ok == 0 {
+				// What a click tells the button's window; unlike BM_CLICK, it works while the window is inactive, as when the screen is locked.
+				const wmCommand, clicked, parent = 0x0111, 0, 1
+				id, _, _ := getDlgCtrlID.Call(uintptr(b))
+				owner, _, _ := getAncestor.Call(uintptr(b), parent)
+				if ok, _, err := postMessage.Call(owner, wmCommand, id&0xFFFF|clicked<<16, uintptr(b)); ok == 0 {
 					return fail("om screen press: " + err.Error())
 				}
 				return 0
@@ -160,7 +164,13 @@ func Screen(args []string, stdout, stderr *os.File) int {
 	if !front(windows.HWND(top)) {
 		return fail(behind)
 	}
-	// A minimized app's content may have been outside its frame until now.
+	// A minimized app's window leaves its ApplicationFrameHost frame, and comes back a little after the frame.
+	for i := 0; emptyFrame(windows.HWND(top)); i++ {
+		if i == 20 {
+			return fail(behind)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	if security(windows.HWND(top)) {
 		return fail(ownText)
 	}
@@ -329,6 +339,21 @@ func children(h windows.HWND) []windows.HWND {
 	enumerated = nil
 	windows.EnumChildWindows(h, enumerate, nil)
 	return enumerated
+}
+
+// emptyFrame reports whether top is an ApplicationFrameHost frame without its
+// app's window, so whose it is is unknown.
+func emptyFrame(top windows.HWND) bool {
+	host := pid(top)
+	if !strings.EqualFold(imageName(image(int(host))), "ApplicationFrameHost") {
+		return false
+	}
+	for _, c := range children(top) {
+		if pid(c) != host {
+			return false
+		}
+	}
+	return true
 }
 
 // security reports whether h, or one of its child windows, is one of

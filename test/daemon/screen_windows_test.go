@@ -197,10 +197,13 @@ func TestScreenPrompt(t *testing.T) {
 			return !strings.Contains(out, prompt)
 		})
 	})
-	// runas /trustlevel starts the request without this process's elevation.
-	request := exec.Command("runas", "/trustlevel:0x20000", `powershell -NoProfile -Command "Start-Process cmd -Verb RunAs"`)
-	if out, err := request.CombinedOutput(); err != nil {
-		t.Fatalf("runas: %v, %s", err, out)
+	// Explorer runs unelevated, so the cmd file it opens asks for elevation.
+	request := filepath.Join(t.TempDir(), "elevate.cmd")
+	if err := os.WriteFile(request, []byte("@powershell -NoProfile -Command \"Start-Process cmd -Verb RunAs\"\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.Command("explorer.exe", request).Start(); err != nil {
+		t.Fatal(err)
 	}
 	waitFor(t, 30*time.Second, "the administrator prompt", func() bool {
 		out, _, _ := omScreen(t, "status")
