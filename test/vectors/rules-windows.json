@@ -71,6 +71,8 @@
 {"line":"powershell -cu 'x;Stop-Computer'","stop":"Power"},
 {"line":"powershell -NoProfile -SettingsFile 'x;Stop-Computer'","stop":"Power"},
 {"line":"powershell -wd C:\\x Stop-Computer","stop":"Power"},
+{"line":"powershell -wd 'x;Stop-Computer'","stop":"Power"},
+{"line":"powershell -NoProfile -WorkingDirectory 'x;Stop-Computer' -c Get-Date","stop":"Power"},
 {"line":"powershell -WindowStyle Hidden -c Write-Output Stop","stop":null},
 {"line":"pwsh -wd 'D:\\My Keys' -c Get-ChildItem","stop":"Secrets"},
 {"line":"pwsh -c Stop-Computer","stop":"Power"},

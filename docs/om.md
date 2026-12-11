@@ -133,7 +133,9 @@ a Windows machine's cases.
   makes the first a path (`/c` is `C:/`), is checked split at each `&` and
   `|`. What PowerShell runs after `-Command` or `-CommandWithArgs`, in any
   prefix or switch form, or, for `powershell`, from its first word that is
-  neither a switch nor a switch's value, is checked as a line.
+  neither a switch nor a switch's value, is checked as a line, and so, for
+  `powershell`, is what follows `-WorkingDirectory`: Windows 10's PowerShell
+  does not know it and starts its command there.
 
 ## Logs
 

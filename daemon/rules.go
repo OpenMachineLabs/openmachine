@@ -819,11 +819,12 @@ func (r *reader) inside(c *command, depth int) (made []*command) {
 		mark(1)
 		r.read(strings.Join(words[1:], " "), depth+1, nil)
 	} else if c.windows && (own == "cmd" || own == "powershell" || own == "pwsh") {
-		if at, lines := ranLines(own, words); at > 0 {
+		at, lines := ranLines(own, words)
+		if at > 0 {
 			mark(at)
-			for _, line := range lines {
-				r.read(line, depth+1, nil)
-			}
+		}
+		for _, line := range lines {
+			r.read(line, depth+1, nil)
 		}
 	}
 	return made
@@ -864,25 +865,37 @@ func ran(own string, words []string) (at, skip int) {
 	return 0, 0
 }
 
-// ranLines returns the lines cmd or PowerShell may run, and the word the first begins in. cmd ends a
-// command at each & and |, whatever bash would make of a quote or # before it. A lone /c, /k or /r,
-// or /c/x, may be a path bash's runtime made of it, which cmd passes over for the next one.
+// ranLines returns the lines cmd or PowerShell may run, and the word ran found the first begins in.
+// cmd ends a command at each & and |, whatever bash would make of a quote or # before it. A lone /c,
+// /k or /r, or /c/x, may be a path bash's runtime made of it, which cmd passes over for the next one.
+// Windows 10's powershell does not know -WorkingDirectory and starts its command there, where
+// Windows 11's takes a value.
 func ranLines(own string, words []string) (at int, lines []string) {
 	at, skip := ran(own, words)
-	for k := at; k > 0; {
+	from := func(k, skip int) {
 		line := strings.ReplaceAll(strings.Join(words[k:], " ")[skip:], `\`, `\\`) // cmd and PowerShell keep a \
-		if own != "cmd" {
-			return at, []string{line}
+		if own == "cmd" {
+			lines = append(lines, strings.FieldsFunc(line, func(r rune) bool { return r == '&' || r == '|' })...)
+		} else {
+			lines = append(lines, line)
 		}
-		lines = append(lines, strings.FieldsFunc(line, func(r rune) bool { return r == '&' || r == '|' })...)
+	}
+	for k := at; k > 0; {
+		from(k, skip)
 		next := 0
-		if cmdPath.MatchString(words[k]) {
+		if own == "cmd" && cmdPath.MatchString(words[k]) {
 			next, skip = ran(own, words[k:])
 		}
 		if next == 0 {
 			break
 		}
 		k += next
+	}
+	for k := 1; own == "powershell" && k+1 < len(words) && (at == 0 || k < at); k++ {
+		if name, ok := psParameter(strings.Map(lower, words[k])); ok && name != "w" && (name == "wd" || strings.HasPrefix("workingdirectory", name)) {
+			from(k+1, 0)
+			break
+		}
 	}
 	return at, lines
 }
