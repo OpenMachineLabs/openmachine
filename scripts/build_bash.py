@@ -2,7 +2,7 @@
 """Build om's bash for Windows from the pinned inputs in bash-inputs.json: the part of Portable Git that agents use,
 with MSYS2's rsync and the libraries it needs, unmodified. Runs on Windows with Python 3.14 or newer, whose tarfile
 reads the packages' zstd; Portable Git unpacks itself. bash-inputs.json also names each kept package and pins the
-source archive of each GPL or LGPL one, which the installer ships beside the bash.
+source archive of each GPL or LGPL one.
 """
 
 import argparse

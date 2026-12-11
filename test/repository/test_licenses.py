@@ -93,11 +93,17 @@ class Licenses(unittest.TestCase):
                                  [f"{name}: AGPL-3.0-only is not an allowed license"])
         self.assertTrue(licenses.refusals("rsync", "GPL-3.0-or-later"))  # anything outside the bash
         self.assertEqual(licenses.unsourced(), [])
-        found = licenses.bash_inputs()
-        gpl = next(item for item in found["portable_git"]["packages"] if item["name"] == "bash")
-        del found["sources"][gpl.pop("source")]
-        with unittest.mock.patch.object(licenses, "bash_inputs", return_value=found):
-            self.assertEqual(licenses.unsourced(), ["bash: list its source in scripts/bash-inputs.json"])
+        for change in ("no source", "a newer version"):
+            with self.subTest(change=change):
+                found = licenses.bash_inputs()
+                gpl = next(item for item in found["portable_git"]["packages"] if item["name"] == "bash")
+                if change == "no source":
+                    del found["sources"][gpl.pop("source")]
+                else:
+                    gpl["version"] = "9.9-1"
+                with unittest.mock.patch.object(licenses, "bash_inputs", return_value=found):
+                    self.assertEqual(licenses.unsourced()[0],
+                                     f"bash: list the source of {gpl['version']} in scripts/bash-inputs.json")
 
 
 if __name__ == "__main__":

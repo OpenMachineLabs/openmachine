@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """List the license of every third-party Go module om links, every locked Python package, every part Core's
 payload builds or ships and every package of om's bash on Windows, from their own license texts, metadata and build
-inputs, and fail on GPL outside that bash, AGPL, an unknown license or a list that differs from
-THIRD_PARTY_LICENSES.md. Needs Go and both lock files installed in the running Python: `--write` rewrites the list.
+inputs, and fail on GPL outside that bash, a GNU-licensed bash package without the source of its version, AGPL,
+an unknown license or a list that differs from THIRD_PARTY_LICENSES.md. Needs Go and both lock files installed in the running Python: `--write` rewrites the list.
 """
 
 import argparse
@@ -24,8 +24,8 @@ EXCEPTIONS = {"pathspec": {"MPL-2.0"}, "bubblewrap": {"LGPL-2.0-or-later"}, "gli
 # Core's Linux payload builds bubblewrap from source, linked statically with the build host's libcap and glibc
 # (scripts/build_runtime_payload.py); those two have no pinned version.
 BUILT = (("bubblewrap", "LGPL-2.0-or-later"), ("glibc", "LGPL-2.1-or-later"), ("libcap", "BSD-3-Clause OR GPL-2.0-only"))
-# om's bash on Windows (scripts/bash-inputs.json) ships its packages' GNU licenses unmodified, as separate programs,
-# each with its source archive.
+# om's bash on Windows (scripts/bash-inputs.json) ships packages under GNU licenses unmodified, as separate programs,
+# each with the source archive of its version.
 GNU = {"GPL-2.0-only", "GPL-2.0-or-later", "GPL-3.0-only", "GPL-3.0-or-later", "LGPL-2.1-only", "LGPL-2.1-or-later",
        "LGPL-3.0-or-later", "GFDL-1.3-or-later"}
 TEXTS = (  # Each license's own wording. The GNU licenses by their upper-case titles: each names the others in prose.
@@ -198,11 +198,13 @@ def bash() -> dict[tuple[str, str], str]:
 
 
 def unsourced() -> list[str]:
-    """Each bash package under a GNU license without its source archive, and each listed archive no package names."""
+    """Each bash package under a GNU license without the source archive of its version (named <source>-<version>),
+    and each listed archive no package names."""
     found = bash_inputs()
     packages = [*found["portable_git"]["packages"], *found["packages"]]
-    errors = [f"{item['name']}: list its source in scripts/bash-inputs.json" for item in packages
-              if refusals(item["name"], item["license"]) and item.get("source") not in found["sources"]]
+    errors = [f"{item['name']}: list the source of {item['version']} in scripts/bash-inputs.json" for item in packages
+              if refusals(item["name"], item["license"]) and
+              (item.get("source") not in found["sources"] or not item["source"].endswith("-" + item["version"]))]
     errors += [f"{name}: no bash package names this source" for name in
                set(found["sources"]) - {item.get("source") for item in packages}]
     return errors
