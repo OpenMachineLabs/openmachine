@@ -9,7 +9,7 @@ import (
 
 // Card is what a person who opens a terminal on this machine reads first: the
 // machine m names, the session's permission, whether its commands are
-// recorded, m's Console links and, on Windows, the Shell and Tips lines.
+// recorded, m's Console links and, on Windows, the Shell, Tips and Screen lines.
 // Unless term is dumb it is coloured, and also boxed when every name it prints
 // is printable ASCII and the box fits in cols columns, 0 counting as 80. Its
 // lines end "\r\n". Every string it prints is cleaned first, a link that is
@@ -93,6 +93,7 @@ func Card(m *Machine, mode string, folders []string, recorded bool, system, term
 		line(append([]string{"", indent}, append(label("Shell", pad), "", "bash; PowerShell: powershell -NoProfile -Command '…'; cmd: cmd //c …")...)...)
 		line(append([]string{"", indent}, append(label("Tips", pad), "", "MSYS_NO_PATHCONV=1 keeps /x arguments; run a .bat with cmd //c x.bat; "+
 			"python may be the Microsoft Store stub; servers on 127.0.0.1 avoid the firewall prompt")...)...)
+		line(append([]string{"", indent}, append(label("Screen", pad), "", "om screen")...)...)
 	}
 	line()
 	return b.String()

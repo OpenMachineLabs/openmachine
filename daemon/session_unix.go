@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"context"
 	"os/exec"
 	"syscall"
 )
@@ -16,6 +17,9 @@ var (
 		syscall.SIGHUP: "HUP", syscall.SIGILL: "ILL", syscall.SIGINT: "INT", syscall.SIGKILL: "KILL", syscall.SIGPIPE: "PIPE",
 		syscall.SIGQUIT: "QUIT", syscall.SIGSEGV: "SEGV", syscall.SIGTERM: "TERM", syscall.SIGUSR1: "USR1", syscall.SIGUSR2: "USR2"}
 )
+
+// watchBlocks does nothing: only Windows' Code Integrity says what it blocked.
+func watchBlocks(context.Context) {}
 
 // launched is a session's command: Core's launcher, which becomes it.
 type launched struct{ *exec.Cmd }

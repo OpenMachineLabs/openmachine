@@ -9,10 +9,11 @@
 //	om git-credential get|store|erase
 //	om github pr create|view|list ... | ci [REF]
 //	om memory brief|guide|record|propose|mark|get|query|groups|group|forget|restore|sync|export|view|setup ...
+//	om screen status|windows|shot [ID]|press ID TEXT|click ID X Y|key ID KEY...|type ID TEXT   (Windows)
 //
 // The daemon takes its state and the Connector's identity from HOME. On
 // Linux every other command is the headless product's; on Windows the daemon
-// starts om pty-host for each terminal.
+// starts om pty-host for each terminal, and om screen drives the desktop.
 package main
 
 import (
@@ -34,8 +35,12 @@ var hardwareID string
 // accountHome, set only by test builds (-ldflags -X main.accountHome=...), replaces the home the user database names.
 var accountHome string
 
-// platform runs a command only this platform's om has, and reports false for any other.
-var platform = func([]string) (int, bool) { return 0, false }
+// platform runs a command only this platform's om has, and reports false for any other;
+// platformUsage lists those commands.
+var (
+	platform      = func([]string) (int, bool) { return 0, false }
+	platformUsage string
+)
 
 func main() {
 	if hardwareID != "" {
@@ -115,6 +120,6 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "usage: om daemon -core-python PATH [-core-state DIR] [-core-config FILE]\n       om proxy [-state DIR] HOST\n"+
 		"       om git-credential get|store|erase\n       om github pr create|view|list ... | ci [REF]\n"+
 		"       om memory brief|guide|record|propose|mark|get|query|groups|group|forget|restore|sync|export|view|setup ...\n"+
-		"       om skills add|list|show|update|rollback|remove|disable|enable|sync|recover|draft|approve|reject ...")
+		"       om skills add|list|show|update|rollback|remove|disable|enable|sync|recover|draft|approve|reject ..."+platformUsage)
 	os.Exit(2)
 }

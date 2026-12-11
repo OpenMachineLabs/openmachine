@@ -152,6 +152,62 @@ func TestWindowsSessions(t *testing.T) {
 		}
 	})
 
+	t.Run("blocked file", func(t *testing.T) {
+		// Two sessions wait for their stdin; each prints its bash's Windows process ID first.
+		type waiting struct {
+			ch     ssh.Channel
+			pid    uint32
+			status <-chan int
+		}
+		var sessions [2]waiting
+		for i := range sessions {
+			ch, status := channel(t, h.dial(t))
+			send(t, ch, "exec", ssh.Marshal(struct{ Command string }{"cat /proc/$$/winpid; read x"}))
+			line, err := bufio.NewReader(ch).ReadString('\n')
+			pid, perr := strconv.Atoi(strings.TrimSpace(line))
+			if err != nil || perr != nil {
+				t.Fatalf("the session printed %q, %v", line, err)
+			}
+			sessions[i] = waiting{ch, uint32(pid), status}
+		}
+		// Code Integrity names the volume's device, which om prints as the drive.
+		device := make([]uint16, windows.MAX_PATH)
+		if _, err := windows.QueryDosDevice(windows.StringToUTF16Ptr("C:"), &device[0], uint32(len(device))); err != nil {
+			t.Fatal(err)
+		}
+		sid := account(t).String()
+		event := func(pid uint32, user, policy, guid string) []byte {
+			return []byte(fmt.Sprintf(blockEvent, pid, user, windows.UTF16ToString(device)+`\Users\me\hello.exe`, policy, guid))
+		}
+		smart := "Open Machine: Smart App Control blocked C:\\Users\\me\\hello.exe. Someone at this PC can turn it off in Windows Security; Open Machine never does."
+		daemon.ReportBlock(event(sessions[0].pid, sid, "VerifiedAndReputableDesktop", "{0283ac0f-fff1-49ae-ada1-8a933130cad6}"))
+		daemon.ReportBlock(event(sessions[0].pid, sid, "VerifiedAndReputableDesktop", "{0283ac0f-fff1-49ae-ada1-8a933130cad6}"))
+		if got := daemon.LastBlock(); got != smart {
+			t.Errorf("the last block is %q, want %q", got, smart)
+		}
+		// Windows' own policies and other accounts' processes are not the agents'.
+		daemon.ReportBlock(event(sessions[0].pid, "S-1-5-18", "VerifiedAndReputableDesktop", "{0283ac0f-fff1-49ae-ada1-8a933130cad6}"))
+		daemon.ReportBlock(event(sessions[0].pid, sid, "Microsoft Windows Virtualization Based Security Policy", "{a072029f-588b-4b5e-b7f9-05aad67df687}"))
+		if got := daemon.LastBlock(); got != smart {
+			t.Errorf("after Windows' own blocks the last block is %q, want %q", got, smart)
+		}
+		// A process in no session, such as this test, shows only in om status.
+		daemon.ReportBlock(event(uint32(os.Getpid()), sid, "Contoso", "{11111111-2222-3333-4444-555555555555}"))
+		if got, want := daemon.LastBlock(), "Open Machine: this PC's App Control policy blocked C:\\Users\\me\\hello.exe; ask whoever manages this PC."; got != want {
+			t.Errorf("the last block is %q, want %q", got, want)
+		}
+		for i, s := range sessions {
+			s.ch.Write([]byte("\n"))
+			errout, _ := io.ReadAll(s.ch.Stderr())
+			if want := []string{smart + "\r\n", ""}[i]; string(errout) != want {
+				t.Errorf("session %d's stderr is %q, want %q", i, errout, want)
+			}
+			if code := <-s.status; code != 0 {
+				t.Errorf("session %d exited %d", i, code)
+			}
+		}
+	})
+
 	t.Run("TERM", func(t *testing.T) {
 		ch, status := channel(t, h.dial(t))
 		send(t, ch, "exec", ssh.Marshal(struct{ Command string }{"echo started; sleep 2; echo ended"}))
@@ -253,12 +309,13 @@ func TestWindowsSessions(t *testing.T) {
 		if host == 0 {
 			t.Fatal("no pty-host started for the terminal")
 		}
-		for _, line := range []string{"Personal · Windows", "bash; PowerShell: powershell -NoProfile -Command '…'; cmd: cmd //c …"} {
+		for _, line := range []string{"Personal · Windows", "bash; PowerShell: powershell -NoProfile -Command '…'; cmd: cmd //c …", "om screen"} {
 			if !strings.Contains(term.errout.String(), line) {
 				t.Errorf("the card lacks %q: %q", line, term.errout.String())
 			}
 		}
 		term.run(t, "uname -s", "_NT-")
+		term.run(t, "om screen shot", "om screen shot writes a PNG; redirect it to a file: om screen shot > shot.png")
 		send(t, term.ch, "window-change", ssh.Marshal(struct{ Cols, Rows, Width, Height uint32 }{100, 30, 0, 0}))
 		term.run(t, "stty size | tr ' ' x", "30x100")
 		// INT interrupts sleep: the next command runs long before sleep would end.
@@ -601,3 +658,18 @@ func addPath(t *testing.T, dir string) string {
 	}
 	return dir
 }
+
+// blockEvent is an event 3077 that Code Integrity wrote on a PC with Smart App Control on, with its process ID,
+// account, file, policy name and policy GUID left out.
+const blockEvent = `<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System>` +
+	`<Provider Name='Microsoft-Windows-CodeIntegrity' Guid='{4ee76bd8-3cf4-44a0-a0ac-3937643e37a3}'/><EventID>3077</EventID>` +
+	`<Version>5</Version><Level>2</Level><Task>18</Task><Opcode>111</Opcode><Keywords>0x8000000000000000</Keywords>` +
+	`<TimeCreated SystemTime='2026-12-08T10:50:12.1234567Z'/><EventRecordID>580</EventRecordID>` +
+	`<Correlation ActivityID='{36968b8c-8788-0001-178d-a3368887dd01}'/><Execution ProcessID='%d' ThreadID='32032'/>` +
+	`<Channel>Microsoft-Windows-CodeIntegrity/Operational</Channel><Computer>pc</Computer><Security UserID='%s'/></System>` +
+	`<EventData><Data Name='FileNameLength'>52</Data><Data Name='File Name'>%s</Data><Data Name='ProcessNameLength'>53</Data>` +
+	`<Data Name='Process Name'>\Device\HarddiskVolume3\Program Files\Git\usr\bin\bash.exe</Data>` +
+	`<Data Name='Requested Signing Level'>2</Data><Data Name='Validated Signing Level'>1</Data><Data Name='Status'>0xc0e90002</Data>` +
+	`<Data Name='USN'>0</Data><Data Name='SI Signing Scenario'>1</Data><Data Name='PolicyNameLength'>27</Data>` +
+	`<Data Name='PolicyName'>%s</Data><Data Name='PolicyIDLength'>17</Data><Data Name='PolicyID'>27555.1000.240208</Data>` +
+	`<Data Name='PolicyGUID'>%s</Data><Data Name='UserWriteable'>false</Data></EventData></Event>`

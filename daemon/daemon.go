@@ -216,6 +216,7 @@ func run(ctx context.Context, core Core, id *Identity, st *state) error {
 	go d.authority.Run(ctx)
 	go d.readCore(ctx)
 	go d.discover(ctx)
+	go watchBlocks(ctx)
 	go AutoUpdate(ctx, st.Dir, d.authority.Refused(), d.connected, func() { StartUpdate() }, rand.N(24*time.Hour), 24*time.Hour, 10*time.Minute)
 	var node *connector.Node
 	var last string // the failure logged last, so one that repeats is logged once

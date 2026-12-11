@@ -862,7 +862,31 @@ Full access only: a Read only or Workspace key is refused, never converted.
   SYSTEM own it.
 - **SSH.** `ssh_config` names the root `%ProgramFiles%\OpenMachine\om.exe`,
   written with `/`, and its own files as `~/…`, which Windows OpenSSH reads.
-  The card names Windows and adds a Shell and a Tips line.
+  The card names Windows and adds a Shell, a Tips and a Screen line.
+- **Blocked files.** When Smart App Control or an App Control policy blocks a
+  file a session's program loads or starts, that session's stderr says so,
+  once per file. `om` reads it from Code Integrity's event 3077 and skips
+  Windows' own policies and other accounts' programs.
+
+### om screen
+
+`om screen` lets an agent read and drive the signed-in desktop. It never acts
+on Windows' own security windows: the administrator prompt, the UAC settings,
+SmartScreen and Windows Security.
+
+| Command | Does | While locked |
+| --- | --- | --- |
+| `om screen status` | The screen's state, and whether an administrator prompt waits | Works |
+| `om screen windows` | Visible windows, front first: ID, PID, program, size, title | Works |
+| `om screen shot [ID] > a.png` | A PNG of the whole screen, or of one window | One window only |
+| `om screen press ID TEXT` | Presses the window's standard button with that text | Works |
+| `om screen click ID X Y` | Clicks at X, Y of the window's shot | Refused |
+| `om screen key ID KEY…` | Presses keys such as `enter`, `esc`, `f5`, `ctrl+s`, `alt+f4` | Refused |
+| `om screen type ID TEXT` | Types the text | Refused |
+
+Coordinates are the screen's own pixels. `click`, `key` and `type` first bring
+the window to the front, and send nothing when Windows keeps it behind. While
+an administrator prompt waits, only `status` and `windows` work.
 
 ## Test
 
@@ -878,4 +902,7 @@ The session tests run two daemons over the Headscale and DERP of the
 with `TS_DISABLE_FEATURE=useproxy`, `OM_BASH` set to Git for Windows' folder
 and `OM_CORE_PYTHON` to a venv's Python with Core installed. The session tests
 there use the real profile and `%ProgramFiles%\OpenMachine\om.exe`, so they
-skip on a PC where Open Machine is installed.
+skip on a PC where Open Machine is installed. `om screen`'s desktop tests show
+windows, lock the screen and show an administrator prompt, so they run only
+with `OM_DESKTOP=1`, elevated on a signed-in desktop of a test PC, with
+someone to unlock the screen.

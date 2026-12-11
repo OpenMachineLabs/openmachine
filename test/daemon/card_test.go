@@ -109,7 +109,7 @@ func TestCard(t *testing.T) {
 			has: []string{grey("Personal · Windows"), "\r\n  " + grey("Logs") + "     " + gpu.Links.Logs + "\r\n  " + grey("Shell") +
 				"    bash; PowerShell: powershell -NoProfile -Command '…'; cmd: cmd //c …\r\n  " + grey("Tips") +
 				"     MSYS_NO_PATHCONV=1 keeps /x arguments; run a .bat with cmd //c x.bat; python may be the Microsoft Store stub; " +
-				"servers on 127.0.0.1 avoid the firewall prompt\r\n\r\n"}},
+				"servers on 127.0.0.1 avoid the firewall prompt\r\n  " + grey("Screen") + "   om screen\r\n\r\n"}},
 		{name: "a link over 2048 bytes", m: with(mac, func(m *daemon.Machine) {
 			m.Links.Machine = "https://console.openmachine.app/machines/" + strings.Repeat("a", 2048)
 		}),
