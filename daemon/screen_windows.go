@@ -144,7 +144,9 @@ func Screen(args []string, stdout, stderr *os.File) int {
 		for _, b := range children(h) {
 			if class(b) == "Button" && strings.EqualFold(strings.ReplaceAll(title(b), "&", ""), strings.ReplaceAll(args[1], "&", "")) {
 				const bmClick = 0x00F5
-				postMessage.Call(uintptr(b), bmClick, 0, 0)
+				if ok, _, err := postMessage.Call(uintptr(b), bmClick, 0, 0); ok == 0 {
+					return fail("om screen press: " + err.Error())
+				}
 				return 0
 			}
 		}
@@ -380,6 +382,9 @@ type mouseInput struct {
 
 // send gives Windows the inputs in one SendInput.
 func send[T keyInput | mouseInput](in []T) error {
+	if len(in) == 0 {
+		return nil // such as type of ""
+	}
 	if n, _, err := sendInput.Call(uintptr(len(in)), uintptr(unsafe.Pointer(&in[0])), unsafe.Sizeof(in[0])); int(n) != len(in) {
 		return fmt.Errorf("Windows took %d of %d inputs: %v", n, len(in), err)
 	}
