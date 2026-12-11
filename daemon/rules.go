@@ -223,10 +223,6 @@ var (
 	// command starts there.
 	psValues   = strings.Fields("configurationname ec encodedcommand ep executionpolicy if inputformat of outputformat psconsolefile version wd windowstyle workingdirectory")
 	pwshValues = strings.Fields("configurationfile custompipename settingsfile")
-	// psKept and cmdKept escape what PowerShell and cmd keep as it is, for a line
-	// they run to be read: a \, and for cmd also ', #, ` and $.
-	psKept  = strings.NewReplacer(`\`, `\\`)
-	cmdKept = strings.NewReplacer(`\`, `\\`, `'`, `\'`, `#`, `\#`, "`", "\\`", `$`, `\$`)
 )
 
 func set(words string) map[string]bool {
@@ -825,11 +821,13 @@ func (r *reader) inside(c *command, depth int) (made []*command) {
 	} else if c.windows && (own == "cmd" || own == "powershell" || own == "pwsh") {
 		if at, skip := ran(own, words); at > 0 {
 			mark(at)
-			kept := psKept
+			lines := []string{strings.ReplaceAll(strings.Join(words[at:], " ")[skip:], `\`, `\\`)} // cmd and PowerShell keep a \
 			if own == "cmd" {
-				kept = cmdKept
+				lines = cmdLines(lines[0])
 			}
-			r.read(kept.Replace(strings.Join(words[at:], " ")[skip:]), depth+1, nil)
+			for _, line := range lines {
+				r.read(line, depth+1, nil)
+			}
 		}
 	}
 	return made
@@ -865,6 +863,22 @@ func ran(own string, words []string) (at, skip int) {
 		}
 	}
 	return 0, 0
+}
+
+// cmdLines splits a line cmd runs where cmd ends a command, at each & or | outside double quotes,
+// whatever a ' or # before it means to bash.
+func cmdLines(line string) []string {
+	var lines []string
+	quoted, from := false, 0
+	for i := 0; i < len(line); i++ {
+		switch c := line[i]; {
+		case c == '"':
+			quoted = !quoted
+		case !quoted && (c == '&' || c == '|'):
+			lines, from = append(lines, line[from:i]), i+1
+		}
+	}
+	return append(lines, line[from:])
 }
 
 // psParameter returns the name in w and whether w is a PowerShell parameter:

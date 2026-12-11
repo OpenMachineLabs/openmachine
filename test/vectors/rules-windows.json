@@ -50,6 +50,7 @@
 {"line":"cmd \"//r'\" //c \"&\" shutdown /s","stop":"Power"},
 {"line":"cmd /c \"'&shutdown /s\"","stop":"Power"},
 {"line":"cmd /c \"#&shutdown /s\"","stop":"Power"},
+{"line":"cmd /c \"cat 'D:\\keys\\a.pem'\"","stop":"Secrets"},
 {"line":"cmd /k echo hi","stop":null},
 {"line":"cmd /c echo shutdown","stop":null},
 {"line":"powershell -Command Stop-Computer","stop":"Power"},
