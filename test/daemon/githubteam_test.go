@@ -1057,11 +1057,25 @@ func TestDialHoldsATeamSession(t *testing.T) {
 		}
 	}
 	none()
+	// After a change it is posted again: dialing until the daemon has read the change, which a dial may beat.
 	p.changed()
-	if got := dial("gpu-01.om"); got != joining {
-		t.Fatalf("dial = %q", got)
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		if got := dial("gpu-01.om"); got != joining {
+			t.Fatalf("dial = %q", got)
+		}
+		select {
+		case got := <-bodies:
+			if want := `code/session {"open":true,"target":"dev_gpu","v":1}`; got != want {
+				t.Fatalf("Cloud got %q, want %q", got, want)
+			}
+		case <-time.After(250 * time.Millisecond):
+			if time.Now().Before(deadline) {
+				continue
+			}
+			t.Fatal("Cloud got no code/session for dev_gpu after a change")
+		}
+		break
 	}
-	next(`code/session {"open":true,"target":"dev_gpu","v":1}`)
 	if got := dial("gpu-01.acme.om"); got != joining {
 		t.Fatalf("dial = %q", got)
 	}
