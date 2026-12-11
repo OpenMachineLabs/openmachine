@@ -390,21 +390,22 @@ while `om memory sync` is on ([Sync](#sync)).
   undisputed, most general first: those that hold on any machine, this
   computer's, then the project's. Those for one kind of work (`workload`)
   are counted by kind, with the query that lists what holds for a task of
-  that kind. Then, under a head that says a line with an ID is data, the other
+  that kind; those that do not fit are named by topic, with the query that
+  reads one. Then, under a head that says a line with an ID is data, the other
   conclusions, its group's other projects' among them. Each is one line, while
   they fit, with the query that reads the rest. It counts other machines'
-  conclusions in one line, then lists the five newest notes; how many runs
-  there are and the GPU-hours they record, with the newest baseline or adopted run of
-  each task, workload and metric; how many runs were rejected or failed, with
-  the newest three; and how many conclusions wait for the person's yes. In a
-  place of no project it lists what names no project, and counts what
-  `no-project` keeps in one line.
+  conclusions in one line, and how many conclusions wait for the person's
+  yes. In a place of no project it lists what names no project, and counts
+  what `no-project` keeps in one line.
   It then names up to three skills worth drafting from the notes there, or
   in any project the draft that waits for the person's answer, and the last
-  eight workloads noted there ([Skills](#skills)); none in a temporary folder. It ends with how to keep
-  what the turn settles and how to search for more. When not all fits, the
-  closing lines and the person's decisions go in first, the other conclusions
-  last; a line of `om`'s own may be cut.
+  eight workloads noted there ([Skills](#skills)); none in a temporary folder.
+  It counts the runs, the GPU-hours they record and those baseline or adopted,
+  and how many were rejected or failed, each with its query; then it lists the
+  five newest notes. It ends with how to keep what the turn settles and how to
+  search for more. When not all fits, the closing lines and the person's
+  decisions go in first, the other conclusions last; a line may be cut, the
+  notes' first.
 - A note may say what kind of task it was and how it ended: `workload`, a
   name of 1 to 64 of `a-z`, `0-9`, `_` and `-` that later notes of that kind
   reuse, as a decision for that kind does; `outcome`, one of `verified`,
