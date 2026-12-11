@@ -151,11 +151,11 @@ func (m *machine) stateDirs() []string {
 	return []string{m.state, filepath.Join(m.home, `.local\state\openmachine-connector`), filepath.Join(m.home, `.local\state\openmachine`)}
 }
 
-// repair makes dir, a folder under home, when it exists and another account
-// can change it, inherit the profile's permissions again and belong to the
-// account. It refuses a link on the way from home to dir, which could name
-// any folder, and holds each folder on that way so that none is replaced
-// while it works.
+// repair makes dir, a folder under home, and all it holds inherit the
+// profile's permissions again and belong to the account, when another account
+// can change dir. It works through a handle to each item and follows no link:
+// one on the way from home to dir or inside dir, which could name any folder,
+// is refused. The folders on the way stay open, so none is replaced meanwhile.
 func repair(home, dir string, me *windows.SID) error {
 	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -164,36 +164,88 @@ func repair(home, dir string, me *windows.SID) error {
 	if err != nil {
 		return err
 	}
-	path := home
+	path, h := home, windows.Handle(0)
 	for _, part := range strings.Split(rel, `\`) {
 		path = filepath.Join(path, part)
-		name, _ := windows.UTF16PtrFromString(path)
-		h, err := windows.CreateFile(name, windows.FILE_READ_ATTRIBUTES, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil,
-			windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
-		if err != nil {
-			return fmt.Errorf("%s: %w", path, err)
+		if h, err = openItem(path, true, windows.WRITE_DAC|windows.WRITE_OWNER); err != nil {
+			return err
 		}
 		defer windows.CloseHandle(h)
-		var info windows.ByHandleFileInformation
-		if err := windows.GetFileInformationByHandle(h, &info); err != nil {
-			return fmt.Errorf("%s: %w", path, err)
-		}
-		if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 || info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 {
-			return unsafeLine(dir)
-		}
 	}
 	if connector.CheckPrivate(dir) == nil {
 		return nil
 	}
-	for _, args := range [][]string{{"/reset"}, {"/setowner", "*" + me.String()}} {
-		if out, err := exec.Command("icacls", append(append([]string{dir}, args...), "/T", "/L", "/C", "/Q")...).CombinedOutput(); err != nil {
-			return fmt.Errorf("icacls %s: %v: %s", args[0], err, strings.TrimSpace(string(out)))
-		}
+	none, err := windows.SecurityDescriptorFromString("D:")
+	if err != nil {
+		return err
+	}
+	acl, _, err := none.DACL()
+	if err != nil {
+		return err
+	}
+	if err := inherit(h, dir, true, me, acl); err != nil {
+		return fmt.Errorf("%s: %w", dir, err)
 	}
 	if connector.CheckPrivate(dir) != nil {
 		return unsafeLine(dir)
 	}
 	return nil
+}
+
+// inherit gives the item at path, open as h, and all it holds, each after its
+// folder, the account as owner and only the permissions its folder passes on:
+// an empty, unprotected DACL set through a handle takes them.
+func inherit(h windows.Handle, path string, folder bool, me *windows.SID, none *windows.ACL) error {
+	err := windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.UNPROTECTED_DACL_SECURITY_INFORMATION, me, nil, none, nil)
+	if err != nil || !folder {
+		return err
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		child := filepath.Join(path, e.Name())
+		h, err := openItem(child, e.IsDir(), windows.WRITE_DAC|windows.WRITE_OWNER)
+		if err != nil {
+			return err
+		}
+		err = inherit(h, child, e.IsDir(), me, none)
+		windows.CloseHandle(h)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// openItem opens path itself with access, a folder or a file as folder says,
+// and refuses a link. A folder is opened to list it, so that while the handle
+// is open it is neither renamed nor replaced.
+func openItem(path string, folder bool, access uint32) (windows.Handle, error) {
+	access |= windows.READ_CONTROL | windows.FILE_READ_ATTRIBUTES
+	if folder {
+		access |= windows.FILE_LIST_DIRECTORY
+	}
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return 0, err
+	}
+	h, err := windows.CreateFile(name, access, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING,
+		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", path, err)
+	}
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
+		windows.CloseHandle(h)
+		return 0, fmt.Errorf("%s: %w", path, err)
+	}
+	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 || (info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0) != folder {
+		windows.CloseHandle(h)
+		return 0, unsafeLine(path)
+	}
+	return h, nil
 }
 
 // install is om install, which the installer runs as the account, elevated,

@@ -92,6 +92,7 @@ func (m *machine) update() error {
 	m.lock.Close() // the installer's om install takes the installation
 	m.lock = nil
 	cmd := exec.Command(installer, "/S", "/NS", "/R")
+	cmd.Env = append(os.Environ(), "TMP="+dir, "TEMP="+dir) // what the installer unpacks stays where only administrators write
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_BREAKAWAY_FROM_JOB}
 	err = cmd.Run()
 	if exit := (*exec.ExitError)(nil); errors.As(err, &exit) {
