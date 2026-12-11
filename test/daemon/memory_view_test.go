@@ -78,7 +78,8 @@ func TestMemoryView(t *testing.T) {
 		t.Fatalf("no link to the experiment:\n%s", page)
 	}
 	page = strings.Join(v.screen("audio_hours_per_wall_sec 0.153 (higher is better)"), "\n")
-	if !strings.Contains(page, "evidence for  ● asr-batch-size") || !strings.Contains(page, "● adopted") || strings.Count(page, "mentioned in  ● An old process held the GPU") != 1 {
+	// An experiment is a record on disk, and the view shows it in a folder of its own.
+	if !strings.Contains(page, "evidence for  ● asr-batch-size") || !strings.Contains(page, "● adopted  ·  training › experiments") || strings.Count(page, "mentioned in  ● An old process held the GPU") != 1 {
 		t.Errorf("the experiment's page:\n%s", page)
 	}
 	// Esc, with nothing typed, leaves a search on the file it started from.

@@ -248,7 +248,8 @@ func (l link) file(style string) []span {
 }
 
 var (
-	kinds = []string{"knowledge", "records", "events"}
+	// kinds are the folders view shows under a project: experiments are records on disk, shown apart.
+	kinds = []string{"knowledge", "experiments", "records", "events"}
 	// backName says what a file is to one that names it under a key.
 	backName = map[string]string{"evidence": "evidence for", "replaces": "replaced by", "supersedes": "superseded by", "baseline": "baseline of", "target": "event", "by": "named by", "archives": "undone by"}
 )
@@ -268,7 +269,7 @@ func newShelf(root string) shelf {
 			}
 			v.isKey[key] = true
 		}
-		v.folders[d.domain+"/"+d.folder] = append(v.folders[d.domain+"/"+d.folder], d)
+		v.folders[d.domain+"/"+folderOf(d)] = append(v.folders[d.domain+"/"+folderOf(d)], d)
 		v.lower[d] = strings.ToLower(d.text)
 		for _, key := range naming {
 			for _, id := range d.names(key) {
@@ -571,6 +572,14 @@ func old(d *doc) bool { return oneOf("replaced|superseded|archived", d.standing)
 // became of another file.
 func inUse(d *doc) bool { return d.folder != "events" && !old(d) }
 
+// folderOf is the folder view shows d in: its own, but experiments for an experiment.
+func folderOf(d *doc) string {
+	if d.str("kind") == "experiment" {
+		return "experiments"
+	}
+	return d.folder
+}
+
 // build lays out the list again, keeping the chosen row when it is still there, else
 // choosing the first file.
 func (v *viewer) build() {
@@ -809,7 +818,7 @@ func (v *viewer) row() *row {
 func (v *viewer) endSearch() {
 	v.query = ""
 	if d := v.doc(); d != nil {
-		v.open[d.domain], v.open[d.domain+"/"+d.folder] = true, true
+		v.open[d.domain], v.open[d.domain+"/"+folderOf(d)] = true, true
 	}
 	v.build()
 }
@@ -969,7 +978,7 @@ func (v *viewer) follow(d *doc) {
 // jump chooses d in the list, opening its folders, showing old files when d is old, and
 // clearing the search when it hides d.
 func (v *viewer) jump(d *doc) {
-	v.open[d.domain], v.open[d.domain+"/"+d.folder] = true, true
+	v.open[d.domain], v.open[d.domain+"/"+folderOf(d)] = true, true
 	if !inUse(d) {
 		v.hideOld = false
 	}
@@ -1043,12 +1052,14 @@ func status(d *doc) string {
 	return d.str("kind")
 }
 
-// hue is the color of how d stands: green kept, red rejected, yellow open, blue a note, grey old.
+// hue is the color of how d stands; its folder says what it is: green what holds, yellow what
+// waits for the person, red what is not kept, grey what is not in use, blue the rest. Each pair
+// stays apart for the common kinds of color blindness.
 func hue(d *doc) int {
-	if old(d) {
+	if !inUse(d) {
 		return 241
 	}
-	if c, ok := map[string]int{"adopted": 114, "current": 114, "rejected": 203, "failed": 209, "pending": 221, "disputed": 221, "baseline": 250, "unknown": 177}[status(d)]; ok {
+	if c, ok := map[string]int{"current": 79, "adopted": 79, "pending": 221, "disputed": 221, "rejected": 203, "failed": 203, "invalid": 203, "not_run": 241}[status(d)]; ok {
 		return c
 	}
 	return 111
@@ -1304,7 +1315,7 @@ func (v *viewer) page(t *text, d *doc, w int) {
 	if d.mark != "" {
 		meta = append(meta, span{"  ·  ", fg(239)}, span{"evidence " + d.mark, fg(221)})
 	}
-	for _, m := range []string{d.domain + " › " + d.folder, when(d, true), d.str("author"), d.str("om_machine"), d.str("project")} {
+	for _, m := range []string{d.domain + " › " + folderOf(d), when(d, true), d.str("author"), d.str("om_machine"), d.str("project")} {
 		if m != "" {
 			meta = append(meta, span{"  ·  ", fg(239)}, span{m, fg(246)})
 		}

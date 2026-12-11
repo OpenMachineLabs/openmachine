@@ -276,8 +276,10 @@ while `om memory sync` is on ([Sync](#sync)).
   them, and back them up as any other file. The folder opens in Obsidian to
   read; editing a property there can save the file in a form `om` skips.
 - `om memory view` reads the store in a terminal: its folders on the left,
-  closed at first; on the right the chosen file's title, how it stands in
-  color, its properties, its text and its links, to the files it names and
+  closed at first, experiments shown apart from the other records; on the
+  right the chosen file's title, how it stands in color (green holds, yellow
+  waits for the person, red not kept, grey not in use, blue the rest), its
+  properties, its text and its links, to the files it names and
   from the files that name it, in a key or as an ID in their text; a link to a
   file that is missing says `missing`. A click or `l` follows a link and
   backspace comes back; `?` lists the keys. It lists the files in use, and `h`
