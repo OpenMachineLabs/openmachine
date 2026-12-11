@@ -30,7 +30,7 @@ REPOSITORY_PATHS = {
     ".github/workflows/metadata.yml", ".github/workflows/labels.yml", "scripts/check_repository.py",
 }
 # om, device identity and their tests: the device workflow builds and tests them.
-DEVICE_PATHS = ("cmd/", "daemon/", "linux/", "device/", "test/daemon/", "test/device/", "test/linux/",
+DEVICE_PATHS = ("cmd/", "daemon/", "headless/", "device/", "test/daemon/", "test/device/", "test/headless/",
                 "test/vectors/", "test/verifier/", "go.mod", "go.sum", "scripts/build_bundle.py", "scripts/install.sh",
                 "scripts/verify-logs.mjs", ".github/workflows/device.yml")
 

@@ -88,7 +88,7 @@ class TestSelection(RepositoryFixture, unittest.TestCase):
 
     def test_device_changes_are_left_to_the_device_workflow(self):
         for path in ("daemon/daemon.go", "device/openmachine_device/cli.py", "test/device/test_cli.py",
-                     "test/linux/test_install_script.py", "test/verifier/verify-logs.test.mjs", "go.mod",
+                     "test/headless/test_install_script.py", "test/verifier/verify-logs.test.mjs", "go.mod",
                      "scripts/build_bundle.py", "scripts/verify-logs.mjs"):
             with self.subTest(path=path):
                 self.write(path, "# changed\n")

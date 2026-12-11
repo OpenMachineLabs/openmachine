@@ -1,6 +1,6 @@
 //go:build !windows
 
-package linux
+package headless
 
 import (
 	"bufio"
@@ -20,7 +20,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/OpenMachineLabs/openmachine/linux"
+	"github.com/OpenMachineLabs/openmachine/headless"
 	"golang.org/x/sys/unix"
 )
 
@@ -112,12 +112,12 @@ func stub(kind, self string, args []string) {
 			daemon(path, home)
 		}
 		// A release's own install, as om update runs it, on the same machine.
-		linux.Executable = func() (string, error) { return self, nil }
-		linux.User = func() (*user.User, error) {
+		headless.Executable = func() (string, error) { return self, nil }
+		headless.User = func() (*user.User, error) {
 			return &user.User{Uid: os.Getenv("OM_STUB_UID"), Username: os.Getenv("OM_STUB_USER"), HomeDir: os.Getenv("OM_STUB_ACCOUNT_HOME")}, nil
 		}
-		linux.Root = os.Getenv("OM_STUB_ROOT")
-		os.Exit(linux.Main(args, os.Stdout, os.Stderr))
+		headless.Root = os.Getenv("OM_STUB_ROOT")
+		os.Exit(headless.Main(args, os.Stdout, os.Stderr))
 	case "core":
 		edit(path, func(w *world) { out, code = w.core(home, self, args) })
 	case "connector":

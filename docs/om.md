@@ -1,6 +1,6 @@
 # om
 
-`om` (`cmd/om`, packages `daemon/` and `linux/`) is the program on each
+`om` (`cmd/om`, packages `daemon/` and `headless/`) is the program on each
 machine. It joins the private network with the [network library](../connector),
 holds this machine's authority from Cloud, serves OM SSH and runs every command
 through Core's access launcher. On a Mac the app runs its daemon as the user's
@@ -817,7 +817,7 @@ daemon's socket; only `om uninstall` deletes their files.
   that ID first, and continues it until the owner ends it. Core and device
   identity end every operation they admit, so none blocks a later one.
 - **Trust.** A release runs only after its pointer and manifest verify against
-  the release public key `om` carries (`linux/update.go`) and its archive
+  the release public key `om` carries (`headless/update.go`) and its archive
   matches the manifest's SHA-256. `scripts/install.sh` carries the hashes of
   the release it installs and runs nothing that does not match. A release
   already unpacked and verified in `om`'s state, as by an interrupted install
@@ -868,8 +868,8 @@ Full access only: a Read only or Workspace key is refused, never converted.
 ## Test
 
 ```bash
-go test ./...                          # om, with stub Core, device identity and systemd for linux/
-python -m unittest discover -s test/linux -p 'test_install_script.py'
+go test ./...                          # om, with stub Core, device identity and systemd for headless/
+python -m unittest discover -s test/headless -p 'test_install_script.py'
 node --test test/verifier/verify-logs.test.mjs
 ```
 

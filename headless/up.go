@@ -1,6 +1,6 @@
 //go:build !windows
 
-package linux
+package headless
 
 import (
 	"encoding/json"

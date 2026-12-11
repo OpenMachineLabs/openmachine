@@ -1,6 +1,6 @@
 //go:build !windows
 
-package linux
+package headless
 
 import (
 	"bytes"
@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/OpenMachineLabs/openmachine/linux"
+	"github.com/OpenMachineLabs/openmachine/headless"
 )
 
 func TestMain(m *testing.M) {
@@ -61,10 +61,10 @@ func newHost(t *testing.T, uid string, systemd bool) *host {
 	t.Setenv("PATH", filepath.Join(dir, "bin")+":"+os.Getenv("PATH"))
 	t.Setenv("SHELL", "/bin/bash")
 	t.Setenv("XDG_RUNTIME_DIR", "")
-	executable, current, root := linux.Executable, linux.User, linux.Root
-	linux.User, linux.Root = func() (*user.User, error) { return h.user, nil }, h.root
+	executable, current, root := headless.Executable, headless.User, headless.Root
+	headless.User, headless.Root = func() (*user.User, error) { return h.user, nil }, h.root
 	t.Cleanup(func() {
-		linux.Executable, linux.User, linux.Root = executable, current, root
+		headless.Executable, headless.User, headless.Root = executable, current, root
 		if pid := holder(h.home); pid > 0 {
 			syscall.Kill(pid, syscall.SIGKILL)
 		}
@@ -115,9 +115,9 @@ func (h *host) link() string {
 
 // main runs om as the binary at self.
 func (h *host) main(self string, args ...string) (stdout, stderr string, code int) {
-	linux.Executable = func() (string, error) { return self, nil }
+	headless.Executable = func() (string, error) { return self, nil }
 	var out, errOut bytes.Buffer
-	code = linux.Main(args, &out, &errOut)
+	code = headless.Main(args, &out, &errOut)
 	return out.String(), errOut.String(), code
 }
 
@@ -674,8 +674,8 @@ func TestMove(t *testing.T) {
 		return h
 	}
 	move := func(h *host) (stdout, stderr string, code int) {
-		linux.Input = strings.NewReader("ommove_secret\n")
-		t.Cleanup(func() { linux.Input = os.Stdin })
+		headless.Input = strings.NewReader("ommove_secret\n")
+		t.Cleanup(func() { headless.Input = os.Stdin })
 		return h.om("move")
 	}
 	device := func(h *host) (device int, key string) {
@@ -725,9 +725,9 @@ func TestMove(t *testing.T) {
 
 	// Nobody is at a machine moved from the Console to run om again: om move itself reads the outcome back.
 	t.Run("a move whose reply was lost is read back by its recorded ID, never sent again", func(t *testing.T) {
-		wait, step := linux.MoveWait, linux.MoveStep
-		t.Cleanup(func() { linux.MoveWait, linux.MoveStep = wait, step })
-		linux.MoveStep = time.Millisecond
+		wait, step := headless.MoveWait, headless.MoveStep
+		t.Cleanup(func() { headless.MoveWait, headless.MoveStep = wait, step })
+		headless.MoveStep = time.Millisecond
 		for _, fault := range []string{"lost", "unknown"} {
 			h := connected(t)
 			before, _ := device(h)
@@ -739,7 +739,7 @@ func TestMove(t *testing.T) {
 			want(t, "the device in use and the operations left", fmt.Sprint(after-before, len(h.record().Operations)), "1 0")
 		}
 		// An outcome Cloud cannot give in time stays recorded for the next om command.
-		linux.MoveWait = 0
+		headless.MoveWait = 0
 		h := connected(t)
 		edit(h.world, func(w *world) { w.Faults["move"] = "lost" })
 		if _, errOut, code := move(h); code != 1 || strings.Count(errOut, "\n") != 1 || !strings.HasPrefix(errOut, "om: ") {

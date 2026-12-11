@@ -1,11 +1,11 @@
 //go:build !windows
 
-// Package linux is om, the Linux product: what the Desktop app is to macOS.
+// Package headless is om, the Linux product: what the Desktop app is to macOS.
 // It installs Core and the Connector, keeps the om daemon running, holds the
 // connection intent and drives sign-in and updates, only through the owners
 // Desktop calls: Core's manage, the Connector's own commands, and the
 // daemon's socket.
-package linux
+package headless
 
 import (
 	"crypto/rand"

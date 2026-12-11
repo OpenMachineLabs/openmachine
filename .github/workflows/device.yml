@@ -60,15 +60,15 @@ jobs:
               "") ;;
               go.mod|go.sum)
                 go=true licenses=true pin=true windows=true ;;
-              cmd/*|daemon/*|linux/*)
+              cmd/*|daemon/*|headless/*)
                 go=true licenses=true windows=true ;;  # licenses: the build graph of ./cmd/om
               device/requirements.lock)
                 python=true licenses=true windows=true ;;
-              test/linux/test_install_script.py|device/*|test/device/*)
+              test/headless/test_install_script.py|device/*|test/device/*)
                 python=true windows=true ;;
               scripts/install.sh)
                 python=true ;;
-              test/daemon/*|test/linux/*)
+              test/daemon/*|test/headless/*)
                 go=true windows=true ;;
               test/vectors/*)
                 go=true python=true verifier=true windows=true ;;
@@ -125,7 +125,7 @@ jobs:
           cache-dependency-path: go.sum
       - name: Format, vet and build om
         run: |
-          test -z "$(gofmt -l cmd daemon linux test)"
+          test -z "$(gofmt -l cmd daemon headless test)"
           go vet ./...
           go build ./cmd/om
       # The parallel tests mostly wait, so more of them run at once than the runner's 3 or 4 CPUs.
@@ -153,7 +153,7 @@ jobs:
       - name: Test device identity and the Linux install script
         run: |
           python -m unittest discover -s test/device -p 'test_*.py'
-          python -m unittest discover -s test/linux -p 'test_install_script.py'
+          python -m unittest discover -s test/headless -p 'test_install_script.py'
 
   # The runner is elevated, as om is on Windows, and its Git for Windows stands in for om's bash.
   # The tests' daemons start network nodes, which take om's proxy only in a process started with
