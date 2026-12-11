@@ -13,7 +13,8 @@ from .store import Identity, Store, disable, hardware_id, origin, revocation_rec
 
 MAX_REPLY_BYTES = 65536
 # Cloud's refusals of a create whose key, or whose move, did not approve it; each leaves no sign-in.
-KEY_REFUSALS = frozenset({"key_invalid", "key_platform", "native_device_limit", "native_login_settled", "move_refused"})
+KEY_REFUSALS = frozenset({"key_invalid", "key_platform", "key_mode", "native_device_limit", "native_login_settled",
+                          "move_refused"})
 IPV4 = "0.0.0.0"  # binding this local address connects over IPv4 only
 
 
@@ -108,7 +109,10 @@ class Cloud:
                 if (response.status_code == 400 and reported == "native_clock_skew" and path.startswith("/api/native-sessions")
                         and type(detail.get("server_time")) is int):
                     raise ClockSkew(detail["server_time"])
-                raise ConnectorError(code, "Cloud did not accept the request. The original operation was preserved.")
+                message = "Cloud did not accept the request. The original operation was preserved."
+                if code == "key_mode" and isinstance(detail.get("message"), str):
+                    message = detail["message"]  # om prints Cloud's own line: which modes this platform admits
+                raise ConnectorError(code, message)
             decoded = json.loads(value)
             if not isinstance(decoded, dict):
                 raise ValueError("Expected an object")
