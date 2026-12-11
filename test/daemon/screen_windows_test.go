@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -151,18 +152,41 @@ func TestScreen(t *testing.T) {
 	})
 
 	t.Run("a window that is not responding", func(t *testing.T) {
-		// A form that takes messages for a second, then none.
-		frozen := showWindow(t, func(title string) string {
-			return "[void][Reflection.Assembly]::LoadWithPartialName('System.Windows.Forms'); $f = New-Object Windows.Forms.Form; " +
-				"$f.Text = '" + title + "'; $f.Show(); foreach ($i in 1..20) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 50 }; Start-Sleep 120"
-		})
-		want := "Window " + frozen.id + " is not responding, so nothing was done; try again later.\n"
-		waitFor(t, 30*time.Second, "Windows to count the window as not responding", func() bool {
-			_, errout, _ := omScreen(t, "shot", frozen.id)
-			return errout == want
-		})
-		if _, errout, code := omScreen(t, "click", frozen.id, "10", "10"); code != 1 || errout != want {
-			t.Errorf("om screen click on a window not responding: exit %d, %q", code, errout)
+		// A window of this test that takes its messages for a second, then none until the test ends. Listing
+		// windows would wait on it, as Windows asks a window of the same process for its title.
+		created, thaw, done := make(chan uintptr), make(chan struct{}), make(chan struct{})
+		go func() {
+			runtime.LockOSThread()
+			defer close(done)
+			class, name := windows.StringToUTF16Ptr("STATIC"), windows.StringToUTF16Ptr("om screen test, not responding")
+			const visible, overlapped = 0x10000000, 0x00CF0000
+			h, _, _ := createWindow.Call(0, uintptr(unsafe.Pointer(class)), uintptr(unsafe.Pointer(name)), visible|overlapped, 100, 100, 300, 200, 0, 0, 0, 0)
+			var msg [48]byte // MSG
+			for end := time.Now().Add(time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+				for r, _, _ := peekMessage.Call(uintptr(unsafe.Pointer(&msg[0])), 0, 0, 0, 1); r != 0; r, _, _ = peekMessage.Call(uintptr(unsafe.Pointer(&msg[0])), 0, 0, 0, 1) {
+					dispatchMessage.Call(uintptr(unsafe.Pointer(&msg[0])))
+				}
+			}
+			created <- h
+			<-thaw
+			destroyWindow.Call(h)
+		}()
+		h := <-created
+		defer func() { close(thaw); <-done }()
+		if h == 0 {
+			t.Fatal("no window")
+		}
+		// Windows counts a window as not responding once its messages wait for five seconds; until then, om
+		// would wait on it too.
+		const null = 0x0000
+		postMessage.Call(h, null, 0, 0)
+		waitFor(t, 30*time.Second, "Windows to count the window as not responding", func() bool { r, _, _ := isHungAppWindow.Call(h); return r != 0 })
+		id := strconv.FormatUint(uint64(h), 10)
+		want := "Window " + id + " is not responding, so nothing was done; try again later.\n"
+		for _, args := range [][]string{{"shot", id}, {"click", id, "10", "10"}} {
+			if _, errout, code := omScreen(t, args...); code != 1 || errout != want {
+				t.Errorf("om screen %s on a window not responding: exit %d, %q", args[0], code, errout)
+			}
 		}
 	})
 
@@ -184,7 +208,7 @@ func TestScreen(t *testing.T) {
 			t.Fatalf("go build: %v, %s", err, out)
 		}
 		run := filepath.Join(dir, "click.cmd")
-		script := fmt.Sprintf("@\"%s\" screen click %s 1 1 2> \"%s\"\r\n@echo %%ERRORLEVEL%%> \"%s\"\r\n", om, box.id, filepath.Join(dir, "err"), filepath.Join(dir, "code"))
+		script := fmt.Sprintf("@\"%s\" screen click %s 1 1 2> \"%s\"\r\n@> \"%s\" echo %%ERRORLEVEL%%\r\n", om, box.id, filepath.Join(dir, "err"), filepath.Join(dir, "code"))
 		if err := os.WriteFile(run, []byte(script), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -296,6 +320,9 @@ var (
 	destroyWindow   = user32.NewProc("DestroyWindow")
 	postMessage     = user32.NewProc("PostMessageW")
 	lockWorkStation = user32.NewProc("LockWorkStation")
+	peekMessage     = user32.NewProc("PeekMessageW")
+	isHungAppWindow = user32.NewProc("IsHungAppWindow")
+	dispatchMessage = user32.NewProc("DispatchMessageW")
 )
 
 // testWindow is a PowerShell window the test acts on, which prints what it was answered when it closes.
