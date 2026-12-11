@@ -326,9 +326,9 @@ func (c *command) brief() error {
 		}
 		return 0
 	}
-	var knowledge, notes, references, dropped []*doc
+	var knowledge, notes []*doc
 	others := map[string]int{}
-	waiting, unplaced, runs, gpuHours := 0, 0, 0, 0.0
+	waiting, unplaced, runs, compared, dropped, gpuHours := 0, 0, 0, 0, 0, 0.0
 	for _, d := range c.docs {
 		switch project := d.str("project"); {
 		case d.folder == "knowledge" && d.standing == "pending" && (project == "" || c.holds(d)): // as its query lists them
@@ -346,9 +346,9 @@ func (c *command) brief() error {
 			count, _ := d.num("gpu_count")
 			runs, gpuHours = runs+1, gpuHours+hours*count
 			if oneOf("rejected|failed", d.str("status")) {
-				dropped = append(dropped, d)
+				dropped++
 			} else if oneOf("baseline|adopted", d.str("status")) {
-				references = append(references, d)
+				compared++
 			}
 		case d.folder == "records" && shown(d) && c.holds(d):
 			notes = append(notes, d)
@@ -357,22 +357,6 @@ func (c *command) brief() error {
 	newest := func(a, b *doc) int { return cmp.Compare(b.stamp(), a.stamp()) }
 	slices.SortFunc(knowledge, func(a, b *doc) int { return cmp.Or(cmp.Compare(tier(a), tier(b)), newest(a, b)) })
 	slices.SortFunc(notes, newest)
-	slices.SortFunc(dropped, newest)
-	// What a new run compares with: the newest reference of each task, workload and metric, and
-	// of each GPU for a cost, which compares only on the same GPUs.
-	slices.SortFunc(references, newest)
-	seen := map[string]bool{}
-	references = slices.DeleteFunc(references, func(d *doc) bool {
-		measure := d.str("task") + "\x00" + d.str("workload") + "\x00" + d.str("metric")
-		if cmp.Or(d.str("metric_kind"), "cost") == "cost" {
-			measure += "\x00" + foldGPU(d.str("gpu")) + "\x00" + d.raw["gpu_count"]
-		}
-		if seen[measure] {
-			return true
-		}
-		seen[measure] = true
-		return false
-	})
 	first := fmt.Sprintf("om memory: %s%s, this computer %s.", label, header, computer)
 	if len(knowledge)+len(notes)+runs == 0 {
 		first = fmt.Sprintf("om memory: nothing kept for %s on %s.", label, computer)
@@ -396,8 +380,8 @@ func (c *command) brief() error {
 	}
 	// The bytes are taken in this order: the last two lines, which are always there, the
 	// first, and room for the second head and the count of conclusions not listed; the
-	// count of the person's decisions for a kind of work, then the others; om's other lines,
-	// from the top; then the other conclusions.
+	// count of the person's decisions for a kind of work, then the others, with room to name
+	// those that do not fit; om's other lines, from the top; then the other conclusions.
 	last := fit("Before you end a turn, keep what the person decided or prefers beyond this task or asked you to remember, and what your work found, did or ran on a GPU: "+c.self+" memory guide says how.") +
 		fit("To find more, search in your own words: "+c.self+" memory query knowledge --text WORDS, or query records for notes, runs and task notes; fewer words find more. "+c.self+" memory get ID shows one file whole.")
 	first = fit(first)
@@ -415,18 +399,24 @@ func (c *command) brief() error {
 	room := min(left, len(counted(len(knowledge)))+1)
 	left -= room
 	// A conclusion is listed whole, in its order, while it fits: an index the agent picks from.
-	// One that does not fit is counted, and those after it that fit are still listed.
-	more := 0
-	listed := func(conclusions []*doc) (lines string) {
+	// Those that do not fit are returned, and those after them that fit are still listed.
+	listed := func(conclusions []*doc) (lines string, rest []*doc) {
 		for _, d := range conclusions {
 			if l := line(d); len(l) < left {
 				left -= len(l) + 1
 				lines += l + "\n"
 			} else {
-				more++
+				rest = append(rest, d)
 			}
 		}
-		return lines
+		return lines, rest
+	}
+	// some is at most eight names, then how many more.
+	some := func(each []string) string {
+		if len(each) > briefWorkloads {
+			each = append(each[:briefWorkloads], fmt.Sprintf("and %d more", len(each)-briefWorkloads))
+		}
+		return strings.Join(each, ", ")
 	}
 	// What the person decided, where it holds here and nothing disputes it, is to follow: a
 	// group's other projects' are those projects'. One for a kind of work is only counted, for
@@ -453,24 +443,36 @@ func (c *command) brief() error {
 		for _, w := range slices.Sorted(maps.Keys(kinds)) {
 			each = append(each, fmt.Sprintf("%s %d", w, kinds[w]))
 		}
-		if len(each) > briefWorkloads {
-			each = append(each[:briefWorkloads], fmt.Sprintf("and %d more", len(each)-briefWorkloads))
-		}
-		unlisted = fit(fmt.Sprintf("for one kind of work: %s (before a task of that kind: %s memory query knowledge%s basis=user_stated workload=NAME)", strings.Join(each, ", "), c.self, arg))
+		unlisted = fit(fmt.Sprintf("for one kind of work: %s (before a task of that kind: %s memory query knowledge%s basis=user_stated workload=NAME)", some(each), c.self, arg))
 	}
-	follow := listed(decided)
+	// A decision that does not fit is named by its topic, never counted with the data. The
+	// room kept is that of the longest such line, which names the longest topics.
+	named := func(ds []*doc) string {
+		var each []string
+		for _, d := range ds {
+			each = append(each, d.str("topic"))
+		}
+		return fmt.Sprintf("not listed for room: %s (before a task one may concern: %s memory query knowledge%s basis=user_stated topic=NAME)", some(each), c.self, arg)
+	}
+	longest := slices.SortedFunc(slices.Values(decided), func(a, b *doc) int { return cmp.Compare(len(b.str("topic")), len(a.str("topic"))) })
+	spare := max(min(left, len(named(longest))+1), 0)
+	left -= spare
+	follow, rest := listed(decided)
+	if left += spare; len(rest) > 0 {
+		unlisted += fit(named(rest))
+	}
 	if follow+unlisted == "" {
 		left = held
 	} else {
 		follow = decisions + follow + unlisted
 	}
 	// With every conclusion listed there is no count, and its room is free.
-	if more == 0 && len(found) == 0 {
+	if len(found) == 0 {
 		left, room = left+room, 0
 	}
 	left += headRoom
 	head := ""
-	if len(found)+more+len(others)+len(notes)+runs > 0 {
+	if len(found)+len(others)+len(notes)+runs > 0 {
 		head = fit(findings)
 	}
 	var own strings.Builder
@@ -484,36 +486,34 @@ func (c *command) brief() error {
 	if unplaced > 0 {
 		fmt.Fprintf(&own, "%d conclusions and notes of no project, unlisted (%s memory query knowledge project=%s --text WORDS, or query records, when your task may rely on one)\n", unplaced, c.self, noProject)
 	}
-	c.print(&own, notes, 5, ": "+c.self+" memory query records"+arg)
 	if waiting > 0 {
 		fmt.Fprintf(&own, "%d conclusions here wait for the person's yes (%s memory query knowledge%s standing=pending): ask about one only when your task relies on it.\n", waiting, c.self, arg)
 	}
 	c.grownLines(&own)
-	// The runs come last, so that bytes run out on them, which a query finds, and not on a line
-	// only brief says, such as a skill worth drafting.
 	if runs > 0 {
 		used := ""
 		if gpuHours > 0 {
 			used = fmt.Sprintf(", %.1f GPU-hours recorded", gpuHours)
 		}
 		fmt.Fprintf(&own, "%s here%s (%s memory query records%s kind=experiment)", plural(runs, "run"), used, c.self, arg)
-		if len(references) > 0 {
-			fmt.Fprint(&own, "; what a new run compares with, the newest baseline or adopted run of each task, workload and metric, and of each GPU for a cost:")
+		if compared > 0 {
+			fmt.Fprintf(&own, "; %d baseline or adopted, what a new run compares with (%s memory query records%s status=baseline,adopted)", compared, c.self, arg)
 		}
 		fmt.Fprintln(&own)
-		c.print(&own, references, 5, "")
 	}
-	if len(dropped) > 0 {
-		fmt.Fprintf(&own, "%d runs here were rejected or failed (%s memory query records%s status=rejected,failed): check them before you try a similar change; one on other software or hardware may be worth trying again.\n", len(dropped), c.self, arg)
-		c.print(&own, dropped, 3, "")
+	if dropped > 0 {
+		fmt.Fprintf(&own, "%d runs here were rejected or failed (%s memory query records%s status=rejected,failed): check them before you try a similar change; one on other software or hardware may be worth trying again.\n", dropped, c.self, arg)
 	}
+	// The notes come last, so that bytes run out on them, which a query finds, and not on a
+	// line only brief says, such as a skill worth drafting or the runs that failed.
+	c.print(&own, notes, 5, ": "+c.self+" memory query records"+arg)
 	after := ""
 	for l := range strings.Lines(own.String()) {
 		after += fit(strings.TrimSuffix(l, "\n"))
 	}
-	data := listed(found)
-	if left += room; more > 0 {
-		data += fit(counted(more))
+	data, rest := listed(found)
+	if left += room; len(rest) > 0 {
+		data += fit(counted(len(rest)))
 	}
 	if data+after == "" {
 		head = ""

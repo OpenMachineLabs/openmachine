@@ -24,7 +24,7 @@ const (
 	DraftLines     = 500                 // and past which it is refused
 
 	briefCandidates = 3 // the candidates brief lists
-	briefWorkloads  = 8 // the workloads brief names
+	briefWorkloads  = 8 // the workloads, or the topics, that brief names in a line
 )
 
 // A Grown is what om skills holds that candidates are counted against: the skills installed,

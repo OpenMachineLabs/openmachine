@@ -1628,10 +1628,10 @@ func TestMemoryBrief(t *testing.T) {
 	if out := plain.ok("", "brief"); out != "om memory: project inference, this computer mac-1.\n"+memDecided+plain.ok("", "query", "knowledge", "id="+stated)+memLast {
 		t.Errorf("with one decision brief printed\n%s", out)
 	}
-	// One too long to list is counted under the second head.
+	// One too long to list is named by its topic, with the query that reads it.
 	long := plain.new(memDoc(memConclusion, `topic: "vast"`, `task: "`+strings.Repeat("flood ", 3000)+`"`), "propose")
 	if out := plain.ok("", "brief"); out != "om memory: project inference, this computer mac-1.\n"+memDecided+plain.ok("", "query", "knowledge", "id="+stated)+
-		memFound+"(1 more here: om memory query knowledge project=inference --text WORDS, when your task may rely on one)\n"+memLast {
+		"not listed for room: vast (before a task one may concern: om memory query knowledge project=inference basis=user_stated topic=NAME)\n"+memLast {
 		t.Errorf("with a decision too long to list brief printed\n%s", out)
 	}
 	plain.ok("", "mark", "archive", long, "--author", "a", "--reason", "r")
@@ -1672,12 +1672,11 @@ func TestMemoryBrief(t *testing.T) {
 	note := m.new(memDoc(memNote), "record")
 	m.new(memDoc(memNote, `project: "dungeon"`), "record")
 	loose := m.new(memDoc(memNote), "record", "--global")
-	// Of two references of one task, workload and metric, brief lists the newer; of a cost, one
-	// for each GPU.
+	// Runs are counted, not listed.
 	m.new(memDoc(memExperiment, `change: "A first reference"`), "record")
-	other := m.new(memDoc(memExperiment, "gpu_count", `gpu_count: 1`), "record")
-	reference := m.new(memDoc(memExperiment), "record")
-	failed := m.new(memDoc(memExperiment, "value", `status: "failed"`), "record")
+	m.new(memDoc(memExperiment, "gpu_count", `gpu_count: 1`), "record")
+	m.new(memDoc(memExperiment), "record")
+	m.new(memDoc(memExperiment, "value", `status: "failed"`), "record")
 	m.ok("", "group", "openmachine", "inference", "core", "cloud")
 	line := func(args ...string) string {
 		t.Helper()
@@ -1700,20 +1699,21 @@ func TestMemoryBrief(t *testing.T) {
 	want := "om memory: project inference (group openmachine, with cloud, core), this computer mac-1.\n" +
 		memDecided + line("knowledge", "id="+everywhere) + line("knowledge", "id="+mine) + line("knowledge", "id="+here) + kinds +
 		memFound + line("knowledge", "id="+theirs) + line("knowledge", "id="+cloud) + line("knowledge", "id="+core) + others +
-		line("records", "id="+note) +
 		"2 conclusions here wait for the person's yes (om memory query knowledge project=inference standing=pending): ask about one only when your task relies on it.\n" +
 		// The run's workload has a workload's form, so a later note of that kind can reuse it.
 		"workloads noted here: batch_inference (reuse one when you note a task of that kind)\n" +
-		// The runs come last: when brief's bytes run out, they are cut before a line only brief says.
-		"4 runs here, 10.5 GPU-hours recorded (om memory query records project=inference kind=experiment); what a new run compares with, the newest baseline or adopted run of each task, workload and metric, and of each GPU for a cost:\n" +
-		line("records", "id="+reference) + line("records", "id="+other) +
+		"4 runs here, 10.5 GPU-hours recorded (om memory query records project=inference kind=experiment); 3 baseline or adopted, what a new run compares with (om memory query records project=inference status=baseline,adopted)\n" +
 		"1 runs here were rejected or failed (om memory query records project=inference status=rejected,failed): check them before you try a similar change; one on other software or hardware may be worth trying again.\n" +
-		line("records", "id="+failed) + memLast
+		// The notes come last: when brief's bytes run out, they are cut before a line only brief says.
+		line("records", "id="+note) + memLast
 	if ids := memIDs(m.ok("", "query", "knowledge", "project=inference", "basis=user_stated", "workload=release")); !slices.Contains(ids, release) || !slices.Contains(ids, everywhere) || slices.Contains(ids, theirs) || slices.Contains(ids, core) {
 		t.Errorf("the query brief printed for a kind of work listed %v", ids)
 	}
 	if ids := memIDs(m.ok("", "query", "knowledge", "project=inference", "standing=pending")); len(ids) != 2 {
 		t.Errorf("the query brief printed for those waiting listed %v", ids)
+	}
+	if ids := memIDs(m.ok("", "query", "records", "project=inference", "status=baseline,adopted")); len(ids) != 3 {
+		t.Errorf("the query brief printed for runs to compare with listed %v", ids)
 	}
 	for _, dir := range []string{inference, filepath.Join(inference, "src", "deep"), worktree} {
 		m.dir = dir
@@ -1727,8 +1727,8 @@ func TestMemoryBrief(t *testing.T) {
 	want = "om memory: no project, this computer mac-1.\n" +
 		memDecided + line("knowledge", "id="+everywhere) + line("knowledge", "id="+mine) +
 		"for one kind of work: deploy 1 (before a task of that kind: om memory query knowledge project= basis=user_stated workload=NAME)\n" + memFound + others +
-		line("records", "id="+loose) +
-		"1 conclusions here wait for the person's yes (om memory query knowledge project= standing=pending): ask about one only when your task relies on it.\n" + memLast
+		"1 conclusions here wait for the person's yes (om memory query knowledge project= standing=pending): ask about one only when your task relies on it.\n" +
+		line("records", "id="+loose) + memLast
 	if out := m.ok("", "brief"); out != want {
 		t.Errorf("in a no-project place brief printed\n%s\nwant\n%s", out, want)
 	}
@@ -1761,8 +1761,9 @@ func TestMemoryBrief(t *testing.T) {
 		t.Errorf("with 6 notes brief printed\n%s", out)
 	}
 
-	// Past 8,192 bytes: in order while they fit, then how many more, with a query of the project and
-	// its group's, each value quoted alone. One too long to fit is counted, and later ones listed.
+	// Past 8,192 bytes: in order while they fit; the person's decisions that do not fit named by
+	// topic, the others counted, with a query of the project and its group's, each value quoted
+	// alone. One too long to fit is named, and later ones listed.
 	spaced := filepath.Join(m.home, "voice bench's")
 	m.repo(spaced, "")
 	m.dir = spaced
@@ -1772,26 +1773,33 @@ func TestMemoryBrief(t *testing.T) {
 	for i := range 20 {
 		propose(nil, fmt.Sprintf(`topic: "full-%02d"`, i), `task: "`+strings.Repeat("sweep-batch ", 75)+`"`)
 	}
-	// counted is how many conclusions brief listed, how many bytes it printed, and how many more it said.
-	counted := func(out string) (listed, size, more int) {
+	// counted is how many conclusions brief listed, how many bytes it printed, how many decisions
+	// it named and how many more conclusions it said.
+	counted := func(out string) (listed, size, named, more int) {
 		for _, l := range strings.SplitAfter(out, "\n") {
 			if strings.HasPrefix(l, "K-") {
 				listed++
+			}
+			if topics, ok := strings.CutPrefix(l, "not listed for room: "); ok {
+				topics, _, _ = strings.Cut(topics, " (before a task one may concern: ")
+				each, n := strings.Split(topics, ", "), 0
+				fmt.Sscanf(each[len(each)-1], "and %d more", &n)
+				named += len(each) + max(n-1, 0)
 			}
 			if rest, ok := strings.CutPrefix(l, "("); ok && strings.HasSuffix(l, ": om memory query knowledge project='voice bench'\\''s-"+memCode(spaced)+"',core --text WORDS, when your task may rely on one)\n") {
 				fmt.Sscanf(rest, "%d more here", &more)
 			}
 		}
-		return listed, len(out), more
+		return listed, len(out), named, more
 	}
-	// Its 20, core's two, this computer's and the one that holds on any.
-	listed, size, more := counted(m.ok("", "brief"))
-	if size > 8192 || more == 0 || listed+more != 24 {
-		t.Errorf("past 8,192 bytes brief listed %d in %d bytes, and %d more", listed, size, more)
+	// Its 20, this computer's and the one that holds on any, then core's two.
+	listed, size, named, more := counted(m.ok("", "brief"))
+	if size > 8192 || named == 0 || listed+named+more != 24 {
+		t.Errorf("past 8,192 bytes brief listed %d in %d bytes, named %d and said %d more", listed, size, named, more)
 	}
 	vast := propose(nil, `topic: "vast"`, `task: "`+strings.Repeat("flood ", 3000)+`"`)
-	if again, _, then := counted(m.ok("", "brief")); again != listed || then != more+1 {
-		t.Errorf("after a line over 8,192 bytes brief listed %d and %d more", again, then)
+	if again, _, then, still := counted(m.ok("", "brief")); again != listed || then != named+1 || still != more {
+		t.Errorf("after a line over 8,192 bytes brief listed %d, named %d and said %d more", again, then, still)
 	}
 	if ids := memIDs(m.ok("", "query", "knowledge", "project="+project+",core", "--text", "flood")); !slices.Equal(ids, []string{vast}) {
 		t.Errorf("the query brief printed, with --text flood, printed %v, want %s", ids, vast)
@@ -1799,7 +1807,7 @@ func TestMemoryBrief(t *testing.T) {
 
 	// So is the name om was started by, as on a Mac, where it holds a space.
 	m.self = "/Users/a/Library/Application Support/om"
-	if out := m.ok("", "brief"); !strings.Contains(out, " more here: '/Users/a/Library/Application Support/om' memory query knowledge project=") ||
+	if out := m.ok("", "brief"); !strings.Contains(out, " (before a task one may concern: '/Users/a/Library/Application Support/om' memory query knowledge project=") ||
 		!strings.HasSuffix(out, strings.ReplaceAll(memLast, "om memory", "'/Users/a/Library/Application Support/om' memory")) {
 		t.Errorf("as %s, brief printed\n%s", m.self, out)
 	}
@@ -1877,30 +1885,50 @@ func TestMemoryBriefBound(t *testing.T) {
 		len(notes) != 6 || len(notes[4]) >= len(notes[3]) || !strings.HasSuffix(notes[4], "\U0001D11E\n") {
 		t.Errorf("with 12 decisions brief printed\n%s", rest)
 	}
-	// With more than fit, those that fit are listed first and the rest counted, in a whole line
-	// under the second head, also whole; om's next line is cut where the bytes end. The count
-	// of those for a kind of work goes in before them.
+	// With more than fit, those that fit are listed first and the next eight named, in a whole
+	// line, and how many more; the group's 20 are counted under the second head, also whole;
+	// om's next line is cut where the bytes end. The count of those for a kind of work goes in
+	// before them.
 	rest, listed = brief(500)
-	_, cut, counted := strings.Cut(rest, "\n"+kind+memFound+more(520-listed))
+	var each []string
+	for i := range 8 {
+		each = append(each, fmt.Sprintf("t-%03d", 499-listed-i))
+	}
+	named := fmt.Sprintf("not listed for room: %s, and %d more (before a task one may concern: om memory query knowledge project=inference basis=user_stated topic=NAME)\n", strings.Join(each, ", "), 492-listed)
+	_, cut, counted := strings.Cut(rest, "\n"+kind+named+memFound+more(20))
 	if !strings.HasPrefix(rest, "K-20260105T000000.000499Z-00000000\t") || listed < 20 || !counted ||
 		!strings.HasPrefix("facts about other machines: "+machines[2:], strings.TrimSuffix(cut, "\n")) || strings.Contains(rest, "NOTE-") {
 		t.Errorf("with 500 decisions brief listed %d and printed\n%s", listed, rest)
 	}
 
 	// A project with one decision, of each length up to one that no longer fits, and a note:
-	// while the decision is listed no count is needed, and its room leaves the second head
-	// whole, with the note under it.
+	// listed or named, the decision leaves the second head whole, with the note under it.
 	m = memHome(t)
 	put("records", "NOTE-20260103T000000.000000Z-00000000", "kind: \"note\"\ntitle: \"A note.\"\nproject: \"inference\"\n")
 	for pad := range 400 {
 		put("knowledge", "K-20260105T000000.000000Z-00000000", "topic: \"t\"\nclaim: \""+strings.Repeat("x", 7200+pad)+"\"\nbasis: \"user_stated\"\nproject: \"inference\"\n")
 		out := m.ok("", "brief")
-		if _, under, _ := strings.Cut(out, memFound); len(out) > 8192 || !strings.HasSuffix(out, "\n"+memLast) || !strings.HasPrefix(under, "NOTE-") && !strings.HasPrefix(under, "(1 more here: ") {
+		if _, under, _ := strings.Cut(out, memFound); len(out) > 8192 || !strings.HasSuffix(out, "\n"+memLast) || !strings.HasPrefix(under, "NOTE-") {
 			t.Fatalf("with a decision of %d bytes brief printed %d bytes:\n%s", 7200+pad, len(out), out)
 		}
 	}
-	if out := m.ok("", "brief"); !strings.Contains(out, memFound+"(1 more here: ") {
+	if out := m.ok("", "brief"); !strings.Contains(out, "\nnot listed for room: t (") {
 		t.Errorf("with a decision too long to list brief printed\n%s", out)
+	}
+	// Those that do not fit have longer topics than those listed, with claims of each length
+	// over a line's: the line naming them is whole, with its query.
+	m = memHome(t)
+	for pad := range 400 {
+		for i := range 18 {
+			topic := fmt.Sprintf("%064d", i)
+			if i >= 10 {
+				topic = fmt.Sprintf("a%d", i)
+			}
+			put("knowledge", fmt.Sprintf("K-20260105T000000.%06dZ-00000000", i), "topic: \""+topic+"\"\nclaim: \""+strings.Repeat("x", 1300+pad)+"\"\nbasis: \"user_stated\"\nproject: \"inference\"\n")
+		}
+		if out := m.ok("", "brief"); !strings.Contains(out, " basis=user_stated topic=NAME)\n") {
+			t.Fatalf("with claims of %d bytes and long topics not listed brief printed\n%s", 1300+pad, out)
+		}
 	}
 	// A project in 20 groups, with one note. Each longer name of this computer leaves the
 	// second head and the note a byte less: the head is never printed with nothing under it,
