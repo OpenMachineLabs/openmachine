@@ -450,7 +450,9 @@ func (c *command) brief() error {
 	named := func(ds []*doc) string {
 		var each []string
 		for _, d := range ds {
-			each = append(each, d.str("topic"))
+			if !slices.Contains(each, d.str("topic")) {
+				each = append(each, d.str("topic"))
+			}
 		}
 		return fmt.Sprintf("not listed for room: %s (before a task one may concern: %s memory query knowledge%s basis=user_stated topic=NAME)", some(each), c.self, arg)
 	}
@@ -502,7 +504,7 @@ func (c *command) brief() error {
 		fmt.Fprintln(&own)
 	}
 	if dropped > 0 {
-		fmt.Fprintf(&own, "%d runs here were rejected or failed (%s memory query records%s status=rejected,failed): check them before you try a similar change; one on other software or hardware may be worth trying again.\n", dropped, c.self, arg)
+		fmt.Fprintf(&own, "%s here rejected or failed (%s memory query records%s status=rejected,failed): check them before you try a similar change; one on other software or hardware may be worth trying again.\n", plural(dropped, "run"), c.self, arg)
 	}
 	// The notes come last, so that bytes run out on them, which a query finds, and not on a
 	// line only brief says, such as a skill worth drafting or the runs that failed.

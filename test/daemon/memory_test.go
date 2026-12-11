@@ -1703,7 +1703,7 @@ func TestMemoryBrief(t *testing.T) {
 		// The run's workload has a workload's form, so a later note of that kind can reuse it.
 		"workloads noted here: batch_inference (reuse one when you note a task of that kind)\n" +
 		"4 runs here, 10.5 GPU-hours recorded (om memory query records project=inference kind=experiment); 3 baseline or adopted, what a new run compares with (om memory query records project=inference status=baseline,adopted)\n" +
-		"1 runs here were rejected or failed (om memory query records project=inference status=rejected,failed): check them before you try a similar change; one on other software or hardware may be worth trying again.\n" +
+		"1 run here rejected or failed (om memory query records project=inference status=rejected,failed): check them before you try a similar change; one on other software or hardware may be worth trying again.\n" +
 		// The notes come last: when brief's bytes run out, they are cut before a line only brief says.
 		line("records", "id="+note) + memLast
 	if ids := memIDs(m.ok("", "query", "knowledge", "project=inference", "basis=user_stated", "workload=release")); !slices.Contains(ids, release) || !slices.Contains(ids, everywhere) || slices.Contains(ids, theirs) || slices.Contains(ids, core) {
