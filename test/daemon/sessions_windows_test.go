@@ -272,12 +272,13 @@ func TestWindowsSessions(t *testing.T) {
 		term.run(t, "echo woke-$((6*7))", "woke-42")
 		// A disconnect ends the shell with 129, while its & job and its foreground command keep running, and
 		// pty-host exits once both have ended.
-		term.run(t, "cat /proc/$$/winpid > ~/hangup.pid; "+job("hangup")+" (echo started-$((3+4)); "+waits("front")+")", "started-7")
+		term.run(t, "cat /proc/$$/winpid > ~/hangup.pid; "+job("hangup")+" echo started-$((3+4)); "+waits("front"), "started-7")
 		shell := h.process(t, "hangup")
 		term.client.Close()
 		if code := exitCode(t, shell); code != 129 {
 			t.Errorf("a disconnect ended the shell with %d", code)
 		}
+		time.Sleep(3 * time.Second) // for Core to end too, when an empty job would let pty-host close the console
 		h.answers(t, "hangup")
 		h.answers(t, "front")
 		if ev, err := windows.WaitForSingleObject(host, 30000); ev != windows.WAIT_OBJECT_0 {
@@ -302,6 +303,7 @@ func TestWindowsSessions(t *testing.T) {
 		if code := exitCode(t, shell); code != 129 {
 			t.Errorf("ending om ended the shell with %d", code)
 		}
+		time.Sleep(3 * time.Second)
 		h.answers(t, "kill")
 	})
 }
@@ -464,9 +466,9 @@ func (term *terminal) run(t *testing.T, line, want string) {
 }
 
 // waits is a bash command that writes name.alive in the target's HOME once the test writes name.go there, for a
-// few minutes at most; job runs it in the background.
+// few minutes at most, in a bash of its own: a program bash starts, as `sleep 600` is. job runs it in the background.
 func waits(name string) string {
-	return fmt.Sprintf(`(cd && for i in $(seq 600); do [ -e %[1]s.go ] && { : > %[1]s.alive; break; }; sleep 0.2; done) >/dev/null 2>&1`, name)
+	return fmt.Sprintf(`bash -c 'cd && for i in $(seq 600); do [ -e %[1]s.go ] && { : > %[1]s.alive; break; }; sleep 0.2; done' >/dev/null 2>&1`, name)
 }
 
 func job(name string) string { return waits(name) + " &" }

@@ -835,7 +835,7 @@ Full access only: a Read only or Workspace key is refused, never converted.
 
 - **Sessions.** Each channel's Core inherits one end of a named pipe that only
   SYSTEM and the account can open, and runs in a job of the session's own,
-  which programs may leave. A terminal runs in a pseudo console that
+  which programs cannot leave. A terminal runs in a pseudo console that
   `om pty-host` holds. A disconnect, or `om` ending, ends only the shell, with
   129; the programs it started keep running. INT reaches a terminal as Ctrl+C; other
   signals are refused. A command longer than Windows allows is refused before

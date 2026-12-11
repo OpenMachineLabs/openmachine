@@ -86,19 +86,15 @@ func (c Core) environment() ([]string, error) {
 // session starts one channel's command and returns it once Core admitted it:
 // on tty through om pty-host, which holds its pseudo console, or else with
 // stdio as Core's standard handles and a hidden console of its own. Core runs
-// in a job of the session's own, which never kills on close and allows
-// breakaway, and the command and what it starts inherit it.
+// in a job of the session's own, which never kills on close, and the command
+// and what it starts inherit it. Nothing may leave it, as bash's runtime would
+// for each program it starts, so pty-host keeps the console while one runs.
 func (c Core) session(r coreRequest, tty *pty, stdio [3]*os.File) (*launched, error) {
 	job, err := windows.CreateJobObject(inheritable(), nil)
 	if err != nil {
 		return nil, err
 	}
 	defer windows.CloseHandle(job)
-	limit := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
-	limit.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_BREAKAWAY_OK
-	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limit)), uint32(unsafe.Sizeof(limit))); err != nil {
-		return nil, err
-	}
 	env, err := c.environment()
 	if err != nil {
 		return nil, err
