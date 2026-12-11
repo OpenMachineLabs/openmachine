@@ -1672,8 +1672,10 @@ func TestMemoryBrief(t *testing.T) {
 	note := m.new(memDoc(memNote), "record")
 	m.new(memDoc(memNote, `project: "dungeon"`), "record")
 	loose := m.new(memDoc(memNote), "record", "--global")
-	// Of two references of one task, workload and metric, brief lists the newer.
+	// Of two references of one task, workload and metric, brief lists the newer; of a cost, one
+	// for each GPU.
 	m.new(memDoc(memExperiment, `change: "A first reference"`), "record")
+	other := m.new(memDoc(memExperiment, "gpu_count", `gpu_count: 1`), "record")
 	reference := m.new(memDoc(memExperiment), "record")
 	failed := m.new(memDoc(memExperiment, "value", `status: "failed"`), "record")
 	m.ok("", "group", "openmachine", "inference", "core", "cloud")
@@ -1699,13 +1701,14 @@ func TestMemoryBrief(t *testing.T) {
 		memDecided + line("knowledge", "id="+everywhere) + line("knowledge", "id="+mine) + line("knowledge", "id="+here) + kinds +
 		memFound + line("knowledge", "id="+theirs) + line("knowledge", "id="+cloud) + line("knowledge", "id="+core) + others +
 		line("records", "id="+note) +
-		"3 runs here, 9.0 GPU-hours recorded (om memory query records project=inference kind=experiment); what a new run compares with, the newest baseline or adopted run of each task and metric:\n" +
-		line("records", "id="+reference) +
-		"1 runs here were rejected or failed (om memory query records project=inference status=rejected,failed): check them before you try a similar change; one on other software or hardware may be worth trying again.\n" +
-		line("records", "id="+failed) +
 		"2 conclusions here wait for the person's yes (om memory query knowledge project=inference standing=pending): ask about one only when your task relies on it.\n" +
 		// The run's workload has a workload's form, so a later note of that kind can reuse it.
-		"workloads noted here: batch_inference (reuse one when you note a task of that kind)\n" + memLast
+		"workloads noted here: batch_inference (reuse one when you note a task of that kind)\n" +
+		// The runs come last: when brief's bytes run out, they are cut before a line only brief says.
+		"4 runs here, 10.5 GPU-hours recorded (om memory query records project=inference kind=experiment); what a new run compares with, the newest baseline or adopted run of each task, workload and metric, and of each GPU for a cost:\n" +
+		line("records", "id="+reference) + line("records", "id="+other) +
+		"1 runs here were rejected or failed (om memory query records project=inference status=rejected,failed): check them before you try a similar change; one on other software or hardware may be worth trying again.\n" +
+		line("records", "id="+failed) + memLast
 	if ids := memIDs(m.ok("", "query", "knowledge", "project=inference", "basis=user_stated", "workload=release")); !slices.Contains(ids, release) || !slices.Contains(ids, everywhere) || slices.Contains(ids, theirs) || slices.Contains(ids, core) {
 		t.Errorf("the query brief printed for a kind of work listed %v", ids)
 	}

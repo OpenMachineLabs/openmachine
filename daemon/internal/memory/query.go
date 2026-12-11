@@ -358,11 +358,15 @@ func (c *command) brief() error {
 	slices.SortFunc(knowledge, func(a, b *doc) int { return cmp.Or(cmp.Compare(tier(a), tier(b)), newest(a, b)) })
 	slices.SortFunc(notes, newest)
 	slices.SortFunc(dropped, newest)
-	// What a new run compares with: the newest reference of each task, workload and metric.
+	// What a new run compares with: the newest reference of each task, workload and metric, and
+	// of each GPU for a cost, which compares only on the same GPUs.
 	slices.SortFunc(references, newest)
 	seen := map[string]bool{}
 	references = slices.DeleteFunc(references, func(d *doc) bool {
 		measure := d.str("task") + "\x00" + d.str("workload") + "\x00" + d.str("metric")
+		if cmp.Or(d.str("metric_kind"), "cost") == "cost" {
+			measure += "\x00" + foldGPU(d.str("gpu")) + "\x00" + d.raw["gpu_count"]
+		}
 		if seen[measure] {
 			return true
 		}
@@ -481,6 +485,12 @@ func (c *command) brief() error {
 		fmt.Fprintf(&own, "%d conclusions and notes of no project, unlisted (%s memory query knowledge project=%s --text WORDS, or query records, when your task may rely on one)\n", unplaced, c.self, noProject)
 	}
 	c.print(&own, notes, 5, ": "+c.self+" memory query records"+arg)
+	if waiting > 0 {
+		fmt.Fprintf(&own, "%d conclusions here wait for the person's yes (%s memory query knowledge%s standing=pending): ask about one only when your task relies on it.\n", waiting, c.self, arg)
+	}
+	c.grownLines(&own)
+	// The runs come last, so that bytes run out on them, which a query finds, and not on a line
+	// only brief says, such as a skill worth drafting.
 	if runs > 0 {
 		used := ""
 		if gpuHours > 0 {
@@ -488,7 +498,7 @@ func (c *command) brief() error {
 		}
 		fmt.Fprintf(&own, "%s here%s (%s memory query records%s kind=experiment)", plural(runs, "run"), used, c.self, arg)
 		if len(references) > 0 {
-			fmt.Fprint(&own, "; what a new run compares with, the newest baseline or adopted run of each task and metric:")
+			fmt.Fprint(&own, "; what a new run compares with, the newest baseline or adopted run of each task, workload and metric, and of each GPU for a cost:")
 		}
 		fmt.Fprintln(&own)
 		c.print(&own, references, 5, "")
@@ -497,10 +507,6 @@ func (c *command) brief() error {
 		fmt.Fprintf(&own, "%d runs here were rejected or failed (%s memory query records%s status=rejected,failed): check them before you try a similar change; one on other software or hardware may be worth trying again.\n", len(dropped), c.self, arg)
 		c.print(&own, dropped, 3, "")
 	}
-	if waiting > 0 {
-		fmt.Fprintf(&own, "%d conclusions here wait for the person's yes (%s memory query knowledge%s standing=pending): ask about one only when your task relies on it.\n", waiting, c.self, arg)
-	}
-	c.grownLines(&own)
 	after := ""
 	for l := range strings.Lines(own.String()) {
 		after += fit(strings.TrimSuffix(l, "\n"))
