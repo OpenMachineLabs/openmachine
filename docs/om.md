@@ -128,11 +128,12 @@ a Windows machine's cases.
   that does not cover. A script sent whole (`bash -s`), whose input ends within
   300 ms and 65,536 bytes, is checked as a line.
 - On Windows, `C:\x`, `C:/x` and `/c/x` are one path in a line and in a rule,
-  a name's case and `.exe` do not count, and what `cmd` runs after its first
-  `/c`, `/k` or `/r`, also glued (`/d/c`, `/cdir`), is checked as a line, as is
-  what PowerShell runs after `-Command` or `-CommandWithArgs`, in any prefix or
-  switch form, or, for `powershell`, from its first word that is neither a
-  switch nor a switch's value.
+  a name's case and `.exe` do not count. What `cmd` runs after its first `/c`,
+  `/k` or `/r`, also glued (`/d/c`, `/cdir`), and after the next one when bash
+  makes the first a path (`/c` is `C:/`), is checked split at each `&` and
+  `|`. What PowerShell runs after `-Command` or `-CommandWithArgs`, in any
+  prefix or switch form, or, for `powershell`, from its first word that is
+  neither a switch nor a switch's value, is checked as a line.
 
 ## Logs
 

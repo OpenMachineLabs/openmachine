@@ -819,12 +819,8 @@ func (r *reader) inside(c *command, depth int) (made []*command) {
 		mark(1)
 		r.read(strings.Join(words[1:], " "), depth+1, nil)
 	} else if c.windows && (own == "cmd" || own == "powershell" || own == "pwsh") {
-		if at, skip := ran(own, words); at > 0 {
+		if at, lines := ranLines(own, words); at > 0 {
 			mark(at)
-			lines := []string{strings.ReplaceAll(strings.Join(words[at:], " ")[skip:], `\`, `\\`)} // cmd and PowerShell keep a \
-			if own == "cmd" {
-				lines = cmdLines(lines[0])
-			}
 			for _, line := range lines {
 				r.read(line, depth+1, nil)
 			}
@@ -836,6 +832,9 @@ func (r *reader) inside(c *command, depth int) (made []*command) {
 // cmdRuns is cmd's switch that runs what follows it: /c, /k or /r, which cmd finds anywhere, also
 // glued to other switches (/d/c) or to the command (/cdir).
 var cmdRuns = regexp.MustCompile(`(?i)/[ckr]`)
+
+// cmdPath is a cmdRuns word that bash's runtime makes a drive's path: /c is C:/.
+var cmdPath = regexp.MustCompile(`(?i)^/[ckr](/|$)`)
 
 // ran returns the word where what cmd or PowerShell runs begins, and the bytes of it to skip: what
 // follows cmd's first cmdRuns, or a prefix of PowerShell's -CommandWithArgs, or, for powershell,
@@ -865,20 +864,27 @@ func ran(own string, words []string) (at, skip int) {
 	return 0, 0
 }
 
-// cmdLines splits a line cmd runs where cmd ends a command, at each & or | outside double quotes,
-// whatever a ' or # before it means to bash.
-func cmdLines(line string) []string {
-	var lines []string
-	quoted, from := false, 0
-	for i := 0; i < len(line); i++ {
-		switch c := line[i]; {
-		case c == '"':
-			quoted = !quoted
-		case !quoted && (c == '&' || c == '|'):
-			lines, from = append(lines, line[from:i]), i+1
+// ranLines returns the lines cmd or PowerShell may run, and the word the first begins in. cmd ends a
+// command at each & and |, whatever bash would make of a quote or # before it. A lone /c, /k or /r,
+// or /c/x, may be a path bash's runtime made of it, which cmd passes over for the next one.
+func ranLines(own string, words []string) (at int, lines []string) {
+	at, skip := ran(own, words)
+	for k := at; k > 0; {
+		line := strings.ReplaceAll(strings.Join(words[k:], " ")[skip:], `\`, `\\`) // cmd and PowerShell keep a \
+		if own != "cmd" {
+			return at, []string{line}
 		}
+		lines = append(lines, strings.FieldsFunc(line, func(r rune) bool { return r == '&' || r == '|' })...)
+		next := 0
+		if cmdPath.MatchString(words[k]) {
+			next, skip = ran(own, words[k:])
+		}
+		if next == 0 {
+			break
+		}
+		k += next
 	}
-	return append(lines, line[from:])
+	return at, lines
 }
 
 // psParameter returns the name in w and whether w is a PowerShell parameter:
