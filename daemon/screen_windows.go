@@ -50,10 +50,10 @@ var (
 	releaseDC           = user32.NewProc("ReleaseDC")
 	printWindow         = user32.NewProc("PrintWindow")
 	createCompatibleDC  = gdi32.NewProc("CreateCompatibleDC")
-	createCompatibleBmp = gdi32.NewProc("CreateCompatibleBitmap")
+	createDIBSection    = gdi32.NewProc("CreateDIBSection")
 	selectObject        = gdi32.NewProc("SelectObject")
 	bitBlt              = gdi32.NewProc("BitBlt")
-	getDIBits           = gdi32.NewProc("GetDIBits")
+	gdiFlush            = gdi32.NewProc("GdiFlush")
 	deleteObject        = gdi32.NewProc("DeleteObject")
 	deleteDC            = gdi32.NewProc("DeleteDC")
 	wtsQuerySession     = wtsapi32.NewProc("WTSQuerySessionInformationW")
@@ -536,12 +536,23 @@ func shot(h windows.HWND) (*img.RGBA, error) {
 	defer releaseDC.Call(0, screen)
 	dc, _, _ := createCompatibleDC.Call(screen)
 	defer deleteDC.Call(dc)
-	bmp, _, _ := createCompatibleBmp.Call(screen, uintptr(w), uintptr(height))
+	// A bitmap om reads directly, top-down BGRA, as GetDIBits failed on a Windows 10 test PC.
+	header := struct {
+		size                 uint32
+		width, height        int32
+		planes, bits         uint16
+		compression, image   uint32
+		xPerMeter, yPerMeter int32
+		used, important      uint32
+	}{size: 40, width: w, height: -height, planes: 1, bits: 32}
+	var bits unsafe.Pointer
+	bmp, _, _ := createDIBSection.Call(screen, uintptr(unsafe.Pointer(&header)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
 	if dc == 0 || bmp == 0 {
 		return nil, failed
 	}
 	defer deleteObject.Call(bmp)
 	old, _, _ := selectObject.Call(dc, bmp)
+	defer selectObject.Call(dc, old)
 	if h == 0 {
 		const srcCopy, captureBlt = 0x00CC0020, 0x40000000
 		if ok, _, _ := bitBlt.Call(dc, 0, 0, uintptr(w), uintptr(height), screen, uintptr(x), uintptr(y), srcCopy|captureBlt); ok == 0 {
@@ -553,19 +564,9 @@ func shot(h windows.HWND) (*img.RGBA, error) {
 			return nil, failed
 		}
 	}
-	selectObject.Call(dc, old) // GetDIBits reads a bitmap no DC holds
-	header := struct {
-		size                 uint32
-		width, height        int32
-		planes, bits         uint16
-		compression, image   uint32
-		xPerMeter, yPerMeter int32
-		used, important      uint32
-	}{size: 40, width: w, height: -height, planes: 1, bits: 32} // top-down, BGRA
+	gdiFlush.Call()
 	pic := img.NewRGBA(img.Rect(0, 0, int(w), int(height)))
-	if n, _, _ := getDIBits.Call(dc, bmp, 0, uintptr(height), uintptr(unsafe.Pointer(&pic.Pix[0])), uintptr(unsafe.Pointer(&header)), 0); n == 0 {
-		return nil, failed
-	}
+	copy(pic.Pix, unsafe.Slice((*byte)(bits), len(pic.Pix)))
 	for i := 0; i < len(pic.Pix); i += 4 {
 		pic.Pix[i], pic.Pix[i+2], pic.Pix[i+3] = pic.Pix[i+2], pic.Pix[i], 0xFF
 	}
