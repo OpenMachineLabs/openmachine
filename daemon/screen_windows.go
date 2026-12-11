@@ -403,7 +403,7 @@ func front(top windows.HWND) bool {
 	setForegroundWindow.Call(uintptr(top))
 	for range 20 {
 		if windows.GetForegroundWindow() == top {
-			return true
+			return windows.IsWindowVisible(top) // Windows lets a hidden window be the foreground one
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
