@@ -259,8 +259,10 @@ func TestInstallScript(t *testing.T) {
 					lines := strings.Split(string(om), "\n")
 					file := strings.TrimPrefix(lines[1], "up -key-file ")
 					// A protected DACL (P), perhaps marked auto-inherited (AI), with one ACE: full control for this account.
+					// SDDL writes well-known accounts by alias, such as LA for the built-in Administrator.
 					ace := strings.TrimPrefix(strings.TrimPrefix(lines[3], "D:P"), "AI")
-					if want := "(A;;FA;;;" + user.User.Sid.String() + ")"; !strings.HasPrefix(filepath.Base(filepath.Dir(file)), "openmachine-") ||
+					sd, _ := windows.SecurityDescriptorFromString("D:P(A;;FA;;;" + user.User.Sid.String() + ")")
+					if want := strings.TrimPrefix(sd.String(), "D:P"); !strings.HasPrefix(filepath.Base(filepath.Dir(file)), "openmachine-") ||
 						lines[2] != key || !strings.HasPrefix(lines[3], "D:P") || ace != want {
 						t.Errorf("om ran with %q, a key file holding %q with %s; want D:P%s", lines[1], lines[2], lines[3], want)
 					}

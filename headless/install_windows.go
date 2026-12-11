@@ -151,16 +151,39 @@ func (m *machine) stateDirs() []string {
 	return []string{m.state, filepath.Join(m.home, `.local\state\openmachine-connector`), filepath.Join(m.home, `.local\state\openmachine`)}
 }
 
-// repair makes dir, when it exists and another account can change it,
-// inherit the profile's permissions again and belong to the account. It
-// never follows a link, which could name any folder.
-func repair(dir string, me *windows.SID) error {
-	fi, err := os.Lstat(dir)
-	if errors.Is(err, os.ErrNotExist) || err == nil && connector.CheckPrivate(dir) == nil {
+// repair makes dir, a folder under home, when it exists and another account
+// can change it, inherit the profile's permissions again and belong to the
+// account. It refuses a link on the way from home to dir, which could name
+// any folder, and holds each folder on that way so that none is replaced
+// while it works.
+func repair(home, dir string, me *windows.SID) error {
+	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	if err != nil || fi.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
-		return unsafeLine(dir)
+	rel, err := filepath.Rel(home, dir)
+	if err != nil {
+		return err
+	}
+	path := home
+	for _, part := range strings.Split(rel, `\`) {
+		path = filepath.Join(path, part)
+		name, _ := windows.UTF16PtrFromString(path)
+		h, err := windows.CreateFile(name, windows.FILE_READ_ATTRIBUTES, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil,
+			windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+		if err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		defer windows.CloseHandle(h)
+		var info windows.ByHandleFileInformation
+		if err := windows.GetFileInformationByHandle(h, &info); err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 || info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 {
+			return unsafeLine(dir)
+		}
+	}
+	if connector.CheckPrivate(dir) == nil {
+		return nil
 	}
 	for _, args := range [][]string{{"/reset"}, {"/setowner", "*" + me.String()}} {
 		if out, err := exec.Command("icacls", append(append([]string{dir}, args...), "/T", "/L", "/C", "/Q")...).CombinedOutput(); err != nil {
@@ -190,7 +213,7 @@ func (m *machine) install(server, channel, downloads string) error {
 		return err
 	}
 	for _, dir := range m.stateDirs() {
-		if err := repair(dir, me); err != nil {
+		if err := repair(m.home, dir, me); err != nil {
 			return err
 		}
 	}
@@ -433,7 +456,8 @@ func (m *machine) uninstall() error {
 	m.lock.Close() // in a state folder it removes
 	m.lock = nil
 	run := []error{endInstalled(), removeFirewall(), removePath(), removeRunEntry(), deleteTask(), daemon.RemoveInclude(m.home, m.state)}
-	for _, dir := range m.stateDirs() {
+	updates, _ := filepath.Glob(filepath.Join(Folder(), "update-*")) // left by an update that stopped
+	for _, dir := range append(m.stateDirs(), updates...) {
 		run = append(run, os.RemoveAll(dir))
 	}
 	if err := errors.Join(run...); err != nil {

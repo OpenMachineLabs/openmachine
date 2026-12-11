@@ -159,7 +159,12 @@ func newSupervisor(t *testing.T) *supervisor {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The long form of the folder, as the supervisor reads its own path, not the 8.3 one TEMP may hold.
 	dir := t.TempDir()
+	long := make([]uint16, windows.MAX_LONG_PATH)
+	if n, err := windows.GetLongPathName(windows.StringToUTF16Ptr(dir), &long[0], uint32(len(long))); err == nil {
+		dir = windows.UTF16ToString(long[:n])
+	}
 	s := &supervisor{t: t, home: filepath.Join(dir, "home"), versions: filepath.Join(dir, "OpenMachine", "versions"), stubs: filepath.Join(dir, "stubs")}
 	connector := filepath.Join(s.versions, "0.3.20", "connector")
 	for _, d := range []string{connector, s.stubs, filepath.Join(s.home, `.local\state\openmachine-om`)} {
@@ -363,7 +368,7 @@ func TestWindowsUpdate(t *testing.T) {
 		if out != wantOut || errOut != wantErr {
 			t.Fatalf("om update printed %q, %q; want %q, %q", out, errOut, wantOut, wantErr)
 		}
-		if _, err := os.Stat(filepath.Join(p.state(), `updates\0.3.21`)); err == nil {
+		if kept, _ := filepath.Glob(filepath.Join(p.folder, "update-*")); len(kept) > 0 {
 			t.Fatal("the download was kept")
 		}
 	}

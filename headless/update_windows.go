@@ -1,7 +1,6 @@
 package headless
 
 import (
-	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -76,17 +75,19 @@ func (m *machine) update() error {
 		setup.Bytes < 1 || setup.Bytes > maxArchive {
 		return fail("release %s has no installer for this PC. Nothing was changed.", version)
 	}
-	dir := m.path(`updates\` + version)
+	// Only administrators can change the install folder, so the installer that runs is the one checked.
+	dir, err := os.MkdirTemp(Folder(), "update-")
+	if err != nil {
+		return err
+	}
 	defer os.RemoveAll(dir)
 	installer := filepath.Join(dir, setup.File)
-	held, err := download(current.Downloads+"/"+version+"/"+setup.File, setup.Bytes, setup.SHA256, installer)
-	if errors.Is(err, errMismatch) {
-		return whole(mismatchLine)
-	}
-	if err != nil {
+	if err := download(current.Downloads+"/"+version+"/"+setup.File, setup.Bytes, setup.SHA256, installer); err != nil {
+		if errors.Is(err, errMismatch) {
+			return whole(mismatchLine)
+		}
 		return fail("release %s could not be downloaded (%v). Nothing was changed. Run: om update", version, err)
 	}
-	defer held.Close()
 	fmt.Fprintf(m.out, "Installing Open Machine %s. om restarts in a few seconds; running programs keep running.\n", version)
 	m.lock.Close() // the installer's om install takes the installation
 	m.lock = nil
@@ -95,6 +96,7 @@ func (m *machine) update() error {
 	err = cmd.Run()
 	if exit := (*exec.ExitError)(nil); errors.As(err, &exit) {
 		b, _ := json.Marshal(lastUpdate{Version: version, Code: exit.ExitCode()})
+		os.MkdirAll(m.path("updates"), 0o700)
 		replace(m.path(`updates\last.json`), b, 0o600)
 		return whole(m.lastUpdate())
 	}
@@ -106,37 +108,21 @@ func (m *machine) update() error {
 
 var errMismatch = errors.New("the installer is not the one its manifest names")
 
-// download writes the file at url, of size bytes, to path, and returns it
-// open so that no other program can change or replace it, once the SHA-256
-// of what is there is digest: the file that runs is the file checked.
-func download(url string, size int64, digest, path string) (*os.File, error) {
-	os.RemoveAll(filepath.Dir(path))
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, err
-	}
+// download writes the file at url, of size bytes, to path, and requires its SHA-256.
+func download(url string, size int64, digest, path string) error {
 	file, err := os.Create(path)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	err = fetch(url, size, file)
-	if cerr := file.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return nil, err
-	}
-	name, _ := windows.UTF16PtrFromString(path)
-	h, err := windows.CreateFile(name, windows.GENERIC_READ, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
-	if err != nil {
-		return nil, err
-	}
-	held := os.NewFile(uintptr(h), path)
+	defer file.Close()
 	sum := sha256.New()
-	if _, err := io.Copy(sum, held); err != nil || hex.EncodeToString(sum.Sum(nil)) != digest {
-		held.Close()
-		return nil, cmp.Or(err, errMismatch)
+	if err := fetch(url, size, io.MultiWriter(file, sum)); err != nil {
+		return err
 	}
-	return held, nil
+	if hex.EncodeToString(sum.Sum(nil)) != digest {
+		return errMismatch
+	}
+	return file.Close()
 }
 
 // canLeaveJob reports whether om can start a program outside its job: it
