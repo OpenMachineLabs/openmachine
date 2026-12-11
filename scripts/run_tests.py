@@ -31,8 +31,9 @@ REPOSITORY_PATHS = {
 }
 # om, device identity and their tests: the device workflow builds and tests them.
 DEVICE_PATHS = ("cmd/", "daemon/", "headless/", "device/", "test/daemon/", "test/device/", "test/headless/",
-                "test/vectors/", "test/verifier/", "go.mod", "go.sum", "scripts/build_bundle.py", "scripts/install.sh", "scripts/install.ps1",
-                "scripts/verify-logs.mjs", ".github/workflows/device.yml")
+                "test/vectors/", "test/verifier/", "go.mod", "go.sum", "scripts/build_bundle.py", "scripts/build_bash.py",
+                "scripts/bash-inputs.json", "scripts/install.sh", "scripts/install.ps1", "scripts/verify-logs.mjs",
+                ".github/workflows/device.yml")
 
 
 def git(root: Path, *args: str, check: bool = True) -> str:

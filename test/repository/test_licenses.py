@@ -1,6 +1,7 @@
 """The license check's reading of license texts and its policy."""
 
 import importlib.util
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -81,6 +82,18 @@ class Licenses(unittest.TestCase):
                                  ("any", "(MIT"), ("any", "MIT OR"), ("any", "MIT WITH")):
             with self.subTest(name=name, expression=expression):
                 self.assertTrue(licenses.refusals(name, expression))
+
+    def test_only_windows_bash_packages_may_be_gpl_and_each_has_its_source(self):
+        shipped = licenses.bash()
+        self.assertTrue(any("GPL" in expression for expression in shipped.values()))
+        for (name, _), expression in shipped.items():
+            with self.subTest(name=name):
+                self.assertEqual(licenses.refusals(name, expression, licenses.PERMISSIVE | licenses.GNU), [])
+                self.assertEqual(licenses.refusals(name, "AGPL-3.0-only", licenses.PERMISSIVE | licenses.GNU),
+                                 [f"{name}: AGPL-3.0-only is not an allowed license"])
+        self.assertTrue(licenses.refusals("rsync", "GPL-3.0-or-later"))  # anything outside the bash
+        sources = json.loads((ROOT / "scripts/bash-inputs.json").read_text())["sources"]
+        self.assertEqual({item["name"] for item in sources}, {name for name, _ in shipped})
 
 
 if __name__ == "__main__":

@@ -86,6 +86,15 @@ bundle's Python runtime is the python-build-standalone archive the release owner
 - `glibc` the build host's (LGPL-2.1-or-later)
 - `libcap` the build host's (BSD-3-Clause OR GPL-2.0-only)
 
+## om's bash on Windows: Portable Git and MSYS2 packages, shipped unmodified as separate programs
+
+- `git-for-windows` 2.56.1.windows.2 (GPL-2.0-only)
+- `liblz4` 1.11.1-1 (GPL-2.0-or-later)
+- `libxxhash` 0.8.4-1 (BSD-2-Clause)
+- `libzstd` 1.6.0-1 (BSD-3-Clause OR GPL-2.0-only)
+- `popt` 1.19-2 (MIT)
+- `rsync` 3.5.2-2 (GPL-3.0-or-later)
+
 ## Python runtimes in Core's payload
 
 PSF-2.0 for CPython; the licenses of the libraries each bundles ship inside it, unchecked here.

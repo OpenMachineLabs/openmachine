@@ -1,0 +1,78 @@
+{
+  "portable_git": {
+    "name": "git-for-windows",
+    "version": "2.56.1.windows.2",
+    "license": "GPL-2.0-only",
+    "url": "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/PortableGit-2.56.1.2-64-bit.7z.exe",
+    "sha256": "61c3b2828a05e801c8b0f70abfd6df3d8af8c25dfd117d96aadb28f6f326f391"
+  },
+  "packages": [
+    {
+      "name": "rsync",
+      "version": "3.5.2-2",
+      "license": "GPL-3.0-or-later",
+      "url": "https://repo.msys2.org/msys/x86_64/rsync-3.5.2-2-x86_64.pkg.tar.zst",
+      "sha256": "e27c183d8af0ed250dc7502ba3b4aebe5c32086c4252fe4f16a4cff328c8e803"
+    },
+    {
+      "name": "libxxhash",
+      "version": "0.8.4-1",
+      "license": "BSD-2-Clause",
+      "url": "https://repo.msys2.org/msys/x86_64/libxxhash-0.8.4-1-x86_64.pkg.tar.zst",
+      "sha256": "ba784ad117626401cd5d3ec0cf70399f9de72a63755f96c28fa2032303f9c330"
+    },
+    {
+      "name": "liblz4",
+      "version": "1.11.1-1",
+      "license": "GPL-2.0-or-later",
+      "url": "https://repo.msys2.org/msys/x86_64/liblz4-1.11.1-1-x86_64.pkg.tar.zst",
+      "sha256": "b35db1392281429746698daaee05934d3eaa437a585f723b1723bca409189742"
+    },
+    {
+      "name": "libzstd",
+      "version": "1.6.0-1",
+      "license": "BSD-3-Clause OR GPL-2.0-only",
+      "url": "https://repo.msys2.org/msys/x86_64/libzstd-1.6.0-1-x86_64.pkg.tar.zst",
+      "sha256": "a07c65034dccb9a3d6ce86910b540ce90e68c1f4d66a07258ea72b9409b520c6"
+    },
+    {
+      "name": "popt",
+      "version": "1.19-2",
+      "license": "MIT",
+      "url": "https://repo.msys2.org/msys/x86_64/popt-1.19-2-x86_64.pkg.tar.zst",
+      "sha256": "ef164a2f0220c009e0cca30c1ab88c585e013db3e4b7752ed82ea7321f86ec72"
+    }
+  ],
+  "sources": [
+    {
+      "name": "git-for-windows",
+      "url": "https://github.com/git-for-windows/git/archive/refs/tags/v2.56.1.windows.2.tar.gz",
+      "sha256": "853eb9e041031c896d72939c1c5ebac5afb90d2a935214a9f19c962d13c1cbd6"
+    },
+    {
+      "name": "rsync",
+      "url": "https://repo.msys2.org/msys/sources/rsync-3.5.2-2.src.tar.zst",
+      "sha256": "c9faa6f19446d5cb62646ca1204b5dff443d6895117ecc7a59d835c14f7a0209"
+    },
+    {
+      "name": "libxxhash",
+      "url": "https://repo.msys2.org/msys/sources/xxhash-0.8.4-1.src.tar.zst",
+      "sha256": "20c33c4f890bf35c69ab67bdd4adabee8f25017c5347d64dc273c7ad40f1e9bc"
+    },
+    {
+      "name": "liblz4",
+      "url": "https://repo.msys2.org/msys/sources/lz4-1.11.1-1.src.tar.zst",
+      "sha256": "98f33a047074d2262545d1fc4de03825c071ce2cdc163b8e4d63cd10f52842d9"
+    },
+    {
+      "name": "libzstd",
+      "url": "https://repo.msys2.org/msys/sources/zstd-1.6.0-1.src.tar.zst",
+      "sha256": "c6bda4507cefa11ddee73548abd8f3519edbf516969a39a6e790c2932a793f57"
+    },
+    {
+      "name": "popt",
+      "url": "https://repo.msys2.org/msys/sources/popt-1.19-2.src.tar.zst",
+      "sha256": "8955f5d05551a07ee7232c0dcd547923bfa640f392874f6a56c82716f04cc8ad"
+    }
+  ]
+}
