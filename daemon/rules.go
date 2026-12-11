@@ -218,8 +218,14 @@ var (
 	// --login do.
 	starts = map[string]string{"sudo": "is", "doas": "s", "systemd-run": "S", "run0": "", "pkexec": "", "chroot": ""}
 	// psValues holds the names and aliases of powershell's and pwsh's
-	// parameters that take the next word, which a prefix of one names.
-	psValues = strings.Fields("configurationfile configurationname custompipename ec encodedcommand ep executionpolicy if inputformat of outputformat psconsolefile settingsfile version wd windowstyle workingdirectory")
+	// parameters that take the next word, which a prefix of one names, and
+	// pwshValues pwsh's only.
+	psValues   = strings.Fields("configurationname ec encodedcommand ep executionpolicy if inputformat of outputformat psconsolefile version windowstyle")
+	pwshValues = strings.Fields("configurationfile custompipename settingsfile wd workingdirectory")
+	// psKept and cmdKept escape what PowerShell and cmd keep as it is, for a line
+	// they run to be read: a \, and for cmd also ', #, ` and $.
+	psKept  = strings.NewReplacer(`\`, `\\`)
+	cmdKept = strings.NewReplacer(`\`, `\\`, `'`, `\'`, `#`, `\#`, "`", "\\`", `$`, `\$`)
 )
 
 func set(words string) map[string]bool {
@@ -818,7 +824,11 @@ func (r *reader) inside(c *command, depth int) (made []*command) {
 	} else if c.windows && (own == "cmd" || own == "powershell" || own == "pwsh") {
 		if at, skip := ran(own, words); at > 0 {
 			mark(at)
-			r.read(strings.ReplaceAll(strings.Join(words[at:], " ")[skip:], `\`, `\\`), depth+1, nil) // cmd and PowerShell keep a \
+			kept := psKept
+			if own == "cmd" {
+				kept = cmdKept
+			}
+			r.read(kept.Replace(strings.Join(words[at:], " ")[skip:]), depth+1, nil)
 		}
 	}
 	return made
@@ -835,6 +845,7 @@ func ran(own string, words []string) (at, skip int) {
 	for k := 1; k < len(words); k++ {
 		w := strings.Map(lower, words[k])
 		name, param := psParameter(w)
+		named := func(p string) bool { return strings.HasPrefix(p, name) }
 		switch {
 		case own == "cmd":
 			if m := cmdRuns.FindStringIndex(words[k]); m != nil {
@@ -847,9 +858,8 @@ func ran(own string, words []string) (at, skip int) {
 			return 0, 0 // pwsh's first such word is a script
 		case strings.HasPrefix("commandwithargs", name) || name == "cwa":
 			return k + 1, 0
-		case own == "powershell" && name == "s": // Windows PowerShell reads it as -Sta, which takes no value
-		case k+1 < len(words) && !isPSParameter(words[k+1]) &&
-			slices.ContainsFunc(psValues, func(p string) bool { return strings.HasPrefix(p, name) }):
+		case k+1 < len(words) && !isPSParameter(words[k+1]) && (slices.ContainsFunc(psValues, named) ||
+			own == "pwsh" && slices.ContainsFunc(pwshValues, named)):
 			k++
 		}
 	}
