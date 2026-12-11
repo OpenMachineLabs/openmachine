@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -35,11 +36,13 @@ var (
 	record     = []field{{"kind", true, "experiment|note|task"}, {"author", true, "string"}, {"project", false, "string"}, {"replaces", false, "string"}}
 	experiment = []field{
 		{"task", true, "string"}, {"workload", true, "string"}, {"machines", true, "strings"},
-		{"gpu", true, "string"}, {"gpu_count", true, "0"}, {"software", false, "strings"},
-		{"change", true, "string"}, {"measured", true, "e2e|component"}, {"input", true, "string"},
-		{"metric", true, "string"}, {"metric_definition", true, "string"}, {"direction", true, "higher|lower"},
+		{"gpu", true, "string"}, {"gpu_count", true, "0"}, {"software", false, "strings"}, {"hours", false, "number"},
+		{"change", true, "string"}, {"status", true, statuses},
+		// What a run measured: measured requires these of a run with a value or a baseline.
+		{"measured", false, "e2e|component"}, {"input", false, "string"}, {"metric", false, "string"},
+		{"metric_definition", false, "string"}, {"direction", false, "higher|lower"}, {"metric_kind", false, "quality|cost"},
 		{"value", false, "number"}, {"runs", false, "1"}, {"baseline", false, "string"},
-		{"correctness", true, "pass|fail|not_run"}, {"correctness_method", false, "string"}, {"status", true, statuses},
+		{"correctness", false, "pass|fail|not_run"}, {"correctness_method", false, "string"},
 	}
 	note       = []field{{"title", true, "string"}, {"source", true, "user|agent|external"}}
 	conclusion = []field{
@@ -80,7 +83,7 @@ func verify(d *doc, fields []field) error {
 			ok = slices.Contains(values, d.str(f.key))
 			want = `"` + strings.Join(values[:len(values)-1], `", "`) + `" or "` + values[len(values)-1] + `"`
 		}
-		if list, isList := v.([]string); v == nil || v == "" || isList && len(list) == 0 {
+		if d.absent(f.key) {
 			if f.need {
 				missing = append(missing, f.key)
 			}
@@ -92,6 +95,12 @@ func verify(d *doc, fields []field) error {
 		return errors.New("missing " + strings.Join(missing, ", "))
 	}
 	return nil
+}
+
+// absent reports whether d leaves key out or holds it empty: "" or a list of none.
+func (d *doc) absent(key string) bool {
+	list, isList := d.val[key].([]string)
+	return d.val[key] == nil || d.val[key] == "" || isList && len(list) == 0
 }
 
 // plain refuses a text that would not print on one line, or that holds a secret's shape.
@@ -291,16 +300,31 @@ func (c *command) measured(d *doc) (string, error) {
 	status := d.str("status")
 	value, hasValue := d.num("value")
 	kept := status == "adopted" || status == "rejected"
+	_, named := d.val["baseline"]
 	var missing []string
-	if status != "not_run" && len(d.list("software")) == 0 {
-		missing = append(missing, "software")
+	need := func(keys ...string) {
+		for _, key := range keys {
+			if d.absent(key) {
+				missing = append(missing, key)
+			}
+		}
 	}
-	if d.str("correctness") != "not_run" && d.str("correctness_method") == "" {
-		missing = append(missing, "correctness_method")
+	// A run that ran says what it ran on; one with a value or a baseline says what was measured
+	// and how. A number no tool gave, such as hours not logged, is left out, never made up.
+	if status != "not_run" {
+		need("software")
 	}
-	switch _, named := d.val["baseline"]; {
+	if hasValue || named {
+		need("measured", "input", "metric", "metric_definition", "direction", "correctness")
+	}
+	if oneOf("pass|fail", d.str("correctness")) {
+		need("correctness_method")
+	}
+	switch hours, _ := d.num("hours"); {
 	case missing != nil:
 		return "", errors.New("missing " + strings.Join(missing, ", "))
+	case hours < 0:
+		return "", errors.New("hours must be a number of at least 0")
 	case status == "adopted" && d.str("correctness") != "pass":
 		return "", errors.New(`an adopted change needs correctness "pass"`)
 	case status == "adopted" && d.str("measured") != "e2e":
@@ -351,14 +375,22 @@ func (c *command) measured(d *doc) (string, error) {
 			return "", fmt.Errorf("baseline %s is of other work: its %s is %s, this one's is %s. Name a baseline of the same task and workload", b.id, key, b.str(key), d.str(key))
 		}
 	}
-	for _, key := range []string{"metric", "metric_definition", "direction", "input", "measured"} {
-		if b.str(key) != d.str(key) {
-			return "", fmt.Errorf("baseline %s is not comparable: its %s is %s, this one's is %s. Copy it if the measurement is the same; if it changed, record the reference run again", b.id, key, b.str(key), d.str(key))
+	// A metric is a cost (a time, a speed, memory), which the hardware moves, as every run before
+	// metric_kind was, or a quality (an accuracy, a loss), which compares across GPUs.
+	of := func(e *doc, key string) string {
+		if key == "metric_kind" {
+			return cmp.Or(e.str(key), "cost")
+		}
+		return e.str(key)
+	}
+	for _, key := range []string{"metric", "metric_definition", "direction", "metric_kind", "input", "measured"} {
+		if of(b, key) != of(d, key) {
+			return "", fmt.Errorf("baseline %s is not comparable: its %s is %s, this one's is %s. Copy it if the measurement is the same; if it changed, record the reference run again", b.id, key, of(b, key), of(d, key))
 		}
 	}
 	theirs, _ := b.num("gpu_count")
-	if ours, _ := d.num("gpu_count"); kept && (foldGPU(b.str("gpu")) != foldGPU(d.str("gpu")) || theirs != ours) {
-		return "", fmt.Errorf("baseline %s ran on %s %s, this one on %s %s: a comparison across hardware is \"diagnostic\", not %q", b.id, b.raw["gpu_count"], b.str("gpu"), d.raw["gpu_count"], d.str("gpu"), status)
+	if ours, _ := d.num("gpu_count"); kept && of(d, "metric_kind") == "cost" && (foldGPU(b.str("gpu")) != foldGPU(d.str("gpu")) || theirs != ours) {
+		return "", fmt.Errorf("baseline %s ran on %s %s, this one on %s %s: a cost compared across hardware is \"diagnostic\", not %q. A quality the GPU does not move, such as an accuracy, is metric_kind \"quality\" in both runs", b.id, b.raw["gpu_count"], b.str("gpu"), d.raw["gpu_count"], d.str("gpu"), status)
 	}
 	if !hasValue {
 		return "", nil

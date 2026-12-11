@@ -27,7 +27,10 @@ secret. Your own memory may keep it too; keep it here as well.
   choice, plan or status of this task goes in its task note.
 - A cause, a limit, a trap, the reason behind a fix: a note, or an inferred
   conclusion when later tasks should rely on it.
-- A measured result: read om memory guide experiment before you record runs.
+- Each job that ran on a GPU (a training, an evaluation, a probe, a
+  benchmark), however it ended, and any other run that measured something:
+  an experiment, not a note. Read om memory guide experiment before you
+  record runs; a note that a run taught names the run's ID.
 - Once a task has done work, its task note: what was asked, done and found,
   the result, what is left, and links. A later turn of the task replaces it.
 

@@ -326,9 +326,9 @@ func (c *command) brief() error {
 		}
 		return 0
 	}
-	var knowledge, runs []*doc
+	var knowledge, notes, references, dropped []*doc
 	others := map[string]int{}
-	failed, waiting, unplaced := 0, 0, 0
+	waiting, unplaced, runs, gpuHours := 0, 0, 0, 0.0
 	for _, d := range c.docs {
 		switch project := d.str("project"); {
 		case d.folder == "knowledge" && d.standing == "pending" && (project == "" || c.holds(d)): // as its query lists them
@@ -341,17 +341,36 @@ func (c *command) brief() error {
 		case d.folder == "knowledge" && live(d) && project == "" && d.str("machine") != "":
 			others[readMachine(d.str("machine"))]++
 		case d.folder == "records" && d.str("kind") == "task": // a task note is only searched for
-		case d.folder == "records" && shown(d) && c.holds(d):
-			runs = append(runs, d)
-			if d.str("kind") == "experiment" && oneOf("rejected|failed", d.str("status")) {
-				failed++
+		case d.folder == "records" && shown(d) && c.holds(d) && d.str("kind") == "experiment":
+			hours, _ := d.num("hours")
+			count, _ := d.num("gpu_count")
+			runs, gpuHours = runs+1, gpuHours+hours*count
+			if oneOf("rejected|failed", d.str("status")) {
+				dropped = append(dropped, d)
+			} else if oneOf("baseline|adopted", d.str("status")) {
+				references = append(references, d)
 			}
+		case d.folder == "records" && shown(d) && c.holds(d):
+			notes = append(notes, d)
 		}
 	}
-	slices.SortFunc(knowledge, func(a, b *doc) int { return cmp.Or(cmp.Compare(tier(a), tier(b)), cmp.Compare(b.stamp(), a.stamp())) })
-	slices.SortFunc(runs, func(a, b *doc) int { return cmp.Compare(b.stamp(), a.stamp()) })
+	newest := func(a, b *doc) int { return cmp.Compare(b.stamp(), a.stamp()) }
+	slices.SortFunc(knowledge, func(a, b *doc) int { return cmp.Or(cmp.Compare(tier(a), tier(b)), newest(a, b)) })
+	slices.SortFunc(notes, newest)
+	slices.SortFunc(dropped, newest)
+	// What a new run compares with: the newest reference of each task, workload and metric.
+	slices.SortFunc(references, newest)
+	seen := map[string]bool{}
+	references = slices.DeleteFunc(references, func(d *doc) bool {
+		measure := d.str("task") + "\x00" + d.str("workload") + "\x00" + d.str("metric")
+		if seen[measure] {
+			return true
+		}
+		seen[measure] = true
+		return false
+	})
 	first := fmt.Sprintf("om memory: %s%s, this computer %s.", label, header, computer)
-	if len(knowledge)+len(runs) == 0 {
+	if len(knowledge)+len(notes)+runs == 0 {
 		first = fmt.Sprintf("om memory: nothing kept for %s on %s.", label, computer)
 	}
 	// What is left of brief's bytes. fit is a line of om's own as it goes in them: whole, or
@@ -375,7 +394,7 @@ func (c *command) brief() error {
 	// first, and room for the second head and the count of conclusions not listed; the
 	// count of the person's decisions for a kind of work, then the others; om's other lines,
 	// from the top; then the other conclusions.
-	last := fit("Before you end a turn, keep what the person decided or prefers beyond this task or asked you to remember, and what your work found or did: "+c.self+" memory guide says how.") +
+	last := fit("Before you end a turn, keep what the person decided or prefers beyond this task or asked you to remember, and what your work found, did or ran on a GPU: "+c.self+" memory guide says how.") +
 		fit("To find more, search in your own words: "+c.self+" memory query knowledge --text WORDS, or query records for notes, runs and task notes; fewer words find more. "+c.self+" memory get ID shows one file whole.")
 	first = fit(first)
 	values := arg
@@ -447,7 +466,7 @@ func (c *command) brief() error {
 	}
 	left += headRoom
 	head := ""
-	if len(found)+more+len(others)+len(runs) > 0 {
+	if len(found)+more+len(others)+len(notes)+runs > 0 {
 		head = fit(findings)
 	}
 	var own strings.Builder
@@ -461,9 +480,22 @@ func (c *command) brief() error {
 	if unplaced > 0 {
 		fmt.Fprintf(&own, "%d conclusions and notes of no project, unlisted (%s memory query knowledge project=%s --text WORDS, or query records, when your task may rely on one)\n", unplaced, c.self, noProject)
 	}
-	c.print(&own, runs, 5, ": "+c.self+" memory query records"+arg)
-	if failed > 0 {
-		fmt.Fprintf(&own, "%d runs here were rejected or failed (%s memory query records%s status=rejected,failed): check them before you try a similar change; one on other software or hardware may be worth trying again.\n", failed, c.self, arg)
+	c.print(&own, notes, 5, ": "+c.self+" memory query records"+arg)
+	if runs > 0 {
+		used := ""
+		if gpuHours > 0 {
+			used = fmt.Sprintf(", %.1f GPU-hours recorded", gpuHours)
+		}
+		fmt.Fprintf(&own, "%s here%s (%s memory query records%s kind=experiment)", plural(runs, "run"), used, c.self, arg)
+		if len(references) > 0 {
+			fmt.Fprint(&own, "; what a new run compares with, the newest baseline or adopted run of each task and metric:")
+		}
+		fmt.Fprintln(&own)
+		c.print(&own, references, 5, "")
+	}
+	if len(dropped) > 0 {
+		fmt.Fprintf(&own, "%d runs here were rejected or failed (%s memory query records%s status=rejected,failed): check them before you try a similar change; one on other software or hardware may be worth trying again.\n", len(dropped), c.self, arg)
+		c.print(&own, dropped, 3, "")
 	}
 	if waiting > 0 {
 		fmt.Fprintf(&own, "%d conclusions here wait for the person's yes (%s memory query knowledge%s standing=pending): ask about one only when your task relies on it.\n", waiting, c.self, arg)
