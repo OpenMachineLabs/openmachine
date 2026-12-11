@@ -25,10 +25,8 @@ var (
 	evtClose     = wevtapi.NewProc("EvtClose")
 )
 
-// blocks knows which running session each process of a session's job belongs
-// to, from the jobs' completion port, and keeps a process that exited for a
-// while, as the event naming it comes after; and the last blocked-file line om
-// said.
+// blocks maps each process of a running session's job to its session, from
+// the jobs' completion port, and holds the last blocked-file line om said.
 var blocks struct {
 	sync.Mutex
 	port     windows.Handle
@@ -113,10 +111,9 @@ func renderEvent(e uintptr) ([]byte, error) {
 }
 
 // ReportBlock says which file one Code Integrity event 3077, given as its XML,
-// names: once per file to the stderr of the session whose job holds the
-// process that loaded or started it, and as the last one for om status. It
-// skips Windows' own policies and other accounts' processes, which no agent of
-// this account ran.
+// names: once per file to the stderr of the session whose program loaded or
+// started it, and as the last one for om status. It skips Windows' own
+// policies and other accounts' processes, which no agent of this account ran.
 func ReportBlock(event []byte) {
 	var e struct {
 		System struct {
@@ -162,7 +159,7 @@ func ReportBlock(event []byte) {
 	}
 	blocks.Unlock()
 	if tell != nil {
-		// Not waiting on a client that reads no more; failing harmlessly once the session's stderr closes.
+		// A goroutine, so a client that stops reading cannot block the event reader; after the session ends the write fails harmlessly.
 		go tell.WriteString(line + "\r\n")
 	}
 }
@@ -174,8 +171,8 @@ func LastBlock() string {
 	return blocks.last
 }
 
-// addStatus adds the last blocked-file line to the socket's status, as blocked, null
-// before the first.
+// addStatus sets the socket status's blocked to the last blocked-file line, or
+// null before the first.
 func addStatus(reply map[string]any) {
 	if last := LastBlock(); last != "" {
 		reply["blocked"] = last
@@ -184,9 +181,8 @@ func addStatus(reply map[string]any) {
 	}
 }
 
-// watchSession sends blocked-file lines for the programs of job, a new
-// session's, to stderr until the returned function runs, which a failed start
-// also runs.
+// watchSession sends blocked-file lines for the programs of job, which holds
+// no process yet, to stderr until the returned function runs.
 func watchSession(job windows.Handle, stderr *os.File) (func(), error) {
 	blocks.Lock()
 	defer blocks.Unlock()

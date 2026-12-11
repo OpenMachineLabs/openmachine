@@ -154,16 +154,17 @@ func TestWindowsSessions(t *testing.T) {
 	})
 
 	t.Run("blocked file", func(t *testing.T) {
-		// Two sessions wait for their stdin; each prints its bash's Windows process ID first.
+		// Two sessions wait for their stdin, each having printed a Windows process ID first: session 0
+		// its bash's, session 1 that of a bash that has already exited, as a blocked program has.
 		type waiting struct {
 			ch     ssh.Channel
 			pid    uint32
 			status <-chan int
 		}
 		var sessions [2]waiting
-		for i := range sessions {
+		for i, command := range []string{"cat /proc/$$/winpid; read x", "bash -c 'cat /proc/$$/winpid'; read x"} {
 			ch, status := channel(t, h.dial(t))
-			send(t, ch, "exec", ssh.Marshal(struct{ Command string }{"cat /proc/$$/winpid; read x"}))
+			send(t, ch, "exec", ssh.Marshal(struct{ Command string }{command}))
 			line, err := bufio.NewReader(ch).ReadString('\n')
 			pid, perr := strconv.Atoi(strings.TrimSpace(line))
 			if err != nil || perr != nil {
@@ -198,6 +199,7 @@ func TestWindowsSessions(t *testing.T) {
 		if got := daemon.LastBlock(); got != appControl {
 			t.Errorf("the last block is %q, want %q", got, appControl)
 		}
+		daemon.ReportBlock(event(sessions[1].pid, sid, "Contoso", "{11111111-2222-3333-4444-555555555555}"))
 		// om status reads it from the daemon's status.
 		c, err := dialSocket(daemon.StateDir(h.target))
 		if err != nil {
@@ -213,7 +215,7 @@ func TestWindowsSessions(t *testing.T) {
 		for i, s := range sessions {
 			s.ch.Write([]byte("\n"))
 			errout, _ := io.ReadAll(s.ch.Stderr())
-			if want := []string{smart + "\r\n", ""}[i]; string(errout) != want {
+			if want := []string{smart, appControl}[i] + "\r\n"; string(errout) != want {
 				t.Errorf("session %d's stderr is %q, want %q", i, errout, want)
 			}
 			if code := <-s.status; code != 0 {

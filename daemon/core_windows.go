@@ -142,7 +142,6 @@ func (c Core) session(r coreRequest, tty *pty, stdio [3]*os.File) (*launched, er
 	cmd.Env, cmd.Dir = append(env, add...), c.Home
 	cmd.SysProcAttr = detached()
 	cmd.SysProcAttr.AdditionalInheritedHandles = inherit
-	// Before any process is in the job, so that each one counts as the session's.
 	unwatch, err := watchSession(job, stderr)
 	if err != nil {
 		windows.CloseHandle(client)

@@ -101,7 +101,9 @@ func TestScreen(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer destroyWindow.Call(h)
-		omScreen(t, "key", form.id, "end") // the form in front gets the x if om sends it anyway
+		if _, errout, code := omScreen(t, "key", form.id, "end"); code != 0 { // the form in front gets the x if om sends it anyway
+			t.Fatalf("om screen key end: exit %d, %s", code, errout)
+		}
 		id := strconv.FormatUint(uint64(h), 10)
 		_, errout, code := omScreen(t, "type", id, "x")
 		if want := "Windows did not bring window " + id + " to the front, so nothing was sent; try again, or use om screen press for a button.\n"; code != 1 || errout != want {
@@ -189,6 +191,8 @@ func TestScreenPrompt(t *testing.T) {
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		t.Fatal("run elevated: only then can it end the prompt")
 	}
+	// Explorer runs unelevated, so the cmd file it opens asks for elevation.
+	request := filepath.Join(t.TempDir(), "elevate.cmd") // before the cleanup that ends the prompt, which then runs first
 	prompt := "A Windows administrator prompt is waiting on this PC's screen; someone at this PC must answer it."
 	t.Cleanup(func() {
 		endConsent(t)
@@ -197,8 +201,6 @@ func TestScreenPrompt(t *testing.T) {
 			return !strings.Contains(out, prompt)
 		})
 	})
-	// Explorer runs unelevated, so the cmd file it opens asks for elevation.
-	request := filepath.Join(t.TempDir(), "elevate.cmd")
 	if err := os.WriteFile(request, []byte("@powershell -NoProfile -Command \"Start-Process cmd -Verb RunAs\"\r\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

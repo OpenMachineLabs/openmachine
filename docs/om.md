@@ -865,15 +865,15 @@ Full access only: a Read only or Workspace key is refused, never converted.
   The card names Windows and adds a Shell, a Tips and a Screen line.
 - **Blocked files.** When Smart App Control or an App Control policy blocks a
   file a session's program loads or starts, that session's stderr says so,
-  once per file. `om` learns of each block from Code Integrity's event 3077 and skips
-  Windows' own policies and other accounts' programs. The socket's `status`
+  once per file. `om` learns of each block from Code Integrity's event 3077
+  and skips Windows' own policies and other accounts' programs. The socket's `status`
   reply gives the last such line as `blocked`, or null.
 
 ### om screen
 
 `om screen` lets an agent read and drive the signed-in desktop. It never acts
 on Windows' own security windows: the administrator prompt, the UAC settings,
-SmartScreen and Windows Security.
+SmartScreen and Windows Security, nor on a window whose program it cannot read.
 
 | Command | Does | While locked |
 | --- | --- | --- |
@@ -886,7 +886,8 @@ SmartScreen and Windows Security.
 | `om screen type ID TEXT` | Types the text | Refused |
 
 Coordinates are the screen's own pixels. `click`, `key` and `type` first bring
-the window to the front, and send nothing when Windows keeps it behind. While
+the window to the front, and send nothing when Windows keeps it behind or
+hidden, or when another window covers a click's point. While
 an administrator prompt waits, only `status` and `windows` work.
 
 ## Test
@@ -905,5 +906,6 @@ and `OM_CORE_PYTHON` to a venv's Python with Core installed. The session tests
 there use the real profile and `%ProgramFiles%\OpenMachine\om.exe`, so they
 skip on a PC where Open Machine is installed. `om screen`'s desktop tests show
 windows, lock the screen and show an administrator prompt, so they run only
-with `OM_DESKTOP=1`, elevated on a signed-in desktop of a test PC, with
-someone to unlock the screen.
+with `OM_DESKTOP=1`, elevated in a window in front on a signed-in desktop of a
+test PC, with someone to unlock the screen: Windows shows a background
+program's administrator prompt only as a flashing taskbar button.

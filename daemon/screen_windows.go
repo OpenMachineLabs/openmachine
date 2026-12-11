@@ -35,11 +35,13 @@ var (
 	getSystemMetrics    = user32.NewProc("GetSystemMetrics")
 	getAncestor         = user32.NewProc("GetAncestor")
 	isIconic            = user32.NewProc("IsIconic")
-	showWindow          = user32.NewProc("ShowWindow")
 	setForegroundWindow = user32.NewProc("SetForegroundWindow")
 	setCursorPos        = user32.NewProc("SetCursorPos")
 	getCursorPos        = user32.NewProc("GetCursorPos")
 	getDlgCtrlID        = user32.NewProc("GetDlgCtrlID")
+	getWindowLong       = user32.NewProc("GetWindowLongPtrW")
+	isWindowEnabled     = user32.NewProc("IsWindowEnabled")
+	showWindowAsync     = user32.NewProc("ShowWindowAsync")
 	windowFromPoint     = user32.NewProc("WindowFromPoint")
 	sendInput           = user32.NewProc("SendInput")
 	postMessage         = user32.NewProc("PostMessageW")
@@ -78,7 +80,7 @@ func Screen(args []string, stdout, stderr *os.File) int {
 	default:
 		return usage()
 	}
-	var keys []keyInput
+	var chords [][]keyInput
 	if command == "key" {
 		for _, k := range args[1:] {
 			in, err := ParseKeys(k)
@@ -86,7 +88,7 @@ func Screen(args []string, stdout, stderr *os.File) int {
 				fmt.Fprintln(stderr, "om screen key: "+err.Error())
 				return 2
 			}
-			keys = append(keys, in...)
+			chords = append(chords, in)
 		}
 	}
 	var con uint32
@@ -148,13 +150,16 @@ func Screen(args []string, stdout, stderr *os.File) int {
 	}
 	if command == "press" {
 		for _, b := range children(h) {
-			if class(b) == "Button" && strings.EqualFold(strings.ReplaceAll(title(b), "&", ""), strings.ReplaceAll(args[1], "&", "")) {
-				// What a click tells the button's window; unlike BM_CLICK, it works while the window is inactive, as when the screen is locked.
+			if pushButton(b) && strings.EqualFold(strings.ReplaceAll(title(b), "&", ""), strings.ReplaceAll(args[1], "&", "")) {
+				// WM_COMMAND with BN_CLICKED, what a click sends the button's dialog; unlike BM_CLICK, it works while the dialog is inactive, as when the screen is locked.
 				const wmCommand, clicked, parent = 0x0111, 0, 1
 				id, _, _ := getDlgCtrlID.Call(uintptr(b))
 				owner, _, _ := getAncestor.Call(uintptr(b), parent)
+				for c := class(windows.HWND(owner)); c == "Button" || c == "Static"; c = class(windows.HWND(owner)) { // a group box or panel passes no command on
+					owner, _, _ = getAncestor.Call(owner, parent)
+				}
 				if ok, _, err := postMessage.Call(owner, wmCommand, id&0xFFFF|clicked<<16, uintptr(b)); ok == 0 {
-					return fail("om screen press: " + err.Error())
+					return fail(fmt.Sprintf("om screen press: Windows refused the click on window %d: %v", h, err))
 				}
 				return 0
 			}
@@ -187,20 +192,34 @@ func Screen(args []string, stdout, stderr *os.File) int {
 		at := point{r.Left + int32(x), r.Top + int32(y)}
 		under, _, _ := windowFromPoint.Call(uintptr(uint32(at.X)) | uintptr(uint32(at.Y))<<32)
 		if hit, _, _ := getAncestor.Call(under, root); hit != top {
-			return fail(behind)
+			return fail(fmt.Sprintf("om screen click: another window covers %s, %s of window %d, so nothing was sent.", args[1], args[2], h))
 		}
 		var now point
 		if ok, _, _ := setCursorPos.Call(uintptr(at.X), uintptr(at.Y)); ok == 0 {
-			return fail(behind)
+			return fail(fmt.Sprintf("om screen click: Windows did not move the pointer to %s, %s of window %d, so nothing was sent.", args[1], args[2], h))
 		}
 		if getCursorPos.Call(uintptr(unsafe.Pointer(&now))); now != at {
-			return fail(behind)
+			return fail(fmt.Sprintf("om screen click: Windows did not move the pointer to %s, %s of window %d, so nothing was sent.", args[1], args[2], h))
 		}
 		const leftDown, leftUp = 0x0002, 0x0004
 		err = send([]mouseInput{{flags: leftDown}, {flags: leftUp}})
 	case "key":
-		err = send(keys)
+		// One chord at a time, as one, such as alt+tab, may bring another window to the front.
+		for i, in := range chords {
+			if !inFront(windows.HWND(top)) {
+				if i == 0 {
+					return fail(behind)
+				}
+				return fail(fmt.Sprintf("om screen key: window %d left the front after %d of its keys; the rest were not sent.", h, i))
+			}
+			if err = send(in); err != nil {
+				break
+			}
+		}
 	case "type":
+		if !inFront(windows.HWND(top)) {
+			return fail(behind)
+		}
 		err = send(typed(args[1]))
 	}
 	if err != nil {
@@ -342,8 +361,8 @@ func children(h windows.HWND) []windows.HWND {
 	return enumerated
 }
 
-// emptyFrame reports whether top is an ApplicationFrameHost frame without its
-// app's window, so whose it is is unknown.
+// emptyFrame reports whether top is an ApplicationFrameHost frame whose app
+// window is not back yet, so its owner is unknown.
 func emptyFrame(top windows.HWND) bool {
 	host := pid(top)
 	if !strings.EqualFold(imageName(image(int(host))), "ApplicationFrameHost") {
@@ -396,14 +415,14 @@ func security(h windows.HWND) bool {
 func front(top windows.HWND) bool {
 	const restore = 9
 	if iconic, _, _ := isIconic.Call(uintptr(top)); iconic != 0 {
-		showWindow.Call(uintptr(top), restore)
+		showWindowAsync.Call(uintptr(top), restore) // ShowWindow would wait on a hung window
 	}
 	const f24, up = 0x87, 0x0002
 	send([]keyInput{{typ: 1, vk: f24}, {typ: 1, vk: f24, flags: up}})
 	setForegroundWindow.Call(uintptr(top))
 	for range 20 {
-		if windows.GetForegroundWindow() == top {
-			return windows.IsWindowVisible(top) // Windows lets a hidden window be the foreground one
+		if inFront(top) {
+			return true
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -412,6 +431,27 @@ func front(top windows.HWND) bool {
 
 // point is a POINT.
 type point struct{ X, Y int32 }
+
+// inFront reports whether top is the foreground window, and visible, as
+// Windows lets a hidden window be the foreground one.
+func inFront(top windows.HWND) bool {
+	return windows.GetForegroundWindow() == top && windows.IsWindowVisible(top)
+}
+
+// pushButton reports whether b is an enabled, visible push button or command
+// link, the buttons a click presses; check boxes and radio buttons, also of
+// class Button, change only on a real click.
+func pushButton(b windows.HWND) bool {
+	const typeMask = 0xF
+	style := -16 // GWL_STYLE
+	s, _, _ := getWindowLong.Call(uintptr(b), uintptr(style))
+	enabled, _, _ := isWindowEnabled.Call(uintptr(b))
+	switch s & typeMask {
+	case 0x0, 0x1, 0xE, 0xF: // push, default push, command link, default command link
+		return class(b) == "Button" && enabled != 0 && windows.IsWindowVisible(b)
+	}
+	return false
+}
 
 // keyInput and mouseInput are SendInput's INPUT on 64-bit Windows, of 40 bytes.
 type keyInput struct {
@@ -511,9 +551,9 @@ func typed(text string) []keyInput {
 // shot is the whole screen, or h's window drawn with its full content, at its
 // own pixels.
 func shot(h windows.HWND) (*img.RGBA, error) {
-	failed := errors.New("Windows could not copy the screen")
+	failed := errors.New("Windows could not copy the screen.")
 	if h != 0 {
-		failed = fmt.Errorf("Windows could not draw window %d", h)
+		failed = fmt.Errorf("Windows could not draw window %d.", h)
 	}
 	var x, y, w, height int32
 	if h == 0 {
