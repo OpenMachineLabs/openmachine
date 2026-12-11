@@ -246,8 +246,9 @@ while `om memory sync` is on ([Sync](#sync)).
   folder an older `om` made, such as `coding` for a kind of work, is read
   where it is, and nothing is moved: in an older `no-project`, what names no
   project still holds in every project. A folder holds three kinds of Markdown file,
-  each written once as `<id>.md`: `records/`, an experiment with its measured
-  result, a note or a task note; `knowledge/`, a conclusion, with the records
+  each written once as `<id>.md`: `records/`, an experiment (one job run on
+  a GPU: where, on what, and any time and result a tool gave), a note
+  or a task note; `knowledge/`, a conclusion, with the records
   it rests on and any conclusion it supersedes; `events/`, what later
   confirmed, superseded, archived or restored one of them.
 - The project is worked out from the folder an agent runs in. In a git
@@ -275,8 +276,10 @@ while `om memory sync` is on ([Sync](#sync)).
   them, and back them up as any other file. The folder opens in Obsidian to
   read; editing a property there can save the file in a form `om` skips.
 - `om memory view` reads the store in a terminal: its folders on the left,
-  closed at first; on the right the chosen file's title, how it stands in
-  color, its properties, its text and its links, to the files it names and
+  closed at first, experiments shown apart from the other records; on the
+  right the chosen file's title, how it stands in color (green holds, yellow
+  waits for the person, red not kept, grey not in use, blue the rest), its
+  properties, its text and its links, to the files it names and
   from the files that name it, in a key or as an ID in their text; a link to a
   file that is missing says `missing`. A click or `l` follows a link and
   backspace comes back; `?` lists the keys. It lists the files in use, and `h`
@@ -375,10 +378,12 @@ while `om memory sync` is on ([Sync](#sync)).
   that kind. Then, under a head that says a line with an ID is data, the other
   conclusions, its group's other projects' among them. Each is one line, while
   they fit, with the query that reads the rest. It counts other machines'
-  conclusions in one line, then lists the five newest notes and experiments,
-  and how many runs were rejected or failed and how many conclusions wait for
-  the person's yes. In a place of no project it lists what names no project,
-  and counts what `no-project` keeps in one line.
+  conclusions in one line, then lists the five newest notes; how many runs
+  there are and the GPU-hours they record, with the newest baseline or adopted run of
+  each task, workload and metric; how many runs were rejected or failed, with
+  the newest three; and how many conclusions wait for the person's yes. In a
+  place of no project it lists what names no project, and counts what
+  `no-project` keeps in one line.
   It then names up to three skills worth drafting from the notes there, or
   in any project the draft that waits for the person's answer, and the last
   eight workloads noted there ([Skills](#skills)); none in a temporary folder. It ends with how to keep
@@ -404,7 +409,7 @@ while `om memory sync` is on ([Sync](#sync)).
   so fewer words find more. A filter on `gpu`, `machine`, `workload` or `task`
   also lists the conclusions that leave it out, after those that name it.
   `om memory guide` says how to keep what a task learned,
-  `om memory guide experiment` how to record a measured run, and
+  `om memory guide experiment` how to record a run, and
   `om memory guide skill` how to draft a skill from the notes and ask the
   person about it.
   An agent uses them once its instructions hold the line below, which

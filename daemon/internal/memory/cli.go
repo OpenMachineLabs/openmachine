@@ -36,7 +36,7 @@ const usage = `usage: om memory brief                                    what ho
 
 // promptLine is what hook prompt prints, around om's name: an agent's program adds it to
 // each message.
-const promptLine = "om memory: if this turn settles what the person decides or prefers beyond this task, or asks you to remember, or your work finds or changes something, keep it before the turn ends, in your own words: %s memory guide says how.\n"
+const promptLine = "om memory: if this turn settles what the person decides or prefers beyond this task, or asks you to remember, or your work finds or changes something or runs a job on a GPU, keep it before the turn ends, in your own words: %s memory guide says how.\n"
 
 // errUsage is a command line om memory does not have; errSaid, a failure it already printed.
 var errUsage, errSaid = errors.New("usage"), errors.New("said")
