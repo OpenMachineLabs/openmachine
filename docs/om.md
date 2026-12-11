@@ -539,8 +539,9 @@ message. The other agents have the line alone.
   where an agent's hooks are turned off, the line alone works. `setup` never
   approves a hook.
 - A settings file that holds comments, as Factory Droid's and Qwen Code's
-  may, is not plain JSON and gets no hooks: `setup` names it as it does any
-  file it cannot write, and its line still works.
+  may, is not plain JSON and gets no hooks: `setup` (on Windows only
+  `--remove`) names it as it does any file it cannot write, and its line
+  still works.
 - Kiro CLI reads `brief` at a new session and after a compaction, not on a
   resume or a clear. Factory Droid takes an event's hooks from the
   person's `~/.factory/hooks.json` alone while that file names the event.

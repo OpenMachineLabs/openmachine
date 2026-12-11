@@ -118,7 +118,7 @@ type kept struct {
 	path string
 	kind int    // theirs, ours, hooked, settings or named
 	text string // the line, for theirs; all it holds, for ours; om as one shell word, for the others
-	old  bool   // the agent does not read it now, or on Windows it runs no hook of om's: it only loses om's text, when memory is turned off
+	old  bool   // the agent does not read it now, or it holds hooks setup does not add on Windows: it only loses om's text, when memory is turned off
 }
 
 const (

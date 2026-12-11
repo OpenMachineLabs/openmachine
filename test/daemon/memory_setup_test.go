@@ -717,16 +717,18 @@ func TestMemorySetupHooks(t *testing.T) {
 		{`{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"om memory hook prompt || true"}]}]}}`, `{"hooks":{"SessionStart":[` + start + `],"UserPromptSubmit":[` + prompt + `]}}`, `{}`},
 		{`{"hooks":{"Stop":[]}}`, `{"hooks":{"Stop":[],"SessionStart":[` + start + `],"UserPromptSubmit":[` + prompt + `]}}`, `{"hooks":{"Stop":[]}}`},
 	} {
-		// Each is written as setup indents it. On Windows setup leaves the hooks an earlier om wrote, and --remove takes them out.
+		// Each is written as setup indents it. On Windows setup leaves another om's hooks as they are, and --remove takes them out.
 		m := memSetup(t, "Codex")
-		m.put(".codex/hooks.json", c.first)
+		want := indented(c.on)
 		if runtime.GOOS == "windows" {
-			m.put(".codex/hooks.json", indented(c.on))
+			want = strings.ReplaceAll(want, memWord, "/y/bin/om")
+			c.first = want
 		}
+		m.put(".codex/hooks.json", c.first)
 		m.unchanged("--status")
 		m.all("on", nil)
-		if got := m.get(".codex/hooks.json"); got != indented(c.on) {
-			t.Errorf("setup made of %s\n%s\nwant\n%s", c.first, got, indented(c.on))
+		if got := m.get(".codex/hooks.json"); got != want {
+			t.Errorf("setup made of %s\n%s\nwant\n%s", c.first, got, want)
 		}
 		if code, _, errs := m.unchanged(); code != 0 || errs != "" {
 			t.Errorf("a second setup of %s: exit %d, %q", c.first, code, errs)
@@ -742,17 +744,19 @@ func TestMemorySetupHooks(t *testing.T) {
 		}
 	}
 
-	// Each Antigravity surface installs the same handler; on Windows, keeps the one an earlier om wrote.
+	// Each Antigravity surface installs the same handler; on Windows, keeps another om's.
 	const handler = `{"type":"command","command":"` + memWord + ` memory hook antigravity || true","timeout":10}`
 	const agy = `"om-memory":{"SessionStart":[` + handler + `]}`
 	for _, agent := range []string{"Antigravity", "Antigravity IDE", "Antigravity CLI"} {
 		m := memSetup(t, agent)
+		want := memAntigravity
 		if runtime.GOOS == "windows" {
-			m.put(".gemini/config/hooks.json", memAntigravity)
+			want = strings.ReplaceAll(want, memWord, "/y/bin/om")
+			m.put(".gemini/config/hooks.json", want)
 		}
 		m.all("on", nil)
-		if got := m.get(".gemini/config/hooks.json"); got != memAntigravity {
-			t.Errorf("%s alone wrote %q, want %q", agent, got, memAntigravity)
+		if got := m.get(".gemini/config/hooks.json"); got != want {
+			t.Errorf("%s alone wrote %q, want %q", agent, got, want)
 		}
 		m.all("off", nil, "--remove")
 		if got := m.get(".gemini/config/hooks.json"); got != "{}\n" {
@@ -779,14 +783,16 @@ func TestMemorySetupHooks(t *testing.T) {
 		{`{"om-memory":{"SessionStart":[]}}`, `{` + agy + `}`, `{}`},
 	} {
 		m := memSetup(t, "Antigravity")
-		m.put(".gemini/config/hooks.json", c.first)
+		want := indented(c.on)
 		if runtime.GOOS == "windows" {
-			m.put(".gemini/config/hooks.json", indented(c.on))
+			want = strings.ReplaceAll(want, memWord, "/y/bin/om")
+			c.first = want
 		}
+		m.put(".gemini/config/hooks.json", c.first)
 		m.unchanged("--status")
 		m.all("on", nil)
-		if got := m.get(".gemini/config/hooks.json"); got != indented(c.on) {
-			t.Errorf("Antigravity setup made of %s\n%s\nwant\n%s", c.first, got, indented(c.on))
+		if got := m.get(".gemini/config/hooks.json"); got != want {
+			t.Errorf("Antigravity setup made of %s\n%s\nwant\n%s", c.first, got, want)
 		}
 		if code, _, errs := m.unchanged(); code != 0 || errs != "" {
 			t.Errorf("second Antigravity setup: exit %d, %q", code, errs)
@@ -806,6 +812,22 @@ func TestMemorySetupHooks(t *testing.T) {
 	if code, _, errs := m.unchanged("--remove"); code != 0 || errs != "" {
 		t.Errorf("Antigravity --remove on []: exit %d, %q", code, errs)
 	}
+
+	// Kiro CLI's hooks file is om's own: setup rewrites another om's, except on Windows, and --remove deletes it.
+	m = memSetup(t, "Kiro")
+	other, want := strings.ReplaceAll(memKiro, memWord, "/y/bin/om"), memKiro
+	if runtime.GOOS == "windows" {
+		want = other
+	}
+	m.put(".kiro/hooks/om-memory.json", other)
+	m.all("on", nil)
+	if got := m.get(".kiro/hooks/om-memory.json"); got != want {
+		t.Errorf("Kiro setup made of another om's hooks %q, want %q", got, want)
+	}
+	m.all("off", nil, "--remove")
+	if got := m.get(".kiro/hooks/om-memory.json"); got != "(no file)" {
+		t.Errorf("Kiro --remove left %q", got)
+	}
 }
 
 // A shared hook can outlive the last Antigravity installation.
@@ -813,7 +835,7 @@ func TestMemorySetupRemoveAfterAntigravityUninstall(t *testing.T) {
 	m := memSetup(t, "Antigravity IDE")
 	t.Setenv("GEMINI_CLI_HOME", filepath.Join(m.home, "moved"))
 	const hooks = ".gemini/config/hooks.json"
-	m.put(hooks, `{"mine":{"Stop":[]}}`)
+	m.put(hooks, `{"mine":{"Stop":[]},"om-memory":{"SessionStart":[{"type":"command","command":"/y/bin/om memory hook antigravity || true"}]}}`)
 	if code, _, errs := m.setup(); code != 0 {
 		t.Fatalf("setup: %s", errs)
 	}
