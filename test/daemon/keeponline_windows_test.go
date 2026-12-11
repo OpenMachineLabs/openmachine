@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -107,6 +108,20 @@ func TestKeepOnlineWatch(t *testing.T) {
 	dir := daemon.StateDir(runDaemon(t, srv.URL, "dev_power", "exit 1"))
 	if _, err := daemon.SetKeepOnline(dir, true); err != nil {
 		t.Fatal(err)
+	}
+	// The pipe's status carries Windows' fields.
+	reply, err := daemon.Ask(dir, "status")
+	var status map[string]any
+	if err != nil || json.Unmarshal(reply, &status) != nil {
+		t.Fatalf("status: %v %q", err, reply)
+	}
+	for _, key := range []string{"keep_online", "update", "smart_app_control", "proxy_direct", "blocked"} {
+		if _, ok := status[key]; !ok {
+			t.Fatalf("status has no %s: %s", key, reply)
+		}
+	}
+	if status["keep_online"] != true {
+		t.Fatalf("status: %s", reply)
 	}
 	setBatterySleep(t, onBattery+60)
 	time.Sleep(2 * time.Second)
