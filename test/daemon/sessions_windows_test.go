@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -193,8 +194,21 @@ func TestWindowsSessions(t *testing.T) {
 		}
 		// A process in no session, such as this test, shows only in om status.
 		daemon.ReportBlock(event(uint32(os.Getpid()), sid, "Contoso", "{11111111-2222-3333-4444-555555555555}"))
-		if got, want := daemon.LastBlock(), "Open Machine: this PC's App Control policy blocked C:\\Users\\me\\hello.exe; ask whoever manages this PC."; got != want {
-			t.Errorf("the last block is %q, want %q", got, want)
+		appControl := "Open Machine: this PC's App Control policy blocked C:\\Users\\me\\hello.exe; ask whoever manages this PC."
+		if got := daemon.LastBlock(); got != appControl {
+			t.Errorf("the last block is %q, want %q", got, appControl)
+		}
+		// om status reads it from the daemon's status.
+		c, err := dialSocket(daemon.StateDir(h.target))
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintln(c, "status")
+		var reply struct{ Blocked *string }
+		err = json.NewDecoder(c).Decode(&reply)
+		c.Close()
+		if err != nil || reply.Blocked == nil || *reply.Blocked != appControl {
+			t.Errorf("status's blocked = %v, %v; want %q", reply.Blocked, err, appControl)
 		}
 		for i, s := range sessions {
 			s.ch.Write([]byte("\n"))

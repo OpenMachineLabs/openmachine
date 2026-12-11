@@ -170,6 +170,16 @@ func LastBlock() string {
 	return blocks.last
 }
 
+// addStatus adds the last T13 line to the socket's status, as blocked, null
+// before the first.
+func addStatus(reply map[string]any) {
+	if last := LastBlock(); last != "" {
+		reply["blocked"] = last
+	} else {
+		reply["blocked"] = nil
+	}
+}
+
 // watchSession sends T13 for programs in job to stderr until the returned
 // function runs; it keeps its own handles to both.
 func watchSession(job windows.Handle, stderr *os.File) (func(), error) {

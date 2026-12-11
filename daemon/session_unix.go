@@ -18,8 +18,11 @@ var (
 		syscall.SIGQUIT: "QUIT", syscall.SIGSEGV: "SEGV", syscall.SIGTERM: "TERM", syscall.SIGUSR1: "USR1", syscall.SIGUSR2: "USR2"}
 )
 
-// watchBlocks does nothing: only Windows' Code Integrity says what it blocked.
+// watchBlocks does nothing, and addStatus adds nothing: only Windows' Code
+// Integrity says what it blocked.
 func watchBlocks(context.Context) {}
+
+func addStatus(map[string]any) {}
 
 // launched is a session's command: Core's launcher, which becomes it.
 type launched struct{ *exec.Cmd }

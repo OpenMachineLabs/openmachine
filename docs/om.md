@@ -866,7 +866,8 @@ Full access only: a Read only or Workspace key is refused, never converted.
 - **Blocked files.** When Smart App Control or an App Control policy blocks a
   file a session's program loads or starts, that session's stderr says so,
   once per file. `om` reads it from Code Integrity's event 3077 and skips
-  Windows' own policies and other accounts' programs.
+  Windows' own policies and other accounts' programs. The socket's `status`
+  reply gives the last such line as `blocked`, or null.
 
 ### om screen
 

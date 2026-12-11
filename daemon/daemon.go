@@ -805,6 +805,7 @@ func (d *daemon) serveProxy(ln net.Listener, deadline time.Duration) {
 				if reason := d.authority.Status(); reason != "" {
 					reply["connected"], reply["reason"] = false, reason
 				}
+				addStatus(reply)
 				json.NewEncoder(uc).Encode(reply)
 				return
 			}
