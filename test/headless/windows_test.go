@@ -327,6 +327,52 @@ func TestSupervise(t *testing.T) {
 			t.Fatalf("versions left: %s", got)
 		}
 	})
+
+	t.Run("a running image keeps its whole version until the next idle start", func(t *testing.T) {
+		s := newSupervisor(t)
+		old := filepath.Join(s.versions, "0.3.19")
+		bin := filepath.Join(old, "bash", "usr", "bin")
+		if err := os.MkdirAll(bin, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		program, err := os.ReadFile(filepath.Join(s.versions, "0.3.20", "connector", "om.exe"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		exe := filepath.Join(bin, "om.exe")
+		if err := os.WriteFile(exe, program, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		other := filepath.Join(bin, "other.txt")
+		if err := os.WriteFile(other, []byte("needed"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		child := exec.Command(exe, "daemon")
+		child.Env = append(os.Environ(), "OM_STUB_DIR="+s.stubs)
+		if err := child.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { child.Process.Kill(); child.Wait() })
+		s.await(1, 10*time.Second)
+		first := s.start("")
+		s.await(2, 10*time.Second)
+		if b, err := os.ReadFile(other); err != nil || string(b) != "needed" {
+			t.Fatalf("running version lost a sibling file: %q, %v", b, err)
+		}
+		for _, cmd := range []*exec.Cmd{child, first} {
+			if err := cmd.Process.Kill(); err != nil {
+				t.Fatal(err)
+			}
+			cmd.Wait()
+		}
+		s.start("")
+		s.await(3, 10*time.Second)
+		for _, path := range []string{old, old + ".delete"} {
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Fatalf("unused version left at %s: %v", path, err)
+			}
+		}
+	})
 }
 
 // TestWindowsUpdate: om update verifies the release, refuses an installer
