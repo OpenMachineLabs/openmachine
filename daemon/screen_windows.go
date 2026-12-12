@@ -7,6 +7,7 @@ import (
 	img "image"
 	"image/png"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -213,8 +214,10 @@ func Screen(args []string, stdout, stderr *os.File) int {
 		if getCursorPos.Call(uintptr(unsafe.Pointer(&now))); now != at {
 			return fail(fmt.Sprintf("om screen click: Windows did not move the pointer to %s, %s of window %d, so nothing was sent.", args[1], args[2], h))
 		}
-		const leftDown, leftUp = 0x0002, 0x0004
-		err = send([]mouseInput{{flags: leftDown}, {flags: leftUp}})
+		if !inFront(windows.HWND(top)) {
+			return fail(behind)
+		}
+		err = click()
 	case "key":
 		// One chord at a time, as one, such as alt+tab, may bring another window to the front.
 		for i, in := range chords {
@@ -421,13 +424,13 @@ func security(h windows.HWND) bool {
 	return false
 }
 
-// front brings the top-level window top to the front, as a program the person
-// uses would be: after one harmless key, F24, Windows lets om set the
-// foreground window. It reports whether the window is in front.
+// front uses F24 to request foreground access only when the window needs it.
 func front(top windows.HWND) bool {
 	const restore = 9
 	if iconic, _, _ := isIconic.Call(uintptr(top)); iconic != 0 {
 		showWindowAsync.Call(uintptr(top), restore) // ShowWindow would wait on a hung window
+	} else if inFront(top) {
+		return true
 	}
 	const f24, up = 0x87, 0x0002
 	send([]keyInput{{typ: 1, vk: f24}, {typ: 1, vk: f24, flags: up}})
@@ -521,6 +524,23 @@ type mouseInput struct {
 	data, flags uint32
 	time        uint32
 	extra       uintptr
+}
+
+// A program polling once per frame can miss down and up in a single batch.
+// Release even if interrupted or the pressed control moved focus elsewhere.
+func click() error {
+	const leftDown, leftUp = 0x0002, 0x0004
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt)
+	defer signal.Stop(stop)
+	if err := send([]mouseInput{{flags: leftDown}}); err != nil {
+		return err
+	}
+	select {
+	case <-time.After(80 * time.Millisecond):
+	case <-stop:
+	}
+	return send([]mouseInput{{flags: leftUp}})
 }
 
 // send gives Windows the inputs in one SendInput.

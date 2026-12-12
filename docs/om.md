@@ -887,7 +887,9 @@ SmartScreen and Windows Security, nor on a window whose program it cannot read.
 | `om screen key ID KEY…` | Presses keys such as `enter`, `esc`, `f5`, `ctrl+s`, `alt+f4` | Refused |
 | `om screen type ID TEXT` | Types the text | Refused |
 
-Coordinates are the screen's own pixels. `click`, `key` and `type` first bring
+Coordinates are the screen's own pixels. A click holds the button for 80 ms
+so an app that polls for input can see it. Check the result before repeating
+an action. `click`, `key` and `type` first bring
 the window to the front, and send nothing when Windows keeps it behind or
 hidden, or when another window covers a click's point; `key` stops at the
 first key after the window leaves the front. `press`, `click`, `key` and
@@ -956,4 +958,4 @@ OM_DESKTOP=1 go test -count=1 -v ./test/daemon -run '^TestScreen(Prompt)?$'
 ```
 
 When the lock test asks for an unlock, unlock the screen within five
-minutes. Leave the administrator prompt for the test to dismiss.
+minutes. When the prompt test asks, dismiss its administrator prompt with No.

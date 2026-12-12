@@ -91,6 +91,36 @@ func TestScreen(t *testing.T) {
 		form.answered(t, "héllo 张三")
 	})
 
+	t.Run("click on a focused window", func(t *testing.T) {
+		// A program that samples input once a frame needs a distinct down interval.
+		// Use message timestamps, independent of how quickly PowerShell dispatches them.
+		form := showWindow(t, func(title string) string {
+			return `Add-Type -AssemblyName System.Windows.Forms
+Add-Type 'using System.Runtime.InteropServices; public class Clock { [DllImport("user32.dll")] public static extern int GetMessageTime(); }'
+$f = New-Object Windows.Forms.Form
+$f.Text = '` + title + `'
+$f.Add_KeyDown({
+    if ($_.KeyCode -eq 'F5') { $script:extra = $false }
+    if ($_.KeyCode -eq 'F24') { $script:extra = $true }
+})
+$f.Add_MouseDown({ $script:down = [Clock]::GetMessageTime() })
+$f.Add_MouseUp({
+    $ms = [Clock]::GetMessageTime() - $script:down
+    if ($ms -ge 40 -and $script:extra -eq $false) { [Console]::Out.Write('passed') }
+    else { [Console]::Out.Write("down for $ms ms, extra key: $script:extra") }
+    $f.Close()
+})
+[void]$f.ShowDialog()`
+		})
+		if _, msg, code := omScreen(t, "key", form.id, "f5"); code != 0 {
+			t.Fatalf("focus: %s", msg)
+		}
+		if _, msg, code := omScreen(t, "click", form.id, "100", "100"); code != 0 {
+			t.Fatalf("click: %s", msg)
+		}
+		form.answered(t, "passed")
+	})
+
 	t.Run("a window that stays behind", func(t *testing.T) {
 		form := textForm(t)
 		hidden, err := windows.UTF16PtrFromString("STATIC")
@@ -119,19 +149,21 @@ func TestScreen(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// The titles are English Windows'.
+		// Windows Security can use a different language from the system dialogs.
+		title, err := exec.Command("powershell", "-NoProfile", "-Command",
+			`[Console]::OutputEncoding=[Text.Encoding]::UTF8; (Get-StartApps | Where-Object AppID -like '*SecHealthUI*!*').Name`).Output()
+		if err != nil || len(bytes.TrimSpace(title)) == 0 {
+			t.Fatalf("Windows Security app name: %q, %v", title, err)
+		}
 		for _, c := range []struct {
-			program, title string
-			args           []string
+			start []string
+			title string
+			args  []string
 		}{
-			{filepath.Join(root, `System32\UserAccountControlSettings.exe`), "User Account Control Settings", []string{"press", "", "OK"}},
-			{filepath.Join(root, "explorer.exe"), "Windows Security", []string{"click", "", "10", "10"}},
+			{[]string{filepath.Join(root, `System32\UserAccountControlSettings.exe`)}, "User Account Control Settings", []string{"press", "", "OK"}},
+			{[]string{filepath.Join(root, "explorer.exe"), "windowsdefender:"}, strings.TrimSpace(string(title)), []string{"click", "", "10", "10"}},
 		} {
-			args := []string{c.program}
-			if c.title == "Windows Security" {
-				args = append(args, "windowsdefender:")
-			}
-			if err := exec.Command(args[0], args[1:]...).Start(); err != nil {
+			if err := exec.Command(c.start[0], c.start[1:]...).Start(); err != nil {
 				t.Fatal(err)
 			}
 			var id string
@@ -268,25 +300,25 @@ func TestScreen(t *testing.T) {
 }
 
 // TestScreenPrompt asks for elevation from an unelevated process, which shows Windows' administrator prompt on
-// the secure desktop, then ends the prompt. It runs only when asked, as TestScreen does.
+// the secure desktop. The person at the PC dismisses the prompt after the test observes it.
 func TestScreenPrompt(t *testing.T) {
 	if os.Getenv("OM_DESKTOP") != "1" {
 		t.Skip("NOT RUN: set OM_DESKTOP=1 in an elevated process on a signed-in desktop; this test shows an administrator prompt")
 	}
 	if !windows.GetCurrentProcessToken().IsElevated() {
-		t.Fatal("run elevated: only then can it end the prompt")
+		t.Fatal("run elevated")
 	}
 	// Explorer runs unelevated, so the cmd file it opens asks for elevation.
-	request := filepath.Join(t.TempDir(), "elevate.cmd") // before the cleanup that ends the prompt, which then runs first
+	request := filepath.Join(t.TempDir(), "elevate.cmd")
 	prompt := "A Windows administrator prompt is waiting on this PC's screen; someone at this PC must answer it."
 	t.Cleanup(func() {
-		endConsent(t)
-		waitFor(t, 30*time.Second, "the prompt to end", func() bool {
+		t.Log("dismiss the test administrator prompt with No")
+		waitFor(t, 5*time.Minute, "the prompt to end", func() bool {
 			out, _, _ := omScreen(t, "status")
 			return !strings.Contains(out, prompt)
 		})
 	})
-	if err := os.WriteFile(request, []byte("@powershell -NoProfile -Command \"Start-Process cmd -Verb RunAs\"\r\n"), 0o644); err != nil {
+	if err := os.WriteFile(request, []byte("@powershell -NoProfile -Command \"Start-Process cmd -ArgumentList '/c exit' -Verb RunAs\"\r\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := exec.Command("explorer.exe", request).Start(); err != nil {
@@ -423,40 +455,4 @@ func child(t *testing.T, h windows.HWND, text string) windows.HWND {
 		t.Fatalf("no button %q: %v", text, err)
 	}
 	return windows.HWND(c)
-}
-
-// endConsent ends the administrator prompt, which runs as SYSTEM, with this process's debug privilege.
-func endConsent(t *testing.T) {
-	var token windows.Token
-	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &token); err != nil {
-		t.Fatal(err)
-	}
-	defer token.Close()
-	var luid windows.LUID
-	if err := windows.LookupPrivilegeValue(nil, windows.StringToUTF16Ptr("SeDebugPrivilege"), &luid); err != nil {
-		t.Fatal(err)
-	}
-	privileges := windows.Tokenprivileges{PrivilegeCount: 1, Privileges: [1]windows.LUIDAndAttributes{{Luid: luid, Attributes: windows.SE_PRIVILEGE_ENABLED}}}
-	if err := windows.AdjustTokenPrivileges(token, false, &privileges, 0, nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer windows.CloseHandle(snap)
-	e := windows.ProcessEntry32{Size: uint32(unsafe.Sizeof(windows.ProcessEntry32{}))}
-	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
-		if strings.EqualFold(windows.UTF16ToString(e.ExeFile[:]), "consent.exe") {
-			p, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, e.ProcessID)
-			if err != nil {
-				t.Errorf("opening the prompt: %v", err)
-				continue
-			}
-			if err := windows.TerminateProcess(p, 1); err != nil {
-				t.Errorf("ending the prompt: %v", err)
-			}
-			windows.CloseHandle(p)
-		}
-	}
 }
