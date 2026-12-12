@@ -61,6 +61,31 @@ func TestKeepOnline(t *testing.T) {
 		t.Fatalf("off: %q, %v, sleep %d", line, err, pluggedSleep(t))
 	}
 
+	t.Run("managed before enabling", func(t *testing.T) {
+		manageSleep(t)
+		_, err = daemon.SetKeepOnline(dir, true)
+		if want := "This PC's sleep settings are managed by its organization, so Open Machine cannot keep it online."; err == nil || err.Error() != want || pluggedSleep(t) != 1800 {
+			t.Fatalf("managed: %v, sleep %d", err, pluggedSleep(t))
+		}
+	})
+
+	// A policy imposed after turning it on must not lose the timeout to restore.
+	if _, err := daemon.SetKeepOnline(dir, true); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("managed", func(t *testing.T) {
+		manageSleep(t)
+		if _, err := daemon.SetKeepOnline(dir, false); err == nil || pluggedSleep(t) != 0 {
+			t.Fatalf("managed off: %v, sleep %d", err, pluggedSleep(t))
+		}
+	})
+	if _, err := daemon.SetKeepOnline(dir, false); err != nil || pluggedSleep(t) != 1800 {
+		t.Fatalf("retry after policy: %v, sleep %d", err, pluggedSleep(t))
+	}
+}
+
+func manageSleep(t *testing.T) {
+	t.Helper()
 	// A policy that sets the plugged-in sleep timeout; the test removes it and each key it created.
 	keys := []string{`SOFTWARE\Policies\Microsoft\Power`, `SOFTWARE\Policies\Microsoft\Power\PowerSettings`,
 		`SOFTWARE\Policies\Microsoft\Power\PowerSettings\29F6C1DB-86DA-48C5-9FDB-F2B67B1F44DA`}
@@ -88,10 +113,6 @@ func TestKeepOnline(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	_, err = daemon.SetKeepOnline(dir, true)
-	if want := "This PC's sleep settings are managed by its organization, so Open Machine cannot keep it online."; err == nil || err.Error() != want || pluggedSleep(t) != 1800 {
-		t.Fatalf("managed: %v, sleep %d", err, pluggedSleep(t))
 	}
 }
 

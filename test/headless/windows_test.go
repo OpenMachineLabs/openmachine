@@ -63,6 +63,19 @@ func (p *pc) om(args ...string) (string, string, int) {
 	return out.String(), errOut.String(), code
 }
 
+func TestKeepOnlineUnreadableRecord(t *testing.T) {
+	p := newPC(t, "0.3.20")
+	p.installed("0.3.20", "")
+	file := filepath.Join(p.state(), "power.json")
+	if err := os.WriteFile(file, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, _, code := p.om("set", "keep-online", "off")
+	if b, err := os.ReadFile(file); err != nil || string(b) != "{" || out != "" || code == 0 {
+		t.Fatalf("off with damaged record: exit %d, %q, record %q: %v", code, out, b, err)
+	}
+}
+
 func me(t *testing.T) *windows.SID {
 	u, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {

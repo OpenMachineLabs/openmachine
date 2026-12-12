@@ -122,40 +122,44 @@ func (m *machine) repairTask() error {
 
 // endTask ends the task's supervisor, and with it the daemon, and waits up
 // to 10 s for its lock to be free.
-func (m *machine) endTask() {
+func (m *machine) endTask() error {
 	schtasks("/End", "/TN", taskName) // fails when it is not running
 	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
 		f, err := os.OpenFile(m.path("supervise.lock"), os.O_RDWR|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 		if errors.Is(err, os.ErrNotExist) {
-			return
+			return nil
 		}
 		if err == nil {
 			free := windows.LockFileEx(windows.Handle(f.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &windows.Overlapped{}) == nil
 			f.Close()
 			if free {
-				return
+				return nil
 			}
 		}
 	}
+	return errors.New("Open Machine's supervisor did not stop within 10 seconds")
 }
 
 // restartTask restarts om on the version the task now names.
 func (m *machine) restartTask() error {
-	m.endTask()
+	if err := m.endTask(); err != nil {
+		return err
+	}
 	_, err := schtasks("/Run", "/TN", taskName)
 	return err
 }
 
 // stopTask disables and ends the task, so that om stays stopped.
-func (m *machine) stopTask() {
-	schtasks("/Change", "/TN", taskName, "/DISABLE")
-	m.endTask()
-}
-
-// startTask enables and runs the task again.
-func startTask() {
-	schtasks("/Change", "/TN", taskName, "/ENABLE")
-	schtasks("/Run", "/TN", taskName)
+func (m *machine) stopTask() error {
+	if taskState() != "missing" {
+		if _, err := schtasks("/Change", "/TN", taskName, "/DISABLE"); err != nil {
+			return err
+		}
+	}
+	if err := m.endTask(); err != nil {
+		return errors.Join(err, m.repairTask())
+	}
+	return nil
 }
 
 // deleteTask removes the task, if it is there.

@@ -456,13 +456,17 @@ func (m *machine) leave() error {
 	if err := m.take(); err != nil {
 		return err
 	}
-	m.stopTask()
+	if err := m.stopTask(); err != nil {
+		return err
+	}
 	reply, err := m.connector(m.bundle, nil, "remove")
 	if err == nil && reply["status"] != "removed" {
 		err = &ownerError{code: text(reply, "errors", "cloud_revocation") + text(reply, "errors", "local_removal")}
 	}
 	if err != nil {
-		startTask()
+		if restart := m.repairTask(); restart != nil {
+			return fail("removal failed and the scheduled task could not be restarted (%v). Run om up in an administrator terminal.", restart)
+		}
 		return whole("Open Machine could not reach its server to remove this PC from your Open Machine account; nothing was removed. Connect to the internet and uninstall again, or run om up to turn this PC back on.")
 	}
 	return nil
@@ -504,7 +508,9 @@ func (m *machine) uninstall() error {
 	if err := m.leave(); err != nil {
 		return err
 	}
-	daemon.SetKeepOnline(m.state, false)
+	if _, err := daemon.SetKeepOnline(m.state, false); err != nil {
+		return fail("uninstall could not restore the sleep setting (%v). Uninstall again.", err)
+	}
 	m.lock.Close() // in a state folder it removes
 	m.lock = nil
 	run := []error{endInstalled(), removeFirewall(), removePath(), removeRunEntry(), deleteTask(), daemon.RemoveInclude(m.home, m.state)}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"runtime"
 	"sync"
 	"time"
@@ -195,34 +196,45 @@ var (
 // On saves the active scheme and its plugged-in sleep timeout, then sets
 // that timeout to Never; off restores it while it is still Never.
 func SetKeepOnline(dir string, on bool) (string, error) {
-	p, _ := readPower(dir)
-	if on && managed() {
-		return "", errManaged
+	p, err := readPower(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("the saved sleep setting cannot be read (%v)", err)
 	}
 	scheme, timeout, err := plugged()
 	if err != nil {
 		return "", fmt.Errorf("the power scheme cannot be read (%v)", err)
 	}
+	restore := p.Scheme == scheme.String() && timeout == 0
+	if (on || restore) && managed() {
+		return "", errManaged
+	}
 	if !on {
-		// Off is recorded first, so the daemon does not take the restore for someone's change.
+		if restore {
+			// Stop the watcher first, but retain the saved value until the restore succeeds.
+			p.State = "off"
+			if err := writePower(dir, p); err != nil {
+				return "", err
+			}
+			if err := setPlugged(scheme, p.Timeout); err != nil {
+				return "", fmt.Errorf("plugged-in sleep could not be restored (%v). Run om set keep-online off again.", err)
+			}
+			timeout = p.Timeout
+		}
 		if err := writePower(dir, power{State: "off"}); err != nil {
 			return "", err
 		}
-		if p.State == "on" && p.Scheme == scheme.String() && timeout == 0 && setPlugged(scheme, p.Timeout) == nil {
-			timeout = p.Timeout
-		}
 		return "Plugged-in sleep is back to " + sleepText(timeout) + ".", nil
 	}
-	if p.State != "on" || p.Scheme != scheme.String() {
-		p = power{State: "on", Scheme: scheme.String(), Timeout: timeout}
+	if !restore {
+		p = power{Scheme: scheme.String(), Timeout: timeout}
 	}
-	p.Changed = nil
+	p.State, p.Changed = "on", nil
 	if err := writePower(dir, p); err != nil {
 		return "", err
 	}
 	if setPlugged(scheme, 0) != nil {
-		writePower(dir, power{State: "off"})
-		return "", errRefused
+		p.State = "off"
+		return "", errors.Join(errRefused, writePower(dir, p))
 	}
 	return "This PC stays online while plugged in: its plugged-in sleep is now Never.", nil
 }
