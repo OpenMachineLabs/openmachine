@@ -1,9 +1,8 @@
 //go:build !windows
 
-package linux
+package headless
 
 import (
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -22,30 +21,8 @@ const usage = `usage: om up [--key KEY | --key-file FILE] [--name NAME]
        om uninstall
        om version`
 
-// Main runs om with args and returns its exit status:
-// 0, or 1 with one line on stderr that says what to do next, or 2 for a
-// command it does not have.
-func Main(args []string, stdout, stderr io.Writer) int {
-	syscall.Umask(0o022) // Core refuses group-writable files, which a umask of 002 would make
-	err := run(args, stdout, stderr)
-	var f *failure
-	switch {
-	case err == nil:
-		return 0
-	case errors.Is(err, errUsage):
-		fmt.Fprintln(stderr, usage)
-		return 2
-	case !errors.As(err, &f):
-		fmt.Fprintf(stderr, "om: %v. Run the command again.\n", err)
-	case f.line != "":
-		fmt.Fprintln(stderr, "om: "+f.line)
-	}
-	return 1
-}
-
-var errUsage = errors.New("usage")
-
 func run(args []string, stdout, stderr io.Writer) error {
+	syscall.Umask(0o022) // Core refuses group-writable files, which a umask of 002 would make
 	if len(args) == 0 || !slices.Contains(strings.Fields("install up down status logout update set uninstall version start move"), args[0]) {
 		return errUsage
 	}
@@ -79,30 +56,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 			m.lock.Close()
 		}
 	}()
-	secret := func() (string, error) {
-		if *keyFile == "" {
-			return *key, nil
-		}
-		b, err := os.ReadFile(*keyFile)
-		if err != nil {
-			return "", fail("the key file cannot be read (%v).", err)
-		}
-		return strings.TrimSpace(string(b)), nil
-	}
-	// change runs a command that changes an installed machine, alone, after
-	// the Connector action an earlier command left unfinished is read back.
-	change := func(command func() error) error {
-		if err := m.take(); err != nil {
-			return err
-		}
-		if err := m.installed(); err != nil {
-			return err
-		}
-		if err := m.settle(); err != nil {
-			return err
-		}
-		return command()
-	}
+	secret := func() (string, error) { return readKey(*key, *keyFile) }
+	change := m.change
 	switch args[0] {
 	case "install":
 		k, err := secret()

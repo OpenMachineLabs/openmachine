@@ -92,7 +92,7 @@ Toda conta começa com regras integradas; altere-as no Console, em [Machines →
 
 | Parte | Código-fonte | O que faz |
 | --- | --- | --- |
-| `om` | [`cmd/om`](cmd/om), [`daemon/`](daemon), [`linux/`](linux) | O programa em cada máquina. Entra na rede privada, serve OM SSH, guarda memória e skills, aplica regras e registra logs; no Linux, também se instala e se atualiza. Veja [docs/om.md](docs/om.md). |
+| `om` | [`cmd/om`](cmd/om), [`daemon/`](daemon), [`headless/`](headless) | O programa em cada máquina. Entra na rede privada, serve OM SSH, guarda memória e skills, aplica regras e registra logs; no Linux, também se instala e se atualiza. Veja [docs/om.md](docs/om.md). |
 | Identidade do dispositivo | [`device/`](device) | A chave desta máquina, o login e o logout, sua permissão e o pacote que ela executa. Veja [docs/device.md](docs/device.md). |
 | Core | [`access/`](access) | Inicia cada sessão com o acesso que você escolheu. |
 | Biblioteca de rede | [`connector/`](connector) | Conecta um dispositivo à rede privada; um módulo Go próprio. |

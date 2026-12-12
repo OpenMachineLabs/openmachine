@@ -1,7 +1,7 @@
 # Tests
 
 This page covers Core's Python tests. `om`, device identity and the log
-verifier have their own tests in `test/daemon`, `test/linux`, `test/device`,
+verifier have their own tests in `test/daemon`, `test/headless`, `test/device`,
 `test/vectors` and `test/verifier`, which the `device` workflow runs and Core's
 runner leaves out; see
 [CONTRIBUTING.md](../CONTRIBUTING.md#test-your-change).

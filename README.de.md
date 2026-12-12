@@ -92,7 +92,7 @@ Jedes Konto startet mit eingebauten Regeln; ändere sie in der Console unter [Ma
 
 | Teil | Quellcode | Aufgabe |
 | --- | --- | --- |
-| `om` | [`cmd/om`](cmd/om), [`daemon/`](daemon), [`linux/`](linux) | Das Programm auf jedem Rechner. Tritt dem privaten Netzwerk bei, stellt OM SSH bereit, verwahrt Gedächtnis und Skills, prüft Regeln und zeichnet Logs auf; unter Linux installiert und aktualisiert es sich auch selbst. Siehe [docs/om.md](docs/om.md). |
+| `om` | [`cmd/om`](cmd/om), [`daemon/`](daemon), [`headless/`](headless) | Das Programm auf jedem Rechner. Tritt dem privaten Netzwerk bei, stellt OM SSH bereit, verwahrt Gedächtnis und Skills, prüft Regeln und zeichnet Logs auf; unter Linux installiert und aktualisiert es sich auch selbst. Siehe [docs/om.md](docs/om.md). |
 | Geräteidentität | [`device/`](device) | Der Schlüssel dieses Rechners, An- und Abmeldung, seine Berechtigung und das Bundle, das er ausführt. Siehe [docs/device.md](docs/device.md). |
 | Core | [`access/`](access) | Startet jede Sitzung mit dem Zugriff, den du gewählt hast. |
 | Netzwerkbibliothek | [`connector/`](connector) | Verbindet ein Gerät mit dem privaten Netzwerk; ein eigenes Go-Modul. |

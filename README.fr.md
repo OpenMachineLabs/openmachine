@@ -92,7 +92,7 @@ Chaque compte démarre avec des règles intégrées ; modifiez-les dans la Conso
 
 | Partie | Source | Rôle |
 | --- | --- | --- |
-| `om` | [`cmd/om`](cmd/om), [`daemon/`](daemon), [`linux/`](linux) | Le programme sur chaque machine. Rejoint le réseau privé, sert OM SSH, garde la mémoire et les skills, applique les règles et enregistre les logs ; sous Linux, s'installe et se met aussi à jour lui-même. Voir [docs/om.md](docs/om.md). |
+| `om` | [`cmd/om`](cmd/om), [`daemon/`](daemon), [`headless/`](headless) | Le programme sur chaque machine. Rejoint le réseau privé, sert OM SSH, garde la mémoire et les skills, applique les règles et enregistre les logs ; sous Linux, s'installe et se met aussi à jour lui-même. Voir [docs/om.md](docs/om.md). |
 | Identité de l'appareil | [`device/`](device) | La clé de cette machine, la connexion et la déconnexion, son autorisation et le bundle qu'elle exécute. Voir [docs/device.md](docs/device.md). |
 | Core | [`access/`](access) | Démarre chaque session avec l'accès que vous avez choisi. |
 | Bibliothèque réseau | [`connector/`](connector) | Relie un appareil au réseau privé ; un module Go à part entière. |

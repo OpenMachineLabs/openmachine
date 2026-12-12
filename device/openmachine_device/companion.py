@@ -318,7 +318,7 @@ class Companion:
         return pending if pending and pending.get("headers") else None
 
     def public_operation(self, record: dict) -> dict:
-        return {**{key: record[key] for key in ("operation_id", "action", "status", "result", "error") if key in record},
+        return {**{key: record[key] for key in ("operation_id", "action", "status", "result", "error", "message") if key in record},
                 "can_continue": self.can_continue_revocation(record)}
 
     async def recover(self, identity: str) -> dict:
@@ -484,6 +484,8 @@ class Companion:
             record.update(status="verified", result=result)
         except ConnectorError as error:
             record["error"] = error.code
+            if error.code == "key_mode":
+                record["message"] = str(error)  # Cloud's line, which om prints
             if not record.get("admitted"):
                 record["status"] = "rejected"
         self.save(record)

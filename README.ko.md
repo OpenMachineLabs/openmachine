@@ -92,7 +92,7 @@ ssh gpu-01.om
 
 | 구성 요소 | 소스 | 하는 일 |
 | --- | --- | --- |
-| `om` | [`cmd/om`](cmd/om), [`daemon/`](daemon), [`linux/`](linux) | 각 머신에서 실행되는 프로그램. 프라이빗 네트워크에 참여하고, OM SSH를 제공하고, 메모리와 스킬을 보관하고, 규칙을 대조하고 로그를 기록합니다. Linux에서는 스스로 설치하고 업데이트도 합니다. [docs/om.md](docs/om.md) 참고. |
+| `om` | [`cmd/om`](cmd/om), [`daemon/`](daemon), [`headless/`](headless) | 각 머신에서 실행되는 프로그램. 프라이빗 네트워크에 참여하고, OM SSH를 제공하고, 메모리와 스킬을 보관하고, 규칙을 대조하고 로그를 기록합니다. Linux에서는 스스로 설치하고 업데이트도 합니다. [docs/om.md](docs/om.md) 참고. |
 | 기기 ID | [`device/`](device) | 이 머신의 키, 로그인과 로그아웃, 접근 권한, 그리고 실행하는 번들. [docs/device.md](docs/device.md) 참고. |
 | Core | [`access/`](access) | 선택한 접근 권한으로 각 세션을 시작합니다. |
 | 네트워크 라이브러리 | [`connector/`](connector) | 기기 하나를 프라이빗 네트워크에 참여시킵니다. 독립된 Go 모듈입니다. |

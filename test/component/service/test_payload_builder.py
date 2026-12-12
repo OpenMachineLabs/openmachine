@@ -58,13 +58,13 @@ class PayloadBuilderTests(unittest.TestCase):
 
     def test_target_selects_its_inputs_and_only_the_host_builds_it(self):
         inputs = json.loads(SCRIPT.with_name("runtime-inputs.json").read_text())
-        self.assertEqual(set(inputs), set(payload.TARGETS))
+        self.assertEqual(set(inputs), {*payload.TARGETS, "windows-x86_64"})
         host = payload.host_target()
         self.assertEqual(self.build(), inputs[host]["python"]["url"])
         (self.root / "output").rmdir()
         self.assertEqual(self.build("--target", host), inputs[host]["python"]["url"])
         (self.root / "output").rmdir()
-        for other in set(payload.TARGETS) - {host}:
+        for other in set(inputs) - {host}:
             with self.subTest(target=other):
                 self.assertEqual(self.build("--target", other), 2)
                 self.assertFalse((self.root / "output").exists())

@@ -35,5 +35,14 @@
       "url": "https://github.com/containers/bubblewrap/releases/download/v0.13.1/bubblewrap-0.13.1.tar.xz",
       "sha256": "0e85c8702248b8dd64144f594147553650cdd0e4c951690345faace79c217c4d"
     }
+  },
+  "windows-x86_64": {
+    "platform": "win_amd64",
+    "python": {
+      "version": "3.13.16",
+      "build": "20261003",
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261003/cpython-3.13.16%2B20261003-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+      "sha256": "ec43f1a85c29f147d7ae2d13218c52c70b24a983a82ab22d6c607c0593060e10"
+    }
   }
 }

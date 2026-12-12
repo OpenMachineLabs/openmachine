@@ -92,7 +92,7 @@ ssh gpu-01.om
 
 | 構成要素 | ソース | 役割 |
 | --- | --- | --- |
-| `om` | [`cmd/om`](cmd/om), [`daemon/`](daemon), [`linux/`](linux) | 各マシンで動くプログラム。プライベートネットワークに参加し、OM SSH を提供し、メモリとスキルを保持し、ルールを照合してログを記録します。Linux では自身のインストールと更新も行います。[docs/om.md](docs/om.md) を参照。 |
+| `om` | [`cmd/om`](cmd/om), [`daemon/`](daemon), [`headless/`](headless) | 各マシンで動くプログラム。プライベートネットワークに参加し、OM SSH を提供し、メモリとスキルを保持し、ルールを照合してログを記録します。Linux では自身のインストールと更新も行います。[docs/om.md](docs/om.md) を参照。 |
 | デバイス ID | [`device/`](device) | このマシンの鍵、サインインとサインアウト、アクセス権、そして実行するバンドル。[docs/device.md](docs/device.md) を参照。 |
 | Core | [`access/`](access) | 各セッションを、あなたが選んだアクセス権で開始します。 |
 | ネットワークライブラリ | [`connector/`](connector) | 1 台のデバイスをプライベートネットワークに参加させます。独立した Go モジュールです。 |

@@ -52,9 +52,11 @@ personal data.
 
 | Change | Check |
 | --- | --- |
-| `om` (`cmd/`, `daemon/`, `linux/`) | `gofmt -l cmd daemon linux test`, `go vet ./...`, `go test ./...` |
+| `om` (`cmd/`, `daemon/`, `headless/`) | `gofmt -l cmd daemon headless test`, `go vet ./...`, `go test ./...` |
 | Device identity (`device/`) | `python -m unittest discover -s test/device -p 'test_*.py'` |
-| `scripts/install.sh` | `python -m unittest discover -s test/linux -p 'test_install_script.py'` |
+| `scripts/install.sh` | `python -m unittest discover -s test/headless -p 'test_install_script.py'` |
+| `scripts/install.ps1` | On Windows, elevated: `go test ./test/headless -run TestInstallScript` |
+| The builders (`scripts/build_*.py` and their inputs) | `python -m unittest discover -s test/device -p 'test_*.py'`, `python scripts/run_tests.py --module service_payload`; on Windows, build the three folders as the `windows` job in [device.yml](.github/workflows/device.yml) does, then `OM_WINDOWS_BUILD=<dir> python -m unittest test/headless/test_windows_build.py` |
 | `scripts/verify-logs.mjs` | `node --test test/verifier/verify-logs.test.mjs` |
 | The network library (`connector/`) | its [README](connector/README.md#test). `om` builds against the version `go.mod` names, not this folder; to try a change in both, use an uncommitted `go work init . ./connector` |
 | A dependency | `python scripts/check_licenses.py` (needs both lock files installed), and add the new license if it is allowed |

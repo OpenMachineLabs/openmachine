@@ -4,6 +4,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+import unittest.mock
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("check_licenses", ROOT / "scripts/check_licenses.py")
@@ -81,6 +82,28 @@ class Licenses(unittest.TestCase):
                                  ("any", "(MIT"), ("any", "MIT OR"), ("any", "MIT WITH")):
             with self.subTest(name=name, expression=expression):
                 self.assertTrue(licenses.refusals(name, expression))
+
+    def test_only_windows_bash_packages_may_be_gpl_and_each_has_its_source(self):
+        shipped = licenses.bash()
+        self.assertTrue(any("GPL" in expression for expression in shipped.values()))
+        for (name, _), expression in shipped.items():
+            with self.subTest(name=name):
+                self.assertEqual(licenses.refusals(name, expression, licenses.PERMISSIVE | licenses.GNU), [])
+                self.assertEqual(licenses.refusals(name, "AGPL-3.0-only", licenses.PERMISSIVE | licenses.GNU),
+                                 [f"{name}: AGPL-3.0-only is not an allowed license"])
+        self.assertTrue(licenses.refusals("rsync", "GPL-3.0-or-later"))  # anything outside the bash
+        self.assertEqual(licenses.unsourced(), [])
+        for change in ("no source", "a newer version"):
+            with self.subTest(change=change):
+                found = licenses.bash_inputs()
+                gpl = next(item for item in found["portable_git"]["packages"] if item["name"] == "bash")
+                if change == "no source":
+                    del found["sources"][gpl.pop("source")]
+                else:
+                    gpl["version"] = "9.9-1"
+                with unittest.mock.patch.object(licenses, "bash_inputs", return_value=found):
+                    self.assertEqual(licenses.unsourced()[0],
+                                     f"bash: list the source of {gpl['version']} in scripts/bash-inputs.json")
 
 
 if __name__ == "__main__":

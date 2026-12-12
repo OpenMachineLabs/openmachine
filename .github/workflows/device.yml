@@ -60,34 +60,42 @@ jobs:
               "") ;;
               go.mod|go.sum)
                 go=true licenses=true pin=true windows=true ;;
-              cmd/*|daemon/*|linux/*)
+              cmd/*|daemon/*|headless/*)
                 go=true licenses=true windows=true ;;  # licenses: the build graph of ./cmd/om
               device/requirements.lock)
                 python=true licenses=true windows=true ;;
-              test/linux/test_install_script.py|device/*|test/device/*)
+              test/headless/test_install_script.py|device/*|test/device/*)
                 python=true windows=true ;;
               scripts/install.sh)
                 python=true ;;
-              test/daemon/*|test/linux/*)
+              scripts/install.ps1)
+                windows=true ;;  # TestInstallScript
+              test/daemon/*|test/headless/*)
                 go=true windows=true ;;
               test/vectors/*)
                 go=true python=true verifier=true windows=true ;;
               scripts/verify-logs.mjs|test/verifier/*)
                 verifier=true ;;
               scripts/build_bundle.py)
-                python=true ;;  # test/device reads the bundle builder
+                python=true windows=true ;;  # test/device reads the bundle builder; windows builds it
+              scripts/build_runtime_payload.py|scripts/build_bash.py)
+                windows=true ;;  # windows builds om's three folders
+              scripts/bash-inputs.json)
+                licenses=true windows=true ;;
               access/openmachine_access/__init__.py)
                 python=true pin=true windows=true ;;  # the release version, which test/device reads
               requirements.lock)
                 licenses=true windows=true ;;  # windows: Core's dependencies
-              scripts/runtime-inputs.json|THIRD_PARTY_LICENSES.md)
+              scripts/runtime-inputs.json)
+                licenses=true windows=true ;;
+              THIRD_PARTY_LICENSES.md)
                 licenses=true ;;
               scripts/check_licenses.py)
                 licenses=true windows=true ;;  # windows: Core's full suite tests it
               pyproject.toml|scripts/run_tests.py|scripts/premerge.py|scripts/check_repository.py|scripts/check_dco.py)
                 windows=true ;;  # Core's install, its test runner and what its full suite tests
-              # The connector, and the payload builder, whose tests skip Windows.
-              connector/*|scripts/build_runtime_payload.py)
+              # The connector, whose release checks the pin.
+              connector/*)
                 ;;
               .github/workflows/device.yml)
                 go=true python=true licenses=true verifier=true pin=true windows=true ;;
@@ -125,7 +133,7 @@ jobs:
           cache-dependency-path: go.sum
       - name: Format, vet and build om
         run: |
-          test -z "$(gofmt -l cmd daemon linux test)"
+          test -z "$(gofmt -l cmd daemon headless test)"
           go vet ./...
           go build ./cmd/om
       # The parallel tests mostly wait, so more of them run at once than the runner's 3 or 4 CPUs.
@@ -153,7 +161,7 @@ jobs:
       - name: Test device identity and the Linux install script
         run: |
           python -m unittest discover -s test/device -p 'test_*.py'
-          python -m unittest discover -s test/linux -p 'test_install_script.py'
+          python -m unittest discover -s test/headless -p 'test_install_script.py'
 
   # The runner is elevated, as om is on Windows, and its Git for Windows stands in for om's bash.
   # The tests' daemons start network nodes, which take om's proxy only in a process started with
@@ -163,7 +171,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.windows == 'true'
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 40
     defaults:
       run:
         shell: bash
@@ -180,6 +188,11 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
+      # build_bash.py needs 3.14's zstd; set up first, so 3.12 stays python.
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        id: py314
+        with:
+          python-version: "3.14"
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.12"
@@ -205,6 +218,20 @@ jobs:
           python -m venv "$RUNNER_TEMP/core"
           "$RUNNER_TEMP/core/Scripts/python.exe" -m pip install -r requirements.lock
           "$RUNNER_TEMP/core/Scripts/python.exe" -m pip install --no-deps --no-build-isolation .
+      - name: Build om's Windows folders
+        env:
+          PY314: ${{ steps.py314.outputs.python-path }}
+        run: |
+          out="$RUNNER_TEMP/build"
+          curl -fsSLo "$RUNNER_TEMP/python312.tar.gz" https://github.com/astral-sh/python-build-standalone/releases/download/20261003/cpython-3.12.15%2B20261003-x86_64-pc-windows-msvc-install_only.tar.gz
+          python scripts/build_bundle.py --target windows-x86_64 --python-archive "$RUNNER_TEMP/python312.tar.gz" --python-sha256 4b6f0beebbb695a0f3ea237b8c3eaa5bd424f47a7bc25b2fbe3a43390c770f08 --output "$out/connector"
+          "$RUNNER_TEMP/core/Scripts/python.exe" -m pip wheel --no-deps --no-build-isolation -w "$RUNNER_TEMP/wheel" .
+          "$RUNNER_TEMP/core/Scripts/python.exe" scripts/build_runtime_payload.py --target windows-x86_64 --wheel "$(ls "$RUNNER_TEMP"/wheel/*.whl)" --requirements requirements.lock --commit "$GITHUB_SHA" --output "$out/core" --cache "$RUNNER_TEMP/inputs"
+          "$PY314" scripts/build_bash.py --output "$out/bash" --cache "$RUNNER_TEMP/inputs"
+      - name: Test om's Windows folders
+        env:
+          OM_WINDOWS_BUILD: ${{ runner.temp }}/build
+        run: python -m unittest -v test/headless/test_windows_build.py
       # The session tests run om's two daemons over a real Headscale and DERP, with Core.
       - name: Test om
         env:

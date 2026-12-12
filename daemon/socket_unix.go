@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"net"
 	"os"
@@ -38,3 +39,12 @@ func dialDaemon(dir string) (daemonConn, error) {
 	}
 	return c, nil
 }
+
+// addStatus adds nothing to the status line's reply off Windows.
+func (d *daemon) addStatus(map[string]any) {}
+
+// answer answers no other request off Windows.
+func (d *daemon) answer(string) []byte { return nil }
+
+// watchMachine watches nothing off Windows.
+func (d *daemon) watchMachine(context.Context) {}

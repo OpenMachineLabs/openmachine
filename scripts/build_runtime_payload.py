@@ -1,20 +1,28 @@
-"""Assemble the runtime for this host's target from pinned inputs and one explicit Core wheel."""
+"""Assemble the runtime for this host's target from pinned inputs and one explicit Core wheel. A Windows runtime is
+only Python with Core installed and its bytecode compiled, which om runs as it is: Core's management, which reads the
+wheelhouse and the manifest, does not run there."""
 
 import argparse
+import contextlib
 from email.parser import BytesParser
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import struct
 import subprocess
+import sys
 import tarfile
 import tempfile
 import urllib.request
 import zipfile
 
 from openmachine_access.service import payload
+
+WINDOWS = "windows-x86_64"
+HOST = WINDOWS if sys.platform == "win32" else payload.host_target()
 
 
 def fetch(item: dict, destination: Path) -> None:
@@ -73,10 +81,10 @@ def main() -> None:
     parser.add_argument("--commit", required=True, help="Exact source commit used to build the selected wheel")
     parser.add_argument("--output", type=Path, required=True, help="A new payload directory; never overwrite an existing build")
     parser.add_argument("--cache", type=Path, required=True, help="Directory for checksum-verified input archives")
-    parser.add_argument("--target", choices=payload.TARGETS, default=payload.host_target(),
+    parser.add_argument("--target", choices=[*payload.TARGETS, WINDOWS], default=HOST,
                         help="The payload's target; the build host must be one (default: this host's)")
     args = parser.parse_args()
-    if args.target is None or args.target != payload.host_target() or not re.fullmatch(r"[0-9a-f]{40}", args.commit):
+    if args.target is None or args.target != HOST or not re.fullmatch(r"[0-9a-f]{40}", args.commit):
         parser.error("Build on a host of the target and select an exact source commit.")
     wheel, requirements = args.wheel.resolve(strict=True), args.requirements.resolve(strict=True)
     lines = [line.strip() for line in requirements.read_text().splitlines() if line.strip() and not line.lstrip().startswith("#")]
@@ -100,31 +108,44 @@ def main() -> None:
     archive = cache / (inputs["python"]["sha256"] + ".tar.gz")
     fetch(inputs["python"], archive)
     extract(archive, output)
-    python = str(output / "python/bin/python3")
+    windows = args.target == WINDOWS
+    scripts = output / ("python/Scripts" if windows else "python/bin")
+    python = str(output / "python/python.exe" if windows else scripts / "python3")
     env = payload.environment()
-    wheels = output / "wheels"
-    wheels.mkdir()
-    shutil.copyfile(requirements, output / "requirements.lock")
-    shutil.copyfile(wheel, wheels / wheel.name)
-    # Only the producer downloads. Both bootstrap population and user-side
-    # preparation use the complete local wheelhouse without source builds.
-    download_env = {key: value for key, value in env.items() if key != "PIP_NO_INDEX"}
-    run([python, "-I", "-B", "-m", "pip", "download", "--index-url", "https://pypi.org/simple",
-         "--only-binary=:all:", "--no-deps", "--platform", inputs["platform"],
-         "--implementation", "cp", "--python-version", "3.13", "--abi", "cp313",
-         "--dest", str(wheels), "-r", str(output / "requirements.lock")], download_env)
-    original_entries = set((output / "python/bin").iterdir())
-    run([python, "-I", "-B", "-m", "pip", "install", "--no-index", "--find-links", str(wheels),
-         "--no-deps", "--only-binary=:all:", "--no-compile", "-r", str(output / "requirements.lock"),
-         "openmachine-access==" + version], env)
-    run([python, "-I", "-B", "-m", "pip", "check"], env)
-    run([python, "-I", "-B", "-m", "openmachine_access", "capabilities"], env)
-    # Generated entry-point scripts contain the build path. The relocatable
-    # bootstrap uses python -m; the final venv creates its own correct entries.
-    for entry in set((output / "python/bin").iterdir()) - original_entries:
-        if not entry.is_file() or entry.is_symlink():
-            raise ValueError("Unexpected generated entry point")
-        entry.unlink()
+    if windows:
+        # Windows' sockets, pip's temporary files and Core's Path.home() need these.
+        env.update({key: os.environ[key] for key in ("SYSTEMROOT", "TEMP", "USERPROFILE")})
+    # The wheelhouse and lock, which Windows does not keep.
+    with tempfile.TemporaryDirectory() if windows else contextlib.nullcontext(output) as home:
+        wheels, lock = Path(home) / "wheels", Path(home) / "requirements.lock"
+        wheels.mkdir()
+        shutil.copyfile(requirements, lock)
+        shutil.copyfile(wheel, wheels / wheel.name)
+        # Only the producer downloads. Both bootstrap population and user-side
+        # preparation use the complete local wheelhouse without source builds.
+        download_env = {key: value for key, value in env.items() if key != "PIP_NO_INDEX"}
+        run([python, "-I", "-B", "-m", "pip", "download", "--index-url", "https://pypi.org/simple",
+             "--only-binary=:all:", "--no-deps", "--platform", inputs["platform"],
+             "--implementation", "cp", "--python-version", "3.13", "--abi", "cp313",
+             "--dest", str(wheels), "-r", str(lock)], download_env)
+        original_entries = set(scripts.iterdir())
+        run([python, "-I", "-B", "-m", "pip", "install", "--no-index", "--find-links", str(wheels),
+             "--no-deps", "--only-binary=:all:", "--no-compile", "-r", str(lock),
+             "openmachine-access==" + version], env)
+        run([python, "-I", "-B", "-m", "pip", "check"], env)
+        run([python, "-I", "-B", "-m", "openmachine_access", "capabilities"], env)
+        # Generated entry-point scripts contain the build path. The relocatable
+        # bootstrap uses python -m; the final venv creates its own correct entries.
+        for entry in set(scripts.iterdir()) - original_entries:
+            if not entry.is_file() or entry.is_symlink():
+                raise ValueError("Unexpected generated entry point")
+            entry.unlink()
+    if windows:
+        # Bytecode for every module that Python never checks against its source, so nothing writes it at run time.
+        run([python, "-I", "-B", "-m", "compileall", "-q", "-f", "--invalidation-mode", "unchecked-hash",
+             str(output / "python/Lib")], env)
+        print(json.dumps({"payload": str(output), "signed": False}))
+        return
     notices = ""
     if "bubblewrap" in inputs:
         bubblewrap(inputs["bubblewrap"], cache, output)

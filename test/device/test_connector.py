@@ -220,27 +220,26 @@ class PrivateState(unittest.TestCase):
                                          "product", "version", "platform", "architecture", "python_archive_sha256",
                                          "files", "links"})
 
-    @unittest.skipIf(sys.platform == "win32", "Unix only")
     def test_bundle_bytecode_is_reproducible_and_read_by_a_run_that_writes_none(self):
         from runpy import run_path
         compile_bytecode = run_path(str(ROOT / "scripts/build_bundle.py"))["compile_bytecode"]
+        library = "python/Lib" if sys.platform == "win32" else "python/lib/python3.12"
         built = []
         for name in ("first", "second"):  # two staging directories, as two builds use
             bundle = self.root / name
-            for source in ("app/module.py", "python/lib/python3.12/library.py", "python/lib/python3.12/site-packages/pip.py"):
+            for source in ("app/module.py", library + "/library.py", library + "/site-packages/pip.py"):
                 (bundle / source).parent.mkdir(parents=True, exist_ok=True)
                 (bundle / source).write_text("VALUE = 1\n")
             compile_bytecode(Path(sys.executable), bundle)
             built.append({path.relative_to(bundle).parent.parent.as_posix(): path.read_bytes() for path in bundle.rglob("*.pyc")})
         self.assertEqual(built[0], built[1])
-        self.assertEqual(set(built[0]), {"app", "python/lib/python3.12"})  # pip is not run
+        self.assertEqual(set(built[0]), {"app", library})  # pip is not run
         for bytecode in built[0].values():
             self.assertEqual(int.from_bytes(bytecode[4:8], "little"), 0b11)  # checked against the source's hash
         run = subprocess.run([sys.executable, "-I", "-B", "-v", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import module",
                               str(bundle / "app")], capture_output=True, text=True, check=True)
-        self.assertRegex(run.stderr, r"__pycache__/module\.[^ ]+\.pyc matches ")
+        self.assertRegex(run.stderr, r"__pycache__[\\/]module\.[^ ]+\.pyc matches ")
 
-    @unittest.skipIf(sys.platform == "win32", "Unix only")
     def test_bundle_takes_the_repository_version(self):
         from runpy import run_path
         version = run_path(str(ROOT / "scripts/build_bundle.py"))["release_version"]()
@@ -562,6 +561,7 @@ class CloudTransport(unittest.IsolatedAsyncioTestCase):
             # A create's refused key is Cloud's own code; elsewhere it stays generic.
             ("POST", "/api/native-sessions", 403, b'{"error":{"code":"key_invalid"}}', "key_invalid"),
             ("POST", "/api/native-sessions", 400, b'{"error":{"code":"key_platform"}}', "key_platform"),
+            ("POST", "/api/native-sessions", 400, b'{"error":{"code":"key_mode","message":"Create a Full access key."}}', "key_mode"),
             ("POST", "/api/native-sessions", 409, b'{"error":{"code":"native_device_limit"}}', "native_device_limit"),
             ("POST", path, 403, b'{"error":{"code":"key_invalid"}}', "device_not_authorized"),
         ]
@@ -581,6 +581,8 @@ class CloudTransport(unittest.IsolatedAsyncioTestCase):
                 async with Cloud(ORIGIN) as cloud:  # a Cloud keeps its client: one per case
                     await cloud.request(method, route, body=b"{}")
             self.assertEqual(observed.exception.code, expected)
+            # Cloud's message is kept for key_mode only, which om prints as it is.
+            self.assertEqual(str(observed.exception) == "Create a Full access key.", expected == "key_mode")
 
     async def test_a_connection_that_never_opened_is_tried_once_more_over_ipv4_only(self):
         """A broken IPv6 route fails before any request byte; anything after connecting is never resent."""

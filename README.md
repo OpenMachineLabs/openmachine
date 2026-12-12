@@ -105,7 +105,7 @@ machine signs what it records and sends it to
 
 | Part | Source | Does |
 | --- | --- | --- |
-| `om` | [`cmd/om`](cmd/om), [`daemon/`](daemon), [`linux/`](linux) | The program on each machine. Joins the private network, serves OM SSH, keeps memory and skills, matches rules and records logs; on Linux, also installs and updates itself. See [docs/om.md](docs/om.md). |
+| `om` | [`cmd/om`](cmd/om), [`daemon/`](daemon), [`headless/`](headless) | The program on each machine. Joins the private network, serves OM SSH, keeps memory and skills, matches rules and records logs; on Linux, also installs and updates itself. See [docs/om.md](docs/om.md). |
 | Device identity | [`device/`](device) | This machine's key, sign-in and sign-out, its permission, and the bundle it runs. See [docs/device.md](docs/device.md). |
 | Core | [`access/`](access) | Starts each session with the access you chose. |
 | Network library | [`connector/`](connector) | Joins one device to the private network; a Go module of its own. |

@@ -467,6 +467,7 @@ class NativeEnrollment(unittest.IsolatedAsyncioTestCase):
                                                   # This computer already holds eight accounts' devices.
                                                   ("d" * 32, "linux", "linux", "native_device_limit"),
                                                   ("e" * 32, "win32", "windows", "key_invalid"),
+                                                  ("f" * 32, "win32", "windows", "key_mode"),
                                                   ("c" * 32, "linux", "linux", None)):
             self.cloud.refuse_key = refusal
             request = self.request(identity, device_name="My server", key=key)
@@ -484,6 +485,8 @@ class NativeEnrollment(unittest.IsolatedAsyncioTestCase):
                 session = self.store.read("native-session.json", missing=True)
                 if refusal:
                     self.assertEqual((result["status"], result["error"]), ("rejected", refusal))
+                    # Only a key of the wrong mode keeps Cloud's message, which om prints.
+                    self.assertEqual(result.get("message"), "Cloud refused the key" if refusal == "key_mode" else None)
                     self.assertEqual((session, self.keys()), (None, set()))
                 else:  # the sign-in after the refusals starts clean
                     self.assertEqual((result["status"], result["result"]["status"]), ("verified", "pending"))

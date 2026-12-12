@@ -92,7 +92,7 @@ ssh gpu-01.om
 
 | 部分 | 源码 | 作用 |
 | --- | --- | --- |
-| `om` | [`cmd/om`](cmd/om), [`daemon/`](daemon), [`linux/`](linux) | 每台机器上的程序。加入私有网络，提供 OM SSH，保存记忆和技能，匹配规则并记录日志；在 Linux 上还会自行安装和更新。见 [docs/om.md](docs/om.md)。 |
+| `om` | [`cmd/om`](cmd/om), [`daemon/`](daemon), [`headless/`](headless) | 每台机器上的程序。加入私有网络，提供 OM SSH，保存记忆和技能，匹配规则并记录日志；在 Linux 上还会自行安装和更新。见 [docs/om.md](docs/om.md)。 |
 | 设备身份 | [`device/`](device) | 本机的密钥、登录与退出、它的权限，以及它运行的软件包。见 [docs/device.md](docs/device.md)。 |
 | Core | [`access/`](access) | 以你选择的权限启动每个会话。 |
 | 网络库 | [`connector/`](connector) | 将一台设备接入私有网络；一个独立的 Go 模块。 |

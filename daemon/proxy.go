@@ -17,6 +17,21 @@ type daemonConn interface {
 	CloseWrite() error
 }
 
+// Ask sends the daemon whose state is in dir one request line and returns its
+// one-line reply.
+func Ask(dir, request string) ([]byte, error) {
+	c, err := dialDaemon(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := fmt.Fprintln(c, request); err != nil {
+		return nil, err
+	}
+	return bufio.NewReader(c).ReadBytes('\n')
+}
+
 // Proxy is the ProxyCommand: it asks the local daemon, over its owner-only
 // socket, for an SSH stream to host and copies it between stdin and stdout.
 // It starts no network node of its own; stdout carries SSH bytes only. Before

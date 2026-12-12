@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Produce the offline bundle of om and device identity: the one the Mac app
-embeds, or the Linux product's.
+embeds, or the Linux or Windows product's.
 
 The release owner supplies an exact, reviewed python-build-standalone
 install_only archive for the target, which the build host must be. No runtime is
@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import plistlib
 import re
 import shutil
@@ -28,7 +29,7 @@ SOURCE = ROOT / "device"
 
 # Linux targets: Go's architecture and the oldest wheels pip may select (glibc 2.17).
 LINUX = {"linux-x86_64": ("amd64", "manylinux2014_x86_64"), "linux-aarch64": ("arm64", "manylinux2014_aarch64")}
-HOST = f"{sys.platform}-{os.uname().machine}"
+HOST = "windows-x86_64" if sys.platform == "win32" else f"{sys.platform}-{platform.machine()}"
 
 MACH_O = {b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca"}
 
@@ -53,20 +54,27 @@ def run(arguments: list[str], *, timeout: int = 600, **options) -> subprocess.Co
     return subprocess.run(arguments, check=True, stdin=subprocess.DEVNULL, timeout=timeout, **options)
 
 
-def build_om(bundle: Path, target: str) -> None:
-    """Build om into the bundle, with its modules' and its font's license texts under licenses/om."""
+def build_om(bundle: Path, target: str, version: str) -> None:
+    """Build om into the bundle, with its modules' and its font's license texts under licenses/om. On Windows
+    om.exe carries the release version and omw.exe is the same program without a console window."""
     pinned = re.search(r"^go (\d+\.\d+\.\d+)$", (ROOT / "go.mod").read_text(), re.MULTILINE)
     if not pinned:
         raise ValueError("go.mod pins no exact Go toolchain")
     # The host's own toolchain, which must be exactly the pinned one; no go.work applies. macOS builds
-    # use cgo, as native ones do, so a missing compiler fails; a Linux build is one static binary.
+    # use cgo, as native ones do, so a missing compiler fails; Linux and Windows builds are static binaries.
     env = {**os.environ, "GOTOOLCHAIN": "local", "GOWORK": "off", "CGO_ENABLED": "1", "GOFLAGS": "-mod=readonly"}
+    builds = {"om": "-s -w"}
     if target in LINUX:
         env.update(CGO_ENABLED="0", GOOS="linux", GOARCH=LINUX[target][0])
+    elif target == "windows-x86_64":
+        env.update(CGO_ENABLED="0", GOOS="windows", GOARCH="amd64")
+        flags = "-s -w -X github.com/OpenMachineLabs/openmachine/headless.Version=" + version
+        builds = {"om.exe": flags, "omw.exe": flags + " -H windowsgui"}
     go = lambda *arguments: run(["go", *arguments], cwd=ROOT, env=env, capture_output=True, text=True).stdout
     if go("env", "GOVERSION").strip() != "go" + pinned[1]:
         raise ValueError("Build om with Go " + pinned[1])
-    run(["go", "build", "-trimpath", "-ldflags=-s -w", "-o", str(bundle / "om"), "./cmd/om"], cwd=ROOT, env=env)
+    for name, flags in builds.items():
+        run(["go", "build", "-trimpath", "-ldflags=" + flags, "-o", str(bundle / name), "./cmd/om"], cwd=ROOT, env=env)
     notices = bundle / "licenses/om"
     modules = go("list", "-deps", "-f", "{{with .Module}}{{if not .Main}}{{.Path}}\t{{.Dir}}{{end}}{{end}}", "./cmd/om")
     for module, directory in sorted({tuple(line.split("\t")) for line in modules.splitlines() if line} |
@@ -92,7 +100,7 @@ def inventory(bundle: Path, version: str, python_digest: str) -> dict:
             files[name] = digest(path)
     return {"format": 1, "companion_protocol": 1, "setup_protocol": 1, "connection_protocol": 1,
             "product": "openmachine-connector", "version": version,
-            "platform": sys.platform, "architecture": os.uname().machine,
+            "platform": sys.platform, "architecture": platform.machine(),
             "python_archive_sha256": python_digest, "files": files, "links": links}
 
 
@@ -101,7 +109,7 @@ def compile_bytecode(python: Path, bundle: Path) -> None:
     python -I -B, which only stops writing bytecode: without it, every process compiles each module it imports.
     Checked by source hash, not mtime, the files are reproducible, survive a copy and never outlive a changed
     source; their recorded paths are relative to the bundle."""
-    library = bundle / "python/lib/python3.12"
+    library = bundle / ("python/Lib" if sys.platform == "win32" else "python/lib/python3.12")
     run([str(python), "-I", "-m", "compileall", "-q", "-f", "--invalidation-mode", "checked-hash", "-s", str(bundle),
          "-x", re.escape(str(library / "site-packages")), str(bundle / "app"), str(library)])
 
@@ -141,7 +149,7 @@ def build(args) -> Path:
     version = release_version()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    name = f"openmachine-connector-{version}-{sys.platform}-{os.uname().machine}"
+    name = f"openmachine-connector-{version}-{args.target}"
     release = output / name
     if release.exists():
         raise ValueError("The immutable output already exists; select a new output directory")
@@ -156,16 +164,16 @@ def build(args) -> Path:
             if len(members) > 50000 or sum(max(0, item.size) for item in members) > 2 * 1024**3:
                 raise ValueError("The standalone Python archive exceeds its build budget")
             source.extractall(bundle, members=members, filter="data")
-        python = bundle / "python/bin/python3"
+        python = bundle / ("python/python.exe" if sys.platform == "win32" else "python/bin/python3")
         if not python.is_file() or not python.resolve().is_relative_to(bundle.resolve()):
-            raise ValueError("Select an install_only archive with python/bin/python3")
+            raise ValueError("Select an install_only archive with " + python.relative_to(bundle).as_posix())
         probe = "import platform,sys; assert sys.version_info[:2] == (3,12); assert sys.platform == sys.argv[1]; assert platform.machine() == sys.argv[2]"
-        run([str(python), "-I", "-c", probe, sys.platform, os.uname().machine], timeout=15)
+        run([str(python), "-I", "-c", probe, sys.platform, platform.machine()], timeout=15)
         app_packages = bundle / "app"
-        platform = (["--platform", LINUX[args.target][1], "--implementation", "cp", "--python-version", "3.12",
-                     "--abi", "cp312"] if args.target in LINUX else [])
+        wheels = (["--platform", LINUX[args.target][1], "--implementation", "cp", "--python-version", "3.12",
+                   "--abi", "cp312"] if args.target in LINUX else [])
         run([sys.executable, "-m", "pip", "--python", str(python), "install", "--disable-pip-version-check",
-             "--no-compile", "--no-deps", "--only-binary=:all:", *platform, "--target", str(app_packages),
+             "--no-compile", "--no-deps", "--only-binary=:all:", *wheels, "--target", str(app_packages),
              "-r", str(SOURCE / "requirements.lock")])
         shutil.copytree(SOURCE / "openmachine_device", app_packages / "openmachine_device",
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
@@ -174,7 +182,7 @@ def build(args) -> Path:
             'from openmachine_device.cli import main\nmain()\n')
         run([str(python), "-I", str(bundle / "entry.py"), "--help"], timeout=15)
         compile_bytecode(python, bundle)  # after the bundle's last Python run, which may write bytecode
-        build_om(bundle, args.target)
+        build_om(bundle, args.target, version)
         if args.sign_identity:
             for path in sorted(bundle.rglob("*"), reverse=True):
                 if path.is_file() and not path.is_symlink():
@@ -183,8 +191,9 @@ def build(args) -> Path:
                     if native:
                         run(["/usr/bin/codesign", "--force", "--options", "runtime", "--timestamp",
                              "--sign", args.sign_identity, str(path)], timeout=120)
-        manifest = inventory(bundle, version, args.python_sha256.lower())
-        (bundle / "manifest.json").write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n")
+        if sys.platform != "win32":  # Windows runs no setup, inspect or upgrade, the manifest's readers
+            manifest = inventory(bundle, version, args.python_sha256.lower())
+            (bundle / "manifest.json").write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n")
         if sys.platform == "darwin":
             app_shell(app, version)
             if args.sign_identity:
@@ -196,7 +205,7 @@ def build(args) -> Path:
             artifact = release / f"{name}-internal.tar.gz"
             with tarfile.open(artifact, "w:gz") as target:
                 target.add(release / app.name, arcname=app.name)
-            metadata = {"version": version, "platform": sys.platform, "architecture": os.uname().machine,
+            metadata = {"version": version, "platform": sys.platform, "architecture": platform.machine(),
                         "artifact": artifact.name, "sha256": digest(artifact),
                         "bundle_manifest_sha256": digest(release / app.name / "Contents/Resources/bundle/manifest.json"),
                         "signing": "signed" if args.sign_identity else "not_configured",
@@ -204,7 +213,7 @@ def build(args) -> Path:
                         "cold_install_acceptance": "not_run", "publication": "not_run"}
             (release / "release.json").write_text(json.dumps(metadata, sort_keys=True, indent=2) + "\n")
         else:
-            # The Linux release packs this directory as it is.
+            # The Linux release packs this directory as it is; the Windows installer holds it as the version's connector.
             release.mkdir()
             shutil.move(str(bundle), str(release / "bundle"))
     return release

@@ -300,7 +300,7 @@ func TestSessionProxy(t *testing.T) {
 			"Open Machine: your proxy setup script picks different proxies for GitHub, npm, PyPI and Hugging Face, so this session has no proxy variables; set them yourself if needed.\r\n"},
 		{"a refusing proxy", proxyDirect | proxyFixed, closed, "", "", base,
 			[]string{"http_proxy=http://" + closed, "https_proxy=http://" + closed, local},
-			"Open Machine: your proxy " + closed + " does not accept connections. Start your proxy app, or commands that use it will fail.\r\n"},
+			"Open Machine: your proxy " + closed + " refuses connections. Start your proxy app, or commands that use it will fail.\r\n"},
 		{"no proxy", proxyDirect, "", "", "", base, nil, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
