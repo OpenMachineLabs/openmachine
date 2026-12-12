@@ -1,6 +1,6 @@
 //go:build !windows
 
-package linux
+package headless
 
 import (
 	"archive/tar"
@@ -22,7 +22,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/OpenMachineLabs/openmachine/linux"
+	"github.com/OpenMachineLabs/openmachine/headless"
 	"golang.org/x/sys/unix"
 )
 
@@ -46,9 +46,9 @@ func newStorage(t *testing.T, h *host) *storage {
 			http.NotFound(w, r)
 		}
 	}))
-	saved := linux.ReleaseKey
-	linux.ReleaseKey = base64.StdEncoding.EncodeToString(public)
-	t.Cleanup(func() { server.Close(); linux.ReleaseKey = saved })
+	saved := headless.ReleaseKey
+	headless.ReleaseKey = base64.StdEncoding.EncodeToString(public)
+	t.Cleanup(func() { server.Close(); headless.ReleaseKey = saved })
 	h.downloads = server.URL + "/linux"
 	return s
 }

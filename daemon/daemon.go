@@ -218,6 +218,7 @@ func run(ctx context.Context, core Core, id *Identity, st *state) error {
 	go d.discover(ctx)
 	go watchBlocks(ctx)
 	go AutoUpdate(ctx, st.Dir, d.authority.Refused(), d.connected, func() { StartUpdate() }, rand.N(24*time.Hour), 24*time.Hour, 10*time.Minute)
+	go d.watchMachine(ctx)
 	var node *connector.Node
 	var last string // the failure logged last, so one that repeats is logged once
 	failed := func(step string, err error) {
@@ -776,8 +777,8 @@ var SocketDeadline = 30 * time.Second
 // REASON", "status" with one JSON line, "folders" followed by a JSON object up
 // to EOF with Core's folder check, "watch" with the account view as one
 // JSON line now and one after every change, until the client closes, and
-// "decide" with Cloud's answer to the person's decision, for processes of this
-// user only.
+// "decide" with Cloud's answer to the person's decision, and on Windows
+// "update" with "ok" once om update starts, for processes of this user only.
 func (d *daemon) serveProxy(ln net.Listener, deadline time.Duration) {
 	for {
 		uc, err := ln.Accept()
@@ -805,8 +806,12 @@ func (d *daemon) serveProxy(ln net.Listener, deadline time.Duration) {
 				if reason := d.authority.Status(); reason != "" {
 					reply["connected"], reply["reason"] = false, reason
 				}
-				addStatus(reply)
+				d.addStatus(reply)
 				json.NewEncoder(uc).Encode(reply)
+				return
+			}
+			if reply := d.answer(line); err == nil && reply != nil {
+				uc.Write(reply)
 				return
 			}
 			if decision, ok := strings.CutPrefix(line, "decide "); err == nil && ok {

@@ -1,6 +1,6 @@
 //go:build !windows
 
-package linux
+package headless
 
 import (
 	"encoding/json"
@@ -9,10 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
-	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -23,26 +20,6 @@ type bundled struct {
 	Arch         string `json:"arch"`
 	ConnectorSHA string `json:"connector_manifest_sha256"`
 	CoreSHA      string `json:"core_manifest_sha256"`
-}
-
-var versionForm = regexp.MustCompile(`^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$`)
-
-// arch is this machine's architecture as releases name it.
-func arch() string {
-	return map[string]string{"amd64": "x86_64", "arm64": "aarch64"}[runtime.GOARCH]
-}
-
-// newer reports whether release version a is newer than b.
-func newer(a, b string) bool {
-	x, y := versionForm.FindStringSubmatch(a), versionForm.FindStringSubmatch(b)
-	for i := 1; i < len(x) && i < len(y); i++ {
-		n, _ := strconv.Atoi(x[i])
-		m, _ := strconv.Atoi(y[i])
-		if n != m {
-			return n > m
-		}
-	}
-	return false
 }
 
 // install installs or updates this machine from the unpacked release this
@@ -231,7 +208,7 @@ func (m *machine) installConnector(source, sha, server string) error {
 	selected := filepath.Join(m.home, ".local/share/openmachine/connector/versions", sha)
 	done := func(reply map[string]any, err error, owner string) error {
 		if err == nil && reply["status"] != "verified" {
-			err = &ownerError{fmt.Sprint(reply["status"])}
+			err = &ownerError{code: fmt.Sprint(reply["status"])}
 		}
 		if err != nil {
 			return fail("the Connector could not be installed (%s). Run the install command for this version again.", code(err))
@@ -309,7 +286,7 @@ func (m *machine) resumeUpgrade(bundle string) error {
 			"--expected-current", op.Input["current"], "--expected-target", op.Input["target"])
 	}
 	if err == nil && !over(reply) {
-		err = &ownerError{fmt.Sprint(reply["status"])}
+		err = &ownerError{code: fmt.Sprint(reply["status"])}
 	}
 	if err != nil {
 		return fail("an earlier Connector upgrade is unfinished (%s). Run the command again.", code(err))
@@ -349,7 +326,7 @@ func (m *machine) uninstall() error {
 	}
 	reply, err := m.connector(m.bundle, nil, "remove")
 	if err == nil && reply["status"] != "removed" {
-		err = &ownerError{text(reply, "errors", "cloud_revocation") + text(reply, "errors", "local_removal")}
+		err = &ownerError{code: text(reply, "errors", "cloud_revocation") + text(reply, "errors", "local_removal")}
 	}
 	if err != nil {
 		return fail("this machine could not be removed from the account (%s); its service is stopped. Check the network and run: %s uninstall", code(err), m.command())

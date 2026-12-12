@@ -37,8 +37,10 @@ another account, or a token reaching a machine.
   as bash would, splitting cmd's first at each `&` and `|`, so they miss cmd's
   `^` escapes, `%` variables and words after a `#` or backtick, PowerShell's
   backtick escapes, aliases, variables, `-EncodedCommand`, empty, padded and
-  unknown switches, and a script sent to `powershell`, `pwsh` or `cmd` on
-  stdin. Rules are a guard against mistakes, not against a determined user.
+  unknown switches, a pipe such as `Get-Process om | Stop-Process`, a drive
+  root written as a one-letter `/x`, which reads as a switch (`rm -rf /c`), and a
+  script sent to `powershell`, `pwsh` or `cmd` on stdin. Rules are a guard
+  against mistakes, not against a determined user.
 - **Logs.** A machine signs its records with its device key. A Full access
   session can use that key, so a valid signature names the machine, not the
   person. Output, what is typed in a terminal and the files a session reads or

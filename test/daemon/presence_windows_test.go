@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,9 +13,11 @@ import (
 
 // The test process stands in for om's supervisor: it runs in a job of its own that allows
 // breakaway, as the supervisor's does, so the daemons it runs start Core out of that job even
-// where the job around the tests allows none, as a CI runner's.
+// where the job around the tests allows none, as a CI runner's. Its name is testJob.
+var testJob = fmt.Sprintf(`Local\om-daemon-test-%d`, os.Getpid())
+
 func init() {
-	job, err := windows.CreateJobObject(nil, nil)
+	job, err := windows.CreateJobObject(nil, windows.StringToUTF16Ptr(testJob))
 	if err == nil {
 		limit := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
 		limit.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_BREAKAWAY_OK

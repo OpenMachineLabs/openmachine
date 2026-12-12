@@ -1,6 +1,4 @@
-//go:build !windows
-
-package linux
+package headless
 
 import (
 	"encoding/json"
@@ -156,10 +154,8 @@ func (m *machine) approved() error {
 // kind has no supervisor to start it again.
 func (m *machine) connected() error {
 	for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(time.Second) {
-		if m.rec.Service == "shell" && m.daemonPID() == 0 {
-			if err := m.start(); err != nil {
-				return fail("the daemon could not be started (%v). Run: om up", err)
-			}
+		if err := m.revive(); err != nil {
+			return err
 		}
 		reason := m.disconnected()
 		if reason == "" {
@@ -221,14 +217,18 @@ func (m *machine) login(connection map[string]any, key, name string) error {
 		return refused("the sign-in", err)
 	}
 	if result["status"] == "pending" {
-		fmt.Fprintf(m.out, "Open this link in a browser to connect this machine:\n  %s\n", text(result, "verification_uri"))
+		m.signIn(text(result, "verification_uri"))
 	}
 	return nil
 }
 
 // refused is the line for an owner's refusal of what om was doing: Cloud's
-// code for a key is shown as it is.
+// code for a key is shown as it is, and its whole message for a key of a
+// mode the platform does not admit.
 func refused(what string, err error) error {
+	if oe := (*ownerError)(nil); errors.As(err, &oe) && oe.code == "key_mode" && oe.message != "" {
+		return &failure{line: oe.message, whole: true}
+	}
 	switch c := code(err); c {
 	case "key_invalid", "key_platform", "native_device_limit", "native_login_settled":
 		return fail("the key was refused (%s). Create a new key in the Console and run the command again.", c)
@@ -309,8 +309,8 @@ func (m *machine) status(asJSON bool) error {
 		state, line = "removed", "Removed from the account. Run: om up"
 	case remote == "pairing_required":
 		state, line = "signed_out", "Signed out. Run: om up"
-	case m.daemonPID() == 0: // the daemon opens its socket only once a device exists
-		state, line = "not_running", "Not running. Run: om up"
+	case !m.running(): // the daemon opens its socket only once a device exists
+		state, line = "not_running", m.notRunning()
 	default:
 		switch m.disconnected() {
 		case "":
@@ -341,20 +341,14 @@ func (m *machine) status(asJSON bool) error {
 				fmt.Fprintf(m.out, "%s: %s\n", item[0], item[1])
 			}
 		}
+		for _, note := range m.notes() {
+			fmt.Fprintln(m.out, note)
+		}
 	}
 	if state != "connected" {
 		return &failure{} // the state line said it
 	}
 	return nil
-}
-
-// coreVersion is the installed Core's version, "" when Core does not answer.
-func (m *machine) coreVersion() string {
-	reply, err := m.manage("", "status")
-	if err != nil {
-		return ""
-	}
-	return text(reply, "product_version")
 }
 
 // logout signs out; the device stays registered.
@@ -364,7 +358,7 @@ func (m *machine) logout() error {
 		return refused("reading the sign-in", err)
 	}
 	if unread := text(snapshot, "errors", "account"); unread != "" { // such as Cloud out of reach: nothing says it is signed out
-		return refused("reading the sign-in", &ownerError{unread})
+		return refused("reading the sign-in", &ownerError{code: unread})
 	}
 	action := map[string]string{"active": "sign-out", "pending": "cancel-login"}[text(snapshot, "account", "status")]
 	if action != "" {

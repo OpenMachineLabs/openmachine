@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""List the license of every third-party Go module om links, every locked Python package and every part Core's
-payload builds or ships, from their own license texts, metadata and build inputs, and fail on GPL, AGPL, an unknown
-license or a list that differs from THIRD_PARTY_LICENSES.md. Needs Go and both lock files installed in the running
-Python: `--write` rewrites the list.
+"""List the license of every third-party Go module om links, every locked Python package, every part Core's
+payload builds or ships and every package of om's bash on Windows, from their own license texts, metadata and build
+inputs, and fail on GPL outside that bash, a GNU-licensed bash package without the source of its version, AGPL,
+an unknown license or a list that differs from THIRD_PARTY_LICENSES.md. Needs Go and both lock files installed in the running Python: `--write` rewrites the list.
 """
 
 import argparse
@@ -17,12 +17,17 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 NOTICES = ROOT / "THIRD_PARTY_LICENSES.md"
 LOCKS = ("device/requirements.lock", "requirements.lock")
-PERMISSIVE = {"Apache-2.0", "MIT", "MIT-0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "PSF-2.0"}
-# Weak-copyleft parts shipped unmodified with their notices; anything else outside PERMISSIVE fails.
-EXCEPTIONS = {"pathspec": {"MPL-2.0"}, "bubblewrap": {"LGPL-2.0-or-later"}, "glibc": {"LGPL-2.1-or-later"}}
+PERMISSIVE = {"Apache-2.0", "MIT", "MIT-0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "PSF-2.0", "Zlib"}
+# Parts shipped unmodified with their notices under one more license each; anything else outside PERMISSIVE fails.
+EXCEPTIONS = {"pathspec": {"MPL-2.0"}, "bubblewrap": {"LGPL-2.0-or-later"}, "glibc": {"LGPL-2.1-or-later"},
+              "openssh": {"LicenseRef-OpenSSH"}}
 # Core's Linux payload builds bubblewrap from source, linked statically with the build host's libcap and glibc
 # (scripts/build_runtime_payload.py); those two have no pinned version.
 BUILT = (("bubblewrap", "LGPL-2.0-or-later"), ("glibc", "LGPL-2.1-or-later"), ("libcap", "BSD-3-Clause OR GPL-2.0-only"))
+# om's bash on Windows (scripts/bash-inputs.json) ships packages under GNU licenses unmodified, as separate programs,
+# each with the source archive of its version.
+GNU = {"GPL-2.0-only", "GPL-2.0-or-later", "GPL-3.0-only", "GPL-3.0-or-later", "LGPL-2.1-only", "LGPL-2.1-or-later",
+       "LGPL-3.0-or-later", "GFDL-1.3-or-later"}
 TEXTS = (  # Each license's own wording. The GNU licenses by their upper-case titles: each names the others in prose.
     ("AGPL", r"(?-i:GNU AFFERO GENERAL PUBLIC LICENSE)"),
     ("LGPL", r"(?-i:GNU (LESSER|LIBRARY) GENERAL PUBLIC LICENSE)"),
@@ -167,8 +172,8 @@ def permitted(expression: str, allowed: set[str]) -> bool:
         return False
 
 
-def refusals(name: str, expression: str) -> list[str]:
-    allowed = PERMISSIVE | EXCEPTIONS.get(name, set())
+def refusals(name: str, expression: str, allowed: set[str] = PERMISSIVE) -> list[str]:
+    allowed = allowed | EXCEPTIONS.get(name, set())
     return [] if permitted(expression, allowed) else [f"{name}: {expression} is not an allowed license"]
 
 
@@ -182,12 +187,35 @@ def built() -> dict[tuple[str, str], str]:
             for version in versions for name, expression in BUILT}
 
 
+def bash_inputs() -> dict:
+    return json.loads((ROOT / "scripts/bash-inputs.json").read_text())
+
+
+def bash() -> dict[tuple[str, str], str]:
+    found = bash_inputs()
+    return {(item["name"], item["version"]): item["license"]
+            for item in (*found["portable_git"]["packages"], *found["packages"])}
+
+
+def unsourced() -> list[str]:
+    """Each bash package under a GNU license without the source archive of its version (named <source>-<version>),
+    and each listed archive no package names."""
+    found = bash_inputs()
+    packages = [*found["portable_git"]["packages"], *found["packages"]]
+    errors = [f"{item['name']}: list the source of {item['version']} in scripts/bash-inputs.json" for item in packages
+              if refusals(item["name"], item["license"]) and
+              (item.get("source") not in found["sources"] or not item["source"].endswith("-" + item["version"]))]
+    errors += [f"{name}: no bash package names this source" for name in
+               set(found["sources"]) - {item.get("source") for item in packages}]
+    return errors
+
+
 def runtimes() -> list[str]:
     found = {(target["python"]["build"], target["python"]["version"]) for target in inputs().values()}
     return [f"- python-build-standalone {build}, CPython {version}" for build, version in sorted(found)]
 
 
-def render(go: dict, python: dict[str, dict], source: dict) -> str:
+def render(go: dict, python: dict[str, dict], source: dict, shell: dict) -> str:
     lines = ["## Go modules linked into `om` on macOS, Linux and Windows", ""]
     lines += [f"- `{path}` {version} ({found})" for (path, version), found in sorted(go.items())]
     for lock, packages in python.items():
@@ -196,6 +224,8 @@ def render(go: dict, python: dict[str, dict], source: dict) -> str:
     lines += ["", "## Built into Core's Linux payload: bubblewrap from source, linked statically with the build host's "
               "libcap and glibc", ""]
     lines += [f"- `{name}` {version} ({found})" for (name, version), found in sorted(source.items())]
+    lines += ["", "## om's bash on Windows: Portable Git and MSYS2 packages, shipped unmodified as separate programs", ""]
+    lines += [f"- `{name}` {version} ({found})" for (name, version), found in sorted(shell.items())]
     lines += ["", "## Python runtimes in Core's payload", "",
               "PSF-2.0 for CPython; the licenses of the libraries each bundles ship inside it, unchecked here.", ""]
     lines += runtimes()
@@ -209,14 +239,17 @@ def main(argv: list[str] | None = None) -> int:
     go = go_modules()
     python = {lock: python_packages(lock) for lock in LOCKS}
     source = built()
+    shell = bash()
     errors = [error for (path, _), found in go.items() for error in refusals(path, found)]
     errors += [error for packages in python.values() for (name, _), found in packages.items()
                for error in refusals(name, found)]
     errors += [error for (name, _), found in source.items() for error in refusals(name, found)]
+    errors += [error for (name, _), found in shell.items() for error in refusals(name, found, PERMISSIVE | GNU)]
+    errors += unsourced()
     head, marker, _ = NOTICES.read_text().partition("<!-- generated by scripts/check_licenses.py -->\n")
     if not marker:
         errors.append("THIRD_PARTY_LICENSES.md has lost its generated-list marker")
-    expected = head + marker + render(go, python, source)
+    expected = head + marker + render(go, python, source, shell)
     if args.write and marker:
         NOTICES.write_text(expected)
     elif NOTICES.read_text() != expected:

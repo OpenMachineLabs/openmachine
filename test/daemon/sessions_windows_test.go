@@ -204,9 +204,15 @@ func TestWindowsSessions(t *testing.T) {
 			t.Fatal(err)
 		}
 		fmt.Fprintln(c, "status")
-		var reply struct{ Blocked *string }
+		var reply struct {
+			Blocked    *string
+			KeepOnline *bool `json:"keep_online"`
+		}
 		err = json.NewDecoder(c).Decode(&reply)
 		c.Close()
+		if reply.KeepOnline == nil {
+			t.Error("status lost the machine settings when a file was blocked")
+		}
 		if err != nil || reply.Blocked == nil || *reply.Blocked != appControl {
 			t.Errorf("status's blocked = %v, %v; want %q", reply.Blocked, err, appControl)
 		}

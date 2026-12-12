@@ -35,12 +35,8 @@ var hardwareID string
 // accountHome, set only by test builds (-ldflags -X main.accountHome=...), replaces the home the user database names.
 var accountHome string
 
-// platform runs a command only this platform's om has, and reports false for any other;
-// platformUsage lists those commands.
-var (
-	platform      = func([]string) (int, bool) { return 0, false }
-	platformUsage string
-)
+// platform runs a command only this platform's om has, and reports false for any other.
+var platform = func([]string) (int, bool) { return 0, false }
 
 func main() {
 	if hardwareID != "" {
@@ -120,6 +116,6 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "usage: om daemon -core-python PATH [-core-state DIR] [-core-config FILE]\n       om proxy [-state DIR] HOST\n"+
 		"       om git-credential get|store|erase\n       om github pr create|view|list ... | ci [REF]\n"+
 		"       om memory brief|guide|record|propose|mark|get|query|groups|group|forget|restore|sync|export|view|setup ...\n"+
-		"       om skills add|list|show|update|rollback|remove|disable|enable|sync|recover|draft|approve|reject ..."+platformUsage)
+		"       om skills add|list|show|update|rollback|remove|disable|enable|sync|recover|draft|approve|reject ...")
 	os.Exit(2)
 }

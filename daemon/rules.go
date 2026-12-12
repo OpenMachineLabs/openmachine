@@ -1174,11 +1174,25 @@ func holds(p Pattern, c *command) bool {
 		}
 	}
 	for _, alts := range p.W[1:] {
-		if !slices.ContainsFunc(c.tidied, func(w string) bool { return token(alts, w, c.windows) }) {
+		if !slices.ContainsFunc(alts, func(alt string) bool {
+			for k, w := range c.tidied {
+				// On Windows a word that is / and one letter is a switch (rd /s), never a drive's root.
+				flag := c.windows && k > 0 && len(c.words[k]) == 2 && c.words[k][0] == '/' && isLetter(c.words[k][1])
+				if !(flag && driveRoot(alt)) && alternative(alt, w, c.windows) {
+					return true
+				}
+			}
+			return false
+		}) {
 			return false
 		}
 	}
 	return true
+}
+
+// driveRoot reports whether alt names a drive's root: C:, C:\ or C:/.
+func driveRoot(alt string) bool {
+	return len(alt) >= 2 && len(alt) <= 3 && isLetter(alt[0]) && alt[1] == ':' && (len(alt) == 2 || alt[2] == '\\' || alt[2] == '/')
 }
 
 // held reports whether a pattern of list holds c and none of its exceptions does.

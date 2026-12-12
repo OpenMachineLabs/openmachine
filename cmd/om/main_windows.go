@@ -6,21 +6,25 @@ import (
 	"path/filepath"
 
 	"github.com/OpenMachineLabs/openmachine/daemon"
+	"github.com/OpenMachineLabs/openmachine/headless"
 )
 
-// On Windows om pty-host holds a terminal's pseudo console for the daemon, and
-// om screen reads and drives the desktop for agents.
+// The desktop and terminal host run here. Other Windows commands belong to headless.
 func init() {
+	daemon.Offered = headless.Offered
 	platform = func(args []string) (int, bool) {
-		switch {
-		case len(args) > 0 && args[0] == "pty-host":
-			return daemon.PtyHost(args[1:]), true
-		case len(args) > 0 && args[0] == "screen":
-			return daemon.Screen(args[1:], os.Stdout, os.Stderr), true
+		if len(args) > 0 {
+			switch args[0] {
+			case "pty-host":
+				return daemon.PtyHost(args[1:]), true
+			case "screen":
+				return daemon.Screen(args[1:], os.Stdout, os.Stderr), true
+			case "daemon", "proxy", "git-credential", "github", "memory", "skills":
+				return 0, false
+			}
 		}
-		return 0, false
+		return headless.Main(args, os.Stdout, os.Stderr), true
 	}
-	platformUsage = "\n       om screen status|windows|shot [ID]|press ID TEXT|click ID X Y|key ID KEY...|type ID TEXT"
 }
 
 // self is the om.exe on PATH, which the commands om memory and om skills print, memory sync

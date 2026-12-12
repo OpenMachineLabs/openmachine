@@ -1,6 +1,6 @@
 # om
 
-`om` (`cmd/om`, packages `daemon/` and `linux/`) is the program on each
+`om` (`cmd/om`, packages `daemon/` and `headless/`) is the program on each
 machine. It joins the private network with the [network library](../connector),
 holds this machine's authority from Cloud, serves OM SSH and runs every command
 through Core's access launcher. On a Mac the app runs its daemon as the user's
@@ -390,21 +390,22 @@ while `om memory sync` is on ([Sync](#sync)).
   undisputed, most general first: those that hold on any machine, this
   computer's, then the project's. Those for one kind of work (`workload`)
   are counted by kind, with the query that lists what holds for a task of
-  that kind. Then, under a head that says a line with an ID is data, the other
+  that kind; those that do not fit are named by topic, with the query that
+  reads one. Then, under a head that says a line with an ID is data, the other
   conclusions, its group's other projects' among them. Each is one line, while
   they fit, with the query that reads the rest. It counts other machines'
-  conclusions in one line, then lists the five newest notes; how many runs
-  there are and the GPU-hours they record, with the newest baseline or adopted run of
-  each task, workload and metric; how many runs were rejected or failed, with
-  the newest three; and how many conclusions wait for the person's yes. In a
-  place of no project it lists what names no project, and counts what
-  `no-project` keeps in one line.
+  conclusions in one line, and how many conclusions wait for the person's
+  yes. In a place of no project it lists what names no project, and counts
+  what `no-project` keeps in one line.
   It then names up to three skills worth drafting from the notes there, or
   in any project the draft that waits for the person's answer, and the last
-  eight workloads noted there ([Skills](#skills)); none in a temporary folder. It ends with how to keep
-  what the turn settles and how to search for more. When not all fits, the
-  closing lines and the person's decisions go in first, the other conclusions
-  last; a line of `om`'s own may be cut.
+  eight workloads noted there ([Skills](#skills)); none in a temporary folder.
+  It counts the runs, the GPU-hours they record and those baseline or adopted,
+  and how many were rejected or failed, each with its query; then it lists the
+  five newest notes. It ends with how to keep what the turn settles and how to
+  search for more. When not all fits, the closing lines and the person's
+  decisions go in first, the other conclusions last; a line may be cut, the
+  notes' first.
 - A note may say what kind of task it was and how it ended: `workload`, a
   name of 1 to 64 of `a-z`, `0-9`, `_` and `-` that later notes of that kind
   reuse, as a decision for that kind does; `outcome`, one of `verified`,
@@ -816,7 +817,7 @@ daemon's socket; only `om uninstall` deletes their files.
   that ID first, and continues it until the owner ends it. Core and device
   identity end every operation they admit, so none blocks a later one.
 - **Trust.** A release runs only after its pointer and manifest verify against
-  the release public key `om` carries (`linux/update.go`) and its archive
+  the release public key `om` carries (`headless/update.go`) and its archive
   matches the manifest's SHA-256. `scripts/install.sh` carries the hashes of
   the release it installs and runs nothing that does not match. A release
   already unpacked and verified in `om`'s state, as by an interrupted install
@@ -894,11 +895,43 @@ first key after the window leaves the front. `press`, `click`, `key` and
 Windows drops input to it, and with `shot ID` a window that is not responding.
 While an administrator prompt waits, only `status` and `windows` work.
 
+### A Windows PC
+
+Open Machine installs into `%ProgramFiles%\OpenMachine` for the signed-in
+account, which must approve the one administrator prompt itself: from the
+Console's PowerShell line (`scripts/install.ps1` with a key) or from the
+installer. `om`'s commands are Linux's, plus `om set keep-online
+on|off`. In a terminal that is not elevated, `om update` asks the running
+daemon, which runs elevated, to update.
+
+- **Running.** The scheduled task `\OpenMachine\om` starts
+  `omw.exe supervise` at the account's sign-in, unlock and connect, and every
+  5 minutes; the supervisor restarts the daemon, waiting longer each time. A PC is online only while
+  the account is signed in. An elevated `om status` says when the task is off
+  or missing, and an elevated `om up` repairs it.
+- **Keep online.** On by default: a plugged-in PC never sleeps, and turning it
+  off restores the earlier setting. When someone changes that setting, keep
+  online turns off and `om status` says so. If Windows refuses to restore
+  the timeout, `om` keeps the saved value. Retry `om set keep-online off`
+  or, if uninstall stopped there, run the uninstaller again.
+- **Updates.** A newer release's installer runs only once it is verified as on
+  [Linux](#linux); `install.ps1` carries the hash of the one it installs.
+  Running programs keep their version, which is deleted once nothing uses it.
+- **Uninstall.** In Settings › Apps, or `om uninstall`. It first removes the
+  PC from the account, and changes nothing when Cloud cannot be reached.
+  Memory and skills in `~/.openmachine` stay.
+- **For agents.** The shell is bash. Run PowerShell as
+  `powershell -NoProfile -Command '…'` and cmd as `cmd //c …`, a `.bat` too.
+  `MSYS_NO_PATHCONV=1` keeps a `/x` argument as it is. `python` may be the
+  Microsoft Store's stub, which only opens the Store. A server that listens on
+  `127.0.0.1` raises no firewall prompt. `explorer.exe <path>` opens a window
+  that someone at the PC can drag files into.
+
 ## Test
 
 ```bash
-go test ./...                          # om, with stub Core, device identity and systemd for linux/
-python -m unittest discover -s test/linux -p 'test_install_script.py'
+go test ./...                          # om, with stub Core, device identity and systemd for headless/
+python -m unittest discover -s test/headless -p 'test_install_script.py'
 node --test test/verifier/verify-logs.test.mjs
 ```
 
@@ -908,7 +941,11 @@ The session tests run two daemons over the Headscale and DERP of the
 with `TS_DISABLE_FEATURE=useproxy`, `OM_BASH` set to Git for Windows' folder
 and `OM_CORE_PYTHON` to a venv's Python with Core installed. The session tests
 there use the real profile and `%ProgramFiles%\OpenMachine\om.exe`, so they
-skip on a PC where Open Machine is installed. `om screen`'s desktop tests show
+skip on a PC where Open Machine is installed. The `om update` and keep-online
+tests need an elevated `go test`; the keep-online test changes the PC's sleep
+setting, then restores it.
+
+`om screen`'s desktop tests show
 windows, lock the screen and show an administrator prompt, so they run only
 with `OM_DESKTOP=1`. Start unlocked, in an elevated foreground Git Bash on
 the test PC. Windows may show a background program's prompt only as a

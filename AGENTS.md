@@ -10,11 +10,11 @@ checks and pull requests.
 
 | Path | Contents |
 | --- | --- |
-| `cmd/om`, `daemon/`, `linux/` | `om`: [docs/om.md](docs/om.md) |
+| `cmd/om`, `daemon/`, `headless/` | `om`: [docs/om.md](docs/om.md) |
 | `device/` | Device identity: [docs/device.md](docs/device.md) |
 | `access/` | Core: the Python package `openmachine_access`, its access launcher and its management (below) |
 | `connector/` | The network library, a Go module of its own: [connector/README.md](connector/README.md) |
-| `test/` | Go tests in `test/daemon` and `test/linux`, device identity in `test/device`, the wire vectors in `test/vectors` and the log verifier's test in `test/verifier`, Core's layers as [test/README.md](test/README.md) says |
+| `test/` | Go tests in `test/daemon` and `test/headless`, device identity in `test/device`, the wire vectors in `test/vectors` and the log verifier's test in `test/verifier`, Core's layers as [test/README.md](test/README.md) says |
 | `scripts/` | The bundle and Core payload builds, the install script, the log verifier, the repository, license and sign-off checks, Core's test runner and pre-merge gate |
 | `.github/` | Issue and PR templates, labels and CI workflows |
 
