@@ -192,7 +192,7 @@ type viewer struct {
 	reading  bool            // the keys scroll the right pane, not the list
 	zoom     bool            // the right pane at full width, without the list
 	props    bool            // properties shown
-	hideOld  bool            // only files in use shown: no replaced, superseded or archived file, nor events
+	hideOld  bool            // hide replaced, superseded and archived files
 	query    string          // the search: words, "a phrase", key:value or [key:value], each after - to leave out
 	hintAt   [4]int          // the search hints as drawn: from and to column, first row, how many
 	typing   bool            // keys go to the search
@@ -340,7 +340,7 @@ func (v *viewer) files(key string) (found []*doc, use, all int) {
 		if inUse(d) {
 			use++
 		}
-		if !v.hideOld || inUse(d) {
+		if !v.hideOld || !old(d) {
 			found = append(found, d)
 		}
 	}
@@ -494,7 +494,7 @@ func (v *viewer) hints() (string, []hint) {
 	count, first := map[string]int{}, map[string]*doc{}
 	var found []string
 	for _, d := range v.all {
-		if v.hideOld && !inUse(d) {
+		if v.hideOld && old(d) {
 			continue
 		}
 		seen := map[string]bool{}
@@ -978,7 +978,7 @@ func (v *viewer) follow(d *doc) {
 // clearing the search when it hides d.
 func (v *viewer) jump(d *doc) {
 	v.open[d.domain], v.open[d.domain+"/"+folderOf(d)] = true, true
-	if !inUse(d) {
+	if old(d) {
 		v.hideOld = false
 	}
 	for _, clear := range []bool{false, true} {

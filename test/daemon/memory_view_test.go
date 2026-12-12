@@ -481,7 +481,7 @@ func (v *viewTerm) quit() int {
 }
 
 // A view left open reads the store again when a file is written or forgotten, and keeps the
-// file the person reads while it is in use. Old files and events show only after h.
+// file the person reads while it is in use. Events stay visible when old files are hidden.
 func TestMemoryViewReadsAgain(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
@@ -492,14 +492,17 @@ func TestMemoryViewReadsAgain(t *testing.T) {
 	m.new(memDoc(memConclusion, `evidence: ["`+note+`"]`), "propose")
 	v.screen("2 in use ·", "c copy", note, "evidence for  ● asr-batch-size")
 	m.ok("", "forget", note, "--author", "person", "--reason", "it named a private host")
-	// Forgotten, the note is old: it leaves the list, and h shows it again with its event.
-	v.screen("1 in use · 3 in all · 1 project", "c copy", "evidence forgotten", "!▾ records")
+	// The forgotten note leaves the list. Its event appears immediately.
+	v.screen("1 in use · 3 in all · 1 project", "c copy", "evidence forgotten", "!▾ records", "▾ events")
 	v.send("\x1b")
 	v.screen("h show old", "!old shown")
 	v.send("h")
 	v.screen("1 in use · 3 in all · 1 project · old shown", "h hide old", "▾ records", "▾ events")
 	v.send("h")
-	v.screen("h show old", "!old shown", "!▾ records", "!▾ events")
+	v.screen("h show old", "!old shown", "!▾ records", "▾ events")
+	v.send("/kind:ev")
+	v.screen(`kind:"event"`, "1 file matches")
+	v.send("\x1b")
 	if code := v.quit(); code != 0 {
 		t.Errorf("om memory view: exit %d, %q", code, v.errs.String())
 	}
@@ -514,9 +517,9 @@ func TestMemoryViewOldLink(t *testing.T) {
 	m.new(memDoc(memConclusion, `claim: "Batch 20 is the largest that fits."`), "propose", "--supersede", old, "--reason", "r")
 	m.in("scratch")
 	m.new("", "mark", "archive", m.new(memDoc(memConclusion, `topic: "t"`), "propose"), "--author", "a", "--reason", "r")
-	// A project with only old files is listed, and counted, once h shows them.
+	// The archive event keeps the project visible even with its conclusion hidden.
 	v := memView(t, m, 110, 30)
-	v.screen("~/.openmachine/memory", "1 in use · 4 in all · 1 project", "!▸ scratch")
+	v.screen("~/.openmachine/memory", "1 in use · 4 in all · 2 projects", "▸ scratch", "!old shown")
 	v.send("h")
 	v.screen("1 in use · 4 in all · 2 projects · old shown", "▸ scratch")
 	v.send("h/Batch\r")
@@ -530,7 +533,7 @@ func TestMemoryViewOldLink(t *testing.T) {
 	}
 	// A narrow window drops the store's path before the counts.
 	v = memView(t, m, 60, 20)
-	v.screen("1 in use · 4 in all · 1 project", "!~/.openmachine/memory")
+	v.screen("1 in use · 4 in all · 2 projects", "!~/.openmachine/memory")
 	if code := v.quit(); code != 0 {
 		t.Errorf("om memory view: exit %d, %q", code, v.errs.String())
 	}
