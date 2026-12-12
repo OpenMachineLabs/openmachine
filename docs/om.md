@@ -910,6 +910,13 @@ and `OM_CORE_PYTHON` to a venv's Python with Core installed. The session tests
 there use the real profile and `%ProgramFiles%\OpenMachine\om.exe`, so they
 skip on a PC where Open Machine is installed. `om screen`'s desktop tests show
 windows, lock the screen and show an administrator prompt, so they run only
-with `OM_DESKTOP=1`, elevated in a window in front on a signed-in desktop of a
-test PC, with someone to unlock the screen: Windows shows a background
-program's administrator prompt only as a flashing taskbar button.
+with `OM_DESKTOP=1`. Start unlocked, in an elevated foreground Git Bash on
+the test PC. Windows may show a background program's prompt only as a
+flashing taskbar button.
+
+```bash
+OM_DESKTOP=1 go test -count=1 -v ./test/daemon -run '^TestScreen(Prompt)?$'
+```
+
+When the lock test asks for an unlock, unlock the screen within five
+minutes. Leave the administrator prompt for the test to dismiss.
