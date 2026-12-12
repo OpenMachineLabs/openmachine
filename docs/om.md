@@ -297,9 +297,9 @@ while `om memory sync` is on ([Sync](#sync)).
   properties, its text and its links, to the files it names and
   from the files that name it, in a key or as an ID in their text; a link to a
   file that is missing says `missing`. A click or `l` follows a link and
-  backspace comes back; `?` lists the keys. It lists the files in use, and `h`
-  adds those replaced, superseded or archived, and the events; its counts say
-  how many files are in use and, when some are old, how many in all. While a
+  backspace comes back. `?` lists the keys. The view shows files in use and
+  events by default. Press `h` to include replaced, superseded or archived
+  files. Events count toward the total only. While a
   project is in a group, the first row, `Groups`, opens a page that lists each
   group and its projects as `groups` does, and the page of a project's folder
   names its groups with their other projects, or says `no group` or `alone`. A
