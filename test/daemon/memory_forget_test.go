@@ -291,11 +291,15 @@ func TestMemoryRestore(t *testing.T) {
 		t.Errorf("the restore holds %q", b)
 	}
 	v := memView(t, m, 110, 30)
-	// An event is old: a search finds it once h shows old files.
-	v.send("/" + twice + "\r")
-	v.screen("0 in use · 2 in all", "Only old files; h shows them")
-	v.send("h\x1b[B")
+	// A replaced record stays hidden, but both events are visible without h.
+	v.send("/id:" + replaced + "\r")
+	v.screen("0 in use · 1 in all", "Only old files; h shows them")
+	v.send("\x1b/" + twice + "\r")
+	v.screen("0 in use · 2 in all", "archives  ● archive")
+	v.send("\x1b[B")
 	v.screen("undone by  ● restore")
+	v.send("l\x1b[B\r")
+	v.screen("archives  ● archive", "!old shown")
 	v.send("q")
 	// Archived again, it is archived; forgotten, the restore keeps its effect.
 	archive(current)
