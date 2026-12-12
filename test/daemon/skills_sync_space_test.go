@@ -314,6 +314,7 @@ func TestSkillsJoiningATeam(t *testing.T) {
 	n := skNetwork(t)
 	a := n.a
 	pdf := a.added("pdf", "# PDF\n")
+	n.settle() // Let the first sync record this version before proposing a change to it.
 	a.write("src/held/SKILL.md", skMD("held", skFinding1))
 	a.ok("", "add", a.path("src/held"), "--yes", "--version", a.version(a.ok("", "add", a.path("src/held"))))
 	a.write("src/pdf/SKILL.md", skMD("pdf", skFinding1))
