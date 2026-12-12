@@ -881,7 +881,9 @@ daemon, which runs elevated, to update.
   or missing, and an elevated `om up` repairs it.
 - **Keep online.** On by default: a plugged-in PC never sleeps, and turning it
   off restores the earlier setting. When someone changes that setting, keep
-  online turns off and `om status` says so.
+  online turns off and `om status` says so. If Windows refuses to restore
+  the timeout, `om` keeps the saved value. Retry `om set keep-online off`
+  or, if uninstall stopped there, run the uninstaller again.
 - **Updates.** A newer release's installer runs only once it is verified as on
   [Linux](#linux); `install.ps1` carries the hash of the one it installs.
   Running programs keep their version, which is deleted once nothing uses it.
