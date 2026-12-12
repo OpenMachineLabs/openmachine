@@ -863,7 +863,39 @@ Full access only: a Read only or Workspace key is refused, never converted.
   SYSTEM own it.
 - **SSH.** `ssh_config` names the root `%ProgramFiles%\OpenMachine\om.exe`,
   written with `/`, and its own files as `~/…`, which Windows OpenSSH reads.
-  The card names Windows and adds a Shell and a Tips line.
+  The card names Windows and adds a Shell, a Tips and a Screen line.
+- **Blocked files.** When Smart App Control or an App Control policy blocks a
+  file a session's program loads or starts, that session's stderr says so,
+  once per file, if the program still runs when `om` reads the block. `om`
+  learns of each block from Code Integrity's event 3077 and skips Windows'
+  own policies and other accounts' programs. The socket's `status` reply
+  gives the last such line as `blocked`, or null.
+
+### om screen
+
+`om screen` lets an agent read and drive the signed-in desktop. It never acts
+on Windows' own security windows: the administrator prompt, the UAC settings,
+SmartScreen and Windows Security, nor on a window whose program it cannot read.
+
+| Command | Does | While locked |
+| --- | --- | --- |
+| `om screen status` | The screen's state, and whether an administrator prompt waits | Works |
+| `om screen windows` | Visible windows, front first: ID, PID, program, size, title | Works |
+| `om screen shot [ID] > shot.png` | A PNG of the whole screen, or of one window | One window only |
+| `om screen press ID TEXT` | Presses the window's standard button with that text | Works |
+| `om screen click ID X Y` | Clicks at X, Y of the window's shot | Refused |
+| `om screen key ID KEY…` | Presses keys such as `enter`, `esc`, `f5`, `ctrl+s`, `alt+f4` | Refused |
+| `om screen type ID TEXT` | Types the text | Refused |
+
+Coordinates are the screen's own pixels. A click holds the button for 80 ms
+so an app that polls for input can see it. Check the result before repeating
+an action. `click`, `key` and `type` first bring
+the window to the front, and send nothing when Windows keeps it behind or
+hidden, or when another window covers a click's point; `key` stops at the
+first key after the window leaves the front. `press`, `click`, `key` and
+`type` refuse a window that runs as administrator while `om` does not, as
+Windows drops input to it, and with `shot ID` a window that is not responding.
+While an administrator prompt waits, only `status` and `windows` work.
 
 ### A Windows PC
 
@@ -914,3 +946,16 @@ there use the real profile and `%ProgramFiles%\OpenMachine\om.exe`, so they
 skip on a PC where Open Machine is installed. The `om update` and keep-online
 tests need an elevated `go test`; the keep-online test changes the PC's sleep
 setting, then restores it.
+
+`om screen`'s desktop tests show
+windows, lock the screen and show an administrator prompt, so they run only
+with `OM_DESKTOP=1`. Start unlocked, in an elevated foreground Git Bash on
+the test PC. Windows may show a background program's prompt only as a
+flashing taskbar button.
+
+```bash
+OM_DESKTOP=1 go test -count=1 -v ./test/daemon -run '^TestScreen(Prompt)?$'
+```
+
+When the lock test asks for an unlock, unlock the screen within five
+minutes. When the prompt test asks, dismiss its administrator prompt with No.

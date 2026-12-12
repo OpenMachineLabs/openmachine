@@ -108,6 +108,7 @@ func (c Core) session(r coreRequest, tty *pty, stdio [3]*os.File) (*launched, er
 	argv := c.argv("session", "--control-handle", handle(client), "--bash", c.Bash)
 	inherit := []syscall.Handle{syscall.Handle(client)}
 	var cmd *exec.Cmd
+	stderr := stdio[2]
 	if tty == nil {
 		io.WriteString(stdio[2], notice)
 		cmd = exec.Command(argv[0], argv[1:]...)
@@ -123,6 +124,7 @@ func (c Core) session(r coreRequest, tty *pty, stdio [3]*os.File) (*launched, er
 				f.Close()
 			}
 		}()
+		stderr = ends[1]
 		io.WriteString(ends[1], notice)
 		self, err := os.Executable()
 		if err != nil {
@@ -164,10 +166,16 @@ func (c Core) session(r coreRequest, tty *pty, stdio [3]*os.File) (*launched, er
 			windows.CloseHandle(process)
 		}
 	}
+	var unwatch func()
+	if err == nil {
+		if unwatch, err = watchSession(job, stderr); err != nil {
+			windows.CloseHandle(process)
+		}
+	}
 	if err != nil {
 		return nil, &coreDenied{"launch_unverified", fmt.Sprintf("the command Core started could not be opened (%v); it may be running in its lifetime", err), "effect_unknown"}
 	}
-	return &launched{process}, nil
+	return &launched{process, unwatch}, nil
 }
 
 // controlPipe returns om's end of a new duplex pipe of one instance that

@@ -13,6 +13,7 @@ import (
 const usage = `usage: om up [-key KEY | -key-file FILE] [-name NAME]
        om down
        om status [-json]
+       om screen status|windows|shot [ID]|press ID TEXT|click ID X Y|key ID KEY...|type ID TEXT
        om logout
        om update
        om set auto-update on|off

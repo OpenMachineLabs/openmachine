@@ -9,10 +9,11 @@
 //	om git-credential get|store|erase
 //	om github pr create|view|list ... | ci [REF]
 //	om memory brief|guide|record|propose|mark|get|query|groups|group|forget|restore|sync|export|view|setup ...
+//	om screen status|windows|shot [ID]|press ID TEXT|click ID X Y|key ID KEY...|type ID TEXT   (Windows)
 //
 // The daemon takes its state and the Connector's identity from HOME. On
 // Linux every other command is the headless product's; on Windows the daemon
-// starts om pty-host for each terminal.
+// starts om pty-host for each terminal, and om screen drives the desktop.
 package main
 
 import (
