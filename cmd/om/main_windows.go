@@ -4,23 +4,24 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 
 	"github.com/OpenMachineLabs/openmachine/daemon"
 	"github.com/OpenMachineLabs/openmachine/headless"
 )
 
-// On Windows om pty-host holds a terminal's pseudo console for the daemon,
-// and every command but the ones all platforms share is the headless
-// product's.
+// The desktop and terminal host run here. Other Windows commands belong to headless.
 func init() {
 	daemon.Offered = headless.Offered
 	platform = func(args []string) (int, bool) {
-		if len(args) > 0 && args[0] == "pty-host" {
-			return daemon.PtyHost(args[1:]), true
-		}
-		if len(args) > 0 && slices.Contains([]string{"daemon", "proxy", "git-credential", "github", "memory", "skills"}, args[0]) {
-			return 0, false
+		if len(args) > 0 {
+			switch args[0] {
+			case "pty-host":
+				return daemon.PtyHost(args[1:]), true
+			case "screen":
+				return daemon.Screen(args[1:], os.Stdout, os.Stderr), true
+			case "daemon", "proxy", "git-credential", "github", "memory", "skills":
+				return 0, false
+			}
 		}
 		return headless.Main(args, os.Stdout, os.Stderr), true
 	}

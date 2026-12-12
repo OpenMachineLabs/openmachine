@@ -32,14 +32,20 @@ func Listening(context.Context) ([]Listener, int, int, error) {
 			if strings.HasPrefix(strings.ToLower(path), strings.ToLower(root)+`\`) {
 				continue
 			}
-			l.Name = filepath.Base(path)
-			if ext := filepath.Ext(l.Name); strings.EqualFold(ext, ".exe") {
-				l.Name = strings.TrimSuffix(l.Name, ext)
-			}
+			l.Name = imageName(path)
 		}
 		ls = append(ls, l)
 	}
 	return ls, 49152, 65535, nil
+}
+
+// imageName is an executable's file name without .exe.
+func imageName(path string) string {
+	name := filepath.Base(path)
+	if ext := filepath.Ext(name); strings.EqualFold(ext, ".exe") {
+		name = strings.TrimSuffix(name, ext)
+	}
+	return name
 }
 
 // image is the path of a process's executable, or "" when it is unreadable.

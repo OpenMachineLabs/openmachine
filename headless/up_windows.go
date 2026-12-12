@@ -47,19 +47,28 @@ func (m *machine) notRunning() string {
 	return "om is not running. Sign out of Windows and in again, or run om up in an administrator terminal."
 }
 
-// notes are om status's lines after what it knows of the machine: Smart App
-// Control, a refusing proxy, a changed sleep setting, a failed update and,
-// elevated, a task that is off or missing.
+// notes adds the screen, blocked files and machine settings to om status.
 func (m *machine) notes() []string {
 	var notes []string
 	if line := sacLine(daemon.SmartAppControl()); line != "" {
 		notes = append(notes, line)
 	}
+	if screen, err := daemon.ScreenStatus(); err == nil {
+		notes = append(notes, screen)
+	} else {
+		notes = append(notes, "Windows could not read the screen state: "+err.Error())
+	}
 	var status struct {
 		ProxyDirect string `json:"proxy_direct"`
+		Blocked     string
 	}
-	if b, err := m.ask("status"); err == nil && json.Unmarshal(b, &status) == nil && status.ProxyDirect != "" {
-		notes = append(notes, "Your proxy "+status.ProxyDirect+" refuses connections, so Open Machine connects directly; agents' sessions still use it.")
+	if b, err := m.ask("status"); err == nil && json.Unmarshal(b, &status) == nil {
+		if status.Blocked != "" {
+			notes = append(notes, status.Blocked)
+		}
+		if status.ProxyDirect != "" {
+			notes = append(notes, "Your proxy "+status.ProxyDirect+" refuses connections, so Open Machine connects directly; agents' sessions still use it.")
+		}
 	}
 	if line := daemon.KeepOnlineChanged(m.state); line != "" {
 		notes = append(notes, line)

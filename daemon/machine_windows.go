@@ -70,6 +70,9 @@ func (d *daemon) addStatus(reply map[string]any) {
 	p, _ := readPower(d.state.Dir)
 	reply["keep_online"], reply["update"], reply["smart_app_control"], reply["proxy_direct"] = p.State == "on", update, SmartAppControl(), direct
 	reply["blocked"] = nil
+	if line := LastBlock(); line != "" {
+		reply["blocked"] = line
+	}
 }
 
 // answer starts om update for "update", so an unelevated om update and the
