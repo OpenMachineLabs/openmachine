@@ -276,6 +276,10 @@ class RepositoryChecks(unittest.TestCase):
         self.assertEqual(select_device_jobs("workflow_dispatch", "README.md"), everything)
         self.assertEqual(select_device_jobs("push", "README.md"), everything)  # no readable range
         workflow = (ROOT / ".github/workflows/device.yml").read_text()
+        self.assertNotIn("ready_for_review", workflow)
+        windows = workflow.split("\n  windows:\n")[1].split("\n  verifier:\n")[0]
+        self.assertIn("    runs-on: windows-2025", windows)
+        self.assertIn("      fail-fast: false\n      matrix:\n        suite: [om, package]", windows)
         self.assertIn("    if: always()\n    needs: [changes, go, python, windows, verifier, licenses, pin]\n", workflow)
         self.assertIn('test "$CHANGES" = success', workflow)
         for job in DEVICE_JOBS:
