@@ -440,6 +440,9 @@ func TestWindowsUpdate(t *testing.T) {
 
 	publish(good[:])
 	run("setup", installing, failed)
+	if line := headless.UpdateFailure(p.state(), "0.3.20"); line+"\n" != failed || headless.UpdateFailure(p.state(), "0.3.21") != "" {
+		t.Fatalf("installer failure readback: %q", line)
+	}
 	run("", installing, "")
 	args, _ := os.ReadFile(filepath.Join(stubs, "setup"))
 	job, _ := os.ReadFile(filepath.Join(stubs, "setup-job"))

@@ -3,6 +3,7 @@ package headless
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 
 	"github.com/OpenMachineLabs/openmachine/daemon"
 	"golang.org/x/sys/windows"
@@ -51,7 +52,9 @@ func (m *machine) notRunning() string {
 func (m *machine) addSettings(reply map[string]any) {
 	daemon.PowerStatus(m.state, reply)
 	reply["smart_app_control"] = daemon.SmartAppControl()
-	reply["origin"] = m.rec.Release.Server
+	if server, err := url.Parse(m.rec.Release.Server); err == nil && server.Scheme == "https" && server.User == nil && server.Host != "" {
+		reply["origin"] = "https://" + server.Host
+	}
 	reply["auto_update"] = m.rec.AutoUpdate
 }
 
@@ -81,7 +84,7 @@ func (m *machine) notes() []string {
 	if line := daemon.KeepOnlineChanged(m.state); line != "" {
 		notes = append(notes, line)
 	}
-	if line := m.lastUpdate(); line != "" {
+	if line := UpdateFailure(m.state, m.rec.Release.Version); line != "" {
 		notes = append(notes, line)
 	}
 	if elevated() {

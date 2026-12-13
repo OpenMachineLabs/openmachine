@@ -20,6 +20,9 @@ import (
 // is none. cmd/om sets it to the headless product's, which verifies it.
 var Offered func() (string, error)
 
+// UpdateFailure supplies the same installer result om status prints.
+var UpdateFailure func(state string) string
+
 // offer is the newer release Offered last returned.
 var offer struct {
 	sync.Mutex
@@ -68,6 +71,11 @@ func (d *daemon) addStatus(reply map[string]any) {
 		direct = p
 	}
 	reply["update"], reply["proxy_direct"] = update, direct
+	if UpdateFailure != nil {
+		if line := UpdateFailure(d.state.Dir); line != "" {
+			reply["update_error"] = line
+		}
+	}
 	reply["origin"], reply["auto_update"] = d.id.Origin, autoUpdate(d.state.Dir)
 	PowerStatus(d.state.Dir, reply)
 	reply["smart_app_control"] = SmartAppControl()
