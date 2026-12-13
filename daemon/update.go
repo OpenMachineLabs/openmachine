@@ -42,16 +42,25 @@ func AutoUpdate(ctx context.Context, state string, refused <-chan struct{}, open
 		if !pending {
 			continue
 		}
-		var headless struct {
-			AutoUpdate bool `json:"auto_update"`
-		}
-		if b, err := readPrivate(state, "headless.json", maxState); err != nil || json.Unmarshal(b, &headless) != nil || !headless.AutoUpdate {
+		if on := autoUpdate(state); on == nil || !*on {
 			pending = false
 		} else if !open() {
 			pending = false
 			start()
 		}
 	}
+}
+
+// autoUpdate returns nil when the installed preference is unknown.
+func autoUpdate(state string) *bool {
+	var headless struct {
+		AutoUpdate *bool `json:"auto_update"`
+	}
+	b, err := readPrivate(state, "headless.json", maxState)
+	if err != nil || json.Unmarshal(b, &headless) != nil {
+		return nil
+	}
+	return headless.AutoUpdate
 }
 
 // StartUpdate starts this binary's `om update` in its own session: the update

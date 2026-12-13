@@ -3,6 +3,7 @@ package headless
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 
 	"github.com/OpenMachineLabs/openmachine/daemon"
 	"golang.org/x/sys/windows"
@@ -47,6 +48,14 @@ func (m *machine) notRunning() string {
 	return "om is not running. Sign out of Windows and in again, or run om up in an administrator terminal."
 }
 
+// addSettings makes local controls available before the daemon has a device.
+func (m *machine) addSettings(reply map[string]any) {
+	daemon.WindowsSettings(m.state, reply)
+	if server, err := url.Parse(m.rec.Release.Server); err == nil && server.Scheme == "https" && server.User == nil && server.Host != "" {
+		reply["origin"] = "https://" + server.Host
+	}
+}
+
 // notes adds the screen, blocked files and machine settings to om status.
 func (m *machine) notes() []string {
 	var notes []string
@@ -73,7 +82,7 @@ func (m *machine) notes() []string {
 	if line := daemon.KeepOnlineChanged(m.state); line != "" {
 		notes = append(notes, line)
 	}
-	if line := m.lastUpdate(); line != "" {
+	if line := UpdateFailure(m.state, m.rec.Release.Version); line != "" {
 		notes = append(notes, line)
 	}
 	if elevated() {

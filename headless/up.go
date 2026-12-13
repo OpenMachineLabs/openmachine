@@ -330,8 +330,10 @@ func (m *machine) status(asJSON bool) error {
 		if v.Policy != nil {
 			mode = v.Policy.Mode
 		}
-		b, _ := json.Marshal(map[string]any{"state": state, "name": name, "alias": alias, "user": m.user, "account": account,
-			"permission": mode, "version": m.rec.Release.Version})
+		reply := map[string]any{"state": state, "name": name, "alias": alias, "user": m.user, "account": account,
+			"permission": mode, "version": m.rec.Release.Version}
+		m.addSettings(reply)
+		b, _ := json.Marshal(reply)
 		fmt.Fprintf(m.out, "%s\n", b)
 	} else {
 		fmt.Fprintln(m.out, line)
