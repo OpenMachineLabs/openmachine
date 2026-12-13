@@ -36,3 +36,5 @@ func (m *machine) notes() []string { return nil }
 func (m *machine) signIn(link string) {
 	fmt.Fprintf(m.out, "Open this link in a browser to connect this machine:\n  %s\n", link)
 }
+
+func (m *machine) addSettings(map[string]any) {}

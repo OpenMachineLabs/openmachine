@@ -47,6 +47,14 @@ func (m *machine) notRunning() string {
 	return "om is not running. Sign out of Windows and in again, or run om up in an administrator terminal."
 }
 
+// addSettings makes local controls available before the daemon has a device.
+func (m *machine) addSettings(reply map[string]any) {
+	daemon.PowerStatus(m.state, reply)
+	reply["smart_app_control"] = daemon.SmartAppControl()
+	reply["origin"] = m.rec.Release.Server
+	reply["auto_update"] = m.rec.AutoUpdate
+}
+
 // notes adds the screen, blocked files and machine settings to om status.
 func (m *machine) notes() []string {
 	var notes []string

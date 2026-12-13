@@ -860,7 +860,9 @@ Full access only: a Read only or Workspace key is refused, never converted.
   elsewhere. `om` stops with a line that says how to repair it when another
   account can change a state folder. The daemon's socket is a pipe whose name
   is in the state file `pipe`; a client uses it only when Administrators or
-  SYSTEM own it.
+  SYSTEM own it. Its `status` and `om status -json` expose the Cloud origin,
+  auto-update preference, plugged-in sleep setting and policy, and Smart App
+  Control state. Unknown preferences are not switches set to off.
 - **SSH.** `ssh_config` names the root `%ProgramFiles%\OpenMachine\om.exe`,
   written with `/`, and its own files as `~/…`, which Windows OpenSSH reads.
   The card names Windows and adds a Shell, a Tips and a Screen line.

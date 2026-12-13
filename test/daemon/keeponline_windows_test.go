@@ -2,7 +2,9 @@ package daemon
 
 import (
 	"encoding/json"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"testing"
@@ -144,6 +146,19 @@ func TestKeepOnlineWatch(t *testing.T) {
 	if status["keep_online"] != true {
 		t.Fatalf("status: %s", reply)
 	}
+	if status["origin"] != srv.URL || status["auto_update"] != nil || status["power_managed"] != false {
+		t.Fatalf("settings without an install: %s", reply)
+	}
+	for _, value := range []string{"true", "false", "null", "bad"} {
+		if err := os.WriteFile(filepath.Join(dir, "headless.json"), []byte(`{"auto_update":`+value+`}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		reply, err := daemon.Ask(dir, "status")
+		var got map[string]any
+		if err != nil || json.Unmarshal(reply, &got) != nil || got["auto_update"] != map[string]any{"true": true, "false": false}[value] {
+			t.Fatalf("auto_update %s: %v %s", value, err, reply)
+		}
+	}
 	setBatterySleep(t, onBattery+60)
 	time.Sleep(2 * time.Second)
 	if line := daemon.KeepOnlineChanged(dir); line != "" || pluggedSleep(t) != 0 {
@@ -153,6 +168,10 @@ func TestKeepOnlineWatch(t *testing.T) {
 	waitFor(t, 10*time.Second, "keep online turned off", func() bool {
 		return daemon.KeepOnlineChanged(dir) == "Plugged-in sleep was changed to 10 minutes, so keep online is off."
 	})
+	reply, err = daemon.Ask(dir, "status")
+	if err != nil || json.Unmarshal(reply, &status) != nil || status["keep_online"] != false || status["power_changed"] != daemon.KeepOnlineChanged(dir) {
+		t.Fatalf("changed sleep setting: %v %s", err, reply)
+	}
 	if pluggedSleep(t) != 600 {
 		t.Fatalf("the person's setting was not kept: %d", pluggedSleep(t))
 	}

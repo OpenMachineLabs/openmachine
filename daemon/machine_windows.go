@@ -67,8 +67,10 @@ func (d *daemon) addStatus(reply map[string]any) {
 	if p := RefusingProxy(); p != "" {
 		direct = p
 	}
-	p, _ := readPower(d.state.Dir)
-	reply["keep_online"], reply["update"], reply["smart_app_control"], reply["proxy_direct"] = p.State == "on", update, SmartAppControl(), direct
+	reply["update"], reply["proxy_direct"] = update, direct
+	reply["origin"], reply["auto_update"] = d.id.Origin, autoUpdate(d.state.Dir)
+	PowerStatus(d.state.Dir, reply)
+	reply["smart_app_control"] = SmartAppControl()
 	reply["blocked"] = nil
 	if line := LastBlock(); line != "" {
 		reply["blocked"] = line
@@ -242,10 +244,27 @@ func SetKeepOnline(dir string, on bool) (string, error) {
 	return "This PC stays online while plugged in: its plugged-in sleep is now Never.", nil
 }
 
+// PowerStatus adds the plugged-in sleep settings to status, also before the
+// first sign-in when no daemon pipe exists. A damaged record is not "off".
+func PowerStatus(dir string, reply map[string]any) {
+	p, err := readPower(dir)
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		reply["keep_online"] = p.State == "on"
+		if p.Changed != nil {
+			reply["power_changed"] = p.changedLine()
+		}
+	}
+	reply["power_managed"] = managed()
+}
+
 // KeepOnlineChanged is the line while someone's change of the
 // plugged-in sleep timeout turned keep online off, else "".
 func KeepOnlineChanged(dir string) string {
 	p, _ := readPower(dir)
+	return p.changedLine()
+}
+
+func (p power) changedLine() string {
 	if p.Changed == nil {
 		return ""
 	}
