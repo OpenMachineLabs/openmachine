@@ -317,10 +317,13 @@ while `om memory sync` is on ([Sync](#sync)).
 - Its search, `/`, matches every word in a file's text, `"a phrase"` as typed,
   and `key:value` or `[key:value]` in a property, where `key:"value"` is that
   value exactly and `[key]` any file with it; `-` before any of them leaves out
-  the files that match. `kind`, `status` and `folder` are what the list shows.
-  Under the box it lists these options, then the keys a word begins or the
-  values of the key it names, with how many files hold each; tab or a click
-  puts one in.
+  the files that match. `kind`, `status` and `folder` are what the list shows,
+  and `since:` (`1h`, `3h`, `today`, `7d`, `all`, or a date `YYYY-MM-DD`)
+  filters by when files were written and lists matches newest first across
+  folders. Under the box it lists these options, then the keys a word begins,
+  `[` properties or the values of the key it names, with how many files hold
+  each among the earlier terms; `↑↓` and the mouse wheel move and scroll through
+  them, and `enter`, `tab` or a click puts one in.
 - Writes fail closed and reads fail open. A write that fails a check, as one
   that holds a secret or a result with no comparable baseline, writes nothing
   and says which check. A file `om` cannot read is skipped with one line on

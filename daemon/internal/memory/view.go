@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/signal"
 	"regexp"
@@ -195,6 +196,9 @@ type viewer struct {
 	hideOld  bool            // hide replaced, superseded and archived files
 	query    string          // the search: words, "a phrase", key:value or [key:value], each after - to leave out
 	hintAt   [4]int          // the search hints as drawn: from and to column, first row, how many
+	hintBox  [4]int          // the search box as drawn: from and to column, top and bottom row
+	hintPick int             // the chosen search hint, or -1 for the input line
+	hintTop  int             // the first search hint shown
 	typing   bool            // keys go to the search
 	popup    string          // "help" or "links"
 	links    []link          // the links popup's
@@ -260,7 +264,7 @@ func newShelf(root string) shelf {
 	v := shelf{store: s, said: warn.String(), domains: s.domains, byID: s.byID, folders: map[string][]*doc{}, lower: map[*doc]string{}, back: map[string][]link{}}
 	docs := slices.DeleteFunc(slices.Clone(s.docs), func(d *doc) bool { return d.bare })
 	slices.SortFunc(docs, func(a, b *doc) int { return strings.Compare(b.stamp(), a.stamp()) })
-	v.all, v.isKey = docs, map[string]bool{"kind": true, "status": true, "folder": true, "id": true}
+	v.all, v.isKey = docs, map[string]bool{"kind": true, "status": true, "folder": true, "id": true, "since": true}
 	for _, d := range docs {
 		for _, key := range d.keys {
 			if !v.isKey[key] {
@@ -400,21 +404,77 @@ func (v *viewer) terms(q string) []term {
 }
 
 func (v *viewer) matches(d *doc, terms []term) bool {
+	now := time.Now()
 	for _, t := range terms {
-		in := strings.Contains(v.lower[d], t.value)
-		if t.key != "" {
+		var in bool
+		switch {
+		case t.key == "since":
+			if t.value == "" {
+				in = true
+			} else if cut, ok := parseSince(t.value, now); ok {
+				dt := docTime(d)
+				in = cut.IsZero() || !dt.IsZero() && !dt.Before(cut)
+			} else {
+				return false
+			}
+		case t.key != "":
 			// A key alone is any file with it, also one whose list is empty.
 			_, has := d.raw[t.key]
 			in = t.value == "" && !t.exact && has || slices.ContainsFunc(held(d, t.key), func(val string) bool {
 				val = strings.ToLower(val)
 				return val == t.value || !t.exact && strings.Contains(val, t.value)
 			})
+		default:
+			in = strings.Contains(v.lower[d], t.value)
 		}
 		if in == t.not {
 			return false
 		}
 	}
 	return true
+}
+
+// docTime returns when d was written: its created field, or the UTC instant in its ID.
+func docTime(d *doc) time.Time {
+	if t, err := time.Parse(time.RFC3339Nano, d.str("created")); err == nil {
+		return t
+	}
+	ts, _, _ := strings.Cut(d.stamp(), "-")
+	t, _ := time.Parse("20060102T150405.000000Z", ts)
+	return t
+}
+
+// parseSince reads a since: value into the earliest time it includes: "all", "today",
+// "yesterday", a duration like 30m, 3h, 7d or 2w, or a date YYYY-MM-DD (optionally with THH:MM).
+func parseSince(val string, now time.Time) (time.Time, bool) {
+	val = strings.ToLower(val)
+	loc := now.Location()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+	switch val {
+	case "all":
+		return time.Time{}, true
+	case "today":
+		return today, true
+	case "yesterday":
+		return today.AddDate(0, 0, -1), true
+	}
+	if len(val) >= 2 && val[0] >= '0' && val[0] <= '9' {
+		unit := map[byte]time.Duration{'m': time.Minute, 'h': time.Hour, 'd': 24 * time.Hour, 'w': 7 * 24 * time.Hour}[val[len(val)-1]]
+		if n, err := strconv.ParseInt(val[:len(val)-1], 10, 64); err == nil && unit > 0 && n > 0 && n <= math.MaxInt64/int64(unit) {
+			return now.Add(-time.Duration(n) * unit), true
+		}
+	}
+	for _, layout := range []string{"2006-01-02", "2006-01-02t15:04"} {
+		if t, err := time.ParseInLocation(layout, val, loc); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// flat reports whether the search shows a newest-first list across folders.
+func flat(terms []term) bool {
+	return slices.ContainsFunc(terms, func(t term) bool { return t.key == "since" && !t.not })
 }
 
 // held are the values d holds under key as a search reads them: how it stands, its kind,
@@ -454,49 +514,111 @@ type hint struct {
 	dot        int // the color of a status's dot, or 0
 }
 
-var searchHints = []hint{
-	{"kind:", "note, task, experiment, conclusion, event", false, 0},
-	{"status:", "adopted, rejected, current, replaced…", false, 0},
-	{"folder:", "the top folder it is in", false, 0},
-	{"author:", "who wrote it", false, 0},
-	{"project:", "the project it is about", false, 0},
-	{"[", "any property, as in [basis:user_stated]", false, 0},
-	{"", "-word leaves out the files with it; \"two words\" is a phrase", false, 0},
-}
+const searchTip = `-term excludes · "a b" phrase · key:"exact"`
+
+var (
+	searchHints = []hint{
+		{"since:", "1h, 3h, today, 7d, all (newest first)", false, 0},
+		{"kind:", "note, task, experiment, conclusion, event", false, 0},
+		{"status:", "current, pending, adopted, failed…", false, 0},
+		{"folder:", "top folder in the list (global, a project)", false, 0},
+		{"author:", "who wrote it", false, 0},
+		{"project:", "project field in the file", false, 0},
+		{"[", "any property: [basis:user_stated] or [key]", false, 0},
+	}
+	sincePresets = [][2]string{
+		{"1h", "last hour"},
+		{"3h", "last 3 hours"},
+		{"6h", "last 6 hours"},
+		{"today", "since midnight"},
+		{"24h", "last 24 hours"},
+		{"7d", "last 7 days"},
+		{"30d", "last 30 days"},
+		{"all", "all files, newest first"},
+	}
+)
 
 // hints are the lines under the search box for the term being typed, with their heading: the
 // options while it is empty, the keys it begins, or the values of the key it names, the most
-// common first, each with the files it would match.
+// common first, each with the files it would match among the earlier terms.
 func (v *viewer) hints() (string, []hint) {
-	lead, word := splitTerm(v.query[typed(v.query):])
+	at := typed(v.query)
+	lead, word := splitTerm(v.query[at:])
 	bracket := strings.HasSuffix(lead, "[")
 	if word == "" && !bracket {
 		return "Search options", searchHints
 	}
 	key, part, named := strings.Cut(strings.ToLower(word), ":")
-	if !named {
-		keys := []string{"kind", "status", "folder", "author", "project", "id"}
-		if bracket {
-			keys = v.keyList
-		}
+	if !named && !bracket {
 		var out []hint
-		for _, k := range keys {
-			if strings.HasPrefix(k, key) {
-				out = append(out, hint{text: k + ":"})
+		for _, h := range searchHints {
+			if k, ok := strings.CutSuffix(h.text, ":"); ok && strings.HasPrefix(k, key) {
+				out = append(out, h)
 			}
+		}
+		if strings.HasPrefix("id", key) {
+			out = append(out, hint{text: "id:", note: "the file's ID"})
 		}
 		return "Keys", out
 	}
-	if !v.isKey[key] {
+	if named && !v.isKey[key] {
 		return "", nil
 	}
+	prior := v.terms(v.query[:at])
+	var eligible []*doc
+	for _, d := range v.all {
+		if !(v.hideOld && old(d)) && v.matches(d, prior) {
+			eligible = append(eligible, d)
+		}
+	}
+	if !named {
+		count := map[string]int{}
+		for _, d := range eligible {
+			for _, k := range d.keys {
+				count[k]++
+			}
+		}
+		var out []hint
+		for _, k := range v.keyList {
+			if count[k] > 0 && strings.HasPrefix(k, key) {
+				out = append(out, hint{text: k + ":", note: plural(count[k], "file")})
+			}
+		}
+		return "Properties", out
+	}
 	part = strings.Trim(part, `"]`)
+	if key == "since" {
+		now := time.Now()
+		var out []hint
+		addPreset := func(val, label string) {
+			cut, ok := parseSince(val, now)
+			if !ok {
+				return
+			}
+			n := 0
+			for _, d := range eligible {
+				dt := docTime(d)
+				if cut.IsZero() || !dt.IsZero() && !dt.Before(cut) {
+					n++
+				}
+			}
+			out = append(out, hint{text: "since:" + val, note: fmt.Sprintf("%-10s %s", plural(n, "file"), label), done: true})
+		}
+		seen := false
+		for _, p := range sincePresets {
+			if strings.Contains(p[0], part) {
+				seen = seen || p[0] == part
+				addPreset(p[0], p[1])
+			}
+		}
+		if part != "" && !seen {
+			addPreset(part, "custom")
+		}
+		return "Values of since", out
+	}
 	count, first := map[string]int{}, map[string]*doc{}
 	var found []string
-	for _, d := range v.all {
-		if v.hideOld && old(d) {
-			continue
-		}
+	for _, d := range eligible {
 		seen := map[string]bool{}
 		for _, val := range held(d, key) {
 			// A value with a quote cannot be written as one, so it is left out.
@@ -521,6 +643,15 @@ func (v *viewer) hints() (string, []hint) {
 		out = append(out, h)
 	}
 	return "Values of " + key, out
+}
+
+// moveHint moves the search box's selection by delta, returning false when no hint is shown.
+func (v *viewer) moveHint(hs []hint, delta int) bool {
+	if v.h <= 10 || len(hs) == 0 {
+		return false
+	}
+	v.hintPick = max(-1, min(len(hs)-1, v.hintPick+delta))
+	return true
 }
 
 // typed is where the term being typed begins: after the last space outside a phrase or
@@ -587,7 +718,28 @@ func (v *viewer) build() {
 		keep = r.id()
 	}
 	v.rows, v.count, v.used, v.total = nil, 0, 0, 0
+	defer func() {
+		if v.sel = slices.IndexFunc(v.rows, func(r row) bool { return r.id() == keep }); v.sel < 0 {
+			v.sel = max(0, slices.IndexFunc(v.rows, func(r row) bool { return r.doc != nil }))
+		}
+	}()
 	all := v.query != ""
+	if terms := v.terms(v.query); flat(terms) {
+		for _, d := range v.all {
+			if !v.matches(d, terms) {
+				continue
+			}
+			v.total++
+			if inUse(d) {
+				v.used++
+			}
+			if !v.hideOld || !old(d) {
+				v.count++
+				v.rows = append(v.rows, row{depth: 0, doc: d})
+			}
+		}
+		return
+	}
 	if len(v.in) > 0 && !all {
 		v.rows = append(v.rows, row{key: groupsKey, n: len(v.in)})
 	}
@@ -617,9 +769,6 @@ func (v *viewer) build() {
 				v.rows = append(v.rows, inner...)
 			}
 		}
-	}
-	if v.sel = slices.IndexFunc(v.rows, func(r row) bool { return r.id() == keep }); v.sel < 0 {
-		v.sel = max(0, slices.IndexFunc(v.rows, func(r row) bool { return r.doc != nil }))
 	}
 }
 
@@ -676,23 +825,44 @@ func (v *viewer) handle(k key) bool {
 			v.endSearch()
 			return true
 		case "enter":
+			if _, hs := v.hints(); v.h > 10 && v.hintPick >= 0 && v.hintPick < len(hs) {
+				v.complete(hs[v.hintPick])
+				break
+			}
 			v.typing = false
 			return true
 		case "backspace":
 			_, size := utf8.DecodeLastRuneInString(v.query)
 			v.query = v.query[:len(v.query)-size]
 		case "up", "down":
-			v.move(map[string]int{"up": -1, "down": 1}[k.name])
+			delta := map[string]int{"up": -1, "down": 1}[k.name]
+			if _, hs := v.hints(); !v.moveHint(hs, delta) {
+				v.move(delta)
+			}
+			return true
+		case "wheelup", "wheeldown":
+			delta := map[string]int{"wheelup": -1, "wheeldown": 1}[k.name]
+			if k.x >= v.hintBox[0] && k.x < v.hintBox[1] && k.y >= v.hintBox[2] && k.y < v.hintBox[3] {
+				if _, hs := v.hints(); v.moveHint(hs, delta) {
+					return true
+				}
+			}
+			if k.x < v.listW {
+				v.move(delta)
+			}
 			return true
 		case "tab":
-			_, hs := v.hints()
-			if i := slices.IndexFunc(hs, func(h hint) bool { return h.text != "" }); i >= 0 {
+			if _, hs := v.hints(); len(hs) > 0 {
+				i := 0
+				if v.h > 10 && v.hintPick >= 0 && v.hintPick < len(hs) {
+					i = v.hintPick
+				}
 				v.complete(hs[i])
 			}
 		case "click":
 			_, hs := v.hints()
-			i := k.y - v.hintAt[2]
-			if k.x < v.hintAt[0] || k.x >= v.hintAt[1] || i < 0 || i >= min(len(hs), v.hintAt[3]) {
+			i := v.hintTop + k.y - v.hintAt[2]
+			if k.x < v.hintAt[0] || k.x >= v.hintAt[1] || k.y < v.hintAt[2] || k.y >= v.hintAt[2]+v.hintAt[3] || i < 0 || i >= len(hs) {
 				return true
 			}
 			v.complete(hs[i])
@@ -702,7 +872,7 @@ func (v *viewer) handle(k key) bool {
 			}
 			v.query += k.name
 		}
-		v.sel = len(v.rows) // so that build chooses the first file
+		v.hintPick, v.hintTop, v.sel = -1, 0, len(v.rows) // so that build chooses the first file
 		v.build()
 	default:
 		return v.key(k)
@@ -718,7 +888,7 @@ func (v *viewer) key(k key) bool {
 	case "?":
 		v.popup = "help"
 	case "/":
-		v.typing = true
+		v.typing, v.hintPick, v.hintTop = true, -1, 0
 	case "esc":
 		switch {
 		case v.zoom:
@@ -1104,7 +1274,7 @@ const bold, underline = "\x1b[1m", "\x1b[4m"
 
 func (v *viewer) draw() string {
 	s := newScreen(v.w, v.h)
-	v.hintAt = [4]int{}
+	v.hintAt, v.hintBox = [4]int{}, [4]int{}
 	if v.w < 30 || v.h < 8 {
 		v.pageW = 0 // so that a drag selects nothing
 		s.put(0, 0, v.w, span{"Make the window larger", ""})
@@ -1136,32 +1306,69 @@ func (v *viewer) draw() string {
 		}
 		where = v.drawPage(s, x, w)
 	}
-	v.drawBars(s, where)
 	switch {
 	case v.typing:
 		heading, hs := v.hints()
+		tip := 0
+		if heading == "Search options" && v.h > 11 {
+			tip = 1
+		}
+		shown := max(0, min(len(hs), v.h-10-tip))
 		extra := 0
-		if len(hs) > 0 {
-			extra = len(hs) + 2
+		if shown > 0 {
+			extra = shown + 2 + tip
 		}
-		x, y, w, h := s.box(70, 4+extra, 2, "Search")
+		x, y, w, h := s.box(74, 4+extra, 2, "Search")
+		v.hintBox = [4]int{x - 2, x + w + 2, y - 1, y + h + 1}
 		s.put(x, y, w, append(append([]span{{"/ ", fg(110)}}, v.styled()...), span{"▏", fg(110)})...)
-		s.put(x, y+1, w, span{plural(v.count, "file") + map[bool]string{true: " matches", false: " match"}[v.count == 1], fg(243)})
-		v.hintAt = [4]int{x - 2, x + w + 2, y + 4, max(0, min(len(hs), h-4))}
-		if len(hs) > 0 && h > 3 {
-			s.put(x, y+3, w, span{heading, bold + fg(245)})
+		matched := plural(v.count, "file") + map[bool]string{true: " matches", false: " match"}[v.count == 1]
+		if v.hideOld && v.total > v.count {
+			matched += fmt.Sprintf(" (%d old hidden · h shows)", v.total-v.count)
 		}
-		for i, hn := range hs[:v.hintAt[3]] {
-			var spans []span
-			if hn.dot != 0 {
-				spans = append(spans, span{"● ", fg(hn.dot)})
+		s.put(x, y+1, w, span{matched, fg(243)})
+		v.hintAt = [4]int{x - 2, x + w + 2, y + 4, shown}
+		if shown == 0 {
+			v.hintPick, v.hintTop = -1, 0
+		} else {
+			if v.hintPick >= len(hs) {
+				v.hintPick = len(hs) - 1
 			}
-			pad := max(1, 18-cells(hn.text))
-			if hn.text == "" {
-				pad = 0
+			if v.hintPick >= 0 {
+				v.hintTop = max(0, min(v.hintTop, v.hintPick), v.hintPick-shown+1)
 			}
-			spans = append(spans, span{hn.text + strings.Repeat(" ", pad), bold + fg(110)}, span{hn.note, fg(246)})
-			s.put(x, y+4+i, w, spans...)
+			v.hintTop = max(0, min(v.hintTop, len(hs)-shown))
+			head := []span{{heading, bold + fg(245)}}
+			if len(hs) > shown {
+				head = append(head, span{fmt.Sprintf("  %d–%d of %d · ↑↓/wheel scroll", v.hintTop+1, v.hintTop+shown, len(hs)), fg(242)})
+			}
+			s.put(x, y+3, w, head...)
+			padW := 0
+			for _, hn := range hs[v.hintTop : v.hintTop+shown] {
+				tw := cells(hn.text)
+				if hn.dot != 0 {
+					tw += 2
+				}
+				padW = max(padW, tw)
+			}
+			padW = min(26, padW+2)
+			for i := 0; i < shown; i++ {
+				idx := v.hintTop + i
+				hn := hs[idx]
+				if idx == v.hintPick {
+					s.fill(x-1, y+4+i, w+2, 1, bg(239))
+				}
+				var spans []span
+				tw := cells(hn.text)
+				if hn.dot != 0 {
+					spans = append(spans, span{"● ", fg(hn.dot)})
+					tw += 2
+				}
+				spans = append(spans, span{hn.text + strings.Repeat(" ", max(1, padW-tw)), bold + fg(110)}, span{hn.note, fg(246)})
+				s.put(x, y+4+i, w, spans...)
+			}
+			if tip > 0 {
+				s.put(x, y+4+shown, w, span{searchTip, fg(242)})
+			}
 		}
 	case v.popup == "help":
 		x, y, w, h := s.box(62, len(help)+4, max(1, (v.h-len(help)-4)/2), "Keys")
@@ -1181,6 +1388,7 @@ func (v *viewer) draw() string {
 			s.put(x, y+1+i, w, append([]span{{fmt.Sprintf("%-14s", l.rel), fg(245)}}, l.file(fg(253))...)...)
 		}
 	}
+	v.drawBars(s, where)
 	return s.String()
 }
 
@@ -1197,7 +1405,7 @@ var help = [][2]string{
 	{"c", "copy the file's text"},
 	{"l", "list the links to and from the file"},
 	{"backspace", "back to the file the link was in"},
-	{"/", "search words, key:value, [key:value], -word"},
+	{"/", "search words, key:value, since:3h, -word"},
 	{"p", "show or hide properties"},
 	{"h", "show or hide old files"},
 	{"z", "full width"},
@@ -1239,8 +1447,19 @@ func (v *viewer) drawList(s *screen, w int) {
 			continue
 		}
 		date := when(r.doc, false)
-		s.put(w-1-cells(date), y, cells(date), span{date, fg(241)})
-		s.put(x, y, w-x-cells(date)-2, span{"● ", fg(hue(r.doc))}, span{label(r.doc), fg(map[bool]int{true: 243, false: 252}[old(r.doc)])})
+		right := cells(date)
+		s.put(w-1-right, y, right, span{date, fg(241)})
+		if r.depth == 0 {
+			if maxTag := min(12, w-right-20); maxTag > 0 {
+				tw := min(cells(r.doc.domain), maxTag)
+				if right > 0 {
+					right++
+				}
+				right += tw
+				s.put(w-1-right, y, tw, span{r.doc.domain, fg(240)})
+			}
+		}
+		s.put(x, y, w-x-right-2, span{"● ", fg(hue(r.doc))}, span{label(r.doc), fg(map[bool]int{true: 243, false: 252}[old(r.doc)])})
 	}
 }
 
@@ -1464,7 +1683,7 @@ func (v *viewer) drawBars(s *screen, where string) {
 	// The projects listed: one with only old files is hidden with them.
 	projects := 0
 	for _, r := range v.rows {
-		if r.depth == 0 && r.key != groupsKey {
+		if r.depth == 0 && r.doc == nil && r.key != groupsKey {
 			projects++
 		}
 	}
@@ -1490,7 +1709,11 @@ func (v *viewer) drawBars(s *screen, where string) {
 	var hints []string
 	switch {
 	case v.typing:
-		hints = []string{"type", "to search", "tab", "complete", "↑↓", "move", "enter", "keep", "esc", "clear"}
+		if v.hintPick >= 0 {
+			hints = []string{"↑↓", "choose", "enter/tab", "pick", "esc", "clear"}
+		} else {
+			hints = []string{"type", "to search", "↑↓", "options", "tab", "complete", "enter", "keep", "esc", "clear"}
+		}
 	case v.popup == "links":
 		hints = []string{"↑↓", "choose", "enter", "open", "esc", "close"}
 	case v.reading || v.zoom:
@@ -1892,6 +2115,9 @@ func keys(s string) ([]key, string) {
 		}
 		r, size := utf8.DecodeRuneInString(s)
 		s = s[size:]
+		if r == '\r' && strings.HasPrefix(s, "\n") {
+			s = s[1:]
+		}
 		if name := byteNames[r]; name != "" {
 			out = append(out, key{name: name})
 		} else if r >= 0x20 && r != utf8.RuneError {

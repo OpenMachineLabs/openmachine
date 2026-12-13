@@ -538,3 +538,111 @@ func TestMemoryViewOldLink(t *testing.T) {
 		t.Errorf("om memory view: exit %d, %q", code, v.errs.String())
 	}
 }
+
+// Search hints scroll and select inside the search box with arrows, wheel, enter and click,
+// count values within earlier terms, note hidden old files, and since: filters by time in a
+// newest-first flat list across folders.
+func TestMemoryViewSearchBoxAndSince(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	now := time.Now().UTC()
+	put := func(domain, folder, prefix string, at time.Time, front, body string) {
+		id := fmt.Sprintf("%s-%s-%08x", prefix, at.Format("20060102T150405.000000Z"), at.UnixNano()&0xffffffff)
+		dir := filepath.Join(m.store, domain, folder)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		doc := fmt.Sprintf("---\nid: %q\ncreated: %q\n%s---\n%s\n", id, at.Format(time.RFC3339Nano), front, body)
+		if err := os.WriteFile(filepath.Join(dir, id+".md"), []byte(doc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("alpha", "records", "NOTE", now.Add(-20*time.Minute), "kind: \"note\"\nauthor: \"claude\"\nproject: \"alpha\"\ntitle: \"Fresh alpha note\"\n", "recent body")
+	put("beta", "knowledge", "K", now.Add(-2*time.Hour), "topic: \"beta-topic\"\nclaim: \"Beta claim.\"\nbasis: \"user_stated\"\nauthor: \"codex\"\nproject: \"beta\"\n", "two hours ago")
+	put("alpha", "records", "NOTE", now.Add(-96*time.Hour), "kind: \"note\"\nauthor: \"claude\"\nproject: \"alpha\"\ntitle: \"Older alpha note\"\n", "four days ago")
+	// An archived conclusion so the search box notes hidden old files.
+	m.in("beta")
+	old := m.new(memDoc(memConclusion, `topic: "old-topic"`), "propose")
+	m.new("", "mark", "archive", old, "--author", "a", "--reason", "r")
+
+	v := memView(t, m, 110, 18)
+	v.screen("3 in use · 5 in all · 2 projects")
+
+	// Arrow keys pick status: then a value via Enter; Up returns to the input line.
+	v.send("/")
+	v.screen("Search options", "since:", "(1 old hidden · h shows)", "↑↓ options")
+	v.send("\x1b[B")
+	v.screen("↑↓ choose", "enter/tab pick")
+	v.send("\x1b[A")
+	v.screen("↑↓ options", "!enter/tab pick")
+	v.send("\x1b[B\x1b[B\x1b[B")
+	v.screen("↑↓ choose", "enter/tab pick")
+	v.send("\r\n") // CRLF counts as one Enter
+	v.screen("Values of status", `status:"note"`, `status:"current"`, "↑↓ options")
+	// Wheel down inside the search box highlights the first value; Tab inserts it and stays open.
+	v.send("\x1b[<65;40;8M\t")
+	v.screen(`/ status:"note" `, "2 files match", "Search options")
+	// Chaining author: counts only files matching status:"note".
+	v.send("author:")
+	v.screen("Values of author", `author:"claude"  2 files`, "!codex")
+	v.send("\x1b[B\r\r")
+	v.screen(`search “status:"note" author:"claude"” · 2 in use`, "!Search options")
+
+	// Long property list under [ scrolls inside the box and a scrolled item can be clicked.
+	v.send("\x1b/[")
+	v.screen("Properties", "↑↓/wheel scroll", "author:")
+	v.send(strings.Repeat("\x1b[B", 15))
+	rows := v.screen("topic:", "type:")
+	for y, row := range rows {
+		if i := strings.Index(row, "topic:"); i >= 0 {
+			v.send(fmt.Sprintf("\x1b[<0;%d;%dM", utf8.RuneCountInString(row[:i])+1, y+1))
+			break
+		}
+	}
+	v.screen(`/ [topic:`, `topic:"beta-topic"`)
+
+	// Resizing to <=10 rows hides hints and resets the selection on the same frame.
+	v.send("\x1b/\x1b[B")
+	v.screen("↑↓ choose")
+	v.resize(110, 10)
+	v.screen("↑↓ options", "!Search options")
+	v.resize(110, 18)
+
+	// since: presets show live counts, filter by time, and list matches newest first across folders.
+	v.send("\x1b/since:")
+	v.screen("Values of since", "since:1h", "since:3h", "since:all")
+	v.send("3h\r")
+	rows = v.screen(`search “since:3h”`, "Fresh alpha note", "beta-topic", "!Older alpha note")
+	list := strings.Join(rows, "\n")
+	if strings.Index(list, "Fresh alpha note") > strings.Index(list, "beta-topic") {
+		t.Errorf("since:3h did not order newest first:\n%s", list)
+	}
+	// since:all includes older files in newest-first flat order; date filtering works.
+	v.send("\x1b/since:all\r")
+	v.screen(`search “since:all”`, "Fresh alpha note", "Older alpha note")
+	cutoff := now.Add(-48 * time.Hour).Local().Format("2006-01-02")
+	v.send("\x1b/since:" + cutoff + "\r")
+	v.screen(`search “since:`+cutoff+`”`, "Fresh alpha note", "!Older alpha note")
+	// Showing old files with h clears the hidden-old note inside search.
+	v.send("\x1b")
+	v.screen("!search “")
+	v.send("h/")
+	v.screen("5 files match", "!old hidden")
+	v.send("\x1b")
+	v.screen("!Search options")
+	v.send("h")
+	v.screen("!old shown")
+
+	// Negation, invalid, leading + and overflowing durations fail closed (also when negated).
+	v.send("/-since:24h\r")
+	v.screen("Older alpha note", "!Fresh alpha note", "!beta-topic")
+	for _, bad := range []string{"since:nope", "since:+3h", "since:20000w", "-since:nope", "-since:20000w"} {
+		v.send("\x1b/" + bad)
+		v.screen("/ "+bad+"▏", "0 files match")
+	}
+
+	v.send("\x1b")
+	if code := v.quit(); code != 0 {
+		t.Errorf("om memory view: exit %d, %q", code, v.errs.String())
+	}
+}
