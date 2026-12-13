@@ -76,9 +76,8 @@ func (d *daemon) addStatus(reply map[string]any) {
 			reply["update_error"] = line
 		}
 	}
-	reply["origin"], reply["auto_update"] = d.id.Origin, autoUpdate(d.state.Dir)
-	PowerStatus(d.state.Dir, reply)
-	reply["smart_app_control"] = SmartAppControl()
+	reply["origin"] = d.id.Origin
+	WindowsSettings(d.state.Dir, reply)
 	reply["blocked"] = nil
 	if line := LastBlock(); line != "" {
 		reply["blocked"] = line
@@ -252,9 +251,11 @@ func SetKeepOnline(dir string, on bool) (string, error) {
 	return "This PC stays online while plugged in: its plugged-in sleep is now Never.", nil
 }
 
-// PowerStatus adds the plugged-in sleep settings to status, also before the
-// first sign-in when no daemon pipe exists. A damaged record is not "off".
-func PowerStatus(dir string, reply map[string]any) {
+// WindowsSettings supplies the same local settings to the pipe and the CLI.
+// Report the updater's actual preference, not the default for a new install.
+func WindowsSettings(dir string, reply map[string]any) {
+	reply["auto_update"] = autoUpdate(dir)
+	reply["smart_app_control"] = SmartAppControl()
 	p, err := readPower(dir)
 	if err == nil || errors.Is(err, os.ErrNotExist) {
 		reply["keep_online"] = p.State == "on"

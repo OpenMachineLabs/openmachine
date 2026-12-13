@@ -50,12 +50,10 @@ func (m *machine) notRunning() string {
 
 // addSettings makes local controls available before the daemon has a device.
 func (m *machine) addSettings(reply map[string]any) {
-	daemon.PowerStatus(m.state, reply)
-	reply["smart_app_control"] = daemon.SmartAppControl()
+	daemon.WindowsSettings(m.state, reply)
 	if server, err := url.Parse(m.rec.Release.Server); err == nil && server.Scheme == "https" && server.User == nil && server.Host != "" {
 		reply["origin"] = "https://" + server.Host
 	}
-	reply["auto_update"] = m.rec.AutoUpdate
 }
 
 // notes adds the screen, blocked files and machine settings to om status.

@@ -149,13 +149,16 @@ func TestKeepOnlineWatch(t *testing.T) {
 	if status["origin"] != srv.URL || status["auto_update"] != nil || status["power_managed"] != false {
 		t.Fatalf("settings without an install: %s", reply)
 	}
-	for _, value := range []string{"true", "false", "null", "bad"} {
-		if err := os.WriteFile(filepath.Join(dir, "headless.json"), []byte(`{"auto_update":`+value+`}`), 0o600); err != nil {
+	for value, want := range map[string]any{
+		`{"auto_update":true}`: true, `{"auto_update":false}`: false,
+		`{}`: nil, `{"auto_update":null}`: nil, `{"auto_update":bad}`: nil,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, "headless.json"), []byte(value), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		reply, err := daemon.Ask(dir, "status")
 		var got map[string]any
-		if err != nil || json.Unmarshal(reply, &got) != nil || got["auto_update"] != map[string]any{"true": true, "false": false}[value] {
+		if err != nil || json.Unmarshal(reply, &got) != nil || got["auto_update"] != want {
 			t.Fatalf("auto_update %s: %v %s", value, err, reply)
 		}
 	}
