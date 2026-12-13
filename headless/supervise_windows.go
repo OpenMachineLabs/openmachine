@@ -87,20 +87,46 @@ func (m *machine) runDaemon() error {
 	return nil
 }
 
-// removeOld removes each version older than this one that no program runs
-// from: renamed to <version>.delete, which Windows refuses while it is in
-// use, then deleted, with any .delete folder left before.
+// Windows can rename a directory containing a running program. It refuses
+// write access to a loaded image even after the loader closes its file.
+// Probe without changing any file. On any error, keep the whole version.
+func unusedVersion(dir string) bool {
+	return filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || !entry.Type().IsRegular() {
+			return err
+		}
+		switch strings.ToLower(filepath.Ext(path)) {
+		case ".exe", ".dll", ".pyd":
+			f, err := os.OpenFile(path, os.O_WRONLY|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+			if err != nil {
+				return err
+			}
+			return f.Close()
+		}
+		return nil
+	}) == nil
+}
+
+// removeOld retires idle versions and finishes interrupted deletions.
 func (m *machine) removeOld() {
 	versions := filepath.Dir(filepath.Dir(m.bundle))
 	mine := filepath.Base(filepath.Dir(m.bundle))
 	entries, _ := os.ReadDir(versions)
 	for _, e := range entries {
-		path := filepath.Join(versions, e.Name())
-		if versionForm.MatchString(e.Name()) && newer(mine, e.Name()) && os.Rename(path, path+".delete") == nil {
-			path += ".delete"
+		version, pending := strings.CutSuffix(e.Name(), ".delete")
+		if !e.IsDir() || !newer(mine, version) {
+			continue
 		}
-		if strings.HasSuffix(path, ".delete") {
-			os.RemoveAll(path)
+		path := filepath.Join(versions, version)
+		retired := path + ".delete"
+		if !pending && (!unusedVersion(path) || os.Rename(path, retired) != nil) {
+			continue
+		}
+		// A program could have started between the probe and the rename.
+		if unusedVersion(retired) {
+			os.RemoveAll(retired)
+		} else if !pending {
+			os.Rename(retired, path)
 		}
 	}
 }
