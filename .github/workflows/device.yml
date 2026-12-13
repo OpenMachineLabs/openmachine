@@ -8,7 +8,7 @@ name: device
 # and every selected job passed.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened]
   push:
     branches: [main]
   workflow_dispatch:
@@ -167,9 +167,13 @@ jobs:
   # The tests' daemons start network nodes, which take om's proxy only in a process started with
   # TS_DISABLE_FEATURE=useproxy, as om's must be.
   windows:
-    name: windows
+    name: windows (${{ matrix.suite }})
     needs: changes
     if: needs.changes.outputs.windows == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [om, package-and-skills]
     runs-on: windows-2025
     timeout-minutes: 40
     defaults:
@@ -187,38 +191,44 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+          # Only om populates the shared Go cache, after the tests have built.
+          cache: ${{ matrix.suite == 'om' }}
           cache-dependency-path: go.sum
       # build_bash.py needs 3.14's zstd; set up first, so 3.12 stays python.
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         id: py314
+        if: matrix.suite == 'package-and-skills'
         with:
           python-version: "3.14"
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.12"
       - name: Vet and build om
+        if: matrix.suite == 'om'
         run: |
           go vet ./...
           go build ./cmd/om
       - name: Restore pinned Headscale and DERP
+        if: matrix.suite == 'om'
         id: tailnet-bin
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/bin
           key: tailnet-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/device.yml', 'go.mod') }}
       - name: Install pinned Headscale and DERP
-        if: steps.tailnet-bin.outputs.cache-hit != 'true'
+        if: matrix.suite == 'om' && steps.tailnet-bin.outputs.cache-hit != 'true'
         env:
           CGO_ENABLED: "0"
         run: |
           GOBIN="$RUNNER_TEMP/bin" go install github.com/juanfont/headscale/cmd/headscale@v0.29.8
           GOBIN="$RUNNER_TEMP/bin" go install "tailscale.com/cmd/derper@$(go list -m -f '{{.Version}}' tailscale.com)"
-      - name: Install Core for om's session tests
+      - name: Install Core for sessions and packaging
         run: |
           python -m venv "$RUNNER_TEMP/core"
           "$RUNNER_TEMP/core/Scripts/python.exe" -m pip install -r requirements.lock
           "$RUNNER_TEMP/core/Scripts/python.exe" -m pip install --no-deps --no-build-isolation .
       - name: Build om's Windows folders
+        if: matrix.suite == 'package-and-skills'
         env:
           PY314: ${{ steps.py314.outputs.python-path }}
         run: |
@@ -229,19 +239,25 @@ jobs:
           "$RUNNER_TEMP/core/Scripts/python.exe" scripts/build_runtime_payload.py --target windows-x86_64 --wheel "$(ls "$RUNNER_TEMP"/wheel/*.whl)" --requirements requirements.lock --commit "$GITHUB_SHA" --output "$out/core" --cache "$RUNNER_TEMP/inputs"
           "$PY314" scripts/build_bash.py --output "$out/bash" --cache "$RUNNER_TEMP/inputs"
       - name: Test om's Windows folders
+        if: matrix.suite == 'package-and-skills'
         env:
           OM_WINDOWS_BUILD: ${{ runner.temp }}/build
         run: python -m unittest -v test/headless/test_windows_build.py
-      # The session tests run om's two daemons over a real Headscale and DERP, with Core.
+      # Many skills tests set process-wide Git variables and cannot use t.Parallel.
+      # Give them the other runner. One pattern and complementary filters cover ./...
+      # including new tests. The session tests stay with Headscale, DERP and Core.
       - name: Test om
+        timeout-minutes: 25
         env:
           OM_HEADSCALE: ${{ runner.temp }}/bin/headscale.exe
           OM_DERPER: ${{ runner.temp }}/bin/derper.exe
           OM_CORE_PYTHON: ${{ runner.temp }}/core/Scripts/python.exe
-        run: go test -count=1 -parallel 8 -timeout 20m ./...
+        run: go test -v -count=1 -parallel 8 -timeout 20m ${{ matrix.suite == 'om' && '-skip' || '-run' }} '^TestSkills' ./...
       - name: Test Core
+        if: matrix.suite == 'package-and-skills'
         run: python scripts/run_tests.py --full
       - name: Test device identity
+        if: matrix.suite == 'package-and-skills'
         run: |
           python -m pip install -r device/requirements.lock
           python -m unittest discover -s test/device -p 'test_*.py'

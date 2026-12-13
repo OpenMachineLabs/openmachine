@@ -193,7 +193,7 @@ class RepositoryChecks(unittest.TestCase):
         connector = (ROOT / ".github/workflows/connector.yml").read_text()
         self.assertNotIn("go test", quality)
         # Not a required check: a path filter cannot strand a required status.
-        self.assertIn("  pull_request:\n    types: [opened, synchronize, reopened, ready_for_review]\n"
+        self.assertIn("  pull_request:\n    types: [opened, synchronize, reopened]\n"
                       "    paths:\n      - \"connector/**\"\n      - \".github/workflows/connector.yml\"\n", connector)
         self.assertIn("  push:\n    branches: [main]\n    paths:", connector)
         self.assertNotIn("edited", connector)
@@ -276,6 +276,11 @@ class RepositoryChecks(unittest.TestCase):
         self.assertEqual(select_device_jobs("workflow_dispatch", "README.md"), everything)
         self.assertEqual(select_device_jobs("push", "README.md"), everything)  # no readable range
         workflow = (ROOT / ".github/workflows/device.yml").read_text()
+        self.assertNotIn("ready_for_review", workflow)
+        windows = workflow.split("\n  windows:\n")[1].split("\n  verifier:\n")[0]
+        self.assertIn("    runs-on: windows-2025", windows)
+        self.assertIn("      fail-fast: false\n      matrix:\n        suite: [om, package-and-skills]", windows)
+        self.assertIn("${{ matrix.suite == 'om' && '-skip' || '-run' }} '^TestSkills' ./...", windows)
         self.assertIn("    if: always()\n    needs: [changes, go, python, windows, verifier, licenses, pin]\n", workflow)
         self.assertIn('test "$CHANGES" = success', workflow)
         for job in DEVICE_JOBS:
