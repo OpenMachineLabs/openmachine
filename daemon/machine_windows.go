@@ -20,6 +20,9 @@ import (
 // is none. cmd/om sets it to the headless product's, which verifies it.
 var Offered func() (string, error)
 
+// UpdateFailure supplies the same installer result om status prints.
+var UpdateFailure func(state string) string
+
 // offer is the newer release Offered last returned.
 var offer struct {
 	sync.Mutex
@@ -67,8 +70,14 @@ func (d *daemon) addStatus(reply map[string]any) {
 	if p := RefusingProxy(); p != "" {
 		direct = p
 	}
-	p, _ := readPower(d.state.Dir)
-	reply["keep_online"], reply["update"], reply["smart_app_control"], reply["proxy_direct"] = p.State == "on", update, SmartAppControl(), direct
+	reply["update"], reply["proxy_direct"] = update, direct
+	if UpdateFailure != nil {
+		if line := UpdateFailure(d.state.Dir); line != "" {
+			reply["update_error"] = line
+		}
+	}
+	reply["origin"] = d.id.Origin
+	WindowsSettings(d.state.Dir, reply)
 	reply["blocked"] = nil
 	if line := LastBlock(); line != "" {
 		reply["blocked"] = line
@@ -242,10 +251,29 @@ func SetKeepOnline(dir string, on bool) (string, error) {
 	return "This PC stays online while plugged in: its plugged-in sleep is now Never.", nil
 }
 
+// WindowsSettings supplies the same local settings to the pipe and the CLI.
+// Report the updater's actual preference, not the default for a new install.
+func WindowsSettings(dir string, reply map[string]any) {
+	reply["auto_update"] = autoUpdate(dir)
+	reply["smart_app_control"] = SmartAppControl()
+	p, err := readPower(dir)
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		reply["keep_online"] = p.State == "on"
+		if p.Changed != nil {
+			reply["power_changed"] = p.changedLine()
+		}
+	}
+	reply["power_managed"] = managed()
+}
+
 // KeepOnlineChanged is the line while someone's change of the
 // plugged-in sleep timeout turned keep online off, else "".
 func KeepOnlineChanged(dir string) string {
 	p, _ := readPower(dir)
+	return p.changedLine()
+}
+
+func (p power) changedLine() string {
 	if p.Changed == nil {
 		return ""
 	}

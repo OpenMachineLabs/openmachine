@@ -99,7 +99,7 @@ func (m *machine) update() error {
 		b, _ := json.Marshal(lastUpdate{Version: version, Code: exit.ExitCode()})
 		os.MkdirAll(m.path("updates"), 0o700)
 		replace(m.path(`updates\last.json`), b, 0o600)
-		return whole(m.lastUpdate())
+		return whole(UpdateFailure(m.state, current.Version))
 	}
 	if err != nil {
 		return fail("the installer of %s could not start (%v). Run: om update", version, err)
@@ -136,15 +136,15 @@ func canLeaveJob() bool {
 	return limits.BasicLimitInformation.LimitFlags&windows.JOB_OBJECT_LIMIT_BREAKAWAY_OK != 0
 }
 
-// lastUpdate is the line for the last update while its installer failed, else "".
-func (m *machine) lastUpdate() string {
+// UpdateFailure reports the last failed installer while it is newer than current.
+func UpdateFailure(state, current string) string {
 	var last lastUpdate
-	b, err := os.ReadFile(m.path(`updates\last.json`))
-	if err != nil || json.Unmarshal(b, &last) != nil || !newer(last.Version, m.rec.Release.Version) {
+	b, err := os.ReadFile(filepath.Join(state, `updates\last.json`))
+	if err != nil || json.Unmarshal(b, &last) != nil || !newer(last.Version, current) {
 		return "" // an installer since installed it, or a newer one
 	}
 	return fmt.Sprintf("Open Machine %s did not install (installer exit code %d); %s keeps running. Run om update again.",
-		last.Version, last.Code, m.rec.Release.Version)
+		last.Version, last.Code, current)
 }
 
 // askUpdate asks the daemon to start om update and prints the release the

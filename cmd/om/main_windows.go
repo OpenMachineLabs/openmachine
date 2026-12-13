@@ -12,6 +12,7 @@ import (
 // The desktop and terminal host run here. Other Windows commands belong to headless.
 func init() {
 	daemon.Offered = headless.Offered
+	daemon.UpdateFailure = func(state string) string { return headless.UpdateFailure(state, headless.Version) }
 	platform = func(args []string) (int, bool) {
 		if len(args) > 0 {
 			switch args[0] {
