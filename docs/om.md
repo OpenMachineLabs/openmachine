@@ -320,10 +320,11 @@ while `om memory sync` is on ([Sync](#sync)).
   the files that match. `kind`, `status` and `folder` are what the list shows,
   and `since:` (`1h`, `3h`, `today`, `7d`, `all`, or a date `YYYY-MM-DD`)
   filters by when files were written and lists matches newest first across
-  folders. Under the box it lists these options, then the keys a word begins,
-  `[` properties or the values of the key it names, with how many files hold
-  each among the earlier terms; `↑↓` and the mouse wheel move and scroll through
-  them, and `enter`, `tab` or a click puts one in.
+  folders. Relative times update while the view is open. Use `[since:value]`
+  to search a property named `since`. The box suggests keys and values as you
+  type. Enter `[` to list properties. Counts reflect the preceding terms.
+  Use `↑↓` or the mouse wheel to move through suggestions and `enter`, `tab`
+  or a click to insert one.
 - Writes fail closed and reads fail open. A write that fails a check, as one
   that holds a secret or a result with no comparable baseline, writes nothing
   and says which check. A file `om` cannot read is skipped with one line on

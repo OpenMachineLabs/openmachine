@@ -103,6 +103,7 @@ func (c *command) view() error {
 	defer tick.Stop()
 	pending := "" // the start of a key sequence the next read ends
 	held := false // pending was there at the last tick
+	afterCR := false
 	for dirty := true; ; {
 		cols, rows, err := c.tty.Size()
 		if err != nil {
@@ -128,8 +129,14 @@ func (c *command) view() error {
 			if !open {
 				return nil
 			}
+			// CRLF is one Enter even when the read ends at CR.
+			s := string(b)
+			if afterCR {
+				s = strings.TrimPrefix(s, "\n")
+			}
+			afterCR = strings.HasSuffix(s, "\r")
 			var got []key
-			got, pending = keys(pending + string(b))
+			got, pending = keys(pending + strings.ReplaceAll(s, "\r\n", "\r"))
 			held = false
 			for _, k := range got {
 				if !v.handle(k) {
@@ -137,7 +144,11 @@ func (c *command) view() error {
 				}
 			}
 			dirty = true
-		case <-tick.C:
+		case now := <-tick.C:
+			if ready != nil && !v.refresh.IsZero() && now.After(v.refresh) {
+				v.build()
+				dirty = true
+			}
 			// A lone ESC that nothing followed for a whole tick is the Esc key.
 			if pending == "\x1b" && held {
 				pending, dirty = "", true
@@ -195,6 +206,9 @@ type viewer struct {
 	props    bool            // properties shown
 	hideOld  bool            // hide replaced, superseded and archived files
 	query    string          // the search: words, "a phrase", key:value or [key:value], each after - to leave out
+	filter   []term          // query parsed for the current list and folder pages
+	now      time.Time       // one clock reading for the list and its hints
+	refresh  time.Time       // next time a relative filter or hint can change
 	hintAt   [4]int          // the search hints as drawn: from and to column, first row, how many
 	hintBox  [4]int          // the search box as drawn: from and to column, top and bottom row
 	hintPick int             // the chosen search hint, or -1 for the input line
@@ -264,7 +278,7 @@ func newShelf(root string) shelf {
 	v := shelf{store: s, said: warn.String(), domains: s.domains, byID: s.byID, folders: map[string][]*doc{}, lower: map[*doc]string{}, back: map[string][]link{}}
 	docs := slices.DeleteFunc(slices.Clone(s.docs), func(d *doc) bool { return d.bare })
 	slices.SortFunc(docs, func(a, b *doc) int { return strings.Compare(b.stamp(), a.stamp()) })
-	v.all, v.isKey = docs, map[string]bool{"kind": true, "status": true, "folder": true, "id": true, "since": true}
+	v.all, v.isKey = docs, map[string]bool{"kind": true, "status": true, "folder": true, "id": true}
 	for _, d := range docs {
 		for _, key := range d.keys {
 			if !v.isKey[key] {
@@ -283,6 +297,8 @@ func newShelf(root string) shelf {
 			v.back[id] = append(v.back[id], link{"mentioned in", d, d.id})
 		}
 	}
+	// [since] is a property only when a file has it. Bare since: is always a filter.
+	v.isKey["since"] = true
 	v.table, v.many = s.table()
 	v.in, v.member = s.grouped(), map[string]*doc{}
 	for _, m := range s.memberships() {
@@ -332,12 +348,11 @@ func (v *viewer) styled() []span {
 	return spans
 }
 
-// files are a folder's files that the search and hideOld leave, and of the files the search
+// files are the files that the search and hideOld leave, and of the files the search
 // leaves, how many are in use and how many there are.
-func (v *viewer) files(key string) (found []*doc, use, all int) {
-	terms := v.terms(v.query)
-	for _, d := range v.folders[key] {
-		if !v.matches(d, terms) {
+func (v *viewer) files(docs []*doc) (found []*doc, use, all int) {
+	for _, d := range docs {
+		if !v.matches(d, v.filter) {
 			continue
 		}
 		all++
@@ -357,6 +372,7 @@ func (v *viewer) files(key string) (found []*doc, use, all int) {
 type term struct {
 	key, value string
 	exact, not bool
+	since      *cutoff
 }
 
 // terms reads a search: words, "a phrase", key:value or [key:value], each after - to leave
@@ -398,25 +414,23 @@ func (v *viewer) terms(q string) []term {
 		case bracket && t.key == "", t.key == "" && t.value == "":
 			continue
 		}
+		if t.key == "since" && !bracket {
+			t.since = v.parseSince(t.value)
+		}
 		terms = append(terms, t)
 	}
 	return terms
 }
 
 func (v *viewer) matches(d *doc, terms []term) bool {
-	now := time.Now()
 	for _, t := range terms {
 		var in bool
 		switch {
-		case t.key == "since":
-			if t.value == "" {
-				in = true
-			} else if cut, ok := parseSince(t.value, now); ok {
-				dt := docTime(d)
-				in = cut.IsZero() || !dt.IsZero() && !dt.Before(cut)
-			} else {
+		case t.since != nil:
+			if t.since.invalid {
 				return false
 			}
+			in = v.since(d, t.since)
 		case t.key != "":
 			// A key alone is any file with it, also one whose list is empty.
 			_, has := d.raw[t.key]
@@ -444,37 +458,64 @@ func docTime(d *doc) time.Time {
 	return t
 }
 
-// parseSince reads a since: value into the earliest time it includes: "all", "today",
-// "yesterday", a duration like 30m, 3h, 7d or 2w, or a date YYYY-MM-DD (optionally with THH:MM).
-func parseSince(val string, now time.Time) (time.Time, bool) {
-	val = strings.ToLower(val)
-	loc := now.Location()
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+type cutoff struct {
+	start   time.Time
+	window  time.Duration // nonzero for a rolling window
+	invalid bool          // matches nothing even under negation
+}
+
+func (v *viewer) refreshAt(at time.Time) {
+	if v.refresh.IsZero() || at.Before(v.refresh) {
+		v.refresh = at
+	}
+}
+
+// A file leaves a rolling window just after its timestamp plus the window.
+func (v *viewer) since(d *doc, cut *cutoff) bool {
+	if cut.start.IsZero() {
+		return true
+	}
+	at := docTime(d)
+	if at.IsZero() || at.Before(cut.start) {
+		return false
+	}
+	if cut.window > 0 {
+		v.refreshAt(at.Add(cut.window))
+	}
+	return true
+}
+
+func (v *viewer) parseSince(val string) *cutoff {
+	loc := v.now.Location()
 	switch val {
-	case "all":
-		return time.Time{}, true
-	case "today":
-		return today, true
-	case "yesterday":
-		return today.AddDate(0, 0, -1), true
+	case "", "all":
+		return &cutoff{}
+	case "today", "yesterday":
+		year, month, day := v.now.Date()
+		v.refreshAt(time.Date(year, month, day+1, 0, 0, 0, 0, loc))
+		if val == "yesterday" {
+			day--
+		}
+		return &cutoff{start: time.Date(year, month, day, 0, 0, 0, 0, loc)}
 	}
 	if len(val) >= 2 && val[0] >= '0' && val[0] <= '9' {
 		unit := map[byte]time.Duration{'m': time.Minute, 'h': time.Hour, 'd': 24 * time.Hour, 'w': 7 * 24 * time.Hour}[val[len(val)-1]]
 		if n, err := strconv.ParseInt(val[:len(val)-1], 10, 64); err == nil && unit > 0 && n > 0 && n <= math.MaxInt64/int64(unit) {
-			return now.Add(-time.Duration(n) * unit), true
+			window := time.Duration(n) * unit
+			return &cutoff{start: v.now.Add(-window), window: window}
 		}
 	}
 	for _, layout := range []string{"2006-01-02", "2006-01-02t15:04"} {
 		if t, err := time.ParseInLocation(layout, val, loc); err == nil {
-			return t, true
+			return &cutoff{start: t}
 		}
 	}
-	return time.Time{}, false
+	return &cutoff{invalid: true}
 }
 
 // flat reports whether the search shows a newest-first list across folders.
 func flat(terms []term) bool {
-	return slices.ContainsFunc(terms, func(t term) bool { return t.key == "since" && !t.not })
+	return slices.ContainsFunc(terms, func(t term) bool { return t.since != nil && !t.not })
 }
 
 // held are the values d holds under key as a search reads them: how it stands, its kind,
@@ -587,32 +628,29 @@ func (v *viewer) hints() (string, []hint) {
 		return "Properties", out
 	}
 	part = strings.Trim(part, `"]`)
-	if key == "since" {
-		now := time.Now()
+	if key == "since" && !bracket {
 		var out []hint
 		addPreset := func(val, label string) {
-			cut, ok := parseSince(val, now)
-			if !ok {
+			cut := v.parseSince(val)
+			if cut.invalid {
 				return
 			}
 			n := 0
 			for _, d := range eligible {
-				dt := docTime(d)
-				if cut.IsZero() || !dt.IsZero() && !dt.Before(cut) {
+				if v.since(d, cut) {
 					n++
 				}
 			}
 			out = append(out, hint{text: "since:" + val, note: fmt.Sprintf("%-10s %s", plural(n, "file"), label), done: true})
 		}
-		seen := false
+		// Tab takes the first hint. A complete 4h must win over 24h.
+		if part != "" && !slices.ContainsFunc(sincePresets, func(p [2]string) bool { return p[0] == part }) {
+			addPreset(part, "custom")
+		}
 		for _, p := range sincePresets {
 			if strings.Contains(p[0], part) {
-				seen = seen || p[0] == part
 				addPreset(p[0], p[1])
 			}
-		}
-		if part != "" && !seen {
-			addPreset(part, "custom")
 		}
 		return "Values of since", out
 	}
@@ -713,6 +751,8 @@ func folderOf(d *doc) string {
 // build lays out the list again, keeping the chosen row when it is still there, else
 // choosing the first file.
 func (v *viewer) build() {
+	v.now, v.refresh = time.Now(), time.Time{}
+	v.filter = v.terms(v.query)
 	keep := ""
 	if r := v.row(); r != nil {
 		keep = r.id()
@@ -724,19 +764,12 @@ func (v *viewer) build() {
 		}
 	}()
 	all := v.query != ""
-	if terms := v.terms(v.query); flat(terms) {
-		for _, d := range v.all {
-			if !v.matches(d, terms) {
-				continue
-			}
-			v.total++
-			if inUse(d) {
-				v.used++
-			}
-			if !v.hideOld || !old(d) {
-				v.count++
-				v.rows = append(v.rows, row{depth: 0, doc: d})
-			}
+	if flat(v.filter) {
+		files, used, total := v.files(v.all)
+		v.count, v.used, v.total = len(files), used, total
+		v.rows = make([]row, len(files))
+		for i, d := range files {
+			v.rows[i].doc = d
 		}
 		return
 	}
@@ -748,7 +781,7 @@ func (v *viewer) build() {
 		n, used, total := 0, 0, 0
 		for _, kind := range kinds {
 			key := domain + "/" + kind
-			files, u, a := v.files(key)
+			files, u, a := v.files(v.folders[key])
 			used, total = used+u, total+a
 			if len(files) == 0 {
 				continue
@@ -1323,7 +1356,7 @@ func (v *viewer) draw() string {
 		s.put(x, y, w, append(append([]span{{"/ ", fg(110)}}, v.styled()...), span{"▏", fg(110)})...)
 		matched := plural(v.count, "file") + map[bool]string{true: " matches", false: " match"}[v.count == 1]
 		if v.hideOld && v.total > v.count {
-			matched += fmt.Sprintf(" (%d old hidden · h shows)", v.total-v.count)
+			matched += fmt.Sprintf(" (%d old hidden)", v.total-v.count)
 		}
 		s.put(x, y+1, w, span{matched, fg(243)})
 		v.hintAt = [4]int{x - 2, x + w + 2, y + 4, shown}
@@ -1422,7 +1455,7 @@ func (v *viewer) drawList(s *screen, w int) {
 	}
 	v.top = max(0, min(v.top, len(v.rows)-h))
 	switch {
-	case len(v.rows) > 0:
+	case len(v.rows) > 0 || v.typing && v.total > 0:
 	case v.total > 0:
 		s.put(2, 2, w-3, span{"Only old files; h shows them", fg(243)})
 	default:
@@ -1630,13 +1663,13 @@ func (v *viewer) folder(t *text, r row, w int) {
 	t.add(nil, nil)
 	if r.depth == 0 {
 		for _, kind := range kinds {
-			if files, _, _ := v.files(r.key + "/" + kind); len(files) > 0 {
+			if files, _, _ := v.files(v.folders[r.key+"/"+kind]); len(files) > 0 {
 				t.add(nil, []span{{"▸ ", fg(243)}, {kind, fg(250)}, {"  " + strconv.Itoa(len(files)), fg(242)}})
 			}
 		}
 		return
 	}
-	files, _, _ := v.files(r.key)
+	files, _, _ := v.files(v.folders[r.key])
 	for _, d := range files {
 		t.add(d, wrap([]span{{"● ", fg(hue(d))}, {label(d), fg(252)}, {"  " + when(d, false), fg(241)}}, w)...)
 	}
@@ -2115,9 +2148,6 @@ func keys(s string) ([]key, string) {
 		}
 		r, size := utf8.DecodeRuneInString(s)
 		s = s[size:]
-		if r == '\r' && strings.HasPrefix(s, "\n") {
-			s = s[1:]
-		}
 		if name := byteNames[r]; name != "" {
 			out = append(out, key{name: name})
 		} else if r >= 0x20 && r != utf8.RuneError {

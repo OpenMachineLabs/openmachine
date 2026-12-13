@@ -546,20 +546,13 @@ func TestMemoryViewSearchBoxAndSince(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
 	now := time.Now().UTC()
-	put := func(domain, folder, prefix string, at time.Time, front, body string) {
+	put := func(domain, folder, prefix string, at time.Time, front string) {
 		id := fmt.Sprintf("%s-%s-%08x", prefix, at.Format("20060102T150405.000000Z"), at.UnixNano()&0xffffffff)
-		dir := filepath.Join(m.store, domain, folder)
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		doc := fmt.Sprintf("---\nid: %q\ncreated: %q\n%s---\n%s\n", id, at.Format(time.RFC3339Nano), front, body)
-		if err := os.WriteFile(filepath.Join(dir, id+".md"), []byte(doc), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		memPut(t, m.store, domain, folder, id, fmt.Sprintf("created: %q\n%s", at.Format(time.RFC3339Nano), front))
 	}
-	put("alpha", "records", "NOTE", now.Add(-20*time.Minute), "kind: \"note\"\nauthor: \"claude\"\nproject: \"alpha\"\ntitle: \"Fresh alpha note\"\n", "recent body")
-	put("beta", "knowledge", "K", now.Add(-2*time.Hour), "topic: \"beta-topic\"\nclaim: \"Beta claim.\"\nbasis: \"user_stated\"\nauthor: \"codex\"\nproject: \"beta\"\n", "two hours ago")
-	put("alpha", "records", "NOTE", now.Add(-96*time.Hour), "kind: \"note\"\nauthor: \"claude\"\nproject: \"alpha\"\ntitle: \"Older alpha note\"\n", "four days ago")
+	put("alpha", "records", "NOTE", now.Add(-20*time.Minute), "kind: \"note\"\nauthor: \"claude\"\nproject: \"alpha\"\ntitle: \"Fresh alpha note\"\nsince: \"launch\"\n")
+	put("beta", "knowledge", "K", now.Add(-2*time.Hour), "topic: \"beta-topic\"\nclaim: \"Beta claim.\"\nbasis: \"user_stated\"\nauthor: \"codex\"\nproject: \"beta\"\n")
+	put("alpha", "records", "NOTE", now.Add(-96*time.Hour), "kind: \"note\"\nauthor: \"claude\"\nproject: \"alpha\"\ntitle: \"Older alpha note\"\n")
 	// An archived conclusion so the search box notes hidden old files.
 	m.in("beta")
 	old := m.new(memDoc(memConclusion, `topic: "old-topic"`), "propose")
@@ -570,7 +563,7 @@ func TestMemoryViewSearchBoxAndSince(t *testing.T) {
 
 	// Arrow keys pick status: then a value via Enter; Up returns to the input line.
 	v.send("/")
-	v.screen("Search options", "since:", "(1 old hidden · h shows)", "↑↓ options")
+	v.screen("Search options", "since:", "(1 old hidden)", "!h shows", "↑↓ options")
 	v.send("\x1b[B")
 	v.screen("↑↓ choose", "enter/tab pick")
 	v.send("\x1b[A")
@@ -601,17 +594,31 @@ func TestMemoryViewSearchBoxAndSince(t *testing.T) {
 	}
 	v.screen(`/ [topic:`, `topic:"beta-topic"`)
 
+	// Brackets still find a real since property, including through completion.
+	v.send("\x1b/[since]\r")
+	v.screen(`search “[since]” · 1 in use`, "Fresh alpha note")
+	v.send("\x1b/[sin")
+	v.screen("Properties", "since:", "1 file")
+	v.send("\t")
+	v.screen(`/ [since:`, `since:"launch"`, "!since:1h")
+	v.send("\t\r")
+	v.screen(`search “[since:"launch"]” · 1 in use`, "Fresh alpha note")
+
 	// Resizing to <=10 rows hides hints and resets the selection on the same frame.
 	v.send("\x1b/\x1b[B")
 	v.screen("↑↓ choose")
 	v.resize(110, 10)
 	v.screen("↑↓ options", "!Search options")
 	v.resize(110, 18)
+	v.screen("Search options")
 
 	// since: presets show live counts, filter by time, and list matches newest first across folders.
-	v.send("\x1b/since:")
+	v.send("\x1b[B\r")
 	v.screen("Values of since", "since:1h", "since:3h", "since:all")
-	v.send("3h\r")
+	// The LF of the same Enter arrives in the next read. Tab keeps 4h, not 24h.
+	v.send("\n4h\t")
+	v.screen("/ since:4h ", "Search options")
+	v.send("\x1b/since:3h\r")
 	rows = v.screen(`search “since:3h”`, "Fresh alpha note", "beta-topic", "!Older alpha note")
 	list := strings.Join(rows, "\n")
 	if strings.Index(list, "Fresh alpha note") > strings.Index(list, "beta-topic") {
@@ -642,6 +649,24 @@ func TestMemoryViewSearchBoxAndSince(t *testing.T) {
 	}
 
 	v.send("\x1b")
+	if code := v.quit(); code != 0 {
+		t.Errorf("om memory view: exit %d, %q", code, v.errs.String())
+	}
+}
+
+// With no more writes or keys, the list and the open hint lose the file together.
+func TestMemoryViewSinceExpires(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	id := memNoteID(time.Now().Add(-55*time.Second), 1)
+	memPut(t, m.store, "app", "records", id, memNote+"\n")
+	v := memView(t, m, 110, 24)
+	v.screen("1 in use")
+	v.send("/since:1m")
+	v.screen("1 file matches", "1 file     custom")
+	v.screen("0 files match", "0 files    custom", "No file matches")
+	v.send("\x1b")
+	v.screen("!search “")
 	if code := v.quit(); code != 0 {
 		t.Errorf("om memory view: exit %d, %q", code, v.errs.String())
 	}
