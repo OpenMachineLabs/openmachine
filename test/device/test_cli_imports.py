@@ -62,6 +62,10 @@ class LocalCLI(unittest.TestCase):
         self.assertEqual(json.loads(self.cli("configure").stdout)["server"], staging)
         self.assertEqual(json.loads(self.cli("inspect").stdout), {"status": "not_installed"})
 
+    def test_windows_installs_use_the_connection_origin(self):
+        # Cloud answers the device protocol only at its connection origin (421 wrong_origin elsewhere).
+        self.assertIn(f'defaultServer    = "{ORIGIN}"', (ROOT / "headless/install_windows.go").read_text(encoding="utf-8"))
+
     def test_connection_intent_and_original_receipt_are_local(self):
         self.store.write("config.json", {"version": 1, "server": ORIGIN, "enabled": False})
         connection = json.loads(self.cli("companion", "connection").stdout)
