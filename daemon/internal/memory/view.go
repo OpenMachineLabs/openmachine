@@ -970,7 +970,7 @@ func (v *viewer) key(k key) bool {
 		v.left()
 	case "c":
 		if d := v.doc(); d != nil {
-			v.toClipboard(v.markdown(d), "the file")
+			v.toClipboard(v.copyText(d), "the file")
 		}
 	case "click":
 		// A press on the right pane acts when the button comes up: a click, unless it drags.
@@ -1573,9 +1573,9 @@ func (v *viewer) page(t *text, d *doc, w int) {
 	}
 }
 
-// markdown is d's page as Markdown, to copy: its title, how it stands, its lead, all its
+// copyText is d's page as Markdown, to copy: its title, how it stands, its lead, all its
 // properties, its body and its links.
-func (v *viewer) markdown(d *doc) string {
+func (v *viewer) copyText(d *doc) string {
 	parts := []string{"# " + title(d), strings.Join(about(d), " · "), d.id, lead(d)}
 	if keys := shownKeys(d); len(keys) > 0 {
 		props := "**Properties**"

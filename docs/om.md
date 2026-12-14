@@ -303,16 +303,15 @@ while `om memory sync` is on ([Sync](#sync)).
   project is in a group, the first row, `Groups`, opens a page that lists each
   group and its projects as `groups` does, and the page of a project's folder
   names its groups with their other projects, or says `no group` or `alone`. A
-  drag on the right copies the text it selects, and `c` the whole page as
+  drag on the right copies the text it selects, and `c` the whole file as
   Markdown: on a Mac's own screen with `pbcopy`; else in tmux through tmux
   3.2 or later (`load-buffer -w`), which passes it on to the terminal; and
   elsewhere, as over SSH, through the terminal's OSC 52, which Terminal.app
-  lacks and iTerm2
-  allows only once its settings let apps use the clipboard. A drag with Option
-  or Shift held still selects as the terminal does. It only reads, and needs a
-  terminal; an agent reads with `query` and `get`. While it is open, it reads
-  the store again within about a second of a file being added, renamed or
-  removed there, and keeps the chosen file while it is listed, the search and
+  lacks and iTerm2 allows only once its settings let apps use the clipboard.
+  A drag with Option or Shift held still selects as the terminal does. It
+  only reads, and needs a terminal; an agent reads with `query` and `get`.
+  While it is open, it reads the store again within about a second of a file
+  being added, renamed or removed there, and keeps the chosen file while it is listed, the search and
   where the page is. A file edited in place, as in Obsidian, shows its change
   once its folder changes again or the view is opened again.
 - Its search, `/`, matches every word in a file's text, `"a phrase"` as typed,
