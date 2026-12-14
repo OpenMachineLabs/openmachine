@@ -20,10 +20,10 @@ else
     memory) go test "${args[@]}" -run "$memory" ./...; exit ;;
     skills) go test "${args[@]}" -run "$skills" ./...; exit ;;
     om)
-      # Run real SSH sessions alongside the loopback tests. Changes to the
-      # account's proxy and the machine's power policy must wait for both.
-      first='^Test(WindowsSessions|Sessions|Install)$'
-      network="$network|^Test(DesktopRequests|DialHoldsATeamSession)$"
+      # Run SSH sessions and daemon startup checks alongside the loopback tests.
+      # Wait for all three groups before changing the account proxy or power policy.
+      first='^Test(WindowsSessions|Sessions|Install|DaemonLog|DialHoldsATeamSession)$'
+      network="$network|^TestDesktopRequests$"
       alone='^Test(OwnProxy|SessionProxy$|KeepOnline)'
       skip="$first|$network|$alone|$memory|$skills"
       ;;
