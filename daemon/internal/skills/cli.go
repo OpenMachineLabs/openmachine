@@ -43,8 +43,9 @@ type System struct {
 	XcodeSelect string            // on a Mac, the xcode-select that says whether Git is installed; "" elsewhere
 	Transport   http.RoundTripper // how a link is downloaded; nil is the default
 	Now         func() time.Time
-	Terminal    bool   // a person reads what is printed and answers
-	Device      string // this machine's device ID, "" before it has one
+	Terminal    bool     // a person reads what is printed and answers
+	Device      string   // this machine's device ID, "" before it has one
+	Env         []string // what tests set over this process's environment for Git
 }
 
 // A command is one run of om skills. It fetches and checks with no lock held, and writes

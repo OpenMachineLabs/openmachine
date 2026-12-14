@@ -404,7 +404,9 @@ func memView(t *testing.T, m *mem, cols, rows int) *viewTerm {
 			}
 		}
 	}()
-	go func() { v.exit <- daemon.Memory(m.self, m.home, m.dir, []string{"view"}, v.slave, v.slave, &v.errs) }()
+	go func() {
+		v.exit <- daemon.Memory(m.self, m.home, m.dir, []string{"view"}, m.now, v.slave, v.slave, &v.errs)
+	}()
 	return v
 }
 

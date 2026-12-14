@@ -196,7 +196,7 @@ func run(ctx context.Context, core Core, id *Identity, st *state) error {
 	// Everything below may use the authority; it applies leases, closing
 	// revoked connections, even before the network is up.
 	d.authority = NewAuthority(id.Origin, id.DeviceID, id.Key, d, d.log, CloudClient)
-	d.skills = NewSkillsSync(core.Home, id.DeviceID, skillsMachine{d}, SkillsTimes{})
+	d.skills = NewSkillsSync(core.Home, id.DeviceID, SkillsHost(), skillsMachine{d}, SkillsTimes{})
 	go d.skills.Run(ctx)
 	d.memory = NewMemorySync(core.Home, id.DeviceID, skillsMachine{d}, SkillsTimes{})
 	go d.memory.Run(ctx)

@@ -209,14 +209,14 @@ func (p *private) arguments() []string {
 	return []string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.askPass=", "-c", "credential.helper=", "-c", "http.proxy=http://" + p.proxy.Addr().String()}
 }
 
-// environment is the daemon's Git's: this process's without a proxy, an SSH agent, anything
-// that asks, or any Git variable but where the trusted certificates are, so none names a
-// configuration, a repository, a program or a client certificate, or turns TLS checks off;
-// with https the only protocol, no configuration of the person's or the system's, an empty
-// home, and no repository found above the folder Git runs in.
-func (p *private) environment() []string {
+// environment is the daemon's Git's: env without a proxy, an SSH agent, anything that asks,
+// or any Git variable but where the trusted certificates are, so none names a configuration,
+// a repository, a program or a client certificate, or turns TLS checks off; with https the
+// only protocol, no configuration of the person's or the system's, an empty home, and no
+// repository found above the folder Git runs in.
+func (p *private) environment(env []string) []string {
 	dropped := []string{"http_proxy", "https_proxy", "all_proxy", "no_proxy", "ssh_auth_sock", "ssh_askpass", "home", "xdg_config_home"}
-	env := slices.DeleteFunc(os.Environ(), func(pair string) bool {
+	env = slices.DeleteFunc(env, func(pair string) bool {
 		name, _, _ := strings.Cut(pair, "=")
 		return slices.Contains(dropped, strings.ToLower(name)) ||
 			strings.HasPrefix(strings.ToUpper(name), "GIT_") && name != "GIT_SSL_CAINFO" && name != "GIT_SSL_CAPATH"
@@ -237,7 +237,7 @@ func gitFine(sys System) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, sys.Git, "version")
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	cmd.Env = append(append(os.Environ(), sys.Env...), "LC_ALL=C")
 	out, err := cmd.Output()
 	m := gitVersion.FindSubmatch(out)
 	if err != nil || m == nil {

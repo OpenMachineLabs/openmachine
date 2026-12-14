@@ -118,6 +118,9 @@ func (n *skNet) idle(id string) *skMachine {
 		n.t.Fatal(err)
 	}
 	s := &sk{t: n.t, home: home}
+	if n.a != nil {
+		s.skHost = n.a.skHost
+	}
 	s.write(".local/state/openmachine-om/names.json", `{"device_id":"`+id+`","self":"`+id+`","hosts":[]}`)
 	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
 		n.t.Fatal(err)
@@ -163,7 +166,7 @@ func (n *skNet) machine(s *sk, id string) *skMachine {
 func (m *skMachine) start() {
 	m.halt()
 	ctx, cancel := context.WithCancel(context.Background())
-	s := daemon.NewSkillsSync(m.home, m.id, m, m.times)
+	s := daemon.NewSkillsSync(m.home, m.id, m.host(), m, m.times)
 	done := make(chan struct{})
 	go func() { s.Run(ctx); close(done) }()
 	m.n.mu.Lock()
@@ -379,7 +382,7 @@ func (m *skMachine) session(ch ssh.Channel, reqs <-chan *ssh.Request, visit *dae
 				io.Copy(&read, ch)
 				out.Write(m.tar)
 			default:
-				status = daemon.Memory("/x/bin/om", m.home, m.home, []string{"export"}, io.TeeReader(ch, &read), out, ch.Stderr())
+				status = daemon.Memory("/x/bin/om", m.home, m.home, []string{"export"}, m.host().Now, io.TeeReader(ch, &read), out, ch.Stderr())
 			}
 			m.n.mu.Lock()
 			m.manifests, m.printed = append(m.manifests, read.Bytes()), append(m.printed, out.n)
@@ -393,7 +396,7 @@ func (m *skMachine) session(ch ssh.Channel, reqs <-chan *ssh.Request, visit *dae
 			if mode == "read-only" {
 				m.writable(false)
 			}
-			status = daemon.Skills("/x/bin/om", m.home, m.home, []string{"export", spec}, strings.NewReader(""), ch, ch.Stderr())
+			status = daemon.Skills("/x/bin/om", m.home, m.home, []string{"export", spec}, m.host(), strings.NewReader(""), ch, ch.Stderr())
 			if mode == "read-only" {
 				m.writable(true)
 			}
@@ -577,6 +580,7 @@ func (m *skMachine) added(name, body string) string {
 // TestSkillsReachAnotherMachine is acceptance 1: a skill added on A is offered; once B is
 // wanted, B fetches it from A, checks and links it, and A's records hold the fetch.
 func TestSkillsReachAnotherMachine(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a, b := n.a, n.add("dev_2")
 	version := a.added("pdf", "# PDF\n")

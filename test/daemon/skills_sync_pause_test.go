@@ -8,6 +8,7 @@ import (
 // TestSkillsFindingsFoundElsewherePause is acceptance 9: findings found on B that the
 // approval lacks.
 func TestSkillsFindingsFoundElsewherePause(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a, b := n.a, n.add("dev_2")
 	v1 := n.shared("pdf", "# PDF 1\n")
@@ -71,6 +72,7 @@ func TestSkillsFindingsFoundElsewherePause(t *testing.T) {
 
 // TestSkillsOnADeactivatedMachine is acceptance 9's deactivated machine.
 func TestSkillsOnADeactivatedMachine(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a, b := n.a, n.add("dev_2")
 	pdf, notes, paused := n.shared("pdf", "# PDF\n"), n.shared("notes", "# Notes\n"), n.shared("paused", "# Paused\n")

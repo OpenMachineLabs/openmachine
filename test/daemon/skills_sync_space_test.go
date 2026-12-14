@@ -82,6 +82,7 @@ func (c *stubCloud) script(route string, statuses ...int) {
 // TestSkillsFromTheTeamSpace: a team's machine gets a version from the team space only, once
 // it is stored there; what the space sends is checked as an export from a holder is.
 func TestSkillsFromTheTeamSpace(t *testing.T) {
+	t.Parallel()
 	n := skTeam(t)
 	a := n.a
 	// B waits a minute before it asks the space again, unless the tag changes.
@@ -206,6 +207,7 @@ func TestSkillsFromTheTeamSpace(t *testing.T) {
 // TestSkillsSentToTheTeamSpace: a machine sends the team space a version it is asked for,
 // once, as export prints it, only from a copy it holds whole, before it fetches.
 func TestSkillsSentToTheTeamSpace(t *testing.T) {
+	t.Parallel()
 	n := skTeam(t)
 	a := n.a
 	a.halt()
@@ -311,6 +313,7 @@ func TestSkillsSentToTheTeamSpace(t *testing.T) {
 // TestSkillsJoiningATeam: a machine that joins a team keeps the skills it had to itself;
 // what is added there after is the team's.
 func TestSkillsJoiningATeam(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a := n.a
 	pdf := a.added("pdf", "# PDF\n")
@@ -436,6 +439,7 @@ func TestSkillsJoiningATeam(t *testing.T) {
 // TestSkillsAPersonAndTheTeamSpace: on a person's machine a copy of a team's skill comes from
 // the team space, any other skill from holders; a version they share is sent, and kept for it.
 func TestSkillsAPersonAndTheTeamSpace(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a := n.a
 	pdf := a.added("pdf", "# PDF\n")
@@ -499,6 +503,7 @@ func TestSkillsAPersonAndTheTeamSpace(t *testing.T) {
 // TestSkillsATeamReviewsWhatItsMachineAdds: Cloud answers a team's device's new skill with
 // review and no version, one with no findings too; the machine keeps it installed and in use.
 func TestSkillsATeamReviewsWhatItsMachineAdds(t *testing.T) {
+	t.Parallel()
 	n := skTeam(t)
 	a := n.a
 	n.cloud.set(func() { n.cloud.admin = false })
@@ -526,6 +531,7 @@ func TestSkillsATeamReviewsWhatItsMachineAdds(t *testing.T) {
 // changes against the team's version, which the machine gets from the team space when it
 // does not hold it, never from another machine.
 func TestSkillsAnUpdatesBaseFromTheTeamSpace(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a := n.teamed(n.a)
 	v, origin := n.hosted()

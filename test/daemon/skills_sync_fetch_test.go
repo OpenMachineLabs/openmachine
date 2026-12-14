@@ -24,6 +24,7 @@ func (n *skNet) shared(name, body string) string {
 
 // TestSkillsFetchChecksTheVersion is acceptance 2.
 func TestSkillsFetchChecksTheVersion(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a, c := n.a, n.add("dev_3")
 	version := n.shared("pdf", "# PDF\n")
@@ -86,6 +87,7 @@ func (m *skMachine) forged(spec string) []byte {
 // TestSkillsFetchRefusesAForgedTar is acceptance 2's wrong ID for a tar whose paths would
 // make its lines read as the version's: the next holder is tried.
 func TestSkillsFetchRefusesAForgedTar(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a, c := n.a, n.add("dev_3")
 	a.write("src/pdf/SKILL.md", skMD("pdf", "# PDF\n"))
@@ -111,6 +113,7 @@ func TestSkillsFetchRefusesAForgedTar(t *testing.T) {
 
 // TestSkillsWaitForAHolder is acceptance 3.
 func TestSkillsWaitForAHolder(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a := n.a
 	version := n.shared("pdf", "# PDF\n")
@@ -202,6 +205,7 @@ func TestSkillsWaitForAHolder(t *testing.T) {
 
 // TestSkillsHoldersAnswer is acceptance 4.
 func TestSkillsHoldersAnswer(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a := n.a
 	version := n.shared("pdf", "# PDF\n")

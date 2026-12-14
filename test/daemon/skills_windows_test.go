@@ -96,6 +96,7 @@ func (s *sk) executable(dir, name string) {
 // A skills.lock another program holds for a moment, as a daemon replacing it does, is read
 // once it lets go, not taken as damaged.
 func TestSkillsLockHeldAMoment(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	version := s.install(s.skill("src/pdf"))
 	name, err := windows.UTF16PtrFromString(s.path(".openmachine/skills.lock"))
@@ -114,6 +115,7 @@ func TestSkillsLockHeldAMoment(t *testing.T) {
 
 // A skill's links are directory junctions, which need no elevation.
 func TestSkillsLinksAreJunctions(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	s.install(s.skill("src/pdf"))
 	for _, name := range []string{".agents/skills/pdf", ".claude/skills/pdf"} {
@@ -131,13 +133,14 @@ func init() {
 			fmt.Fprintln(os.Stderr, err)
 			return 2
 		}
-		return daemon.Skills("om", home, home, args, os.Stdin, os.Stdout, os.Stderr)
+		return daemon.Skills("om", home, home, args, daemon.SkillsHost(), os.Stdin, os.Stdout, os.Stderr)
 	}
 }
 
 // An installed om runs the git of the bash installed beside it, which sessions find first on
 // PATH, not the git on its own PATH.
 func TestSkillsRunTheBundledGit(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	om := s.program("versions/1/connector/om", "")
 	os.Remove(s.path("versions/1/connector/om.sh")) // with no script beside it, the copy answers as om

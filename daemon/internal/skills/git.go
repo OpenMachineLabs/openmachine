@@ -69,11 +69,10 @@ var gitLocal = []string{"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_OBJECT_DIRECTOR
 	"GIT_GRAFT_FILE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_INTERNAL_SUPER_PREFIX",
 	"GIT_SHALLOW_FILE", "GIT_COMMON_DIR"}
 
-// gitEnvironment is this process's environment without what would let Git ask the person or
-// send it to another repository, and with ssh, the person's own ssh command, told to ask
-// nothing.
-func gitEnvironment(ssh string) []string {
-	env := slices.DeleteFunc(os.Environ(), func(pair string) bool {
+// gitEnvironment is env without what would let Git ask the person or send it to another
+// repository, and with ssh, the person's own ssh command, told to ask nothing.
+func gitEnvironment(env []string, ssh string) []string {
+	env = slices.DeleteFunc(env, func(pair string) bool {
 		name, _, _ := strings.Cut(pair, "=")
 		return name == "GIT_ASKPASS" || name == "SSH_ASKPASS" || name == "GIT_SSH_COMMAND" || slices.Contains(gitLocal, name)
 	})
@@ -82,10 +81,11 @@ func gitEnvironment(ssh string) []string {
 
 // environment is what Git runs with: the person's own, or the daemon's.
 func (c *command) environment() []string {
+	env := append(os.Environ(), c.sys.Env...)
 	if c.private != nil {
-		return c.private.environment()
+		return c.private.environment(env)
 	}
-	return gitEnvironment(c.ssh)
+	return gitEnvironment(env, c.ssh)
 }
 
 // sshCommand is the ssh command the person set for Git, as Git itself chooses it: the

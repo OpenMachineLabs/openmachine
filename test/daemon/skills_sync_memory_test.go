@@ -10,9 +10,10 @@ import (
 // machine's own and proposed, as update's is, and the Console taking the skill off this
 // machine is a rejection of its workloads, as remove is.
 func TestSkillsSyncFromMemory(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a, b := n.a, n.add("dev_2")
-	g := &grow{sk: a.sk, m: &mem{t: t, home: a.home, store: filepath.Join(a.home, ".openmachine", "memory"), self: "/x/bin/om", dir: filepath.Join(a.home, "app")}}
+	g := &grow{sk: a.sk, m: &mem{t: t, home: a.home, store: filepath.Join(a.home, ".openmachine", "memory"), self: "/x/bin/om", dir: filepath.Join(a.home, "app"), now: a.host().Now}}
 	g.m.repo(g.m.dir, "https://github.com/alice/app.git")
 	a.dir = g.m.dir
 	const w = "ios-testflight-release"

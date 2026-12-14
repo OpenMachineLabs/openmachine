@@ -22,22 +22,29 @@ import (
 	"github.com/OpenMachineLabs/openmachine/daemon"
 )
 
-// A sk is one test's home, a short path under /tmp, which om skills is run on as /x/bin/om:
-// off a terminal unless terminal is set, at the time now, with the Git on PATH and no
-// xcode-select, in the folder dir, by default none.
+// A sk is one test's home, a short path under /tmp, which om skills is run on as /x/bin/om
+// in the folder dir, by default none, on the computer skHost.
 type sk struct {
-	t                *testing.T
-	home, dir        string
+	t         *testing.T
+	home, dir string
+	*skHost
+}
+
+// An skHost is the computer a test's om skills and daemons run on, which the machines of
+// its account share: off a terminal unless terminal is set, at the time now, with the Git on
+// PATH and no xcode-select, and env set over this process's environment for Git.
+type skHost struct {
 	now              time.Time
 	terminal         bool
 	transport        http.RoundTripper
 	git, xcodeSelect string
+	env              []string
 	// What a daemon's own fetches take, when its sync starts, for a public address and for a host's addresses.
 	public  func(netip.Addr) bool
 	resolve func(host string) ([]netip.Addr, error)
 }
 
-// skHome gives the test an empty home with ~/.claude in it, and points HOME at it, so that
+// skHome gives the test an empty home with ~/.claude in it, which Git takes for HOME, so that
 // neither om nor Git reads or writes the home of whoever runs the tests.
 func skHome(t *testing.T) *sk {
 	t.Helper()
@@ -58,21 +65,23 @@ func skHome(t *testing.T) *sk {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &sk{t: t, home: home, now: time.Date(2026, 12, 2, 8, 15, 0, 0, time.UTC), git: "git"}
-	t.Setenv("HOME", home)
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	s := &sk{t: t, home: home, skHost: &skHost{now: time.Date(2026, 12, 2, 8, 15, 0, 0, time.UTC), git: "git",
+		env: []string{"HOME=" + home, "XDG_CONFIG_HOME=" + filepath.Join(home, ".config"), "GIT_CONFIG_NOSYSTEM=1"}}}
 	s.write(".local/state/openmachine-om/names.json", `{"device_id":"dev_1","self":"mac-1","hosts":[]}`)
 	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	was := daemon.SkillsHost
-	daemon.SkillsHost = func() daemon.SkillsSystem {
-		return daemon.SkillsSystem{Git: s.git, XcodeSelect: s.xcodeSelect, Transport: s.transport, Now: func() time.Time { return s.now },
-			Terminal: func(io.Reader, io.Writer) bool { return s.terminal }, Public: s.public, Resolve: s.resolve}
-	}
-	t.Cleanup(func() { daemon.SkillsHost = was })
 	return s
+}
+
+// host is the computer as om skills and a daemon's sync take it: this one for a machine of
+// an account that skHome did not start.
+func (s *sk) host() daemon.SkillsSystem {
+	if s.skHost == nil {
+		return daemon.SkillsHost()
+	}
+	return daemon.SkillsSystem{Git: s.git, XcodeSelect: s.xcodeSelect, Transport: s.transport, Now: func() time.Time { return s.now },
+		Terminal: func(io.Reader, io.Writer) bool { return s.terminal }, Public: s.public, Resolve: s.resolve, Env: s.env}
 }
 
 // path is name in the home.
@@ -117,7 +126,7 @@ func (s *sk) link(name string) string {
 // run runs om skills with stdin, and returns its exit status and what it printed.
 func (s *sk) run(stdin string, args ...string) (code int, out, errs string) {
 	var stdout, stderr bytes.Buffer
-	code = daemon.Skills("/x/bin/om", s.home, s.dir, args, strings.NewReader(stdin), &stdout, &stderr)
+	code = daemon.Skills("/x/bin/om", s.home, s.dir, args, s.host(), strings.NewReader(stdin), &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -364,6 +373,7 @@ func (s *sk) install(source string, flags ...string) string {
 }
 
 func TestSkillsAddShowsThenInstalls(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	dir := s.skill("src/frontend-design", "LICENSE.txt", "MIT\n")
 	out := s.ok("", "add", dir)

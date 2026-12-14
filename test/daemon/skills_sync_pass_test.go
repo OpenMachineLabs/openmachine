@@ -38,6 +38,7 @@ func (m *skMachine) gaps(from int) []time.Duration {
 
 // TestSkillsReportsAreRetried is acceptance 10's reports with no answer.
 func TestSkillsReportsAreRetried(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a := n.a
 	v1 := a.added("pdf", "# PDF 1\n")
@@ -166,6 +167,7 @@ func TestSkillsReportsAreRetried(t *testing.T) {
 
 // TestSkillsSyncOnlyOnAChange is acceptance 10's passes that send nothing.
 func TestSkillsSyncOnlyOnAChange(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a := n.a
 	a.times.Local = 20 * time.Millisecond
@@ -214,6 +216,7 @@ func TestSkillsSyncOnlyOnAChange(t *testing.T) {
 // TestSkillsResultGoesAtOnce: a report that carries an import's result does not wait for the
 // time between reports, here an hour; any other does.
 func TestSkillsResultGoesAtOnce(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a := n.a
 	a.halt()
@@ -233,6 +236,7 @@ func TestSkillsResultGoesAtOnce(t *testing.T) {
 
 // TestSkillsLockChangeIsReportedWithinFifteenSeconds runs a sync at the daemon's own times.
 func TestSkillsLockChangeIsReportedWithinFifteenSeconds(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("waits for the daemon's 10-second look at skills.lock")
 	}
@@ -257,6 +261,7 @@ func TestSkillsLockChangeIsReportedWithinFifteenSeconds(t *testing.T) {
 
 // TestSkillsDailyPass is acceptance 10's day's pass: here a day is 400 milliseconds.
 func TestSkillsDailyPass(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a := n.a
 	a.times.Day = 400 * time.Millisecond
@@ -298,6 +303,7 @@ func TestSkillsDailyPass(t *testing.T) {
 // that a frame brings then reaches it once it is online again, and a renewal sends nothing
 // meanwhile; a command run offline is reported then too.
 func TestSkillsOffline(t *testing.T) {
+	t.Parallel()
 	t.Run("the account's change reaches it once online", func(t *testing.T) {
 		n := skNetwork(t)
 		a := n.a
@@ -355,6 +361,7 @@ func TestSkillsOffline(t *testing.T) {
 // TestSkillsCrossingACommand is acceptance 10's reply that crosses a local command, and the
 // command that does not wait for a fetch.
 func TestSkillsCrossingACommand(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a, b := n.a, n.add("dev_2")
 	v1 := n.shared("pdf", "# PDF 1\n")
@@ -435,6 +442,7 @@ func TestSkillsCrossingACommand(t *testing.T) {
 // TestSkillsWaitOnBackoff is acceptance 10's holder that does not answer, the holder whose
 // export exits 3, and what a cut reply left.
 func TestSkillsWaitOnBackoff(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a := n.a
 	version := n.shared("pdf", "# PDF\n")
@@ -514,6 +522,7 @@ func TestSkillsWaitOnBackoff(t *testing.T) {
 // TestSkillsSignedOut is acceptance 10's change made while signed out, with 12's sentences
 // for it.
 func TestSkillsSignedOut(t *testing.T) {
+	t.Parallel()
 	t.Run("a change made while signed out is reported at the first lease after signing in", func(t *testing.T) {
 		n := skNetwork(t)
 		a := n.a
@@ -584,6 +593,7 @@ func TestSkillsSignedOut(t *testing.T) {
 // TestSkillsSignedRequestsAreLimited is acceptance 10's 12 signed requests in any 60
 // seconds: here in any 1.2 seconds.
 func TestSkillsSignedRequestsAreLimited(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a := n.a
 	a.times.Minute = 1200 * time.Millisecond
@@ -667,6 +677,7 @@ func TestSkillsSignedRequestsAreLimited(t *testing.T) {
 
 // TestSkillsOverAHundred is acceptance 10's 101st entry.
 func TestSkillsOverAHundred(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a := n.a
 	a.halt()
@@ -690,6 +701,7 @@ func TestSkillsOverAHundred(t *testing.T) {
 // cross: what was answered is all it keeps, so news is never lost and nothing is sent again
 // that was answered.
 func TestSkillsSendRule(t *testing.T) {
+	t.Parallel()
 	t.Run("a cut report answered 404 is not sent again with nothing changed", func(t *testing.T) {
 		n := skNetwork(t)
 		a := n.a

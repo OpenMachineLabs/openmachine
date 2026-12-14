@@ -46,6 +46,7 @@ func (m *skMachine) recovered() string {
 
 // TestSkillsLifecycle is acceptance 11.
 func TestSkillsLifecycle(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a, b := n.a, n.add("dev_2")
 	pdf, notes := n.shared("pdf", "# PDF 1\n"), n.shared("notes", "# Notes\n")
@@ -131,6 +132,7 @@ func TestSkillsLifecycle(t *testing.T) {
 
 // TestSkillsRefusedOffers is acceptance 12's refusals, as list says them.
 func TestSkillsRefusedOffers(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a := n.a
 	pdf := a.added("pdf", "# PDF\n")
@@ -203,6 +205,7 @@ func TestSkillsRefusedOffers(t *testing.T) {
 
 // TestSkillsLocksThatRefuseWrites is acceptance 12's locks and folders a pass leaves alone.
 func TestSkillsLocksThatRefuseWrites(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a, b := n.a, n.add("dev_2")
 	pdf := n.shared("pdf", "# PDF\n")
@@ -281,6 +284,7 @@ func TestSkillsLocksThatRefuseWrites(t *testing.T) {
 
 // TestSkillsRecoveredEntriesJoin is acceptance 12's entries recover enters again.
 func TestSkillsRecoveredEntriesJoin(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a, b := n.a, n.add("dev_2")
 	v := a.server()

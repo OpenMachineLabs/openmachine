@@ -143,12 +143,11 @@ type skillsWant struct {
 }
 
 // NewSkillsSync returns the skills sync of the machine m, whose device is deviceID, on the
-// store of home.
-func NewSkillsSync(home, deviceID string, m SkillsMachine, t SkillsTimes) *SkillsSync {
+// store of home and the computer host.
+func NewSkillsSync(home, deviceID string, host SkillsSystem, m SkillsMachine, t SkillsTimes) *SkillsSync {
 	s := &SkillsSync{reporter: reporter{m: m, device: deviceID, t: t.filled(6*time.Second, 60*time.Second), wake: make(chan struct{}, 1)}, run: context.Background(),
 		spaced: map[string]string{}}
-	host := SkillsHost()
-	s.sync = skills.NewSync(home, skills.System{Git: host.Git, XcodeSelect: host.XcodeSelect, Transport: host.Transport, Now: host.Now}, skills.Machine{
+	s.sync = skills.NewSync(home, skills.System{Git: host.Git, XcodeSelect: host.XcodeSelect, Transport: host.Transport, Now: host.Now, Env: host.Env}, skills.Machine{
 		Device: deviceID, Team: s.team, Reach: func(holder string) bool { return s.host(holder) != nil }, Export: s.export, Version: s.version,
 		Store: s.store, Name: m.Name, Upload: s.upload, Public: host.Public, Resolve: host.Resolve})
 	return s

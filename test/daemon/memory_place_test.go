@@ -624,7 +624,9 @@ func TestMemoryTemporary(t *testing.T) {
 		}
 	}()
 	exit := make(chan int, 1)
-	go func() { exit <- daemon.Memory(m.self, m.home, m.dir, []string{"view"}, slave, slave, io.Discard) }()
+	go func() {
+		exit <- daemon.Memory(m.self, m.home, m.dir, []string{"view"}, m.now, slave, slave, io.Discard)
+	}()
 	waitFor(t, 10*time.Second, "the person's store in view", func() bool {
 		mu.Lock()
 		defer mu.Unlock()

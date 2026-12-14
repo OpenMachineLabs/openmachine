@@ -465,7 +465,7 @@ func TestMemoryNamesDaemon(t *testing.T) {
 		time.Sleep(300 * time.Millisecond)
 		holds(t, path, "names.json without Cloud", want)
 		// It is the file om memory reads: this computer's team alias, and the hosts' aliases.
-		m := &mem{t: t, home: home, store: filepath.Join(home, ".openmachine", "memory"), self: "om", dir: filepath.Join(home, "inference"), strict: true}
+		m := &mem{t: t, home: home, store: filepath.Join(home, ".openmachine", "memory"), self: "om", dir: filepath.Join(home, "inference"), now: time.Now, strict: true}
 		m.repo(m.dir, "")
 		if got := m.ok("", "brief"); !strings.HasPrefix(got, "om memory: nothing kept for project inference-") || !strings.HasSuffix(strings.SplitN(got, "\n", 2)[0], " on mac-1.acme.") {
 			t.Errorf("brief printed %q", got)

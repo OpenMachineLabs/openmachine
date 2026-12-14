@@ -127,7 +127,7 @@ func (s *sk) server() *skServer {
 func (s *sk) gitIn(dir string, args ...string) string {
 	s.t.Helper()
 	cmd := exec.Command("git", append([]string{"-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"}, args...)...)
-	cmd.Dir = dir
+	cmd.Dir, cmd.Env = dir, append(os.Environ(), s.env...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		s.t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
@@ -199,6 +199,7 @@ func (v *skServer) also(name, other string) {
 // Each link form parses, and is fetched from a Git host: the repository, the ref, which may
 // hold a /, a commit, and the folder.
 func TestSkillsLinkForms(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	v := s.server()
 	const repo = "github.com/example/skills"
@@ -279,6 +280,7 @@ func TestSkillsLinkForms(t *testing.T) {
 // A Git tree may hold an entry named .., which is no file name: a source that holds one is
 // refused, and nothing is written outside the store.
 func TestSkillsGitTreeLeavesNoFolder(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	v := s.server()
 	const repo = "github.com/example/escape"
@@ -286,7 +288,7 @@ func TestSkillsGitTreeLeavesNoFolder(t *testing.T) {
 	work := s.path("work/" + repo)
 	git := func(input string, args ...string) string {
 		cmd := exec.Command("git", args...)
-		cmd.Dir, cmd.Stdin = work, strings.NewReader(input)
+		cmd.Dir, cmd.Env, cmd.Stdin = work, append(os.Environ(), s.env...), strings.NewReader(input)
 		out, err := cmd.Output()
 		if err != nil {
 			t.Fatalf("git %v: %v", args, err)
@@ -317,6 +319,7 @@ func TestSkillsGitTreeLeavesNoFolder(t *testing.T) {
 // A link that says its ref is a tag keeps to the tag when a branch has the same name, and
 // update reads the tag again.
 func TestSkillsTagAndBranchOfOneName(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	v := s.server()
 	const repo = "codeberg.org/example/skills.git"
@@ -375,6 +378,7 @@ func TestSkillsGitConfiguration(t *testing.T) {
 // link only the password: a public repository's link that holds them works, and a private
 // one through the person's own credentials.
 func TestSkillsLinkCredentials(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	v := s.server()
 	v.commit("github.com/example/skills", "main", "skills/pdf/SKILL.md", skMD("pdf", "# pdf\n"))

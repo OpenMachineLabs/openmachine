@@ -23,7 +23,7 @@ import (
 func (n *skNet) hosted() (*skServer, string) {
 	n.t.Helper()
 	v := n.a.server()
-	n.t.Setenv("GIT_SSL_CAINFO", n.a.path("ca.pem"))
+	n.a.env = append(n.a.env, "GIT_SSL_CAINFO="+n.a.path("ca.pem"))
 	n.a.public = func(netip.Addr) bool { return true }
 	n.a.resolve = func(host string) ([]netip.Addr, error) {
 		if host == "example.com" {
@@ -64,6 +64,7 @@ func failedWith(t *testing.T, what string, result map[string]any, code string) {
 
 // TestSkillsConsoleImports is acceptance 6's imports.
 func TestSkillsConsoleImports(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a := n.a
 	v, origin := n.hosted()
@@ -142,6 +143,7 @@ func TestSkillsConsoleImports(t *testing.T) {
 
 // TestSkillsDaemonFetchRules is acceptance 6's rules for what a daemon fetches.
 func TestSkillsDaemonFetchRules(t *testing.T) {
+	t.Parallel()
 	t.Run("an address that is not public", func(t *testing.T) {
 		n := skNetwork(t)
 		a := n.a
@@ -179,14 +181,12 @@ func TestSkillsDaemonFetchRules(t *testing.T) {
 		v.files["tools.zip"] = skZip(t, skEntry{name: "tools/SKILL.md", text: skMD("tools", "# Tools\n")})
 		// A proxy that answers nobody, an agent, a helper that would ask, and a rewrite of the host to an address that answers nobody.
 		for _, name := range []string{"https_proxy", "HTTPS_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
-			t.Setenv(name, "http://127.0.0.1:9")
+			a.env = append(a.env, name+"=http://127.0.0.1:9")
 		}
-		t.Setenv("SSH_AUTH_SOCK", a.path("agent.sock"))
-		t.Setenv("GIT_ASKPASS", a.write("ask.sh", "#!/bin/sh\necho asked >> "+filepath.ToSlash(a.path("asked"))+"\necho secret\n"))
+		a.env = append(a.env, "SSH_AUTH_SOCK="+a.path("agent.sock"),
+			"GIT_ASKPASS="+a.write("ask.sh", "#!/bin/sh\necho asked >> "+filepath.ToSlash(a.path("asked"))+"\necho secret\n"))
 		// And Git variables that would turn TLS checks off, send a client certificate or trace to a file.
-		t.Setenv("GIT_SSL_NO_VERIFY", "1")
-		t.Setenv("GIT_SSL_CERT", a.path("client.pem"))
-		t.Setenv("GIT_TRACE", a.path("trace.log"))
+		a.env = append(a.env, "GIT_SSL_NO_VERIFY=1", "GIT_SSL_CERT="+a.path("client.pem"), "GIT_TRACE="+a.path("trace.log"))
 		a.write(".gitconfig", a.read(".gitconfig")+"[url \"https://127.0.0.1:9/\"]\n\tinsteadOf = "+origin+"/\n[credential]\n\thelper = store\n")
 		// A git that writes down how it was started, then runs.
 		a.git = a.program("git", "#!/bin/sh\n{ echo \"ARGS $*\"; env | grep -iE '^(HOME|XDG_CONFIG_HOME|SSH_AUTH_SOCK|GIT_[A-Z_]*|[a-z_]*proxy)='; echo END; } >> "+filepath.ToSlash(a.path("git.log"))+"\nexec git \"$@\"\n")
@@ -403,6 +403,7 @@ func TestSkillsDaemonFetchRules(t *testing.T) {
 // TestSkillsImportOf100 is what one import may find: 100 skills, while its result fits beside
 // a report's entries.
 func TestSkillsImportOf100(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	archive := func(count int, description string, files int) []byte {
 		var entries []skEntry
@@ -428,6 +429,7 @@ func TestSkillsImportOf100(t *testing.T) {
 // TestSkillsStagedNewestFirst is which staged versions a report names: past 300, the last
 // staged, a version staged again counting as new.
 func TestSkillsStagedNewestFirst(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a := n.a
 	file := skZip(t, skEntry{name: "docs/SKILL.md", text: skMD("docs", "# Docs\n")})
@@ -505,6 +507,7 @@ func decoded(t *testing.T, field any) string {
 // TestSkillsReads is acceptance 6's reads: one signed request answers each, with the files of
 // the version asked for, from its own copy.
 func TestSkillsReads(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a, b := n.a, n.add("dev_2")
 	for name, text := range map[string]string{"ref.md": "the first reference\n", "empty.md": "", "run.txt": "run\n", "same.md": "same\n", "latin.txt": "caf\xe9\n"} {
@@ -613,6 +616,7 @@ func TestSkillsReads(t *testing.T) {
 // TestSkillsDailySourceCheck is acceptance 6's daily check, and 8's newer that clears: here a
 // day is 300 milliseconds.
 func TestSkillsDailySourceCheck(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a := n.a
 	v, origin := n.hosted()

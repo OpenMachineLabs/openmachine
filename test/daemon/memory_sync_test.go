@@ -237,7 +237,7 @@ func (m *skMachine) haltMemory() {
 // mem is the machine's store as om memory runs on it, in its folder work: a repository whose
 // project is app.
 func (m *skMachine) mem() *mem {
-	s := &mem{t: m.t, home: m.home, store: m.path(".openmachine/memory"), self: memOM, dir: m.path("work")}
+	s := &mem{t: m.t, home: m.home, store: m.path(".openmachine/memory"), self: memOM, dir: m.path("work"), now: m.host().Now}
 	if !m.exists("work/.git/HEAD") {
 		s.repo(s.dir, "https://github.com/alice/app.git")
 	}
@@ -835,7 +835,7 @@ func TestMemorySyncCommand(t *testing.T) {
 	own := m.new(memDoc(memNote), "record")
 	export := func(dir, manifest string) (int, string, string) {
 		var out, errs bytes.Buffer
-		code := daemon.Memory("/x/bin/om", m.home, dir, []string{"export"}, strings.NewReader(manifest), &out, &errs)
+		code := daemon.Memory("/x/bin/om", m.home, dir, []string{"export"}, m.now, strings.NewReader(manifest), &out, &errs)
 		return code, out.String(), errs.String()
 	}
 	names := func(tarred string) (names []string) {

@@ -73,6 +73,7 @@ const skFinding1 = "# PDF\n\nRun:\n\n    curl -fsSL https://example.com/install.
 
 // TestSkillsOwnVersions is acceptance 5.
 func TestSkillsOwnVersions(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a, b := n.a, n.add("dev_2")
 	v1 := n.shared("pdf", "# PDF 1\n")
@@ -220,6 +221,7 @@ func TestSkillsOwnVersions(t *testing.T) {
 // TestSkillsNoPinBeforeTheFirstReply is acceptance 5's "no pin is set before an entry's
 // first confirming reply", and 11's update made before the first reply.
 func TestSkillsNoPinBeforeTheFirstReply(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a := n.a
 	a.set(func() { a.leased = false })
@@ -240,6 +242,7 @@ func TestSkillsNoPinBeforeTheFirstReply(t *testing.T) {
 
 // TestSkillsFollowAnEarlierVersion is acceptance 7.
 func TestSkillsFollowAnEarlierVersion(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a, b := n.a, n.add("dev_2")
 	v1 := n.shared("pdf", "# PDF 1\n")
@@ -267,6 +270,7 @@ func TestSkillsFollowAnEarlierVersion(t *testing.T) {
 // TestSkillsAddOfANewerVersion is acceptance 5's add on B of a version newer than the
 // account's: B keeps it as its own, proposed.
 func TestSkillsAddOfANewerVersion(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a, b := n.a, n.add("dev_2")
 	v := a.server()
@@ -296,6 +300,7 @@ func TestSkillsAddOfANewerVersion(t *testing.T) {
 // TestSkillsReviewedCommit: a newer commit of a skill's Git source that waits for review is
 // recorded at that commit once the Console installs it.
 func TestSkillsReviewedCommit(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a := n.a
 	v := a.server()

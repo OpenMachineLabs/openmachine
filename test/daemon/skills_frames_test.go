@@ -17,6 +17,7 @@ import (
 // What Cloud's frames say of the account's skills reaches the device: the tag of a lease and
 // of a renewal, a changed that carries a read, and another machine's presence.
 func TestSkillsFrames(t *testing.T) {
+	t.Parallel()
 	c, e, _ := start(t)
 	frames := make(chan daemon.SkillsFrame, 16)
 	// The device takes an import that is a JSON object.
@@ -192,6 +193,7 @@ func TestSkillsTagWithoutAChanged(t *testing.T) {
 // target and a lock of this device's active account, and is run by the next pass before its
 // report, once: the reply that carries it too does not run it again.
 func TestSkillsImportFromNotice(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a := n.a
 	v, origin := n.hosted()
@@ -255,7 +257,7 @@ func TestSkillsImportFromNotice(t *testing.T) {
 	a.halt()
 
 	// Of a sync with no pass running, so that only what the notice holds and the lock decide.
-	fresh := func() *daemon.SkillsSync { return daemon.NewSkillsSync(a.home, a.id, a, a.times) }
+	fresh := func() *daemon.SkillsSync { return daemon.NewSkillsSync(a.home, a.id, a.host(), a, a.times) }
 	job := map[string]any{"id": "im_" + strings.Repeat("c", 24), "kind": "upload"}
 	s := fresh()
 	if took := notice(s, job); took != job["id"] || notice(s, job) != "" {

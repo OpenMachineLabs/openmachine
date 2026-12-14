@@ -25,6 +25,7 @@ func (s *sk) held(name string) []string {
 // A skill is linked into both folders, a name another program holds is left, and a link of
 // om's that is deleted or broken is made again.
 func TestSkillsLinks(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	s.install(s.skill("src/pdf"))
 	work := s.path(".openmachine/skills/personal/pdf")
@@ -122,6 +123,7 @@ func TestSkillsLinks(t *testing.T) {
 
 // With no ~/.claude only ~/.agents/skills is linked, and ~/.claude is not made.
 func TestSkillsLinksWithoutClaude(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	if err := os.Remove(s.path(".claude")); err != nil {
 		t.Fatal(err)
@@ -148,6 +150,7 @@ func TestSkillsLinksWithoutClaude(t *testing.T) {
 // Each machine keeps a skill's ten last used versions, each once; show reads any of them,
 // rollback names one, and remove takes the skill off this machine.
 func TestSkillsVersions(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	dir := s.skill("src/pdf", "notes.md", "0\n")
 	ids := []string{s.install(dir)}
@@ -290,6 +293,7 @@ func TestSkillsVersions(t *testing.T) {
 // The same files are one version whatever brings them: under names in either Unicode form,
 // and with the files every skill leaves out.
 func TestSkillsSameVersion(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	md := skEntry{name: "skill/SKILL.md", text: skMD("skill", "# skill\n")}
 	plain := s.write("src/a.zip", string(skZip(t, md, skEntry{name: "skill/caf\u00e9.md", text: "x\n"})))
@@ -332,6 +336,7 @@ func TestSkillsSameVersion(t *testing.T) {
 // update reads a skill's source again: a newer commit is shown, a no changes nothing, and
 // list then says a newer version is available.
 func TestSkillsUpdateFromSource(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	v := s.server()
 	first := v.commit("github.com/example/skills", "main", "skills/pdf/SKILL.md", skMD("pdf", "# pdf\n"), "skills/pdf/ref.md", "one\n", "README.md", "skills\n")
@@ -430,6 +435,7 @@ func TestSkillsUpdateFromSource(t *testing.T) {
 // A working copy edited through a link is kept and never overwritten: update makes the edit
 // a version, and rollback --to the version in use restores the copy.
 func TestSkillsEdited(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	dir := s.skill("src/notes", "ref.md", "one\n")
 	first := s.install(dir)
@@ -539,6 +545,7 @@ func TestSkillsEdited(t *testing.T) {
 // again, as on Windows, which keeps no exec bit: an edit keeps the bit, and a file the person
 // adds has none.
 func TestSkillsExecBit(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	md := skMD("pdf", "# PDF\n")
 	v := s.server()
@@ -584,6 +591,7 @@ func TestSkillsExecBit(t *testing.T) {
 // With the kept files of the version in use gone, its copy is taken as edited unless it is
 // that version still: no other version is put over it, and update keeps it.
 func TestSkillsEditedWithItsVersionGone(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	dir := s.skill("src/notes", "ref.md", "one\n")
 	first := s.install(dir)
@@ -626,6 +634,7 @@ func TestSkillsEditedWithItsVersionGone(t *testing.T) {
 // A working copy that is gone is made again from its version, and is no edit: update,
 // rollback and remove go on as with the copy there.
 func TestSkillsCopyGone(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	dir := s.skill("src/pdf")
 	first := s.install(dir)

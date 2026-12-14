@@ -40,7 +40,7 @@ func (s *sk) asking(args ...string) (answer func(string) (int, string, string)) 
 	s.t.Helper()
 	in, person := io.Pipe()
 	out, errs, done := &skPrompt{asked: make(chan struct{})}, &bytes.Buffer{}, make(chan int, 1)
-	go func() { done <- daemon.Skills("/x/bin/om", s.home, s.dir, args, in, out, errs) }()
+	go func() { done <- daemon.Skills("/x/bin/om", s.home, s.dir, args, s.host(), in, out, errs) }()
 	select {
 	case <-out.asked:
 	case code := <-done:
@@ -72,6 +72,7 @@ func (s *sk) links() map[string]string {
 // A writer holds the lock only to commit, so a command that waits for its answer keeps no
 // other from writing; and it commits only when its skill is still as it read it.
 func TestSkillsTwoAtOnce(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	s.terminal = true
 	first, second := s.skill("src/first"), s.skill("src/second")
@@ -129,6 +130,7 @@ var (
 // A lock that cannot be read, and one lost while skill folders and links are left, change
 // nothing: every command names recover.
 func TestSkillsLockUnreadable(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	source := s.skill("src/pdf")
 	s.install(source)
@@ -168,6 +170,7 @@ func TestSkillsLockUnreadable(t *testing.T) {
 
 // A lock of a later format changes nothing, and says to update om.
 func TestSkillsLaterFormat(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	source := s.skill("src/pdf")
 	s.install(source)
@@ -189,6 +192,7 @@ func TestSkillsLaterFormat(t *testing.T) {
 
 // recover enters again, one yes each, the skills whose folders and links a damaged lock left.
 func TestSkillsRecover(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	store := ".openmachine/skills/personal/"
 	// pdf, linked, with an earlier version that has a finding; docx, disabled; tools, linked
@@ -375,6 +379,7 @@ func TestSkillsRecover(t *testing.T) {
 // A skill folder with no file left is no skill: recover leaves it as it is, and update does
 // not keep it as an edit.
 func TestSkillsEmptyFolder(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	s.install(s.skill("src/pdf"))
 	if err := os.Remove(s.path(".agents/skills/pdf/SKILL.md")); err != nil {
@@ -393,6 +398,7 @@ func TestSkillsEmptyFolder(t *testing.T) {
 // With the store gone recover enters nothing, leaves the links, and still ends with a lock
 // that can be read.
 func TestSkillsRecoverWithTheStoreGone(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	s.install(s.skill("src/pdf"))
 	links := s.links()
