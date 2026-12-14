@@ -261,7 +261,7 @@ func TestSkillsLockChangeIsReportedWithinFifteenSeconds(t *testing.T) {
 
 // TestSkillsDailyPass is acceptance 10's day's pass: here a day is 400 milliseconds.
 func TestSkillsDailyPass(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it times requests, which other tests' load delays.
 	n := skNetwork(t)
 	a := n.a
 	a.times.Day = 400 * time.Millisecond
@@ -593,7 +593,7 @@ func TestSkillsSignedOut(t *testing.T) {
 // TestSkillsSignedRequestsAreLimited is acceptance 10's 12 signed requests in any 60
 // seconds: here in any 1.2 seconds.
 func TestSkillsSignedRequestsAreLimited(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it times requests, which other tests' load delays.
 	n := skNetwork(t)
 	a := n.a
 	a.times.Minute = 1200 * time.Millisecond
