@@ -48,12 +48,13 @@ jobs:
           GOOS=darwin go vet ./...
           GOOS=windows go vet ./...
       - name: Third-party license list matches the build graph
+        shell: bash
         run: |
           # Native macOS builds use cgo; list that graph on any host.
           for os in linux darwin windows; do
             CGO_ENABLED=1 GOOS=$os go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}{{end}}{{end}}' .
           done | sort -u > "$RUNNER_TEMP/graph"
-          sed -nE 's/^- `([^`]+)` ([^ ]+) .*/\1 \2/p' THIRD_PARTY_LICENSES.md | diff - "$RUNNER_TEMP/graph"
+          sed -nE "s/^- \`([^\`]+)\` ([^ ]+) .*/\1 \2/p" THIRD_PARTY_LICENSES.md | diff - "$RUNNER_TEMP/graph"
       - uses: ./.github/actions/tailnet
         with:
           module: connector
