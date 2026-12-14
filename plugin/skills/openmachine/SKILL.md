@@ -39,18 +39,20 @@ select **Sync with my other machines** in the Mac app, or run
 
 ## Working on another machine
 
-Reach another machine with `ssh <name>.om`. Each `ssh` call opens a new
-connection and session, pays its round trips and adds its own record to Logs:
+Each `ssh <name>.om <command>` starts a new session even when SSH reuses
+the connection.
 
-- Keep multi-step work, loops and bounded waits on the remote machine in one
-  session (for example `ssh <name>.om bash -s < script`, or one command that
-  writes, waits for a file, log line, port or process, and reads the result).
-  Do not call `ssh` from a local loop or local driver script, and do not split
-  write-then-check steps across separate `ssh` calls.
-- On Windows, `om screen` drives the signed-in desktop. Reuse a window's ID
-  from `om screen windows` across `shot ID > shot.png`, `press`, `click`,
-  `key` and `type`; list windows again when another window opens, the window
-  closes or restarts, or `om screen` reports `there is no window`.
+- Group related steps in one remote command or script, for example
+  `ssh gpu-01.om bash -s < script.sh`. Return to the local driver when the
+  next step needs local input or judgment.
+- Send a request once and poll on the remote machine with a deadline.
+  Avoid a new `ssh` call per poll. Return only the complete result for that
+  request. Report errors immediately and distinguish them from a timeout.
+- On Windows, reuse the ID from `om screen windows` for consecutive actions
+  on the same window. If the target may have changed, list windows again
+  and verify the program, PID and title. Stop if the target is unclear.
+
+Before retrying an action, check its effect and fix any command errors.
 
 ## Docs
 
