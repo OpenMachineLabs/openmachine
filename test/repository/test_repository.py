@@ -351,7 +351,8 @@ class RepositoryChecks(unittest.TestCase):
             self.assertEqual(result.returncode == 0, not fail, (suite, fail, result.stderr))
             return result.stdout.splitlines()
 
-        names = {"TestFuture", "TestSkillsFuture", "TestSkillsDailyPassFuture"}
+        names = {"TestFuture", "TestSkillsFuture", "TestSkillsDailyPassFuture", "TestMemoryFuture",
+                 "TestLogFuture", "TestSessionProxyFuture", "TestWindowsSessionsFuture", "FuzzFuture", "ExampleFuture"}
         for path in (ROOT / "test").rglob("*_test.go"):
             names.update(re.findall(r"^func (Test\w+)\(", path.read_text(encoding="utf-8"), re.MULTILINE))
         for suites in (("all",), ("om", "memory", "skills")):
@@ -364,6 +365,9 @@ class RepositoryChecks(unittest.TestCase):
                     self.assertEqual(args[-1], "./...")
                     self.assertTrue("-run" in args or "-skip" in args)
                     self.assertNotIn("-short", args)
+                    if suite != "all":
+                        self.assertIn("-v", args)
+                        self.assertEqual(args[args.index("-timeout") + 1], "20m")
                     matched = names.copy()
                     if "-run" in args:
                         pattern = args[args.index("-run") + 1]
@@ -375,6 +379,12 @@ class RepositoryChecks(unittest.TestCase):
                         self.assertEqual(matched, {name for name in names if name.startswith(("TestMemory", "TestLog"))})
                     if suite == "skills":
                         self.assertEqual(matched, {name for name in names if name.startswith("TestSkills")})
+                    if suite == "om" and command == groups[-1]:
+                        # Account-wide changes run after the session and loopback tests.
+                        self.assertEqual(matched, {name for name in names if name == "TestSessionProxy"
+                                                   or name.startswith(("TestOwnProxy", "TestKeepOnline"))})
+                    if suite == "all" and command == groups[-1]:
+                        self.assertEqual(matched, {"TestSkillsDailyPass", "TestSkillsSignedRequestsAreLimited"})
                     ran.extend(matched)
                     self.assertCountEqual(commands(suite, fail=command), groups)
             self.assertCountEqual(ran, names)
