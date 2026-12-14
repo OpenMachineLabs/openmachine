@@ -264,6 +264,12 @@ class RepositoryChecks(unittest.TestCase):
             (("test/repository/test_repository.py",), {"core"}),
             (("test/ownership.json",), {"core"}),
             (("test/new_package/new_test.go",), everything),
+            (("test/device/coverage_test.go",), everything),
+            (("test/verifier/coverage_test.go",), everything),
+            (("device/coverage_test.go",), everything),
+            (("access/coverage_test.go",), everything),
+            (("test/__init__.py",), {"core", "package"}),
+            (("test/headless/__init__.py",), {"go", "om", "memory", "skills", "package"}),
             (("test/new_package/fixture.dat",), everything),
             (("connector/node.go",), set()),  # its release checks the pin
             (("daemon/local.go",), {"go", "licenses", "om", "memory", "skills", "package"}),
@@ -271,7 +277,7 @@ class RepositoryChecks(unittest.TestCase):
             (("go.mod",), {"go", "licenses", "pin", *WINDOWS}),
             (("go.sum",), {"go", "licenses", "pin", *WINDOWS}),
             (("test/daemon/x_test.go",), {"go", "om", "memory", "skills"}),
-            (("scripts/test_om.sh",), {"go", "om", "memory", "skills"}),
+            (("scripts/test_om.sh",), {"go", "om", "memory", "skills", "core"}),
             (("device/openmachine_device/store.py",), {"python", "identity", "package"}),
             (("test/device/test_connector.py",), {"python", "identity"}),
             (("scripts/install.sh",), {"python"}),
@@ -345,24 +351,32 @@ class RepositoryChecks(unittest.TestCase):
             self.assertEqual(result.returncode == 0, not fail, (suite, fail, result.stderr))
             return result.stdout.splitlines()
 
-        names = {"TestFuture", "TestSkillsFuture"}
+        names = {"TestFuture", "TestSkillsFuture", "TestSkillsDailyPassFuture"}
         for path in (ROOT / "test").rglob("*_test.go"):
             names.update(re.findall(r"^func (Test\w+)\(", path.read_text(encoding="utf-8"), re.MULTILINE))
         for suites in (("all",), ("om", "memory", "skills")):
             ran = []
             for suite in suites:
-                for command in commands(suite):
+                groups = commands(suite)
+                for command in groups:
                     self.assertIn("test -count=1 ", command)
-                    mode, pattern, package = command.split()[-3:]
-                    self.assertIn(mode, ("-run", "-skip"))
-                    self.assertEqual(package, "./...")
-                    matched = {name for name in names if bool(re.search(pattern, name)) == (mode == "-run")}
+                    args = command.split()
+                    self.assertEqual(args[-1], "./...")
+                    self.assertTrue("-run" in args or "-skip" in args)
+                    self.assertNotIn("-short", args)
+                    matched = names.copy()
+                    if "-run" in args:
+                        pattern = args[args.index("-run") + 1]
+                        matched = {name for name in matched if re.search(pattern, name)}
+                    if "-skip" in args:
+                        pattern = args[args.index("-skip") + 1]
+                        matched = {name for name in matched if not re.search(pattern, name)}
                     if suite == "memory":
                         self.assertEqual(matched, {name for name in names if name.startswith(("TestMemory", "TestLog"))})
                     if suite == "skills":
                         self.assertEqual(matched, {name for name in names if name.startswith("TestSkills")})
                     ran.extend(matched)
-                    commands(suite, fail=command)
+                    self.assertCountEqual(commands(suite, fail=command), groups)
             self.assertCountEqual(ran, names)
 
     def test_every_pull_request_commit_is_checked_for_sign_off(self):

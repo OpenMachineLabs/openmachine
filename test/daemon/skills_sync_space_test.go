@@ -331,10 +331,13 @@ func TestSkillsJoiningATeam(t *testing.T) {
 	a := n.a
 	pdf := a.added("pdf", "# PDF\n")
 	n.settle() // Let the first sync record this version before proposing a change to it.
+	// Keep a background pass from rewriting the lock between preview and confirmation.
+	a.halt()
 	a.write("src/held/SKILL.md", skMD("held", skFinding1))
 	a.ok("", "add", a.path("src/held"), "--yes", "--version", a.version(a.ok("", "add", a.path("src/held"))))
 	a.write("src/pdf/SKILL.md", skMD("pdf", skFinding1))
 	a.ok("", "add", a.path("src/pdf"), "--yes", "--version", a.version(a.ok("", "add", a.path("src/pdf"))))
+	a.start()
 	n.settle()
 	a.says("held", "waiting for review in the Console")
 	a.says("pdf", "active", "waiting for review in the Console")

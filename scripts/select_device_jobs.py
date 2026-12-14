@@ -21,6 +21,15 @@ def jobs_for(path: str) -> set[str]:
         if path == "headless/install_windows.go":
             jobs.add("identity")  # test_cli_imports.py checks om's default connection origin
         return jobs
+    # go test ./... discovers new packages even under Python or Node paths.
+    # The connector has its own Go module and workflow.
+    if path.endswith(".go") and not path.startswith(("test/daemon/", "test/headless/", "connector/")):
+        return ALL
+    # The Windows package check imports test.headless.test_windows_build via unittest.
+    if path == "test/__init__.py":
+        return {"core", "package"}
+    if path == "test/headless/__init__.py":
+        return {"go", "om", "memory", "skills", "package"}
     if path == "device/requirements.lock":
         return {"python", "licenses", "identity", "package"}
     if path.startswith("device/") or path == "scripts/build_bundle.py":
@@ -33,7 +42,9 @@ def jobs_for(path: str) -> set[str]:
         return {"om"}
     if path in {"test/headless/test_windows_build.py", "scripts/build_runtime_payload.py", "scripts/build_bash.py"}:
         return {"package"}
-    if path == "scripts/test_om.sh" or path.startswith(("test/daemon/", "test/headless/")):
+    if path == "scripts/test_om.sh":
+        return {"go", "om", "memory", "skills", "core"}  # Core checks failure propagation in Git Bash.
+    if path.startswith(("test/daemon/", "test/headless/")):
         return {"go", "om", "memory", "skills"}
     if path.startswith("test/vectors/"):
         return {"go", "python", "verifier", "om", "memory", "skills", "identity"}

@@ -19,11 +19,12 @@ if [[ $1 != all ]]; then
   exit
 fi
 
+timed='^TestSkills(DailyPass|SignedRequestsAreLimited)$'
 storage="^Test(Memory|Install$)|$skills"
 network='^Test(Log|Lease|Discovery|Probe|Presence|BrokerWaitsAfterAFailure|JoinStatus$|Up$|Move$)'
 skip="$storage|$network"
 
-go test "${args[@]}" -run "$storage" ./... &
+go test "${args[@]}" -run "$storage" -skip "$timed" ./... &
 storage_pid=$!
 go test "${args[@]}" -run "$network" ./... &
 network_pid=$!
@@ -33,4 +34,7 @@ failed=0
 go test "${args[@]}" -skip "$skip" ./... || failed=1
 wait "$storage_pid" || failed=1
 wait "$network_pid" || failed=1
+
+# These tests time arrivals at the server. Keep other groups off the runner while they run.
+go test "${args[@]}" -run "$timed" ./... || failed=1
 exit "$failed"

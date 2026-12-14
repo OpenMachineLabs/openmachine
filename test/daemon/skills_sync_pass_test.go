@@ -245,8 +245,8 @@ func TestSkillsLockChangeIsReportedWithinFifteenSeconds(t *testing.T) {
 	a.times = daemon.SkillsTimes{}
 	a.start()
 	a.frame(true)
-	n.until("the first report", func() bool { return a.sent() == 1 })
-	time.Sleep(100 * time.Millisecond)
+	// Let the first pass finish before editing the lock, so the next poll sees the change.
+	n.until("the first pass to finish", func() bool { return a.sent() == 1 && a.idle() })
 	start := time.Now()
 	a.added("pdf", "# PDF\n")
 	n.until("the account to have pdf", func() bool { return n.cloud.last("dev_1", "pdf") != nil })
@@ -593,28 +593,11 @@ func TestSkillsSignedOut(t *testing.T) {
 // TestSkillsSignedRequestsAreLimited is acceptance 10's 12 signed requests in any 60
 // seconds: here in any 1.2 seconds.
 func TestSkillsSignedRequestsAreLimited(t *testing.T) {
-	// Keep this timing check serial to avoid contention with other requests.
-	// The limit applies when the machine starts a request. Signing and the
-	// round trip for a challenge can bring the arrivals at Cloud closer together.
-	start := func(m *skMachine, limit int) {
-		m.halt()
-		m.times.Minute = 1200 * time.Millisecond
-		var sent []time.Time
-		m.posts = func(string) error {
-			m.n.mu.Lock()
-			defer m.n.mu.Unlock()
-			now := time.Now()
-			if i := len(sent) - limit; i >= 0 && now.Sub(sent[i]) < m.times.Minute-50*time.Millisecond {
-				m.t.Errorf("%s started %d signed requests within %v", m.id, limit+1, now.Sub(sent[i]))
-			}
-			sent = append(sent, now)
-			return nil
-		}
-		m.start()
-	}
+	// Not parallel: it times requests, which other tests' load delays.
 	n := skNetwork(t)
 	a := n.a
-	start(a, 12)
+	a.times.Minute = 1200 * time.Millisecond
+	a.start()
 	version := a.added("pdf", "# PDF\n")
 	n.until("the account to have pdf", func() bool { return n.cloud.last("dev_1", "pdf") != nil })
 	var ids []string
@@ -630,8 +613,15 @@ func TestSkillsSignedRequestsAreLimited(t *testing.T) {
 		return !slices.ContainsFunc(ids, func(id string) bool { return n.cloud.answer(id) == nil })
 	})
 	n.until("the last report", func() bool { e := n.cloud.last("dev_1", "pdf"); return e != nil && e.Off })
-	if got := n.cloud.requests(); got < 22 {
-		t.Fatalf("%d signed requests, want a report, 20 answers and a report", got)
+	var times []time.Time
+	n.cloud.set(func() { times = slices.Clone(n.cloud.times) })
+	if len(times) < 22 {
+		t.Fatalf("%d signed requests, want a report, 20 answers and a report", len(times))
+	}
+	for i := range times {
+		if j := i + 12; j < len(times) && times[j].Sub(times[i]) < a.times.Minute-50*time.Millisecond {
+			t.Fatalf("13 signed requests within %v", times[j].Sub(times[i]))
+		}
 	}
 
 	t.Run("the team space's requests count with the reports", func(t *testing.T) {
@@ -645,8 +635,10 @@ func TestSkillsSignedRequestsAreLimited(t *testing.T) {
 		}
 		b.halt()
 		since := time.Now()
-		start(a, 10)
-		start(b, 10)
+		for _, m := range []*skMachine{a, b} {
+			m.times.Minute = 1200 * time.Millisecond
+			m.start()
+		}
 		n.until("the space to hold each", func() bool {
 			return !slices.ContainsFunc(slices.Collect(maps.Keys(names)), func(name string) bool { return n.cloud.stored(name, names[name]) == nil })
 		})
@@ -670,8 +662,14 @@ func TestSkillsSignedRequestsAreLimited(t *testing.T) {
 				}
 			})
 			times = slices.DeleteFunc(times, func(at time.Time) bool { return at.Before(since) })
+			slices.SortFunc(times, time.Time.Compare)
 			if len(times) < 12 {
 				t.Fatalf("%s made %d reports and requests to the space", m.id, len(times))
+			}
+			for i := range times {
+				if j := i + 10; j < len(times) && times[j].Sub(times[i]) < m.times.Minute-50*time.Millisecond {
+					t.Fatalf("%s made 11 reports and requests to the space within %v", m.id, times[j].Sub(times[i]))
+				}
 			}
 		}
 	})

@@ -527,9 +527,9 @@ type stubCloud struct {
 	cut      int                  // how many keys a reply gives holders of; 0 is all
 	uploads  map[string][2][]byte // an uploaded file's name and bytes, until read
 	answers  map[string]map[string]any
-	signed   int    // requests whose signatures Cloud verified
-	refusing bool   // answer no report at all
-	memTag   string // the account's memory tag
+	times    []time.Time // when each signed skills request came
+	refusing bool        // answer no report at all
+	memTag   string      // the account's memory tag
 	memTags  int
 	space    map[string][]byte // the team space: each stored version's tar, by key and version
 	shares   map[string]string // a version of a skill the person shared with their team, by key
@@ -585,7 +585,7 @@ func (c *stubCloud) serve(w http.ResponseWriter, r *http.Request) {
 		c.refuse(w, 401, "invalid_signature")
 		return
 	}
-	c.signed++
+	c.times = append(c.times, time.Now())
 	m := c.machine(route[1])
 	if route[2] == "memory" {
 		m.memory.at = append(m.memory.at, time.Now())
@@ -638,7 +638,11 @@ func (c *stubCloud) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		var answer map[string]any
 		json.Unmarshal(body, &answer)
-		c.answers[answer["id"].(string)] = answer
+		id := answer["id"].(string)
+		if _, seen := c.answers[id]; seen {
+			c.t.Errorf("duplicate signed answer to read %s", id)
+		}
+		c.answers[id] = answer
 		w.WriteHeader(204)
 	case "skills/upload":
 		var asked struct {
