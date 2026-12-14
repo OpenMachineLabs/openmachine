@@ -324,7 +324,9 @@ while `om memory sync` is on ([Sync](#sync)).
   `[since:value]` to search a property named `since`. The box suggests keys and
   values as you type. Enter `[` to list properties. Counts reflect the
   preceding terms. Use `↑↓` or the mouse wheel to move through suggestions and
-  `enter`, `tab` or a click to insert one.
+  `enter`, `tab` or a click to insert one. Press `enter` on the input line to
+  keep the search. Click a folder or use `←` and `→` to close and open it.
+  Changing the search opens all matching folders again.
 - Writes fail closed and reads fail open. A write that fails a check, as one
   that holds a secret or a result with no comparable baseline, writes nothing
   and says which check. A file `om` cannot read is skipped with one line on

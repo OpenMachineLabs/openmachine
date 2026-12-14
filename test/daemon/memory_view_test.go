@@ -109,6 +109,11 @@ func TestMemoryView(t *testing.T) {
 	v.screen("2 files match")
 	v.send("\x1b[B\x1b[B\r")
 	v.screen("search “batch” · 2 in use", "audio_hours_per_wall_sec 0.153 (higher is better)")
+	// Close experiments, then follow the conclusion's link back into it without losing the search.
+	v.send("\x1b[D\r")
+	v.screen("▸ experiments", "!▾ experiments")
+	v.send("kl\r")
+	v.screen("search “batch”", "▾ experiments", "audio_hours_per_wall_sec 0.153 (higher is better)")
 	// A search finds the note by its text, which shows with its control characters inert.
 	v.send("\x1b")
 	rows = v.screen("!search “batch”")
@@ -627,6 +632,15 @@ func TestMemoryViewSearchBoxAndSince(t *testing.T) {
 	v.screen("/ since:4h ", "Search options")
 	v.send("\x1b/since:3h\r")
 	v.screen(`search “since:3h”`, "▾ alpha", "▾ records", "Fresh alpha note", "▾ beta", "▾ knowledge", "beta-topic", "!Older alpha note")
+	// Fold beta with a click and alpha's records with the keyboard. Editing the search opens both again.
+	v.send("\x1b[<0;2;5M")
+	v.screen(`search “since:3h” · 2 in use`, "Fresh alpha note", "▸ beta", "!beta-topic")
+	v.send("gj\x1b[D")
+	v.screen("▸ records", "▸ beta", "!▾ records")
+	v.send("\x1b[C")
+	v.screen("▾ records", "▸ beta")
+	v.send("/ -older\r")
+	v.screen(`search “since:3h -older”`, "▾ beta", "beta-topic", "Fresh alpha note")
 	cutoff := now.Add(-48 * time.Hour).Local().Format("2006-01-02")
 	v.send("\x1b/since:" + cutoff + "\r")
 	v.screen(`search “since:`+cutoff+`”`, "Fresh alpha note", "!Older alpha note")
