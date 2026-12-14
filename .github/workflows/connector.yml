@@ -39,7 +39,9 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: connector/go.mod
-          cache-dependency-path: connector/go.sum
+          cache-dependency-path: |
+            connector/go.mod
+            connector/go.sum
       - name: Build and vet for Linux
         run: |
           test -z "$(gofmt -l .)"
@@ -78,13 +80,19 @@ jobs:
         shell: bash
         working-directory: connector
     steps:
+      # Match device.yml so the shared action hashes the same bytes on both Windows runners.
+      - name: Check out files as committed
+        working-directory: .
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: connector/go.mod
-          cache-dependency-path: connector/go.sum
+          cache-dependency-path: |
+            connector/go.mod
+            connector/go.sum
       - uses: ./.github/actions/tailnet
         with:
           module: connector
