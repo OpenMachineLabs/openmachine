@@ -83,12 +83,12 @@ class RepositoryChecks(unittest.TestCase):
             self.assertTrue(rules.label_errors(bad))
 
 
-    def test_feature_request_template_has_only_one_label_and_no_type_field(self):
+    def test_feature_request_template_has_no_type_or_label(self):
         template = (ROOT / ".github/ISSUE_TEMPLATE/feature-request.md").read_text()
         frontmatter = template.split("---", 2)[1]
         self.assertIn('title: "[REQUEST] ', frontmatter)
-        self.assertEqual(frontmatter.count("\nlabels:"), 1)
-        self.assertIn('\nlabels: "feature-request"\n', frontmatter)
+        self.assertNotIn("\nlabels:", frontmatter)
+        self.assertNotIn("\ntype:", frontmatter)
         self.assertNotIn("- Type:", template)
         self.assertNotIn("- Status:", template)
 
@@ -101,12 +101,12 @@ class RepositoryChecks(unittest.TestCase):
         self.assertIn("No security evidence belongs in this public Issue", template)
         self.assertIn("template=security-contact.md", policy)
 
-    def test_bug_template_keeps_single_existing_label(self):
+    def test_bug_template_sets_the_bug_type_and_no_label(self):
         template = (ROOT / ".github/ISSUE_TEMPLATE/bug.md").read_text()
         frontmatter = template.split("---", 2)[1]
         self.assertIn('title: "[BUG] ', frontmatter)
-        self.assertEqual(frontmatter.count("\nlabels:"), 1)
-        self.assertIn('\nlabels: "bug"\n', frontmatter)
+        self.assertNotIn("\nlabels:", frontmatter)
+        self.assertIn('\ntype: "Bug"\n', frontmatter)
 
 
     def checker(self, argv):

@@ -2,7 +2,6 @@
 name: "Feature Request"
 about: "Suggest a feature or usability improvement."
 title: "[REQUEST] Briefly describe the idea"
-labels: "feature-request"
 ---
 
 ## Problem

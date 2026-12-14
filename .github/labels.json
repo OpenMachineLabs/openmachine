@@ -1,27 +1,42 @@
 [
   {
-    "name": "bug",
-    "color": "d73a4a",
-    "description": "An observed defect in existing behavior."
+    "name": "feature",
+    "color": "0e8a16",
+    "description": "New or changed behavior that people can see."
   },
   {
-    "name": "feature-request",
-    "color": "84b6eb",
-    "description": "A community-proposed feature or usability improvement."
+    "name": "bug",
+    "color": "d73a4a",
+    "description": "Fixes something that is broken."
+  },
+  {
+    "name": "docs",
+    "color": "0075ca",
+    "description": "Documentation only."
   },
   {
     "name": "maintenance",
-    "color": "ededed",
-    "description": "Repository, tooling, or dependency maintenance."
+    "color": "6e7781",
+    "description": "Refactoring, tests, CI, dependencies or cleanup, with no change in behavior."
   },
   {
-    "name": "documentation",
-    "color": "0052cc",
-    "description": "Documentation and explanation improvements."
+    "name": "release",
+    "color": "fbca04",
+    "description": "Version, packaging, publishing or deployment."
   },
   {
     "name": "security",
     "color": "b60205",
-    "description": "Security hardening; report sensitive details privately."
+    "description": "Security fix or hardening. Report vulnerabilities privately."
+  },
+  {
+    "name": "research",
+    "color": "8250df",
+    "description": "Experiment or research code and results that do not ship."
+  },
+  {
+    "name": "good first issue",
+    "color": "7057ff",
+    "description": "A small, well-defined task for a new contributor."
   }
 ]

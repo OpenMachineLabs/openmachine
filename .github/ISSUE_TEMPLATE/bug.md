@@ -2,7 +2,7 @@
 name: "Bug"
 about: "Report a reproducible problem."
 title: "[BUG] Briefly describe the problem"
-labels: "bug"
+type: "Bug"
 ---
 
 ## What happened?
