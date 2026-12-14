@@ -334,7 +334,12 @@ func TestMemoryFolders(t *testing.T) {
 	if got := m.folderOf(m.new(memDoc(memNote), "record", "--domain", "_team")); got != "inference" {
 		t.Errorf("--domain _team wrote in %s", got)
 	}
-	// Random names, some of one spelling in two cases, each in a folder of its own.
+	// Each record reads its whole store. Keep names that can claim the same folder
+	// together, but don't reread unrelated names on every write. Check the folders
+	// across all stores below.
+	initial := regexp.MustCompile(`[a-z0-9]`)
+	homes := map[string]*mem{"": m}
+	written := map[string]string{}
 	r := rand.New(rand.NewPCG(1, 2))
 	parts := []string{"研究", "データ", "🚀", " ", "-", "_", ".", "Data", "data", "ML", "x", "Notes", "2026", strings.Repeat("long", 20)}
 	for range 1000 {
@@ -343,22 +348,45 @@ func TestMemoryFolders(t *testing.T) {
 			name.WriteString(parts[r.IntN(len(parts))])
 		}
 		if v := strings.TrimSpace(name.String()); v != "" && v != "none" {
+			project := strings.ToLower(v)
+			key := initial.FindString(project)
+			if homes[key] == nil {
+				homes[key] = memHome(t)
+			}
 			b, _ := json.Marshal(v)
-			m.new(memDoc(memNote, `project: `+string(b)), "record")
+			id := homes[key].new(memDoc(memNote, `project: `+string(b)), "record")
+			written[id] = project
 		}
 	}
 	folders := map[string]string{} // each folder's project, in lower case
 	valid := regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
-	paths, _ := filepath.Glob(filepath.Join(m.store, "*", "records", "*.md"))
+	var paths []string
+	for _, home := range homes {
+		found, err := filepath.Glob(filepath.Join(home.store, "*", "records", "*.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, found...)
+	}
 	for _, path := range paths {
-		b, _ := os.ReadFile(path)
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
 		project := ""
 		for _, line := range strings.Split(string(b), "\n") {
 			if v, ok := strings.CutPrefix(line, "project: "); ok {
-				json.Unmarshal([]byte(v), &project)
+				if err := json.Unmarshal([]byte(v), &project); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
 		folder, project := filepath.Base(filepath.Dir(filepath.Dir(path))), strings.ToLower(project)
+		id := strings.TrimSuffix(filepath.Base(path), ".md")
+		if want, ok := written[id]; ok && project != want {
+			t.Errorf("%s holds project %q, want %q", id, project, want)
+		}
+		delete(written, id)
 		if !valid.MatchString(folder) || folder == "global" && project != "" {
 			t.Errorf("project %s was written in %s", project, folder)
 		}
@@ -366,6 +394,9 @@ func TestMemoryFolders(t *testing.T) {
 			t.Errorf("%s holds projects %s and %s", folder, was, project)
 		}
 		folders[folder] = project
+	}
+	if len(written) != 0 {
+		t.Errorf("%d project records missing", len(written))
 	}
 	if len(folders) < 100 {
 		t.Errorf("only %d folders", len(folders))

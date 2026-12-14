@@ -665,10 +665,13 @@ func TestMemorySyncLargeStore(t *testing.T) {
 	a.haltMemory()
 	b.haltMemory()
 	at := time.Now().Add(-time.Hour)
-	for i := range 70 {
+	// Fill the Markdown body once. A large JSON field would also be decoded
+	// and checked a second time as a front matter value on every listing.
+	body := strings.Repeat("x", 1<<20-400)
+	const count = 70
+	for i := range count {
 		id := memNoteID(at, i)
-		text := memNoteText(id, "padding: \""+strings.Repeat("x", 1<<20-400)+"\"")
-		a.write(".openmachine/memory/app/records/"+id+".md", text)
+		a.write(".openmachine/memory/app/records/"+id+".md", memNoteText(id)+body)
 	}
 	// B holds the first ID in another folder, so the file A sends at that path is left.
 	left := memNoteID(at, 0)
@@ -685,15 +688,16 @@ func TestMemorySyncLargeStore(t *testing.T) {
 		}
 		return files
 	}
-	for deadline := time.Now().Add(3 * time.Minute); copied() < 69; time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(3 * time.Minute); copied() < count-1; time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatalf("B holds %d of A's 69 files after 3 minutes", copied())
+			t.Fatalf("B holds %d of A's %d files after 3 minutes", copied(), count-1)
 		}
 		a.frame(false)
 		b.frame(false)
 	}
 	n.settle()
-	if got := len(b.stored()); got != 70 {
+	stored := b.stored()
+	if got := len(stored); got != count {
 		t.Fatalf("B holds %d files", got)
 	}
 	a.n.mu.Lock()
@@ -710,8 +714,17 @@ func TestMemorySyncLargeStore(t *testing.T) {
 	if !strings.Contains(string(manifests[1]), "app/records/"+left+".md\t") {
 		t.Errorf("the second manifest lacks the entry left: %q", manifests[1])
 	}
-	if _, ok := b.stored()["app/records/"+left+".md"]; ok {
+	if _, ok := stored["app/records/"+left+".md"]; ok {
 		t.Errorf("the entry left was written")
+	}
+	if stored["other/records/"+left+".md"] != memNoteText(left) {
+		t.Errorf("B's own note was changed")
+	}
+	for i := 1; i < count; i++ {
+		id := memNoteID(at, i)
+		if got, ok := strings.CutPrefix(stored["app/records/"+id+".md"], memNoteText(id)); !ok || got != body {
+			t.Errorf("B did not receive %s intact", id)
+		}
 	}
 }
 
