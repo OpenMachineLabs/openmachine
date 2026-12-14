@@ -24,6 +24,8 @@ runner = importlib.util.module_from_spec(RUNNER_SPEC)
 RUNNER_SPEC.loader.exec_module(runner)
 DEVICE_JOBS = ("go", "python", "licenses", "verifier", "pin")
 WINDOWS = {"om", "skills", "package", "core", "identity"}
+# Use the workflow's shell, including Git Bash on Windows.
+BASH = r"C:\Program Files\Git\bin\bash.exe" if sys.platform == "win32" else "bash"
 SELECT_SPEC = importlib.util.spec_from_file_location("select_device_jobs", ROOT / "scripts/select_device_jobs.py")
 selector = importlib.util.module_from_spec(SELECT_SPEC)
 SELECT_SPEC.loader.exec_module(selector)
@@ -316,15 +318,22 @@ class RepositoryChecks(unittest.TestCase):
         self.assertIn('test "$CHANGES" = success', workflow)
         for job in (*DEVICE_JOBS, "windows"):
             self.assertIn("${{ needs.changes.outputs.%s }}:${{ needs.%s.result }}" % (job, job), workflow)
-        self.assertIn("grep -vxE 'true:success|false:skipped'", workflow)
+        gate = workflow.split("\n  device:\n")[1].split("        run: |\n")[1]
+        selected = ["true:success"] + ["false:skipped"] * len(DEVICE_JOBS)
+        for changes, jobs, success in [
+            ("success", selected, True), ("failure", selected, False), ("success", selected[:-1], False),
+            ("success", ["true:failure", *selected[1:]], False),
+            ("success", ["true:skipped", *selected[1:]], False),
+            ("success", [*selected[:-1], "false:success"], False),
+        ]:
+            result = subprocess.run([BASH, "-e", "-c", gate], capture_output=True, timeout=15,
+                                    env={**os.environ, "CHANGES": changes, "JOBS": " ".join(jobs)})
+            self.assertEqual(result.returncode == 0, success, (changes, jobs, result.stderr))
 
     def test_om_runs_each_test_once_and_reports_failure_from_any_group(self):
-        # Use the workflow's shell, including Git Bash rather than WSL on Windows.
-        bash = r"C:\Program Files\Git\bin\bash.exe" if sys.platform == "win32" else "bash"
-
         def commands(suite, fail=""):
             script = 'go() { echo "$*"; [[ $* != "$FAIL" ]]; }\nsource scripts/test_om.sh "$1"'
-            result = subprocess.run([bash, "-c", script, "ci", suite], cwd=ROOT, timeout=15, text=True,
+            result = subprocess.run([BASH, "-c", script, "ci", suite], cwd=ROOT, timeout=15, text=True,
                                     capture_output=True, env={**os.environ, "FAIL": fail})
             self.assertEqual(result.returncode == 0, not fail, (suite, fail, result.stderr))
             return result.stdout.splitlines()

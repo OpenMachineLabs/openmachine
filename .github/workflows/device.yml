@@ -307,5 +307,9 @@ jobs:
             ${{ needs.changes.outputs.windows }}:${{ needs.windows.result }}
         run: |
           test "$CHANGES" = success
-          printf '%s\n' $JOBS
-          test -z "$(printf '%s\n' $JOBS | grep -vxE 'true:success|false:skipped')"
+          read -r -a results <<< "$JOBS"
+          test "${#results[@]}" -eq 6
+          for result in "${results[@]}"; do
+            echo "$result"
+            [[ $result == true:success || $result == false:skipped ]]
+          done
