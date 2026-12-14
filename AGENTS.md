@@ -87,3 +87,5 @@ commit (`git commit -s`); the `dco` check fails without it.
   and closes the incoming body.
 - Measure Skills request spacing at dispatch. The signing challenge can delay
   one request more than the next, shortening the gap seen by the test server.
+- In Skills sync tests, `settle` can return during retry backoff. Use the
+  machine's `posted` hook for changes that must precede the next attempt.
