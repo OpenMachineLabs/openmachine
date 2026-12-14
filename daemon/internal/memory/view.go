@@ -34,7 +34,7 @@ func (c *command) view() error {
 	}
 	// The stamp is taken before the read, so a file written during it is read again.
 	last := stamp(c.root)
-	v := &viewer{open: map[string]bool{}, props: true, hideOld: true}
+	v := &viewer{open: map[string]bool{}, folded: map[string]bool{}, props: true, hideOld: true}
 	v.take(newShelf(c.root))
 	// What the last read says on standard error is said once the terminal is set back.
 	defer func() {
@@ -193,6 +193,7 @@ type shelf struct {
 type viewer struct {
 	shelf
 	open     map[string]bool // the folders open, by domain or domain/folder
+	folded   map[string]bool // folders closed in the current search
 	rows     []row           // the list on the left
 	count    int             // the files in it
 	used     int             // of the files the search leaves, those in use
@@ -742,6 +743,21 @@ func folderOf(d *doc) string {
 	return d.folder
 }
 
+func (v *viewer) isOpen(key string) bool {
+	if v.query != "" {
+		return !v.folded[key]
+	}
+	return v.open[key]
+}
+
+func (v *viewer) setOpen(key string, open bool) {
+	if v.query != "" {
+		v.folded[key] = !open
+	} else {
+		v.open[key] = open
+	}
+}
+
 // build lays out the list again, keeping the chosen row when it is still there, else
 // choosing the first file.
 func (v *viewer) build() {
@@ -752,8 +768,7 @@ func (v *viewer) build() {
 		keep = r.id()
 	}
 	v.rows, v.count, v.used, v.total = nil, 0, 0, 0
-	all := v.query != ""
-	if len(v.in) > 0 && !all {
+	if len(v.in) > 0 && v.query == "" {
 		v.rows = append(v.rows, row{key: groupsKey, n: len(v.in)})
 	}
 	for _, domain := range v.domains {
@@ -768,8 +783,8 @@ func (v *viewer) build() {
 			}
 			n += len(files)
 			inner = append(inner, row{depth: 1, key: key, n: len(files), use: u, all: a})
-			for _, d := range files {
-				if v.open[key] || all {
+			if v.isOpen(key) {
+				for _, d := range files {
 					inner = append(inner, row{depth: 2, doc: d})
 				}
 			}
@@ -778,7 +793,7 @@ func (v *viewer) build() {
 		if n > 0 {
 			v.count += n
 			v.rows = append(v.rows, row{key: domain, n: n, use: used, all: total})
-			if v.open[domain] || all {
+			if v.isOpen(domain) {
 				v.rows = append(v.rows, inner...)
 			}
 		}
@@ -868,13 +883,15 @@ func (v *viewer) handle(k key) bool {
 			}
 			return true
 		case "tab":
-			if _, hs := v.hints(); len(hs) > 0 {
-				i := 0
-				if v.h > 10 && v.hintPick >= 0 && v.hintPick < len(hs) {
-					i = v.hintPick
-				}
-				v.complete(hs[i])
+			_, hs := v.hints()
+			if len(hs) == 0 {
+				return true
 			}
+			i := 0
+			if v.h > 10 && v.hintPick >= 0 && v.hintPick < len(hs) {
+				i = v.hintPick
+			}
+			v.complete(hs[i])
 		case "click":
 			_, hs := v.hints()
 			i := v.hintTop + k.y - v.hintAt[2]
@@ -888,6 +905,7 @@ func (v *viewer) handle(k key) bool {
 			}
 			v.query += k.name
 		}
+		clear(v.folded)
 		v.hintPick, v.hintTop, v.sel = -1, 0, len(v.rows) // so that build chooses the first file
 		v.build()
 	default:
@@ -958,12 +976,12 @@ func (v *viewer) key(k key) bool {
 	case "right", "enter":
 		switch r := v.row(); {
 		case r == nil:
-		case !v.readable() && v.query == "":
-			v.open[r.key] = k.name == "right" || !v.open[r.key]
+		case !v.readable():
+			v.setOpen(r.key, k.name == "right" || !v.isOpen(r.key))
 			v.build()
-		case v.readable() && v.reading && k.name == "enter":
+		case v.reading && k.name == "enter":
 			v.zoom = true
-		case v.readable():
+		default:
 			v.reading = true
 		}
 	case "left":
@@ -1019,8 +1037,8 @@ func (v *viewer) left() {
 	case v.reading:
 		v.reading = false
 	case r == nil:
-	case r.doc == nil && v.open[r.key] && v.query == "":
-		v.open[r.key] = false
+	case !v.readable() && v.isOpen(r.key):
+		v.setOpen(r.key, false)
 		v.build()
 	default:
 		for i := v.sel - 1; i >= 0; i-- {
@@ -1049,8 +1067,8 @@ func (v *viewer) click(x, y int) {
 			return
 		}
 		v.sel, v.reading = i, false
-		if r := v.rows[i]; !v.readable() && v.query == "" {
-			v.open[r.key] = !v.open[r.key]
+		if r := v.rows[i]; !v.readable() {
+			v.setOpen(r.key, !v.isOpen(r.key))
 			v.build()
 		}
 	}
@@ -1161,7 +1179,6 @@ func (v *viewer) follow(d *doc) {
 // jump chooses d in the list, opening its folders, showing old files when d is old, and
 // clearing the search when it hides d.
 func (v *viewer) jump(d *doc) {
-	v.open[d.domain], v.open[d.domain+"/"+folderOf(d)] = true, true
 	if old(d) {
 		v.hideOld = false
 	}
@@ -1169,6 +1186,8 @@ func (v *viewer) jump(d *doc) {
 		if clear {
 			v.query = ""
 		}
+		v.setOpen(d.domain, true)
+		v.setOpen(d.domain+"/"+folderOf(d), true)
 		v.build()
 		if i := slices.IndexFunc(v.rows, func(r row) bool { return r.doc == d }); i >= 0 {
 			v.sel = i
@@ -1448,7 +1467,7 @@ func (v *viewer) drawList(s *screen, w int) {
 			s.fill(0, y, w, 1, bg(map[bool]int{true: 236, false: 238}[v.reading]))
 		}
 		if r.doc == nil {
-			arrow := map[bool]string{true: "▾ ", false: "▸ "}[v.open[r.key] || v.query != ""]
+			arrow := map[bool]string{true: "▾ ", false: "▸ "}[v.isOpen(r.key)]
 			name, style := r.key, bold+fg(253)
 			if r.key == groupsKey {
 				arrow, name, style = "◆ ", "Groups", bold+fg(110)
