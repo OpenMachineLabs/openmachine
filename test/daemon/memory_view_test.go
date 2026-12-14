@@ -185,7 +185,7 @@ func TestMemoryView(t *testing.T) {
 
 // A drag over the file's text copies it as the file has it: a paragraph wrapped over lines
 // whole, Chinese joined with no space, and paragraphs apart with a list item's lines joined
-// without their indent. A drag in the list copies nothing, and c copies the claim and body.
+// without their indent. A drag in the list copies nothing, and c copies the page as Markdown.
 func TestMemoryViewCopy(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
@@ -193,7 +193,11 @@ func TestMemoryViewCopy(t *testing.T) {
 	chinese := "中文段落在这里被折行切开，接回的地方不能多出空格，也不能少任何一个字。"
 	item := "A list item long enough to wrap onto a second line under its bullet."
 	body := para + "\n\n" + chinese + "\n\n- " + item + "\n- Short.\n"
-	m.new(strings.TrimSuffix(memDoc(memConclusion), "The body.\n")+body, "propose")
+	id := m.new(strings.TrimSuffix(memDoc(memConclusion), "The body.\n")+body, "propose")
+	created, err := time.Parse("20060102T150405.000000Z", strings.Split(id, "-")[1])
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// At 80 columns the page is 44 wide, from column 34. Each drag starts on its first line's
 	// first cell and lets go past its last line's end: the second starts on the right half of
@@ -226,7 +230,8 @@ func TestMemoryViewCopy(t *testing.T) {
 	file := row("● asr-batch-size")
 	v.send(fmt.Sprintf("\x1b[<0;6;%dM\x1b[<32;20;%dM\x1b[<0;20;%dm", file, file+1, file+1))
 	v.send("c")
-	if got, want := v.copied(5), "Batch 24 is the largest that fits; 32 runs out of memory.\n\n"+strings.TrimSpace(body); got != want {
+	if got, want := v.copied(5), "# asr-batch-size\n\ncurrent · inference › knowledge · "+created.Local().Format("Jan 2, 2006 15:04")+" · codex · Alice's Mac · inference\n\n"+id+
+		"\n\nBatch 24 is the largest that fits; 32 runs out of memory.\n\n**Properties**\n- om_tool: test-tool\n- om_version: 0.0.0\n- basis: user_stated\n- gpu: "+memGPU+"\n\n"+strings.TrimSpace(body); got != want {
 		t.Errorf("c copied %q; want %q", got, want)
 	}
 	v.screen("copied the file")

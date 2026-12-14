@@ -970,9 +970,7 @@ func (v *viewer) key(k key) bool {
 		v.left()
 	case "c":
 		if d := v.doc(); d != nil {
-			if parts := slices.DeleteFunc([]string{lead(d), strings.TrimSpace(d.body)}, func(s string) bool { return s == "" }); len(parts) > 0 {
-				v.toClipboard(strings.Join(parts, "\n\n"), "the file")
-			}
+			v.toClipboard(v.copyText(d), "the file")
 		}
 	case "click":
 		// A press on the right pane acts when the button comes up: a click, unless it drags.
@@ -1418,7 +1416,7 @@ var help = [][2]string{
 	{"space  b", "page down and up"},
 	{"click a link", "open the file it names"},
 	{"drag", "select text in the file and copy it"},
-	{"c", "copy the file's text"},
+	{"c", "copy the file as Markdown"},
 	{"l", "list the links to and from the file"},
 	{"backspace", "back to the file the link was in"},
 	{"/", "search words, key:value, since:3h, -word"},
@@ -1534,14 +1532,14 @@ func (t *text) gap() {
 // page is d as Obsidian shows a note: its title and how it stands, its properties, its body, then its links.
 func (v *viewer) page(t *text, d *doc, w int) {
 	t.add(nil, wrap([]span{{title(d), bold + fg(255)}}, w)...)
-	meta := []span{{"● " + status(d), fg(hue(d))}}
-	if d.mark != "" {
-		meta = append(meta, span{"  ·  ", fg(239)}, span{"evidence " + d.mark, fg(221)})
-	}
-	for _, m := range []string{d.domain + " › " + folderOf(d), when(d, true), d.str("author"), d.str("om_machine"), d.str("project")} {
-		if m != "" {
-			meta = append(meta, span{"  ·  ", fg(239)}, span{m, fg(246)})
+	facts := about(d)
+	meta := []span{{"● " + facts[0], fg(hue(d))}}
+	for i, m := range facts[1:] {
+		color := fg(246)
+		if i == 0 && d.mark != "" {
+			color = fg(221)
 		}
+		meta = append(meta, span{"  ·  ", fg(239)}, span{m, color})
 	}
 	t.add(nil, wrap(meta, w)...)
 	t.add(nil, []span{{d.id, fg(239)}})
@@ -1557,13 +1555,7 @@ func (v *viewer) page(t *text, d *doc, w int) {
 			kw = max(kw, len(k))
 		}
 		for _, k := range keys {
-			value := d.raw[k]
-			if list := d.list(k); list != nil {
-				value = strings.Join(list, ", ")
-			} else if _, ok := d.val[k].(string); ok {
-				value = d.str(k)
-			}
-			for i, line := range wrap([]span{{value, fg(251)}}, w-kw-2) {
+			for i, line := range wrap([]span{{value(d, k), fg(251)}}, w-kw-2) {
 				t.add(nil, append([]span{{fmt.Sprintf("%-*s  ", kw, map[bool]string{true: k}[i == 0]), fg(243)}}, line...))
 			}
 		}
@@ -1579,6 +1571,58 @@ func (v *viewer) page(t *text, d *doc, w int) {
 			t.add(l.doc, wrap(append([]span{{l.rel + "  ", fg(243)}}, l.file(underline+fg(111))...), w)...)
 		}
 	}
+}
+
+// copyText is d's page as Markdown, to copy: its title, how it stands, its lead, all its
+// properties, its body and its links.
+func (v *viewer) copyText(d *doc) string {
+	parts := []string{"# " + title(d), strings.Join(about(d), " · "), d.id, lead(d)}
+	if keys := shownKeys(d); len(keys) > 0 {
+		props := "**Properties**"
+		for _, k := range keys {
+			props += "\n- " + k + ": " + value(d, k)
+		}
+		parts = append(parts, props)
+	}
+	parts = append(parts, strings.TrimSpace(d.body))
+	if links := v.linksOf(d); len(links) > 0 {
+		s := "**Links**"
+		for _, l := range links {
+			to := "missing " + l.id
+			if l.doc != nil {
+				to = label(l.doc)
+			}
+			s += "\n- " + l.rel + ": " + to
+		}
+		parts = append(parts, s)
+	}
+	return strings.Join(slices.DeleteFunc(parts, func(s string) bool { return s == "" }), "\n\n")
+}
+
+// about is what a page says under a file's title: how it stands, what became of its evidence,
+// then where, when, by whom, on which machine and for which project.
+func about(d *doc) []string {
+	facts := []string{status(d)}
+	if d.mark != "" {
+		facts = append(facts, "evidence "+d.mark)
+	}
+	for _, m := range []string{d.domain + " › " + folderOf(d), when(d, true), d.str("author"), d.str("om_machine"), d.str("project")} {
+		if m != "" {
+			facts = append(facts, m)
+		}
+	}
+	return facts
+}
+
+// value is the text of d's key k: a list's items joined, a string unquoted, else its JSON.
+func value(d *doc, k string) string {
+	if list := d.list(k); list != nil {
+		return strings.Join(list, ", ")
+	}
+	if _, ok := d.val[k].(string); ok {
+		return d.str(k)
+	}
+	return d.raw[k]
 }
 
 // lead is what a file says first: a conclusion's claim, or an experiment's result.
