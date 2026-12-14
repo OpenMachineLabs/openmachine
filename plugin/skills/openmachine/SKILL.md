@@ -37,6 +37,21 @@ Then turn memory on as above. To share it with the person's other machines,
 select **Sync with my other machines** in the Mac app, or run
 `om memory sync on`.
 
+## Working on another machine
+
+Reach another machine with `ssh <name>.om`. Each `ssh` call opens a new
+connection and session, pays its round trips and adds its own record to Logs:
+
+- Keep multi-step work, loops and bounded waits on the remote machine in one
+  session (for example `ssh <name>.om bash -s < script`, or one command that
+  writes, waits for a file, log line, port or process, and reads the result).
+  Do not call `ssh` from a local loop or local driver script, and do not split
+  write-then-check steps across separate `ssh` calls.
+- On Windows, `om screen` drives the signed-in desktop. Reuse a window's ID
+  from `om screen windows` across `shot ID > shot.png`, `press`, `click`,
+  `key` and `type`; list windows again when another window opens, the window
+  closes or restarts, or `om screen` reports `there is no window`.
+
 ## Docs
 
 https://openmachine.app/docs

@@ -907,13 +907,15 @@ SmartScreen and Windows Security, nor on a window whose program it cannot read.
 
 Coordinates are the screen's own pixels. A click holds the button for 80 ms
 so an app that polls for input can see it. Check the result before repeating
-an action. `click`, `key` and `type` first bring
-the window to the front, and send nothing when Windows keeps it behind or
-hidden, or when another window covers a click's point; `key` stops at the
-first key after the window leaves the front. `press`, `click`, `key` and
-`type` refuse a window that runs as administrator while `om` does not, as
-Windows drops input to it, and with `shot ID` a window that is not responding.
-While an administrator prompt waits, only `status` and `windows` work.
+an action. A window's ID stays valid until that window closes; reuse it across
+actions instead of calling `om screen windows` before each one. `click`, `key`
+and `type` first bring the window to the front, and send nothing when Windows
+keeps it behind or hidden, or when another window covers a click's point;
+`key` stops at the first key after the window leaves the front. `press`,
+`click`, `key` and `type` refuse a window that runs as administrator while
+`om` does not, as Windows drops input to it, and with `shot ID` a window that
+is not responding. While an administrator prompt waits, only `status` and
+`windows` work.
 
 ### A Windows PC
 
