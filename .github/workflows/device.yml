@@ -173,7 +173,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [om, skills, package]
+        suite: [om, stores, package]
     runs-on: windows-2025
     timeout-minutes: 40
     defaults:
@@ -185,6 +185,10 @@ jobs:
     steps:
       - name: Check out files as committed
         run: git config --global core.autocrlf false
+      # The Go cache extracts and builds faster on the D drive than in the profile on C.
+      # The tests' own files stay on C, where only the account can change them, as om requires.
+      - name: Keep Go's caches on the D drive
+        run: printf 'GOCACHE=%s\\go-build\nGOMODCACHE=%s\\go-mod\n' "$RUNNER_TEMP" "$RUNNER_TEMP" | tee -a "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -243,8 +247,9 @@ jobs:
         env:
           OM_WINDOWS_BUILD: ${{ runner.temp }}/build
         run: python -m unittest -v test/headless/test_windows_build.py
-      # The skills tests have a runner of their own. One pattern and complementary filters
-      # cover ./... including new tests. The session tests stay with Headscale, DERP and Core.
+      # The memory, log and skills stores' tests, most of the parallel time, have a runner of their
+      # own. One pattern and complementary filters cover ./... including new tests. The session
+      # tests stay with Headscale, DERP and Core.
       - name: Test om
         if: matrix.suite != 'package'
         timeout-minutes: 25
@@ -252,7 +257,7 @@ jobs:
           OM_HEADSCALE: ${{ runner.temp }}/bin/headscale.exe
           OM_DERPER: ${{ runner.temp }}/bin/derper.exe
           OM_CORE_PYTHON: ${{ runner.temp }}/core/Scripts/python.exe
-        run: go test -v -count=1 -parallel 8 -timeout 20m ${{ matrix.suite == 'om' && '-skip' || '-run' }} '^TestSkills' ./...
+        run: go test -v -count=1 -parallel 8 -timeout 20m ${{ matrix.suite == 'om' && '-skip' || '-run' }} '^Test(Memory|Log|Skills)' ./...
       - name: Test Core
         if: matrix.suite == 'package'
         run: python scripts/run_tests.py --full
