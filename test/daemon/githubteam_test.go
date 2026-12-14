@@ -19,6 +19,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/OpenMachineLabs/openmachine/daemon"
@@ -733,8 +734,10 @@ func pace(t *testing.T, every, grace, requests time.Duration) {
 // TestHolds: a dial to a team's machine opens the person's session alongside it and keeps it while a dial
 // lasts; commands in a row share it; held: false posts nothing until a change; a failure waits its turn.
 func TestHolds(t *testing.T) {
-	t.Parallel()
-	pace(t, 1500*time.Millisecond, time.Second, daemon.RequestsEvery)
+	synctest.Test(t, testHolds)
+}
+
+func testHolds(t *testing.T) {
 	posts := make(chan string, 32)
 	var refuse, fail atomic.Bool
 	release := make(chan struct{}, 1)
@@ -770,6 +773,12 @@ func TestHolds(t *testing.T) {
 		case <-time.After(d):
 		}
 	}
+	// Run checks for renewals and closes on a one-second tick.
+	after := func(want string, delay time.Duration) {
+		t.Helper()
+		none(delay - time.Second)
+		next(want, 2*time.Second)
+	}
 	// The dial waits for its post; a second dial meanwhile posts nothing.
 	ready, end1 := h.Dial("slow")
 	next("slow true", time.Second)
@@ -781,15 +790,14 @@ func TestHolds(t *testing.T) {
 	_, end2 := h.Dial("slow")
 	release <- struct{}{}
 	<-ready
-	none(500 * time.Millisecond)
 	// Posted again while a dial lasts; then dials in a row share the session, closed after the grace.
-	next("slow true", 2500*time.Millisecond)
+	after("slow true", 2*time.Minute)
 	release <- struct{}{}
 	end1()
 	end2()
 	_, end3 := h.Dial("slow")
 	end3()
-	next("slow false", 2500*time.Millisecond)
+	after("slow false", time.Minute)
 	// A dial during the closing post opens the session again once it ends, and waits for that.
 	reopened, endSlow := h.Dial("slow")
 	release <- struct{}{}
@@ -804,34 +812,33 @@ func TestHolds(t *testing.T) {
 	h.Changed() // a held session is not posted again on a change
 	none(500 * time.Millisecond)
 	endSlow()
-	next("slow false", 2500*time.Millisecond)
+	after("slow false", time.Minute)
 	release <- struct{}{}
-	none(1500 * time.Millisecond)
+	none(2 * time.Minute)
 	// held: false: nothing more, whatever dials, until a change, which posts for the dials that last.
 	refuse.Store(true)
 	_, end4 := h.Dial("m")
 	next("m true", time.Second)
-	time.Sleep(100 * time.Millisecond)
+	synctest.Wait()
 	_, end5 := h.Dial("m")
-	none(2500 * time.Millisecond)
+	none(2*time.Minute + time.Second)
 	refuse.Store(false)
 	h.Changed()
 	next("m true", time.Second)
 	end4()
 	end5()
-	next("m false", 2500*time.Millisecond)
+	after("m false", time.Minute)
 	// A failed post is posted again after its pace, not by the next dial, and its session, which may be open, is closed.
 	fail.Store(true)
 	_, end6 := h.Dial("f")
 	next("f true", time.Second)
-	time.Sleep(100 * time.Millisecond)
+	synctest.Wait()
 	_, end7 := h.Dial("f")
-	none(time.Second)
-	next("f true", 2*time.Second)
+	after("f true", 2*time.Minute)
 	fail.Store(false)
 	end6()
 	end7()
-	next("f false", 2500*time.Millisecond)
+	after("f false", time.Minute)
 }
 
 // githubCloud is codeCloud with a person's hold, requests and decide routes, recording each body by its
