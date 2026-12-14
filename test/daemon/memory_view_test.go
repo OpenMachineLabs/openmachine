@@ -540,8 +540,8 @@ func TestMemoryViewOldLink(t *testing.T) {
 }
 
 // Search hints scroll and select inside the search box with arrows, wheel, enter and click,
-// count values within earlier terms, note hidden old files, and since: filters by time in a
-// newest-first flat list across folders.
+// count values within earlier terms, note hidden old files, and since: filters by time in the
+// folder tree.
 func TestMemoryViewSearchBoxAndSince(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
@@ -612,21 +612,14 @@ func TestMemoryViewSearchBoxAndSince(t *testing.T) {
 	v.resize(110, 18)
 	v.screen("Search options")
 
-	// since: presets show live counts, filter by time, and list matches newest first across folders.
+	// since: presets show live counts and filter by time in the folder tree.
 	v.send("\x1b[B\r")
-	v.screen("Values of since", "since:1h", "since:3h", "since:all")
+	v.screen("Values of since", "since:1h", "since:3h", "since:30d")
 	// The LF of the same Enter arrives in the next read. Tab keeps 4h, not 24h.
 	v.send("\n4h\t")
 	v.screen("/ since:4h ", "Search options")
 	v.send("\x1b/since:3h\r")
-	rows = v.screen(`search “since:3h”`, "Fresh alpha note", "beta-topic", "!Older alpha note")
-	list := strings.Join(rows, "\n")
-	if strings.Index(list, "Fresh alpha note") > strings.Index(list, "beta-topic") {
-		t.Errorf("since:3h did not order newest first:\n%s", list)
-	}
-	// since:all includes older files in newest-first flat order; date filtering works.
-	v.send("\x1b/since:all\r")
-	v.screen(`search “since:all”`, "Fresh alpha note", "Older alpha note")
+	v.screen(`search “since:3h”`, "▾ alpha", "▾ records", "Fresh alpha note", "▾ beta", "▾ knowledge", "beta-topic", "!Older alpha note")
 	cutoff := now.Add(-48 * time.Hour).Local().Format("2006-01-02")
 	v.send("\x1b/since:" + cutoff + "\r")
 	v.screen(`search “since:`+cutoff+`”`, "Fresh alpha note", "!Older alpha note")

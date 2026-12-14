@@ -348,10 +348,10 @@ func (v *viewer) styled() []span {
 	return spans
 }
 
-// files are the files that the search and hideOld leave, and of the files the search
+// files are a folder's files that the search and hideOld leave, and of the files the search
 // leaves, how many are in use and how many there are.
-func (v *viewer) files(docs []*doc) (found []*doc, use, all int) {
-	for _, d := range docs {
+func (v *viewer) files(key string) (found []*doc, use, all int) {
+	for _, d := range v.folders[key] {
 		if !v.matches(d, v.filter) {
 			continue
 		}
@@ -488,7 +488,7 @@ func (v *viewer) since(d *doc, cut *cutoff) bool {
 func (v *viewer) parseSince(val string) *cutoff {
 	loc := v.now.Location()
 	switch val {
-	case "", "all":
+	case "":
 		return &cutoff{}
 	case "today", "yesterday":
 		year, month, day := v.now.Date()
@@ -511,11 +511,6 @@ func (v *viewer) parseSince(val string) *cutoff {
 		}
 	}
 	return &cutoff{invalid: true}
-}
-
-// flat reports whether the search shows a newest-first list across folders.
-func flat(terms []term) bool {
-	return slices.ContainsFunc(terms, func(t term) bool { return t.since != nil && !t.not })
 }
 
 // held are the values d holds under key as a search reads them: how it stands, its kind,
@@ -559,7 +554,7 @@ const searchTip = `-term excludes · "a b" phrase · key:"exact"`
 
 var (
 	searchHints = []hint{
-		{"since:", "1h, 3h, today, 7d, all (newest first)", false, 0},
+		{"since:", "1h, 3h, today, 7d", false, 0},
 		{"kind:", "note, task, experiment, conclusion, event", false, 0},
 		{"status:", "current, pending, adopted, failed…", false, 0},
 		{"folder:", "top folder in the list (global, a project)", false, 0},
@@ -575,7 +570,6 @@ var (
 		{"24h", "last 24 hours"},
 		{"7d", "last 7 days"},
 		{"30d", "last 30 days"},
-		{"all", "all files, newest first"},
 	}
 )
 
@@ -758,21 +752,7 @@ func (v *viewer) build() {
 		keep = r.id()
 	}
 	v.rows, v.count, v.used, v.total = nil, 0, 0, 0
-	defer func() {
-		if v.sel = slices.IndexFunc(v.rows, func(r row) bool { return r.id() == keep }); v.sel < 0 {
-			v.sel = max(0, slices.IndexFunc(v.rows, func(r row) bool { return r.doc != nil }))
-		}
-	}()
 	all := v.query != ""
-	if flat(v.filter) {
-		files, used, total := v.files(v.all)
-		v.count, v.used, v.total = len(files), used, total
-		v.rows = make([]row, len(files))
-		for i, d := range files {
-			v.rows[i].doc = d
-		}
-		return
-	}
 	if len(v.in) > 0 && !all {
 		v.rows = append(v.rows, row{key: groupsKey, n: len(v.in)})
 	}
@@ -781,7 +761,7 @@ func (v *viewer) build() {
 		n, used, total := 0, 0, 0
 		for _, kind := range kinds {
 			key := domain + "/" + kind
-			files, u, a := v.files(v.folders[key])
+			files, u, a := v.files(key)
 			used, total = used+u, total+a
 			if len(files) == 0 {
 				continue
@@ -802,6 +782,9 @@ func (v *viewer) build() {
 				v.rows = append(v.rows, inner...)
 			}
 		}
+	}
+	if v.sel = slices.IndexFunc(v.rows, func(r row) bool { return r.id() == keep }); v.sel < 0 {
+		v.sel = max(0, slices.IndexFunc(v.rows, func(r row) bool { return r.doc != nil }))
 	}
 }
 
@@ -1480,19 +1463,8 @@ func (v *viewer) drawList(s *screen, w int) {
 			continue
 		}
 		date := when(r.doc, false)
-		right := cells(date)
-		s.put(w-1-right, y, right, span{date, fg(241)})
-		if r.depth == 0 {
-			if maxTag := min(12, w-right-20); maxTag > 0 {
-				tw := min(cells(r.doc.domain), maxTag)
-				if right > 0 {
-					right++
-				}
-				right += tw
-				s.put(w-1-right, y, tw, span{r.doc.domain, fg(240)})
-			}
-		}
-		s.put(x, y, w-x-right-2, span{"● ", fg(hue(r.doc))}, span{label(r.doc), fg(map[bool]int{true: 243, false: 252}[old(r.doc)])})
+		s.put(w-1-cells(date), y, cells(date), span{date, fg(241)})
+		s.put(x, y, w-x-cells(date)-2, span{"● ", fg(hue(r.doc))}, span{label(r.doc), fg(map[bool]int{true: 243, false: 252}[old(r.doc)])})
 	}
 }
 
@@ -1663,13 +1635,13 @@ func (v *viewer) folder(t *text, r row, w int) {
 	t.add(nil, nil)
 	if r.depth == 0 {
 		for _, kind := range kinds {
-			if files, _, _ := v.files(v.folders[r.key+"/"+kind]); len(files) > 0 {
+			if files, _, _ := v.files(r.key + "/" + kind); len(files) > 0 {
 				t.add(nil, []span{{"▸ ", fg(243)}, {kind, fg(250)}, {"  " + strconv.Itoa(len(files)), fg(242)}})
 			}
 		}
 		return
 	}
-	files, _, _ := v.files(v.folders[r.key])
+	files, _, _ := v.files(r.key)
 	for _, d := range files {
 		t.add(d, wrap([]span{{"● ", fg(hue(d))}, {label(d), fg(252)}, {"  " + when(d, false), fg(241)}}, w)...)
 	}
@@ -1716,7 +1688,7 @@ func (v *viewer) drawBars(s *screen, where string) {
 	// The projects listed: one with only old files is hidden with them.
 	projects := 0
 	for _, r := range v.rows {
-		if r.depth == 0 && r.doc == nil && r.key != groupsKey {
+		if r.depth == 0 && r.key != groupsKey {
 			projects++
 		}
 	}
