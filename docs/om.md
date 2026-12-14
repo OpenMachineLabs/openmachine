@@ -626,8 +626,8 @@ Cloud. Both commands use `~/.openmachine/memory` in any folder.
 
 | Command | What it does |
 | --- | --- |
-| `om memory export PROJECT... [--to FILE]` | Writes a new zip, `om-memory.zip` unless `--to` names another: each file of the projects that [sync](#sync) would copy and each event that names one, byte for byte at its path, at most 64 MiB, then a `README.md` for the agent that receives it |
-| `om memory import FILE [PROJECT...]` | Brings in an export's projects, all unless some are named, writing a file as sync does, only where no file is, but never a stub and never into `memory-received`. It leaves out the sharer's decisions, conclusions that do not hold in the zip, any of the topic and scope of one held here, and files of a newer `om`. A zip with any other entry is refused whole |
+| `om memory export PROJECT... [--to FILE]` | Writes a new zip, `om-memory.zip` unless `--to` names another: each file of the projects that [sync](#sync) would copy, and each event or stub that changes how one stands, byte for byte at its path, at most 64 MiB, then a `README.md` for the agent that receives it |
+| `om memory import FILE [PROJECT...]` | Brings in an export's projects, all unless some are named, writing each file as sync does, but never a stub, and adding no ID to `memory-received`, so `sync off --remove` keeps them. It leaves out the sharer's decisions, conclusions that no longer hold, any of the topic and scope of one held here, files of a newer `om`, and any that would change how a file held here stands. A zip holding anything but `README.md` and files of the store is refused, and nothing is written |
 
 ## Skills
 

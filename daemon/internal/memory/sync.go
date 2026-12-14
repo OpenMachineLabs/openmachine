@@ -3,6 +3,7 @@ package memory
 import (
 	"archive/tar"
 	"bufio"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -351,10 +352,12 @@ type syncFile struct {
 	size              int64
 	mod               time.Time
 	sum, id           string
-	project, target   string // its project and its target, for an export to a person
-	loaded, forgotten bool   // load reads it; it is a stub
-	secret            bool   // it holds a secret's shape
-	shared            bool   // it syncs: load reads it, of no ID read before it, with no secret
+	loaded, forgotten bool // load reads it; it is a stub
+	secret            bool // it holds a secret's shape
+	shared            bool // it syncs: load reads it, of no ID read before it, with no secret
+	// For an export to a person: its project; the ID whose standing it changes, as its target,
+	// supersedes or replaces; and an event's by.
+	project, changes, by string
 }
 
 // NewListing returns the listing of the person's store in home, not yet read.
@@ -405,7 +408,8 @@ func (l *Listing) list() {
 						d, secretShape, err := synced(path, data)
 						file.sum, file.loaded, file.secret = hex.EncodeToString(sum[:]), err == nil, secretShape
 						if err == nil {
-							file.id, file.forgotten, file.project, file.target = d.id, d.forgotten(), d.str("project"), d.str("target")
+							file.id, file.forgotten = d.id, d.forgotten()
+							file.project, file.changes, file.by = d.str("project"), cmp.Or(d.str("target"), d.str("supersedes"), d.str("replaces")), d.str("by")
 						}
 					}
 				}

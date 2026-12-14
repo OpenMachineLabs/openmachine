@@ -18,40 +18,49 @@ import (
 	"time"
 )
 
-// exportText ends an export's README.md, for the agent that receives it.
+// exportText follows the counts in an export's README.md, for the agent that receives it.
 //
 //go:embed export.md
 var exportText string
 
 // exportTo is om memory export PROJECT...: a zip, made at to only when nothing is there, of each
-// file that syncs whose project is one of projects, case ignored, and each event that syncs
-// whose target is one of those files, at its path in the store, then README.md. A file of them
-// with a secret's shape is left out, named on stderr. It writes nothing when it fails.
+// file that syncs whose project is one of projects, case ignored; each file of no project, an
+// event or a stub, that changes how one of those stands; and each stub such an event names in
+// by; at its path in the store, then README.md. A file of them with a secret's shape is left
+// out, named on stderr. It writes nothing when it fails.
 func (c *command) exportTo(projects []string, to string) error {
+	projects = unique(projects)
 	l := &Listing{root: c.root}
 	l.list()
-	of := map[string]int{}                  // each picked file's project, by ID: its index in projects
+	paths := slices.Sorted(maps.Keys(l.files))
+	// By ID, the project of each file taken, and of each stub a taken event names in by: its
+	// index in projects.
+	of, by := map[string]int{}, map[string]int{}
 	counts := make([][3]int, len(projects)) // each project's records, conclusions and events
 	var picked, secrets []string
 	var size int64
-	for _, events := range []bool{false, true} {
-		for _, path := range slices.Sorted(maps.Keys(l.files)) {
+	for pass := range 3 {
+		for _, path := range paths {
 			f := l.files[path]
 			if !f.loaded {
 				continue
 			}
 			folder := slices.Index([]string{"records", "knowledge", "events"}, syncPath.FindStringSubmatch(path)[2])
-			i, ok := of[f.target]
-			if !events {
+			_, done := of[f.id]
+			i, ok := of[f.changes]
+			switch pass {
+			case 0:
 				i = slices.IndexFunc(projects, func(p string) bool { return strings.EqualFold(p, f.project) })
 				ok = f.project != "" && i >= 0
+			case 2:
+				i, ok = by[f.id]
 			}
 			switch {
-			case !ok || (folder == 2) != events:
+			case done || !ok || pass > 0 && (f.project != "" || folder != 2 && !f.forgotten):
 			case f.secret:
-				secrets = append(secrets, path)
+				secrets = append(secrets, filepath.Join(c.root, path))
 			case f.shared:
-				of[f.id], picked, size = i, append(picked, path), size+f.size
+				of[f.id], by[f.by], picked, size = i, i, append(picked, path), size+f.size
 				counts[i][folder]++
 			}
 		}
@@ -64,7 +73,7 @@ func (c *command) exportTo(projects []string, to string) error {
 	now := time.Now()
 	readme := c.readme(projects, counts, now)
 	if size += int64(len(readme)); size > MaxExport {
-		return fmt.Errorf("these files hold %.1f MiB, more than the 64 MiB an export holds", float64(size)/(1<<20))
+		return fmt.Errorf("these projects hold %.1f MiB; an export holds at most 64 MiB", float64(size)/(1<<20))
 	}
 	r, err := os.OpenRoot(c.root)
 	if err != nil {
@@ -108,7 +117,7 @@ func (c *command) exportTo(projects []string, to string) error {
 		return cannotWrite(to, err)
 	}
 	for _, path := range secrets {
-		fmt.Fprintf(c.stderr, "om: left out %s: it holds what looks like a secret\n", path)
+		fmt.Fprintf(c.stderr, "om: left out %s: it holds what looks like a secret\n", oneLine(path))
 	}
 	fmt.Fprintf(c.stdout, "exported %s of %s to %s\n", plural(len(picked), "file"), oneLine(strings.Join(projects, ", ")), oneLine(to))
 	return nil
@@ -129,7 +138,7 @@ func (c *command) readme(projects []string, counts [][3]int, now time.Time) stri
 	b.WriteString(exportText)
 	for _, p := range projects {
 		if codedName.MatchString(p) {
-			fmt.Fprintf(&b, "- A project named by its folder's path, as %s, is not in brief on another computer: `om memory query records project=%s` finds it.\n", oneLine(p), word(p))
+			fmt.Fprintf(&b, "- Project %s takes its name from the sharer's folder, so brief may not list it here: `om memory query records project=%s` and `om memory query knowledge project=%s` find it.\n", oneLine(p), word(p), word(p))
 			break
 		}
 	}
@@ -137,8 +146,8 @@ func (c *command) readme(projects []string, counts [][3]int, now time.Time) stri
 }
 
 // importFrom is om memory import FILE [PROJECT...]: the files of projects in the export at file,
-// all when none is named, but those an export's README.md says it leaves out, and any with a
-// secret's shape. It first reads every entry: README.md, or a file that load reads at a path
+// all when none is named, but those an export's README.md says it leaves out, any with a
+// secret's shape, and any of an ID not held here that would change how a file here stands. It first reads every entry: README.md, or a file that load reads at a path
 // where one syncs, of an ID no other entry has, at most 64 MiB in all; any other refuses the
 // zip, which then writes nothing. The rest it judges together, as load does a store. Then,
 // under the store's lock, it writes each file it takes as a pull does, but never a stub, and
@@ -177,11 +186,14 @@ func (c *command) importFrom(file string, projects []string) error {
 	zipped.judge()
 	if len(projects) == 0 {
 		for _, d := range zipped.docs {
-			if p := d.str("project"); p != "" && d.folder != "events" && !slices.Contains(projects, p) {
+			if p := d.str("project"); p != "" && d.folder != "events" {
 				projects = append(projects, p)
 			}
 		}
 		slices.Sort(projects)
+	}
+	if projects = unique(projects); len(projects) == 0 {
+		return fmt.Errorf("no memory of a project in %s", oneLine(file))
 	}
 	ours := func(d *doc) bool {
 		p := d.str("project")
@@ -195,13 +207,14 @@ func (c *command) importFrom(file string, projects []string) error {
 	wrote, unwritten, left := 0, 0, 0
 	err = locked(c.home, func() error {
 		c.load(nil, io.Discard)
-		live := map[string]bool{} // the scope of each live conclusion of the person's own
+		live := map[string]bool{} // the scope of each live conclusion here
 		for _, d := range c.docs {
-			if d.folder == "knowledge" && oneOf("current|disputed", d.standing) && zipped.byID[d.id] == nil {
+			if d.folder == "knowledge" && oneOf("current|disputed", d.standing) {
 				live[d.scope()] = true
 			}
 		}
 		// The files of the projects: their records and conclusions, then the events that name one.
+		// One of an ID held here is not written; one of another may change how none here stands.
 		of, taken := map[string]bool{}, map[string]bool{}
 		var files []*doc
 		for _, events := range []bool{false, true} {
@@ -210,9 +223,10 @@ func (c *command) importFrom(file string, projects []string) error {
 					continue
 				}
 				of[d.id] = true
-				switch {
+				switch held := c.byID[d.id] != nil; {
 				case d.later, d.forgotten(), secret[d.id], events && !taken[d.str("target")],
-					d.folder == "knowledge" && (!oneOf("current|pending|disputed", d.standing) || d.str("basis") == "user_stated" || live[d.scope()]):
+					d.folder == "knowledge" && (!oneOf("current|pending|disputed", d.standing) || d.str("basis") == "user_stated" || !held && live[d.scope()]),
+					!held && slices.ContainsFunc([]string{d.str("target"), d.str("supersedes"), d.str("replaces")}, c.exists):
 					left++
 				default:
 					taken[d.id], files = true, append(files, d)
@@ -238,4 +252,15 @@ func (c *command) importFrom(file string, projects []string) error {
 	}
 	fmt.Fprintf(c.stdout, "imported %s of %s; %d not written; %d left out (see README.md in %s)\n", plural(wrote, "file"), oneLine(strings.Join(projects, ", ")), unwritten, left, oneLine(file))
 	return nil
+}
+
+// unique is projects with each name once, case ignored, as first spelled.
+func unique(projects []string) []string {
+	var kept []string
+	for _, p := range projects {
+		if !slices.ContainsFunc(kept, func(q string) bool { return strings.EqualFold(p, q) }) {
+			kept = append(kept, p)
+		}
+	}
+	return kept
 }
