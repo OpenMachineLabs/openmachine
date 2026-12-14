@@ -33,7 +33,7 @@ var (
 
 // Where a first install's Connector and updates go when the installer names none.
 const (
-	defaultServer    = "https://openmachine.app"
+	defaultServer    = "https://api.openmachine.app"
 	defaultChannel   = "stable"
 	defaultDownloads = "https://downloads.openmachine.app/windows"
 )
