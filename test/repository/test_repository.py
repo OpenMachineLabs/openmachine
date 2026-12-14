@@ -343,6 +343,37 @@ class RepositoryChecks(unittest.TestCase):
                                     env={**os.environ, "CHANGES": changes, "JOBS": " ".join(jobs)})
             self.assertEqual(result.returncode == 0, success, (changes, jobs, result.stderr))
 
+    def test_windows_build_steps_report_each_failure_and_finish_independent_work(self):
+        workflow = (ROOT / ".github/workflows/device.yml").read_text()
+        windows = workflow.split("\n  windows:\n")[1].split("\n  verifier:\n")[0]
+        # Run the actual Git Bash steps with stand-ins for the tools, including Core's Python.
+        tools = """
+            RUNNER_TEMP=stage PY314=python PYTHON312_SHA256=archive GITHUB_SHA=candidate
+            record() { echo "$*"; [[ -z $FAIL || $* != *"$FAIL"* ]]; }
+            go() { record "$@"; }
+            python() { record "$@"; }
+            function stage/core/Scripts/python.exe { record "$@"; }
+            curl() { :; }
+        """
+        core = ["-m venv", "install -r", "wheel --no-deps", "install --no-deps"]
+        for name, suite, commands in [
+            ("Install Core", "om", core + ["vet ./...", "build ./cmd/om"]),
+            ("Install Core", "package", core),
+            ("Build om's Windows folders", "package", ["build_bundle.py", "build_runtime_payload.py", "build_bash.py"]),
+        ]:
+            step = windows.split("      - name: " + name)[1].split("\n      - ")[0].split("        run: |\n")[1]
+            for fail in ["", *commands]:
+                with self.subTest(suite=suite, fail=fail), tempfile.TemporaryDirectory() as directory:
+                    result = subprocess.run([BASH, "-e", "-o", "pipefail", "-c", tools + step], cwd=directory,
+                                            capture_output=True, text=True, timeout=15,
+                                            env={**os.environ, "SUITE": suite, "FAIL": fail})
+                    self.assertEqual(result.returncode == 0, not fail, result.stderr)
+                    # Only later steps of the same Core installation depend on a failed command.
+                    expected = core[:core.index(fail) + 1] + commands[len(core):] if fail in core else commands
+                    self.assertEqual(len(result.stdout.splitlines()), len(expected), result.stdout)
+                    for command in expected:
+                        self.assertEqual(result.stdout.count(command), 1, result.stdout)
+
     def test_om_runs_each_test_once_and_reports_failure_from_any_group(self):
         def commands(suite, fail=""):
             script = 'go() { echo "$*"; [[ $* != "$FAIL" ]]; }\nsource scripts/test_om.sh "$1"'
@@ -351,7 +382,8 @@ class RepositoryChecks(unittest.TestCase):
             self.assertEqual(result.returncode == 0, not fail, (suite, fail, result.stderr))
             return result.stdout.splitlines()
 
-        names = {"TestFuture", "TestSkillsFuture", "TestSkillsDailyPassFuture"}
+        names = {"TestFuture", "TestSkillsFuture", "TestSkillsDailyPassFuture", "TestMemoryFuture",
+                 "TestLogFuture", "TestSessionProxyFuture", "TestWindowsSessionsFuture", "FuzzFuture", "ExampleFuture"}
         for path in (ROOT / "test").rglob("*_test.go"):
             names.update(re.findall(r"^func (Test\w+)\(", path.read_text(encoding="utf-8"), re.MULTILINE))
         for suites in (("all",), ("om", "memory", "skills")):
@@ -364,6 +396,9 @@ class RepositoryChecks(unittest.TestCase):
                     self.assertEqual(args[-1], "./...")
                     self.assertTrue("-run" in args or "-skip" in args)
                     self.assertNotIn("-short", args)
+                    if suite != "all":
+                        self.assertIn("-v", args)
+                        self.assertEqual(args[args.index("-timeout") + 1], "20m")
                     matched = names.copy()
                     if "-run" in args:
                         pattern = args[args.index("-run") + 1]
@@ -375,6 +410,12 @@ class RepositoryChecks(unittest.TestCase):
                         self.assertEqual(matched, {name for name in names if name.startswith(("TestMemory", "TestLog"))})
                     if suite == "skills":
                         self.assertEqual(matched, {name for name in names if name.startswith("TestSkills")})
+                    if suite == "om" and command == groups[-1]:
+                        # Account-wide changes run after the session and loopback tests.
+                        self.assertEqual(matched, {name for name in names if name == "TestSessionProxy"
+                                                   or name.startswith(("TestOwnProxy", "TestKeepOnline"))})
+                    if suite == "all" and command == groups[-1]:
+                        self.assertEqual(matched, {"TestSkillsDailyPass", "TestSkillsSignedRequestsAreLimited"})
                     ran.extend(matched)
                     self.assertCountEqual(commands(suite, fail=command), groups)
             self.assertCountEqual(ran, names)

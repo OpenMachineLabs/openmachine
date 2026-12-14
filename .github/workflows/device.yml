@@ -147,22 +147,29 @@ jobs:
         if: matrix.suite != 'skills' && matrix.suite != 'memory'
         with:
           python-version: "3.12"
-      - name: Vet and build om
-        if: matrix.suite == 'om'
-        run: |
-          go vet ./...
-          go build ./cmd/om
       - uses: ./.github/actions/tailnet
         if: matrix.suite == 'om'
         with:
           module: .
-      - name: Install Core for sessions and packaging
+      - name: Install Core and, for sessions, vet and build om
         if: matrix.suite == 'om' || matrix.suite == 'package'
+        env:
+          SUITE: ${{ matrix.suite }}
         run: |
-          python -m venv --without-pip "$RUNNER_TEMP/core"
-          python -m pip --python "$RUNNER_TEMP/core" install -r requirements.lock
-          python -m pip --python "$RUNNER_TEMP/core" wheel --no-deps --no-build-isolation -w "$RUNNER_TEMP/wheel" .
-          python -m pip --python "$RUNNER_TEMP/core" install --no-deps "$RUNNER_TEMP"/wheel/*.whl
+          (
+            python -m venv --without-pip "$RUNNER_TEMP/core" &&
+            python -m pip --python "$RUNNER_TEMP/core" install -r requirements.lock &&
+            python -m pip --python "$RUNNER_TEMP/core" wheel --no-deps --no-build-isolation -w "$RUNNER_TEMP/wheel" . &&
+            python -m pip --python "$RUNNER_TEMP/core" install --no-deps "$RUNNER_TEMP"/wheel/*.whl
+          ) &
+          core=$!
+          failed=0
+          if [[ $SUITE == om ]]; then
+            go vet ./... || failed=1
+            go build ./cmd/om || failed=1
+          fi
+          wait "$core" || failed=1
+          exit "$failed"
       # Each builder verifies its inputs against their pinned digests, including on a cache hit.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: matrix.suite == 'package'
@@ -180,9 +187,16 @@ jobs:
           if [[ ! -f "$archive" ]]; then
             curl -fsSLo "$archive" https://github.com/astral-sh/python-build-standalone/releases/download/20261003/cpython-3.12.15%2B20261003-x86_64-pc-windows-msvc-install_only.tar.gz
           fi
-          python scripts/build_bundle.py --target windows-x86_64 --python-archive "$archive" --python-sha256 "$PYTHON312_SHA256" --output "$out/connector"
-          "$RUNNER_TEMP/core/Scripts/python.exe" scripts/build_runtime_payload.py --target windows-x86_64 --wheel "$RUNNER_TEMP"/wheel/*.whl --requirements requirements.lock --commit "$GITHUB_SHA" --output "$out/core" --cache "$RUNNER_TEMP/inputs"
-          "$PY314" scripts/build_bash.py --output "$out/bash" --cache "$RUNNER_TEMP/inputs"
+          # The three builders use separate archives and output directories.
+          python scripts/build_bundle.py --target windows-x86_64 --python-archive "$archive" --python-sha256 "$PYTHON312_SHA256" --output "$out/connector" &
+          bundle=$!
+          "$RUNNER_TEMP/core/Scripts/python.exe" scripts/build_runtime_payload.py --target windows-x86_64 --wheel "$RUNNER_TEMP"/wheel/*.whl --requirements requirements.lock --commit "$GITHUB_SHA" --output "$out/core" --cache "$RUNNER_TEMP/inputs" &
+          core=$!
+          failed=0
+          "$PY314" scripts/build_bash.py --output "$out/bash" --cache "$RUNNER_TEMP/inputs" || failed=1
+          wait "$bundle" || failed=1
+          wait "$core" || failed=1
+          exit "$failed"
       - name: Test om's Windows folders
         if: matrix.suite == 'package'
         env:
