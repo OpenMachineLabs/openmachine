@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/OpenMachineLabs/openmachine/daemon"
@@ -63,11 +64,12 @@ func init() {
 }
 
 // A mem is one test's store, in a home of its own, which om memory is run on as self, in the
-// folder dir: by default a repository whose project is inference. Unless strict, each write
-// admits the GPU, machine and project its document names, as --new-name does.
+// folder dir, at the time now: by default a repository whose project is inference. Unless
+// strict, each write admits the GPU, machine and project its document names, as --new-name does.
 type mem struct {
 	t                      *testing.T
 	home, store, self, dir string
+	now                    func() time.Time
 	strict                 bool
 }
 
@@ -77,7 +79,7 @@ func memHome(t *testing.T) *mem {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := &mem{t: t, home: home, store: filepath.Join(home, ".openmachine", "memory"), self: "om", dir: filepath.Join(home, "inference")}
+	m := &mem{t: t, home: home, store: filepath.Join(home, ".openmachine", "memory"), self: "om", dir: filepath.Join(home, "inference"), now: time.Now}
 	m.repo(m.dir, "https://github.com/alice/inference.git")
 	m.names(memNames)
 	return m
@@ -146,7 +148,7 @@ func (m *mem) run(stdin string, args ...string) (code int, out, errs string) {
 		}
 	}
 	var o, e strings.Builder
-	code = daemon.Memory(m.self, m.home, m.dir, args, strings.NewReader(stdin), &o, &e)
+	code = daemon.Memory(m.self, m.home, m.dir, args, m.now, strings.NewReader(stdin), &o, &e)
 	return code, o.String(), e.String()
 }
 
@@ -1403,7 +1405,7 @@ func TestMemoryGuide(t *testing.T) {
 		// Each command it prints starts with the name om was started by, as one shell word.
 		for self, word := range map[string]string{"/x/bin/om": "/x/bin/om", "/Users/a/Library/Application Support/om": "'/Users/a/Library/Application Support/om'"} {
 			var out, errs strings.Builder
-			if code := daemon.Memory(self, m.home, m.dir, strings.Fields(args), strings.NewReader(""), &out, &errs); code != 0 || errs.Len() != 0 {
+			if code := daemon.Memory(self, m.home, m.dir, strings.Fields(args), m.now, strings.NewReader(""), &out, &errs); code != 0 || errs.Len() != 0 {
 				t.Fatalf("%s: exit %d, %q", args, code, errs.String())
 			}
 			// So does om skills add, which the guide's last section names.

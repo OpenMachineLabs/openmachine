@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/skills"
@@ -19,12 +20,12 @@ import (
 
 // Memory is om memory: what an agent tried and learned on this computer, kept as files
 // the person owns under home's .openmachine/memory. self is how om was started, and dir the
-// folder it runs in, which decides the project. It opens no connection and never asks the
-// running daemon.
-func Memory(self, home, dir string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+// folder it runs in, which decides the project, and now the time brief counts skill
+// candidates at. It opens no connection and never asks the running daemon.
+func Memory(self, home, dir string, args []string, now func() time.Time, stdin io.Reader, stdout, stderr io.Writer) int {
 	tool, release := MemoryBy()
 	// brief counts skill candidates against what om skills holds, which memory never reads itself.
-	grown := func() memory.Grown { return skills.Grown(home, SkillsHost().Now()) }
+	grown := func() memory.Grown { return skills.Grown(home, now()) }
 	return memory.Main(self, home, dir, tool, release, args, stdin, stdout, stderr, memoryTerminal(stdin, stdout), grown)
 }
 

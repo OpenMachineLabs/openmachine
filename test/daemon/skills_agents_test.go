@@ -12,9 +12,10 @@ import (
 // The guide ends with how an agent adds a skill the person gives it, the command by the
 // name om was started by.
 func TestSkillsGuide(t *testing.T) {
+	t.Parallel()
 	m := memHome(t)
 	var out, errs strings.Builder
-	code := daemon.Memory("/x/bin/om", m.home, m.dir, []string{"guide"}, strings.NewReader(""), &out, &errs)
+	code := daemon.Memory("/x/bin/om", m.home, m.dir, []string{"guide"}, m.now, strings.NewReader(""), &out, &errs)
 	want := "\nSKILLS\n" +
 		"A skill is how to do a kind of task that comes back, and where it goes wrong;\n" +
 		"every agent on this computer reads it when a task matches its description.\n" +
@@ -32,6 +33,7 @@ func TestSkillsGuide(t *testing.T) {
 // setup lets Claude Code's sandbox write memory, scratch and drafts, never the skills every
 // agent reads: there om skills fails until the person lets it run outside the sandbox.
 func TestSkillsSandboxCannotWrite(t *testing.T) {
+	t.Parallel()
 	for _, held := range []string{"", `{"sandbox": {"filesystem": {"allowWrite": ["~/.openmachine"]}}}`} {
 		m := memSetup(t, "Claude Code")
 		if held != "" {

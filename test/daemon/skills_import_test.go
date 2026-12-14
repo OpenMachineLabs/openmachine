@@ -13,6 +13,7 @@ import (
 // One of each kind of source imports: a SKILL.md, a .zip, a .skill, a .tar.gz, a .tgz, a
 // .tar and a folder, with the skill's folder at an archive's top and with SKILL.md there.
 func TestSkillsImportsEachKind(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	body := func(name string) string { return skMD(name, "# "+name+"\n") }
 	sources := map[string]string{
@@ -63,6 +64,7 @@ func TestSkillsImportsEachKind(t *testing.T) {
 // Several skills in one source are listed and none installs unless named or --all; one
 // refused among them is listed with its sentence and cannot be chosen.
 func TestSkillsSeveral(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	s.skill("src/many/alpha")
 	s.skill("src/many/deep/beta", "run.sh", "#!/bin/sh\necho beta\n")
@@ -117,6 +119,7 @@ func TestSkillsSeveral(t *testing.T) {
 // A link that names no repository is downloaded over https, and read as an archive by its
 // first bytes or as a SKILL.md by its front matter.
 func TestSkillsDownloads(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	v := s.server()
 	v.files["SKILL.md"] = []byte(skMD("fetched", "# fetched\n"))
@@ -189,6 +192,7 @@ func skMany(n int, name func(i int) string, text string) []skEntry {
 // Each source a skill cannot come from, and each skill that cannot be one, is refused with
 // its sentence, and nothing is written.
 func TestSkillsRefused(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	v := s.server()
 	md := skEntry{name: "skill/SKILL.md", text: skMD("skill", "# skill\n")}

@@ -58,6 +58,7 @@ func (s *sk) entry(name string, change func(e map[string]any)) {
 
 // Each of the ten rules finds its case, and what only looks like one is not found.
 func TestSkillsRules(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	token := "ghp_" + "0123456789abcdefghijklmnopqrstuvwxyz"
 	dir := s.skill("src/ruled",
@@ -172,6 +173,7 @@ func TestSkillsRules(t *testing.T) {
 // A version with findings is never installed from the command line: it is held for review,
 // and where it stands follows the lock's account.
 func TestSkillsFindingsAreHeld(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	dir := s.skill("src/pdf-tools", "scripts/fill_form.py", "print('fill')\n")
 	unsynced := "This machine does not sync skills with your account yet, so it waits here until it does.\n"
@@ -253,6 +255,7 @@ func TestSkillsFindingsAreHeld(t *testing.T) {
 
 // A version held for review is no longer waiting once the person installs another.
 func TestSkillsReviewDroppedByAnInstall(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	dir := s.skill("src/pdf", "run.sh", "#!/bin/sh\necho hi\n")
 	s.ok("", "add", dir)
@@ -274,6 +277,7 @@ func TestSkillsReviewDroppedByAnInstall(t *testing.T) {
 // A rollback to a version whose recorded findings cover those found now installs, and to
 // one with findings no approval recorded is held.
 func TestSkillsRollbackWithFindings(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	dir := s.skill("src/tools")
 	first := s.install(dir)
@@ -362,6 +366,7 @@ func TestSkillsRollbackWithFindings(t *testing.T) {
 
 // Off a terminal a skill installs only with --yes and the version an earlier run printed.
 func TestSkillsOffATerminal(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	dir := s.skill("src/pdf")
 	out := s.ok("", "add", dir)

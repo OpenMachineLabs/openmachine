@@ -25,6 +25,7 @@ import (
 	"os/signal"
 	"runtime"
 	"syscall"
+	"time"
 
 	"github.com/OpenMachineLabs/openmachine/daemon"
 )
@@ -104,9 +105,9 @@ func main() {
 		// The folder it runs in decides the project, as getcwd names it: $PWD may be stale.
 		dir, _ := syscall.Getwd()
 		if os.Args[1] == "skills" {
-			os.Exit(daemon.Skills(self, account, dir, os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+			os.Exit(daemon.Skills(self, account, dir, os.Args[2:], daemon.SkillsHost(), os.Stdin, os.Stdout, os.Stderr))
 		}
-		os.Exit(daemon.Memory(self, account, dir, os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+		os.Exit(daemon.Memory(self, account, dir, os.Args[2:], time.Now, os.Stdin, os.Stdout, os.Stderr))
 	default:
 		usage()
 	}

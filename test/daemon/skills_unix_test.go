@@ -35,6 +35,7 @@ func (s *sk) executable(dir, name string) {
 // A version made before names Windows cannot store were refused still loads and exports:
 // only a new version is refused.
 func TestSkillsUnstorableVersionLoads(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	md := skMD("pdf", "# PDF\n")
 	id := skID("644", "SKILL.md", md, "644", "a:b.md", "x\n")
@@ -60,6 +61,7 @@ func TestSkillsUnstorableVersionLoads(t *testing.T) {
 // A link that cannot be written is reported after the commit: the skill is installed, the
 // command exits 1, and sync makes the link once it can.
 func TestSkillsLinkNotWritten(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root writes any folder")
 	}
@@ -94,6 +96,7 @@ func TestSkillsLinkNotWritten(t *testing.T) {
 // A link that cannot be deleted leaves the skill in the lock, and nothing is said to be
 // removed.
 func TestSkillsRemoveLinkNotDeleted(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root writes any folder")
 	}
@@ -124,6 +127,7 @@ func TestSkillsRemoveLinkNotDeleted(t *testing.T) {
 // Where the store cannot be written, as in an agent's sandbox or a Read only session, every
 // writing command says so and writes nothing; reading still works.
 func TestSkillsStoreNotWritable(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root writes any folder")
 	}
@@ -199,6 +203,7 @@ func TestSkillsStoreNotWritable(t *testing.T) {
 
 // On a Mac with no developer tools /usr/bin/git only offers to install them, so no git runs.
 func TestSkillsWithoutGit(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	s.git = s.write("bin/git.sh", "#!/bin/sh\necho ran >> \"$HOME/git-ran\"\nexit 1\n")
 	s.xcodeSelect = s.write("bin/xcode-select.sh", "#!/bin/sh\necho \"xcode-select: error: unable to get active developer directory\" >&2\nexit 2\n")
@@ -224,6 +229,7 @@ func TestSkillsWithoutGit(t *testing.T) {
 // recover enters a folder's own files as a new version, which refuses a name Windows cannot
 // store; a folder that holds a version kept before such names were refused is still entered.
 func TestSkillsRecoverUnstorable(t *testing.T) {
+	t.Parallel()
 	s := skHome(t)
 	store := ".openmachine/skills/personal/"
 	md := skMD("pdf", "# PDF\n")

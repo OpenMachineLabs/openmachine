@@ -25,7 +25,7 @@ type grow struct {
 func growHome(t *testing.T) *grow {
 	t.Helper()
 	s := skHome(t)
-	g := &grow{sk: s, m: &mem{t: t, home: s.home, store: filepath.Join(s.home, ".openmachine", "memory"), self: "/x/bin/om", dir: filepath.Join(s.home, "app")}}
+	g := &grow{sk: s, m: &mem{t: t, home: s.home, store: filepath.Join(s.home, ".openmachine", "memory"), self: "/x/bin/om", dir: filepath.Join(s.home, "app"), now: s.host().Now}}
 	g.m.repo(g.m.dir, "https://github.com/alice/app.git")
 	s.dir, s.now = g.m.dir, growAt(20, 12)
 	return g
@@ -115,6 +115,7 @@ const growGuide = "/x/bin/om memory guide skill"
 // brief names a place's workloads, and a candidate only once its records are enough and
 // where one of them is in the reading set; a temporary place gets neither.
 func TestSkillsGrowBrief(t *testing.T) {
+	t.Parallel()
 	g := growHome(t)
 	// A task note counts toward no candidate, and names no workload.
 	for i := range 3 {
@@ -205,6 +206,7 @@ func TestSkillsGrowBrief(t *testing.T) {
 // after what it prints without one: a new skill for its workload, or a new version of the
 // skill it names or that covers its workload.
 func TestSkillsGrowRecord(t *testing.T) {
+	t.Parallel()
 	g := growHome(t)
 	// record writes at this moment, so the records before it are put from it.
 	start := time.Now()
@@ -370,6 +372,7 @@ func (g *grow) rejected() []map[string]any {
 // A draft is checked and saved in drafts/ only, asked about once, replaced by a new one for
 // the same candidate, and installed by approve as the version the person saw.
 func TestSkillsDraft(t *testing.T) {
+	t.Parallel()
 	g := growHome(t)
 	w, also := "ios-testflight-release", "ios-appstore-release"
 	file := g.write("work/skill.md", growMD("ios-release"))
@@ -519,6 +522,7 @@ func TestSkillsDraft(t *testing.T) {
 // Agents that draft at the same moment leave one draft: the others are told it waits, as if
 // they had come after it, and two that draft the same skill both save it.
 func TestSkillsDraftTogether(t *testing.T) {
+	t.Parallel()
 	names := []string{"ios-release", "android-release", "web-release"}
 	for round := range 5 {
 		g := growHome(t)
@@ -564,6 +568,7 @@ func TestSkillsDraftTogether(t *testing.T) {
 // writes only drafts/: the workload is a candidate again after three more records. A draft
 // nobody answers for 14 days counts as rejected.
 func TestSkillsReject(t *testing.T) {
+	t.Parallel()
 	g := growHome(t)
 	w := "android-play-upload"
 	g.three(w, 6)
@@ -639,6 +644,7 @@ func TestSkillsReject(t *testing.T) {
 // draft refuses each thing a draft may not be, naming the line or the part missing, and
 // remarks on what is only worth a second look.
 func TestSkillsDraftChecks(t *testing.T) {
+	t.Parallel()
 	g := growHome(t)
 	w := "ios-testflight-release"
 	ids := g.three(w, 6)
@@ -744,6 +750,7 @@ func TestSkillsDraftChecks(t *testing.T) {
 
 // What om cannot read leaves no candidate, and a draft it cannot read is never installed.
 func TestSkillsGrowUnreadable(t *testing.T) {
+	t.Parallel()
 	g := growHome(t)
 	w, also := "ios-testflight-release", "android-release"
 	g.three(w, 6)
@@ -791,6 +798,7 @@ func TestSkillsGrowUnreadable(t *testing.T) {
 
 // A workload's name may hold a date: the line om sets is not the agent's text.
 func TestSkillsDraftDatedWorkload(t *testing.T) {
+	t.Parallel()
 	g := growHome(t)
 	g.three("backup-2026-12-01", 6)
 	g.draft(growMD("backup"), "--workload", "backup-2026-12-01")
@@ -801,6 +809,7 @@ func TestSkillsDraftDatedWorkload(t *testing.T) {
 // workloads has the records of a new candidate again; never a second skill for a workload it
 // covers.
 func TestSkillsGrowUpdate(t *testing.T) {
+	t.Parallel()
 	g := growHome(t)
 	w := "ios-testflight-release"
 	first := g.three(w, 6)
@@ -924,6 +933,7 @@ func TestSkillsGrowUpdate(t *testing.T) {
 // A new version the person asks for also rests on the records the skill was approved on: it
 // needs no new verified record while one of those stands.
 func TestSkillsGrowAskedUpdate(t *testing.T) {
+	t.Parallel()
 	g := growHome(t)
 	w := "ios-testflight-release"
 	ids := g.three(w, 6)

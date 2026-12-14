@@ -243,9 +243,8 @@ jobs:
         env:
           OM_WINDOWS_BUILD: ${{ runner.temp }}/build
         run: python -m unittest -v test/headless/test_windows_build.py
-      # Many skills tests set process-wide Git variables and cannot use t.Parallel.
-      # Give them a runner of their own. One pattern and complementary filters cover
-      # ./... including new tests. The session tests stay with Headscale, DERP and Core.
+      # The skills tests have a runner of their own. One pattern and complementary filters
+      # cover ./... including new tests. The session tests stay with Headscale, DERP and Core.
       - name: Test om
         if: matrix.suite != 'package'
         timeout-minutes: 25

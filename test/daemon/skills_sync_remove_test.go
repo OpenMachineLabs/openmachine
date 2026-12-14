@@ -36,6 +36,7 @@ func (m *skMachine) editCopy(name, body string) string {
 
 // TestSkillsStatusReachesTheLinks is acceptance 8's first sentence.
 func TestSkillsStatusReachesTheLinks(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a, b := n.a, n.add("dev_2")
 	version := n.shared("pdf", "# PDF\n")
@@ -80,6 +81,7 @@ func TestSkillsStatusReachesTheLinks(t *testing.T) {
 
 // TestSkillsEditedCopiesAreKept is acceptance 8's edited copies.
 func TestSkillsEditedCopiesAreKept(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a, b := n.a, n.add("dev_2")
 	v1 := n.shared("pdf", "# PDF 1\n")
@@ -227,6 +229,7 @@ func TestSkillsEditedCopiesAreKept(t *testing.T) {
 
 // TestSkillsRemoveOnAMachine is acceptance 8's remove.
 func TestSkillsRemoveOnAMachine(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a := n.a
 	version := a.added("pdf", "# PDF\n")
@@ -268,6 +271,7 @@ func TestSkillsRemoveOnAMachine(t *testing.T) {
 // TestSkillsStayStagedWhenUnticked is acceptance 8's "with every machine unticked it stays
 // staged", and Undo that fetches the account version when the machine has none.
 func TestSkillsStayStagedWhenUnticked(t *testing.T) {
+	t.Parallel()
 	n := skNetwork(t)
 	a := n.a
 	v1 := a.added("pdf", "# PDF 1\n")
