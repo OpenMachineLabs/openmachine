@@ -172,9 +172,9 @@ func TestLogQueue(t *testing.T) {
 		slices.SortFunc(names, func(a, b string) int { x, _ := strconv.Atoi(a); y, _ := strconv.Atoi(b); return x - y })
 		return names
 	}
-	// Each ESC takes six bytes in JSON. Fill the same 20 KiB on disk with less text to redact.
-	big := daemon.Record{Type: "start", Kind: "exec",
-		Command: strings.Repeat("\x1b", 4096/6), Script: strings.Repeat("\x1b", 16384/6)}
+	// Each ESC takes six bytes in JSON (\u001b). Keep about 20 KiB per
+	// record on disk with a shorter script for the redactor to scan.
+	big := daemon.Record{Type: "start", Kind: "exec", Command: "bash", Script: strings.Repeat("\x1b", (20<<10)/6)}
 
 	t.Run("nothing is recorded before a lease has record", func(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "log")
@@ -319,7 +319,8 @@ func TestLogQueue(t *testing.T) {
 			total += fi.Size()
 		}
 		first, _ := strconv.ParseInt(names[0], 10, 64)
-		if _, from := held(t, l); names[0] == "1" || total > 64<<20 || total < 62<<20 || from != first {
+		records, from := held(t, l)
+		if first == 1 || total > 64<<20 || total < 62<<20 || from != first || len(records) == 0 || records[0].N != first {
 			t.Fatalf("the queue holds %d bytes from file %s, and sends from %d", total, names[0], from)
 		}
 	})

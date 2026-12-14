@@ -665,17 +665,20 @@ func TestMemorySyncLargeStore(t *testing.T) {
 	a.haltMemory()
 	b.haltMemory()
 	at := time.Now().Add(-time.Hour)
-	// Fill each file to the 1 MiB limit. Keep a large JSON field in one
-	// copied note and put the rest of the padding in the document bodies.
+	// Fill each file to 1 MiB. Keep a large JSON field in one copied note
+	// without making every listing decode 70 large front matter values.
 	padding := strings.Repeat("x", 1<<20)
-	for i := range 70 {
-		id := memNoteID(at, i)
+	note := func(id string) string {
 		text := memNoteText(id)
-		if i == 1 {
+		if id == memNoteID(at, 1) {
 			text = memNoteText(id, `padding: "`+padding[:len(padding)-400]+`"`)
 		}
-		text += padding[len(text):]
-		a.write(".openmachine/memory/app/records/"+id+".md", text)
+		return text + padding[len(text):]
+	}
+	const count = 70
+	for i := range count {
+		id := memNoteID(at, i)
+		a.write(".openmachine/memory/app/records/"+id+".md", note(id))
 	}
 	// B holds the first ID in another folder, so the file A sends at that path is left.
 	left := memNoteID(at, 0)
@@ -692,23 +695,17 @@ func TestMemorySyncLargeStore(t *testing.T) {
 		}
 		return files
 	}
-	for deadline := time.Now().Add(3 * time.Minute); copied() < 69; time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(3 * time.Minute); copied() < count-1; time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatalf("B holds %d of A's 69 files after 3 minutes", copied())
+			t.Fatalf("B holds %d of A's %d files after 3 minutes", copied(), count-1)
 		}
 		a.frame(false)
 		b.frame(false)
 	}
 	n.settle()
 	stored := b.stored()
-	if got := len(stored); got != 70 {
+	if got := len(stored); got != count {
 		t.Fatalf("B holds %d files", got)
-	}
-	for i := 1; i < 70; i++ {
-		id := memNoteID(at, i)
-		if size := len(stored["app/records/"+id+".md"]); size != 1<<20 {
-			t.Errorf("B holds %d bytes of %s, want 1 MiB", size, id)
-		}
 	}
 	a.n.mu.Lock()
 	manifests, printed := slices.Clone(a.manifests), slices.Clone(a.printed)
@@ -726,6 +723,15 @@ func TestMemorySyncLargeStore(t *testing.T) {
 	}
 	if _, ok := stored["app/records/"+left+".md"]; ok {
 		t.Errorf("the entry left was written")
+	}
+	if stored["other/records/"+left+".md"] != memNoteText(left) {
+		t.Errorf("B's own note was changed")
+	}
+	for i := 1; i < count; i++ {
+		id := memNoteID(at, i)
+		if got := stored["app/records/"+id+".md"]; len(got) != 1<<20 || got != note(id) {
+			t.Errorf("B did not receive %s intact", id)
+		}
 	}
 }
 
