@@ -9,9 +9,10 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import textwrap
 import unittest
 from unittest.mock import patch
+
+from test.support.repository import RepositoryFixture
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("check_repository", ROOT / "scripts/check_repository.py")
@@ -21,31 +22,34 @@ RUNNER_SPEC = importlib.util.spec_from_file_location("run_tests", ROOT / "script
 runner = importlib.util.module_from_spec(RUNNER_SPEC)
 RUNNER_SPEC.loader.exec_module(runner)
 DEVICE_JOBS = ("go", "python", "licenses", "verifier", "pin", "windows")
-# The bash a workflow step runs: on Windows, Git for Windows', which the runner has; a bare bash there is WSL's.
-BASH = r"C:\Program Files\Git\bin\bash.exe" if sys.platform == "win32" else "bash"
+SELECT_SPEC = importlib.util.spec_from_file_location("select_device_jobs", ROOT / "scripts/select_device_jobs.py")
+selector = importlib.util.module_from_spec(SELECT_SPEC)
+SELECT_SPEC.loader.exec_module(selector)
 
 
-def select_device_jobs(event: str, *paths: str) -> dict:
-    """Run device.yml's selection step on a commit that adds these paths."""
-    workflow = (ROOT / ".github/workflows/device.yml").read_text()
-    step = workflow.split("      - name: Select the jobs the changed paths need\n", 1)[1]
-    script = textwrap.dedent(step.split("        run: |\n", 1)[1].split("\n\n", 1)[0])
-    with tempfile.TemporaryDirectory() as directory:
-        repo = Path(directory)
-        env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
-               "EVENT": event, "BEFORE": "", "GITHUB_OUTPUT": str(repo / ".output")}
-        git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
-        subprocess.run(["git", "init", "-q", str(repo)], env=env, check=True)
-        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "base"], env=env, check=True)
-        for path in paths:
-            (repo / path).parent.mkdir(parents=True, exist_ok=True)
-            (repo / path).write_text("change\n")
-        subprocess.run([*git, "add", "--", *paths], env=env, check=True)
-        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "change"], env=env, check=True)
-        subprocess.run([BASH, "-e", "-o", "pipefail", "-c", script], cwd=repo, env=env, check=True,
-                       capture_output=True)
-        output = dict(line.split("=", 1) for line in (repo / ".output").read_text().splitlines())
-    return {job for job in DEVICE_JOBS if output[job] == "true"}
+class DeviceRange(RepositoryFixture, unittest.TestCase):
+    def selected(self, event, before=""):
+        output = self.root / ".output"
+        output.unlink(missing_ok=True)
+        env = {**os.environ, "GITHUB_EVENT_NAME": event, "BEFORE": before, "GITHUB_OUTPUT": str(output)}
+        subprocess.run([sys.executable, str(ROOT / "scripts/select_device_jobs.py")], env=env, cwd=self.root,
+                       check=True, capture_output=True)
+        values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        self.assertEqual(set(values), set(DEVICE_JOBS))
+        self.assertTrue(set(values.values()) <= {"true", "false"})
+        return {key for key, value in values.items() if value == "true"}
+
+    def test_change_range_includes_both_ends_of_renames_and_every_pushed_commit(self):
+        self.write("test/daemon/old name.go", "source")
+        self.commit()
+        base = self.git("rev-parse", "HEAD")
+        self.write("scripts/install.sh", "installer")
+        self.commit()
+        self.git("mv", "test/daemon/old name.go", "notes.md")
+        self.commit()
+        self.assertEqual(self.selected("pull_request"), {"go", "windows"})
+        self.assertEqual(self.selected("push", base), {"go", "python", "windows"})
+        self.assertEqual(self.selected("push", "f" * 40), set(DEVICE_JOBS))
 
 
 class RepositoryChecks(unittest.TestCase):
@@ -267,19 +271,22 @@ class RepositoryChecks(unittest.TestCase):
             (("scripts/verify-logs.mjs",), {"verifier"}),
             (("test/vectors/logs.json",), {"go", "python", "verifier", "windows"}),
             ((".github/workflows/device.yml",), everything),
+            (("scripts/select_device_jobs.py",), everything),
             ((".github/actions/tailnet/action.yml",), {"windows"}),
             (("README.md", "new/unknown.txt"), everything),
         ]:
             with self.subTest(paths=paths):
-                self.assertEqual(select_device_jobs("pull_request", *paths), jobs)
+                self.assertEqual(set().union(*(selector.jobs_for(path) for path in paths)), jobs)
         # Core's runner leaves these paths to the device workflow, so each must select a job.
         for prefix in runner.DEVICE_PATHS:
             with self.subTest(path=prefix):
                 path = prefix + "x" if prefix.endswith("/") else prefix
-                self.assertTrue(select_device_jobs("pull_request", path))
-        self.assertEqual(select_device_jobs("workflow_dispatch", "README.md"), everything)
-        self.assertEqual(select_device_jobs("push", "README.md"), everything)  # no readable range
+                self.assertTrue(selector.jobs_for(path))
+        self.assertEqual(selector.select("workflow_dispatch", ""), everything)
+        for before in ("", "0" * 40, "--stat"):
+            self.assertEqual(selector.select("push", before), everything)
         workflow = (ROOT / ".github/workflows/device.yml").read_text()
+        self.assertIn("run: python3 scripts/select_device_jobs.py", workflow)
         self.assertNotIn("ready_for_review", workflow)
         windows = workflow.split("\n  windows:\n")[1].split("\n  verifier:\n")[0]
         self.assertIn("    runs-on: windows-2025", windows)
