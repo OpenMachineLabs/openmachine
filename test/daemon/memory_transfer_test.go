@@ -176,6 +176,14 @@ func TestMemoryImportZip(t *testing.T) {
 	for _, id := range []string{settled, second} {
 		a.ok("", "forget", id, "--author", "alice", "--reason", "asked to")
 	}
+	// Two in dispute with each other; one archived.
+	pair := a.new(memDoc(memConclusion, `topic: "asr-pair"`, `claim: "One view."`, `basis: "inferred"`), "propose")
+	confirm(pair)
+	other := a.new(memDoc(memConclusion, `topic: "asr-pair"`, `claim: "Another view."`, `basis: "inferred"`), "propose")
+	confirm(other)
+	gone := a.new(memDoc(memConclusion, `topic: "asr-gone"`, `claim: "A view given up."`, `basis: "inferred"`), "propose")
+	confirm(gone)
+	a.ok("", "mark", "archive", gone, "--author", "alice", "--reason", "given up")
 	// In dispute with a decision; and a membership on no one's word.
 	disputed := a.new(memDoc(memConclusion, `topic: "asr-disputed"`, `claim: "A confirmed guess."`, `basis: "inferred"`), "propose")
 	confirm(disputed)
@@ -194,11 +202,11 @@ func TestMemoryImportZip(t *testing.T) {
 	a.ok("", "export", "inference", "--to", zipped)
 	entries := memUnzip(t, zipped)
 	delete(entries, "README.md")
-	if want := memOf(memStored(a.store), exp, note, decided, guess, same, kept, keeps, disputed, disputes, member, later); !maps.Equal(entries, want) {
+	if want := memOf(memStored(a.store), exp, note, decided, guess, same, pair, other, gone, kept, keeps, disputed, disputes, member, later); !maps.Equal(entries, want) {
 		t.Errorf("the export holds %v, want %v", slices.Sorted(maps.Keys(entries)), slices.Sorted(maps.Keys(want)))
 	}
 	a.ok("", "export", "inference", "train", "--to", both)
-	taken := memOf(memStored(a.store), exp, note, guess, same)
+	taken := memOf(memStored(a.store), exp, note, guess, same, pair, other)
 	printed := func(n, unwritten, left int, file string) string {
 		return fmt.Sprintf("imported %d files of inference; %d not written; %d left out (see README.md in %s)\n", n, unwritten, left, file)
 	}
@@ -211,7 +219,7 @@ func TestMemoryImportZip(t *testing.T) {
 	}
 	defer os.RemoveAll(temporary)
 	b.dir = temporary
-	if got := b.ok("", "import", zipped); got != printed(6, 0, 9, zipped) {
+	if got := b.ok("", "import", zipped); got != printed(10, 0, 12, zipped) {
 		t.Errorf("import printed %q", got)
 	}
 	b.dir = filepath.Join(b.home, "inference")
@@ -227,7 +235,7 @@ func TestMemoryImportZip(t *testing.T) {
 	if got, all := memIDs(b.ok("", "query", "records")), memIDs(b.ok("", "query", "records", "--history")); !slices.Equal(got, []string{exp}) || !slices.Contains(all, note) {
 		t.Errorf("records %q, with history %q: the experiment stands and the archived note stays archived", got, all)
 	}
-	if got := b.ok("", "import", zipped); got != printed(0, 6, 9, zipped) || !maps.Equal(memStored(b.store), taken) {
+	if got := b.ok("", "import", zipped); got != printed(0, 10, 12, zipped) || !maps.Equal(memStored(b.store), taken) {
 		t.Errorf("a second import printed %q", got)
 	}
 
@@ -235,20 +243,22 @@ func TestMemoryImportZip(t *testing.T) {
 	b.ok("", "mark", "archive", exp, "--author", "bella", "--reason", "done")
 	back := filepath.Join(dir, "back.zip")
 	b.ok("", "export", "inference", "--to", back)
-	if code, out, _ := a.run("", "import", back); code != 0 || out != printed(0, 6, 1, back) {
+	a.dir = temporary // still her store
+	if code, out, _ := a.run("", "import", back); code != 0 || out != printed(0, 10, 1, back) {
 		t.Errorf("an import back printed %d %q", code, out)
 	}
+	a.dir = inference
 	if _, out, _ := a.run("", "query", "records"); !slices.Contains(memIDs(out), exp) {
 		t.Errorf("an import archived the sharer's own experiment: %q", out)
 	}
 
-	// Into a store that holds a conclusion of the topic and scope of one the sharer confirmed.
+	// Into a store that holds a conclusion of the topic and scope of two the sharer has in dispute.
 	h := memHome(t)
-	hers := h.new(memDoc(memConclusion, `topic: "asr-shared"`, `claim: "Her own view."`), "propose")
-	if got := h.ok("", "import", zipped); got != printed(4, 0, 11, zipped) {
+	hers := h.new(memDoc(memConclusion, `topic: "asr-pair"`, `claim: "Her own view."`), "propose")
+	if got := h.ok("", "import", zipped); got != printed(6, 0, 16, zipped) {
 		t.Errorf("an import beside her conclusion printed %q", got)
 	}
-	if got := memLines(h.ok("", "query", "knowledge", "topic=asr-shared")); len(got) != 1 || got[0][0] != hers || got[0][1] != "current" {
+	if got := memLines(h.ok("", "query", "knowledge", "topic=asr-pair")); len(got) != 1 || got[0][0] != hers || got[0][1] != "current" {
 		t.Errorf("her conclusion stands as %q", got)
 	}
 
@@ -276,11 +286,20 @@ func TestMemoryImportZip(t *testing.T) {
 		t.Errorf("an import of an event's stub printed %q", got)
 	}
 
+	// A file with a secret's shape is left out.
+	secret := "NOTE-20261201T000000.000000Z-0000000f"
+	secretZip := filepath.Join(dir, "secret.zip")
+	memZip(t, secretZip, memEntry{name: expPath, text: taken[expPath]},
+		memEntry{name: "inference/records/" + secret + ".md", text: "---\nid: \"" + secret + "\"\nkind: \"note\"\nproject: \"inference\"\ntitle: \"ghp_" + strings.Repeat("a1B2", 5) + "\"\n---\n"})
+	if got := memHome(t).ok("", "import", secretZip); got != "imported 1 file of inference; 0 not written; 1 left out (see README.md in "+secretZip+")\n" {
+		t.Errorf("an import of a secret printed %q", got)
+	}
+
 	// A file of an ID held at another path: not written. Here the sharer's confirmed conclusion,
 	// and its confirm, are taken.
 	c := memHome(t)
 	memPut(t, c.store, "other", "records", exp, "kind: \"note\"\nproject: \"other\"\n")
-	if got := c.ok("", "import", zipped); got != printed(5, 1, 9, zipped) {
+	if got := c.ok("", "import", zipped); got != printed(9, 1, 12, zipped) {
 		t.Errorf("an import over an ID held elsewhere printed %q", got)
 	}
 	if _, err := os.Stat(filepath.Join(c.store, filepath.FromSlash(expPath))); err == nil {
@@ -296,7 +315,7 @@ func TestMemoryImportZip(t *testing.T) {
 		if err := os.Symlink(elsewhere, filepath.Join(d.store, "inference")); err != nil {
 			t.Fatal(err)
 		}
-		if got := d.ok("", "import", zipped); got != printed(0, 6, 9, zipped) {
+		if got := d.ok("", "import", zipped); got != printed(0, 10, 12, zipped) {
 			t.Errorf("an import through a link printed %q", got)
 		}
 		if names, _ := os.ReadDir(elsewhere); len(names) != 0 {

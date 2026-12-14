@@ -33,7 +33,7 @@ func (c *command) exportTo(projects []string, to string) error {
 	c.load(nil, io.Discard)
 	l := &Listing{root: c.root}
 	l.list()
-	// project is the index in projects of d's project, or of the file an event of it names.
+	// project is the index in projects of d's project or, for an event, of its file's; -1 for none.
 	project := func(d *doc) int {
 		if d.folder == "events" {
 			d = c.byID[d.str("target")]
@@ -144,12 +144,11 @@ func (c *command) readme(projects []string, counts [][3]int, now time.Time) stri
 }
 
 // importFrom is om memory import FILE [PROJECT...]: the files of projects in the export at
-// file, all when none is named, but those an export's README.md says it leaves out. It first
-// reads every entry: README.md, or a file that load reads at a path where one syncs, of an ID
-// no other entry has, at most 64 MiB in all; any other refuses the zip, which then writes
-// nothing. The rest it judges together, as load does a store. Then, under the store's lock,
-// it writes each file it takes as a pull does, but never a stub, and adds no ID to the
-// received list.
+// file, all when none is named, but those it leaves out. It first reads every entry: README.md,
+// or a file that load reads at a path where one syncs, of an ID no other entry has, each at
+// most 1 MiB and 64 MiB in all; any other refuses the zip, which then writes nothing. It judges
+// the files together, as load does a store. Then, under the store's lock, it writes each file
+// it takes as a pull does, but never a stub, and adds no ID to the received list.
 func (c *command) importFrom(file string, projects []string) error {
 	z, err := zip.OpenReader(file)
 	if err != nil {
@@ -235,7 +234,7 @@ func (c *command) importFrom(file string, projects []string) error {
 		}
 		kept := settle(c.store, files)
 		left += len(files) - len(kept)
-		// Events first, so that no record is ever seen here without its archive.
+		// Events first, so that no file is ever seen here without the events that name it.
 		pull := &Pull{home: c.home}
 		for _, d := range slices.Backward(kept) {
 			if ok, err := pull.write(docPath(d), data[d.id], nil); err != nil {
