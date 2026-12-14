@@ -173,7 +173,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [om, package-and-skills]
+        suite: [om, skills, package]
     runs-on: windows-2025
     timeout-minutes: 40
     defaults:
@@ -197,7 +197,7 @@ jobs:
       # build_bash.py needs 3.14's zstd; set up first, so 3.12 stays python.
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         id: py314
-        if: matrix.suite == 'package-and-skills'
+        if: matrix.suite == 'package'
         with:
           python-version: "3.14"
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -228,7 +228,7 @@ jobs:
           "$RUNNER_TEMP/core/Scripts/python.exe" -m pip install -r requirements.lock
           "$RUNNER_TEMP/core/Scripts/python.exe" -m pip install --no-deps --no-build-isolation .
       - name: Build om's Windows folders
-        if: matrix.suite == 'package-and-skills'
+        if: matrix.suite == 'package'
         env:
           PY314: ${{ steps.py314.outputs.python-path }}
         run: |
@@ -239,14 +239,15 @@ jobs:
           "$RUNNER_TEMP/core/Scripts/python.exe" scripts/build_runtime_payload.py --target windows-x86_64 --wheel "$(ls "$RUNNER_TEMP"/wheel/*.whl)" --requirements requirements.lock --commit "$GITHUB_SHA" --output "$out/core" --cache "$RUNNER_TEMP/inputs"
           "$PY314" scripts/build_bash.py --output "$out/bash" --cache "$RUNNER_TEMP/inputs"
       - name: Test om's Windows folders
-        if: matrix.suite == 'package-and-skills'
+        if: matrix.suite == 'package'
         env:
           OM_WINDOWS_BUILD: ${{ runner.temp }}/build
         run: python -m unittest -v test/headless/test_windows_build.py
       # Many skills tests set process-wide Git variables and cannot use t.Parallel.
-      # Give them the other runner. One pattern and complementary filters cover ./...
-      # including new tests. The session tests stay with Headscale, DERP and Core.
+      # Give them a runner of their own. One pattern and complementary filters cover
+      # ./... including new tests. The session tests stay with Headscale, DERP and Core.
       - name: Test om
+        if: matrix.suite != 'package'
         timeout-minutes: 25
         env:
           OM_HEADSCALE: ${{ runner.temp }}/bin/headscale.exe
@@ -254,10 +255,10 @@ jobs:
           OM_CORE_PYTHON: ${{ runner.temp }}/core/Scripts/python.exe
         run: go test -v -count=1 -parallel 8 -timeout 20m ${{ matrix.suite == 'om' && '-skip' || '-run' }} '^TestSkills' ./...
       - name: Test Core
-        if: matrix.suite == 'package-and-skills'
+        if: matrix.suite == 'package'
         run: python scripts/run_tests.py --full
       - name: Test device identity
-        if: matrix.suite == 'package-and-skills'
+        if: matrix.suite == 'package'
         run: |
           python -m pip install -r device/requirements.lock
           python -m unittest discover -s test/device -p 'test_*.py'

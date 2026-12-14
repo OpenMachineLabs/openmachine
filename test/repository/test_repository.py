@@ -279,7 +279,7 @@ class RepositoryChecks(unittest.TestCase):
         self.assertNotIn("ready_for_review", workflow)
         windows = workflow.split("\n  windows:\n")[1].split("\n  verifier:\n")[0]
         self.assertIn("    runs-on: windows-2025", windows)
-        self.assertIn("      fail-fast: false\n      matrix:\n        suite: [om, package-and-skills]", windows)
+        self.assertIn("      fail-fast: false\n      matrix:\n        suite: [om, skills, package]", windows)
         self.assertIn("${{ matrix.suite == 'om' && '-skip' || '-run' }} '^TestSkills' ./...", windows)
         self.assertIn("    if: always()\n    needs: [changes, go, python, windows, verifier, licenses, pin]\n", workflow)
         self.assertIn('test "$CHANGES" = success', workflow)
