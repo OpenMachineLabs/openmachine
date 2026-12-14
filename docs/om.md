@@ -303,10 +303,11 @@ while `om memory sync` is on ([Sync](#sync)).
   project is in a group, the first row, `Groups`, opens a page that lists each
   group and its projects as `groups` does, and the page of a project's folder
   names its groups with their other projects, or says `no group` or `alone`. A
-  drag on the right copies the text it selects, and `c` the whole file: on a
-  Mac's own screen with `pbcopy`; else in tmux through tmux 3.2 or later
-  (`load-buffer -w`), which passes it on to the terminal; and elsewhere, as
-  over SSH, through the terminal's OSC 52, which Terminal.app lacks and iTerm2
+  drag on the right copies the text it selects, and `c` the whole page as
+  Markdown: on a Mac's own screen with `pbcopy`; else in tmux through tmux
+  3.2 or later (`load-buffer -w`), which passes it on to the terminal; and
+  elsewhere, as over SSH, through the terminal's OSC 52, which Terminal.app
+  lacks and iTerm2
   allows only once its settings let apps use the clipboard. A drag with Option
   or Shift held still selects as the terminal does. It only reads, and needs a
   terminal; an agent reads with `query` and `get`. While it is open, it reads
