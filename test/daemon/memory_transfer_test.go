@@ -208,7 +208,11 @@ func TestMemoryImportZip(t *testing.T) {
 	a.ok("", "export", "inference", "train", "--to", both)
 	taken := memOf(memStored(a.store), exp, note, guess, same, pair, other)
 	printed := func(n, unwritten, left int, file string) string {
-		return fmt.Sprintf("imported %d files of inference; %d not written; %d left out (see README.md in %s)\n", n, unwritten, left, file)
+		out := fmt.Sprintf("imported %d files of inference; %d not written; %d left out (see README.md in %s)\n", n, unwritten, left, file)
+		if file == zipped { // decided, keeps and disputes
+			out += "The sharer's decisions left out: 3. List each for the person by its topic and claim, and ask which they want to keep (README.md in " + file + " says how).\n"
+		}
+		return out
 	}
 
 	// Into an empty store, from a temporary folder, which imports into the person's store.

@@ -251,6 +251,16 @@ func (c *command) importFrom(file string, projects []string) error {
 		return err
 	}
 	fmt.Fprintf(c.stdout, "imported %s of %s; %d not written; %d left out (see README.md in %s)\n", plural(wrote, "file"), oneLine(strings.Join(projects, ", ")), unwritten, left, oneLine(file))
+	// The sharer's decisions that hold, which the person may want: the agent shows them now.
+	decisions := 0
+	for _, d := range zipped.docs {
+		if ours(d) && d.folder == "knowledge" && !d.later && live(d) && d.str("basis") == "user_stated" && !membership(d) {
+			decisions++
+		}
+	}
+	if decisions > 0 {
+		fmt.Fprintf(c.stdout, "The sharer's decisions left out: %d. List each for the person by its topic and claim, and ask which they want to keep (README.md in %s says how).\n", decisions, oneLine(file))
+	}
 	return nil
 }
 
