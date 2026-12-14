@@ -906,6 +906,14 @@ func (h *HuggingFace) forward(w http.ResponseWriter, r *http.Request, e *passEnt
 		return nil
 	}
 	req.ContentLength = length
+	if length > 0 && req.GetBody == nil {
+		// Cloud can answer the last byte before Transport checks for EOF.
+		// Starting the reply can close r.Body, so answer that read here.
+		req.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.LimitReader(req.Body, length), req.Body}
+	}
 	for name, values := range r.Header {
 		if !hopHeader(name) && name != "Authorization" && name != "Cookie" && !strings.HasPrefix(name, "X-Om-") {
 			req.Header[name] = values

@@ -82,3 +82,6 @@ commit (`git commit -s`); the `dco` check fails without it.
   read files the permission tests expect to be inaccessible.
 - Use `testing/synctest` for Go tests whose waits depend only on timers and
   channels. Tests using real sockets or subprocesses need wall time.
+- When forwarding a fixed-length HTTP stream, stop reads at its declared
+  length. Go's transport can check for EOF after the server starts the reply
+  and closes the incoming body.
