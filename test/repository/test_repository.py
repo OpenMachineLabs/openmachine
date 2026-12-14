@@ -303,6 +303,8 @@ class RepositoryChecks(unittest.TestCase):
             self.assertEqual(selector.select("push", before), everything)
         workflow = (ROOT / ".github/workflows/device.yml").read_text()
         self.assertIn("run: python3 scripts/select_device_jobs.py", workflow)
+        self.assertIn("github.event.pull_request.number || github.run_id", workflow)
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", workflow)
         self.assertNotIn("ready_for_review", workflow)
         windows = workflow.split("\n  windows:\n")[1].split("\n  verifier:\n")[0]
         self.assertIn("    runs-on: windows-2025", windows)

@@ -17,7 +17,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: device-${{ github.event.pull_request.number || github.ref }}
+  # Each push selects its own range. Only newer revisions of the same PR supersede a run.
+  group: device-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
