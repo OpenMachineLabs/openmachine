@@ -955,7 +955,7 @@ node --test test/verifier/verify-logs.test.mjs
 
 To run the Go tests in CI's parallel groups, use
 [`bash scripts/test_om.sh all`](../scripts/test_om.sh) on Linux or macOS.
-On Windows, run both `bash scripts/test_om.sh om` and
+On Windows, run `bash scripts/test_om.sh om`, `bash scripts/test_om.sh memory`, and
 `bash scripts/test_om.sh skills` in Git Bash.
 
 The session tests run two daemons over the Headscale and DERP of the

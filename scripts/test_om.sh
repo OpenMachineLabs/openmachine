@@ -3,19 +3,25 @@
 # parallel tests in separate processes, with the same package set in each.
 set -euo pipefail
 
-storage='^Test(Memory|Install$)'
-network='^Test(Log|Lease|Discovery|Probe|Presence|BrokerWaitsAfterAFailure|JoinStatus$|Up$|Move$)'
 skills='^TestSkills'
-skip="$storage|$network|$skills"
 args=(-count=1 -parallel 8)
 
-# On Windows the skills tests have their own runner.
-case "$1" in
-  all) storage="$storage|$skills" ;;
-  om) args+=(-v -timeout 20m) ;;
-  skills) go test "${args[@]}" -v -timeout 20m -run "$skills" ./...; exit ;;
-  *) echo "usage: $0 all|om|skills" >&2; exit 2 ;;
-esac
+# Windows has separate runners for the expensive memory/log and timed skills tests.
+if [[ $1 != all ]]; then
+  memory='^Test(Memory|Log)'
+  case "$1" in
+    om) filter=(-skip "$memory|$skills") ;;
+    memory) filter=(-run "$memory") ;;
+    skills) filter=(-run "$skills") ;;
+    *) echo "usage: $0 all|om|memory|skills" >&2; exit 2 ;;
+  esac
+  go test "${args[@]}" -v -timeout 20m "${filter[@]}" ./...
+  exit
+fi
+
+storage="^Test(Memory|Install$)|$skills"
+network='^Test(Log|Lease|Discovery|Probe|Presence|BrokerWaitsAfterAFailure|JoinStatus$|Up$|Move$)'
+skip="$storage|$network"
 
 go test "${args[@]}" -run "$storage" ./... &
 storage_pid=$!

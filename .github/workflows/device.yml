@@ -104,6 +104,9 @@ jobs:
     if: needs.changes.outputs.windows == 'true'
     strategy:
       fail-fast: false
+      # The memory and log tests, most of the parallel time, and the skills tests, which time
+      # their requests, each have a runner of their own. The patterns are complementary, so
+      # ./... is covered, new tests included. The session tests stay with Headscale, DERP and Core.
       matrix:
         suite: ${{ fromJSON(needs.changes.outputs.suites) }}
     runs-on: windows-2025
@@ -118,14 +121,18 @@ jobs:
     steps:
       - name: Check out files as committed
         run: git config --global core.autocrlf false
+      # The Go cache extracts and builds faster on the D drive than in the profile on C.
+      # The tests' own files stay on C, where only the account can change them, as om requires.
+      - name: Keep Go's caches on the D drive
+        run: printf 'GOCACHE=%s\\go-build\nGOMODCACHE=%s\\go-mod\n' "$RUNNER_TEMP" "$RUNNER_TEMP" | tee -a "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        if: matrix.suite == 'om' || matrix.suite == 'skills' || matrix.suite == 'package'
+        if: matrix.suite == 'om' || matrix.suite == 'memory' || matrix.suite == 'skills' || matrix.suite == 'package'
         with:
           go-version-file: go.mod
-          # Both test jobs compile the same packages. Give the static -trimpath build its own cache.
+          # All three test jobs compile the same packages. Give the static -trimpath build its own cache.
           cache-dependency-path: |
             go.mod
             go.sum
@@ -137,7 +144,7 @@ jobs:
         with:
           python-version: "3.14"
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        if: matrix.suite != 'skills'
+        if: matrix.suite != 'skills' && matrix.suite != 'memory'
         with:
           python-version: "3.12"
       - name: Vet and build om
@@ -181,9 +188,8 @@ jobs:
         env:
           OM_WINDOWS_BUILD: ${{ runner.temp }}/build
         run: python -m unittest -v test/headless/test_windows_build.py
-      # The session tests stay with Headscale, DERP and Core.
       - name: Test om
-        if: matrix.suite == 'om' || matrix.suite == 'skills'
+        if: matrix.suite == 'om' || matrix.suite == 'memory' || matrix.suite == 'skills'
         timeout-minutes: 25
         env:
           SUITE: ${{ matrix.suite }}

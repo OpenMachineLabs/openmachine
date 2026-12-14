@@ -23,7 +23,7 @@ RUNNER_SPEC = importlib.util.spec_from_file_location("run_tests", ROOT / "script
 runner = importlib.util.module_from_spec(RUNNER_SPEC)
 RUNNER_SPEC.loader.exec_module(runner)
 DEVICE_JOBS = ("go", "python", "licenses", "verifier", "pin")
-WINDOWS = {"om", "skills", "package", "core", "identity"}
+WINDOWS = {"om", "memory", "skills", "package", "core", "identity"}
 # Use the workflow's shell, including Git Bash on Windows.
 BASH = r"C:\Program Files\Git\bin\bash.exe" if sys.platform == "win32" else "bash"
 SELECT_SPEC = importlib.util.spec_from_file_location("select_device_jobs", ROOT / "scripts/select_device_jobs.py")
@@ -55,8 +55,8 @@ class DeviceRange(RepositoryFixture, unittest.TestCase):
         self.commit()
         self.git("mv", "test/daemon/old name.go", "notes.md")
         self.commit()
-        self.assertEqual(self.selected("pull_request"), {"go", "om", "skills"})
-        self.assertEqual(self.selected("push", base), {"go", "python", "om", "skills"})
+        self.assertEqual(self.selected("pull_request"), {"go", "om", "memory", "skills"})
+        self.assertEqual(self.selected("push", base), {"go", "python", "om", "memory", "skills"})
         self.assertEqual(self.selected("push", "f" * 40), {*DEVICE_JOBS, *WINDOWS})
         self.assertEqual(self.selected("workflow_dispatch"), {*DEVICE_JOBS, *WINDOWS})
         self.write("notes.md", "documentation")
@@ -266,12 +266,12 @@ class RepositoryChecks(unittest.TestCase):
             (("test/new_package/new_test.go",), everything),
             (("test/new_package/fixture.dat",), everything),
             (("connector/node.go",), set()),  # its release checks the pin
-            (("daemon/local.go",), {"go", "licenses", "om", "skills", "package"}),
-            (("headless/install_windows.go",), {"go", "licenses", "om", "skills", "package", "identity"}),
+            (("daemon/local.go",), {"go", "licenses", "om", "memory", "skills", "package"}),
+            (("headless/install_windows.go",), {"go", "licenses", "om", "memory", "skills", "package", "identity"}),
             (("go.mod",), {"go", "licenses", "pin", *WINDOWS}),
             (("go.sum",), {"go", "licenses", "pin", *WINDOWS}),
-            (("test/daemon/x_test.go",), {"go", "om", "skills"}),
-            (("scripts/test_om.sh",), {"go", "om", "skills"}),
+            (("test/daemon/x_test.go",), {"go", "om", "memory", "skills"}),
+            (("scripts/test_om.sh",), {"go", "om", "memory", "skills"}),
             (("device/openmachine_device/store.py",), {"python", "identity", "package"}),
             (("test/device/test_connector.py",), {"python", "identity"}),
             (("scripts/install.sh",), {"python"}),
@@ -290,7 +290,7 @@ class RepositoryChecks(unittest.TestCase):
             (("scripts/check_dco.py",), {"core"}),
             (("scripts/check_licenses.py",), {"licenses", "core"}),
             (("scripts/verify-logs.mjs",), {"verifier"}),
-            (("test/vectors/logs.json",), {"go", "python", "verifier", "om", "skills", "identity"}),
+            (("test/vectors/logs.json",), {"go", "python", "verifier", "om", "memory", "skills", "identity"}),
             ((".github/workflows/device.yml",), everything),
             (("scripts/select_device_jobs.py",), everything),
             ((".github/actions/tailnet/action.yml",), {"om"}),
@@ -316,7 +316,8 @@ class RepositoryChecks(unittest.TestCase):
         self.assertNotIn("ready_for_review", workflow)
         windows = workflow.split("\n  windows:\n")[1].split("\n  verifier:\n")[0]
         self.assertIn("    runs-on: windows-2025", windows)
-        self.assertIn("      fail-fast: false\n      matrix:\n        suite: ${{ fromJSON(needs.changes.outputs.suites) }}", windows)
+        self.assertIn("      fail-fast: false\n", windows)
+        self.assertIn("      matrix:\n        suite: ${{ fromJSON(needs.changes.outputs.suites) }}", windows)
         self.assertIn("run: bash scripts/test_om.sh all", workflow)
         self.assertIn("SUITE: ${{ matrix.suite }}", windows)
         self.assertIn('run: bash scripts/test_om.sh "$SUITE"', windows)
@@ -347,7 +348,7 @@ class RepositoryChecks(unittest.TestCase):
         names = {"TestFuture", "TestSkillsFuture"}
         for path in (ROOT / "test").rglob("*_test.go"):
             names.update(re.findall(r"^func (Test\w+)\(", path.read_text(encoding="utf-8"), re.MULTILINE))
-        for suites in (("all",), ("om", "skills")):
+        for suites in (("all",), ("om", "memory", "skills")):
             ran = []
             for suite in suites:
                 for command in commands(suite):
@@ -356,6 +357,8 @@ class RepositoryChecks(unittest.TestCase):
                     self.assertIn(mode, ("-run", "-skip"))
                     self.assertEqual(package, "./...")
                     matched = {name for name in names if bool(re.search(pattern, name)) == (mode == "-run")}
+                    if suite == "memory":
+                        self.assertEqual(matched, {name for name in names if name.startswith(("TestMemory", "TestLog"))})
                     if suite == "skills":
                         self.assertEqual(matched, {name for name in names if name.startswith("TestSkills")})
                     ran.extend(matched)

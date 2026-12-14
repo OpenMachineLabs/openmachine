@@ -9,7 +9,7 @@ import subprocess
 
 
 JOBS = {"go", "python", "licenses", "verifier", "pin"}
-WINDOWS = ("om", "skills", "package", "core", "identity")
+WINDOWS = ("om", "memory", "skills", "package", "core", "identity")
 ALL = JOBS.union(WINDOWS)
 
 
@@ -17,7 +17,7 @@ def jobs_for(path: str) -> set[str]:
     if path in {"go.mod", "go.sum"}:
         return {"go", "licenses", "pin", *WINDOWS}
     if path.startswith(("cmd/", "daemon/", "headless/")):
-        jobs = {"go", "licenses", "om", "skills", "package"}  # ./cmd/om ships in the bundle
+        jobs = {"go", "licenses", "om", "memory", "skills", "package"}  # ./cmd/om ships in the bundle
         if path == "headless/install_windows.go":
             jobs.add("identity")  # test_cli_imports.py checks om's default connection origin
         return jobs
@@ -34,9 +34,9 @@ def jobs_for(path: str) -> set[str]:
     if path in {"test/headless/test_windows_build.py", "scripts/build_runtime_payload.py", "scripts/build_bash.py"}:
         return {"package"}
     if path == "scripts/test_om.sh" or path.startswith(("test/daemon/", "test/headless/")):
-        return {"go", "om", "skills"}
+        return {"go", "om", "memory", "skills"}
     if path.startswith("test/vectors/"):
-        return {"go", "python", "verifier", "om", "skills", "identity"}
+        return {"go", "python", "verifier", "om", "memory", "skills", "identity"}
     if path == "scripts/verify-logs.mjs" or path.startswith("test/verifier/"):
         return {"verifier"}
     if path == "access/openmachine_access/__init__.py":
