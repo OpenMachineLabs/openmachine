@@ -317,5 +317,5 @@ jobs:
           test "${#results[@]}" -eq 6
           for result in "${results[@]}"; do
             echo "$result"
-            [[ $result == true:success || $result == false:skipped ]]
+            [[ $result == true:success || $result == false:skipped ]] || exit 1
           done
