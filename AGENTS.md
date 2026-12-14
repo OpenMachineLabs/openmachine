@@ -75,6 +75,8 @@ commit (`git commit -s`); the `dco` check fails without it.
 
 - A PR checkout at depth two includes both parents of GitHub's merge commit.
   Push checks need the full before/after range, and DCO needs every PR commit.
+- Windows jobs sharing a `hashFiles` cache key need matching `core.autocrlf`
+  settings before checkout. Line ending conversions change the file hash.
 - On Linux, run Go tests with `TMPDIR=/tmp` and ordinary file permissions.
   The memory tests use the system temporary roots, and unrestricted root can
   read files the permission tests expect to be inaccessible.
