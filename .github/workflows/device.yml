@@ -124,9 +124,11 @@ jobs:
         if: matrix.suite == 'om' || matrix.suite == 'skills' || matrix.suite == 'package'
         with:
           go-version-file: go.mod
-          # Only om populates the shared Go cache, after the tests have built.
-          cache: ${{ matrix.suite == 'om' }}
-          cache-dependency-path: go.sum
+          # Both test jobs compile the same packages. Give the static -trimpath build its own cache.
+          cache-dependency-path: |
+            go.mod
+            go.sum
+            ${{ matrix.suite == 'package' && 'scripts/build_bundle.py' || '' }}
       # build_bash.py needs 3.14's zstd; set up first, so 3.12 stays python.
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         id: py314
