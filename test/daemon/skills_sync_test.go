@@ -704,7 +704,7 @@ func (n *skNet) registered(m *skMachine, id string) *skMachine {
 func (c *stubCloud) requests() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return len(c.times)
+	return c.signed
 }
 
 // quiet fails the test if a machine makes a signed skills request within d.

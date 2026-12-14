@@ -85,3 +85,5 @@ commit (`git commit -s`); the `dco` check fails without it.
 - When forwarding a fixed-length HTTP stream, stop reads at its declared
   length. Go's transport can check for EOF after the server starts the reply
   and closes the incoming body.
+- Measure Skills request spacing at dispatch. The signing challenge can delay
+  one request more than the next, shortening the gap seen by the test server.
