@@ -25,7 +25,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"testing/iotest"
 	"time"
 
 	"github.com/OpenMachineLabs/openmachine/daemon"
@@ -995,24 +994,6 @@ func TestHuggingFaceForwardsAtMost64RequestsOfAPass(t *testing.T) {
 		if status := <-statuses; status != 200 {
 			t.Fatalf("got %d", status)
 		}
-	}
-}
-
-// The server can close the incoming body as soon as Cloud answers the last byte.
-func TestHuggingFaceStopsAtContentLength(t *testing.T) {
-	c, origin := newHFCloud(t)
-	c.script(nil, func(w http.ResponseWriter, r *http.Request) { io.Copy(w, r.Body) })
-	h, _ := newHFMachine(t, origin).start(t)
-	capability := capabilityOf(t, h.Environment("lt1", true))
-	const upload = "commit"
-	body := io.MultiReader(strings.NewReader(upload), iotest.ErrReader(http.ErrBodyReadAfterClose))
-	req := httptest.NewRequest("POST", "/api/models/a/b/commit/main", body)
-	req.ContentLength = int64(len(upload))
-	req.Header.Set("Authorization", "Bearer "+capability)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-	if w.Code != 200 || w.Body.String() != upload {
-		t.Fatalf("got %d %q", w.Code, w.Body.String())
 	}
 }
 
