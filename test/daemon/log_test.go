@@ -172,8 +172,9 @@ func TestLogQueue(t *testing.T) {
 		slices.SortFunc(names, func(a, b string) int { x, _ := strconv.Atoi(a); y, _ := strconv.Atoi(b); return x - y })
 		return names
 	}
-	// big is a record of about 20 KiB where commands are recorded.
-	big := daemon.Record{Type: "start", Kind: "exec", Command: strings.Repeat("c", 4096), Script: strings.Repeat("s", 16384)}
+	// Each ESC takes six bytes in JSON. Fill the same 20 KiB on disk with less text to redact.
+	big := daemon.Record{Type: "start", Kind: "exec",
+		Command: strings.Repeat("\x1b", 4096/6), Script: strings.Repeat("\x1b", 16384/6)}
 
 	t.Run("nothing is recorded before a lease has record", func(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "log")
