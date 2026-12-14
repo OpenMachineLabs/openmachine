@@ -70,3 +70,13 @@ instructions.
 Run the checks in [CONTRIBUTING.md](CONTRIBUTING.md#test-your-change) for what
 you changed, and report PASS, FAIL and NOT RUN separately. Sign off every
 commit (`git commit -s`); the `dco` check fails without it.
+
+## Lessons
+
+- A PR checkout at depth two includes both parents of GitHub's merge commit.
+  Push checks need the full before/after range, and DCO needs every PR commit.
+- On Linux, run Go tests with `TMPDIR=/tmp` and ordinary file permissions.
+  The memory tests use the system temporary roots, and unrestricted root can
+  read files the permission tests expect to be inaccessible.
+- Use `testing/synctest` for Go tests whose waits depend only on timers and
+  channels. Tests using real sockets or subprocesses need wall time.
