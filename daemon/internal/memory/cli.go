@@ -30,6 +30,8 @@ const usage = `usage: om memory brief                                    what ho
        om memory restore ID --author NAME --reason TEXT   only when the person asks: bring back an archived file
        om memory sync [on | off [--remove]]               for a person: share memory with your other machines
        om memory export                                   run by your other machines over Open Machine
+       om memory export PROJECT... [--to FILE]            for a person: hand memory to someone as a zip
+       om memory import FILE [PROJECT...]                 bring in memory someone exported
        om memory view                                     for a person, in a terminal
        om memory setup [--remove | --status]              for a person
        om memory hook start|prompt|antigravity            run by an agent's hooks`
@@ -48,6 +50,7 @@ type command struct {
 	self, root     string // how om was started, as one shell word, and the store's folder
 	started, home  string // how om was started, as it was given, and the home
 	tool, by       string // the tool that runs om, and the lines that say in a file what wrote it
+	version        string // om's release
 	args           []string
 	place          *place
 	project        string   // this place's project in the store, or ""
@@ -126,12 +129,12 @@ func Main(self, home, dir, tool, version string, args []string, stdin io.Reader,
 	if !release.MatchString(version) {
 		version = "unknown"
 	}
-	c := &command{self: word(self), started: self, home: home, tool: tool, args: args, place: locate(dir, home), stdin: stdin, stdout: stdout, stderr: stderr, tty: tty, grown: grown}
+	c := &command{self: word(self), started: self, home: home, tool: tool, version: version, args: args, place: locate(dir, home), stdin: stdin, stdout: stdout, stderr: stderr, tty: tty, grown: grown}
 	c.by = "om_tool: " + quote(tool) + "\nom_version: " + quote(version) + "\n"
 	// The store's folder is chosen here and nowhere else: a temporary folder's own, but for a
-	// person's view, setup and sync, and the export the person's other machines run.
+	// person's view, setup, sync, export and import, and the export the person's other machines run.
 	c.root = filepath.Join(home, ".openmachine", "memory")
-	if len(args) > 0 && c.place.key != "" && !oneOf("view|setup|sync|export", args[0]) {
+	if len(args) > 0 && c.place.key != "" && !oneOf("view|setup|sync|export|import", args[0]) {
 		c.root = filepath.Join(home, ".openmachine", "scratch", c.place.key)
 	}
 	switch err := c.run(args); {
@@ -156,6 +159,7 @@ func (c *command) run(args []string) error {
 	flags.SetOutput(io.Discard)
 	supersede, why, undo := flags.String("supersede", "", ""), flags.String("reason", "", ""), flags.String("undo", "", "")
 	by, author, text, file := flags.String("by", "", ""), flags.String("author", "", ""), flags.String("text", "", ""), flags.String("file", "", "")
+	to := flags.String("to", "om-memory.zip", "")
 	dispute, history, also := flags.Bool("dispute", false, ""), flags.Bool("history", false, ""), flags.Bool("also", false, "")
 	remove, status := flags.Bool("remove", false, ""), flags.Bool("status", false, "")
 	var o options
@@ -241,6 +245,10 @@ func (c *command) run(args []string) error {
 		return c.sync(words, *remove)
 	case command == "export" && has(0, nil):
 		return c.export()
+	case command == "export" && has(-1, nil, "to"):
+		return c.exportTo(words, *to)
+	case command == "import" && has(-1, nil):
+		return c.importFrom(words[0], words[1:])
 	}
 	return errUsage
 }

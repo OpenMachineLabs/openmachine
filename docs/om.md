@@ -618,6 +618,16 @@ machine never syncs. The daemon does it.
   `om memory setup` with `~/.local/bin/om`, or `/usr/local/bin/om` for root,
   and `om memory sync`, as the account's user.
 
+### Export and import
+
+A person hands a project's memory to someone as one zip; nothing goes through
+Cloud. Both work on `~/.openmachine/memory` from any folder.
+
+| Command | What it does |
+| --- | --- |
+| `om memory export PROJECT... [--to FILE]` | Writes a new zip of at most 64 MiB, `om-memory.zip` unless `--to` names another: each file of the projects that [sync](#sync) would copy, and each event that names one, byte for byte at its path, then a `README.md` for the agent that receives it. It leaves out any that would stand otherwise in the zip, and names on stderr each that looks like a secret |
+| `om memory import FILE [PROJECT...]` | Brings in an export's projects, all unless some are named, writing each file as sync does but adding no ID to `memory-received`, so `sync off --remove` keeps them; a file already here is not written. It leaves out stubs, the sharer's decisions and group memberships, conclusions that no longer hold or whose topic and scope a current or disputed one here has, files of a newer `om` or that look like secrets, and any that would stand otherwise here or change how a file held here stands. A zip holding anything but `README.md` and files of the store is refused, and nothing is written |
+
 ## Skills
 
 `om skills` keeps [Agent Skills](https://agentskills.io) on this computer: a
