@@ -199,8 +199,11 @@ class RepositoryChecks(unittest.TestCase):
         self.assertNotIn("edited", connector)
         self.assertIn("  connector:\n    name: connector\n", connector)
         self.assertIn("go test -count=1 -v ./...", connector)
-        self.assertIn('CGO_ENABLED: "0"', connector)
-        self.assertIn("if: steps.tailnet-bin.outputs.cache-hit != 'true'", connector)
+        self.assertEqual(connector.count('      - ".github/actions/tailnet/**"'), 2)
+        self.assertEqual(connector.count("uses: ./.github/actions/tailnet"), 2)
+        action = (ROOT / ".github/actions/tailnet/action.yml").read_text()
+        self.assertIn('CGO_ENABLED: "0"', action)
+        self.assertIn("if: steps.binaries.outputs.cache-hit != 'true'", action)
         self.assertIn("persist-credentials: false", connector)
         self.assertNotIn("pull_request_target:", connector)
         self.assertNotIn(": write", connector)
@@ -264,6 +267,7 @@ class RepositoryChecks(unittest.TestCase):
             (("scripts/verify-logs.mjs",), {"verifier"}),
             (("test/vectors/logs.json",), {"go", "python", "verifier", "windows"}),
             ((".github/workflows/device.yml",), everything),
+            ((".github/actions/tailnet/action.yml",), {"windows"}),
             (("README.md", "new/unknown.txt"), everything),
         ]:
             with self.subTest(paths=paths):

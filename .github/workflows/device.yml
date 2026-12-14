@@ -100,6 +100,8 @@ jobs:
                 ;;
               .github/workflows/device.yml)
                 go=true python=true licenses=true verifier=true pin=true windows=true ;;
+              .github/actions/tailnet/*)
+                windows=true ;;
               .github/*|assets/*|docs/*|*.md|LICENSE|NOTICE|.gitignore)
                 ;;
               # Core, tested here on Windows only (the quality workflow tests it elsewhere).
@@ -209,20 +211,10 @@ jobs:
         run: |
           go vet ./...
           go build ./cmd/om
-      - name: Restore pinned Headscale and DERP
+      - uses: ./.github/actions/tailnet
         if: matrix.suite == 'om'
-        id: tailnet-bin
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/bin
-          key: tailnet-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/device.yml', 'go.mod') }}
-      - name: Install pinned Headscale and DERP
-        if: matrix.suite == 'om' && steps.tailnet-bin.outputs.cache-hit != 'true'
-        env:
-          CGO_ENABLED: "0"
-        run: |
-          GOBIN="$RUNNER_TEMP/bin" go install github.com/juanfont/headscale/cmd/headscale@v0.29.8
-          GOBIN="$RUNNER_TEMP/bin" go install "tailscale.com/cmd/derper@$(go list -m -f '{{.Version}}' tailscale.com)"
+          module: .
       - name: Install Core for sessions and packaging
         run: |
           python -m venv "$RUNNER_TEMP/core"

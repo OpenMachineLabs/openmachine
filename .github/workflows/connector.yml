@@ -1,20 +1,20 @@
 name: connector
 
-# The Go network module builds and tests on its own, apart from the Python
-# package. It is not a required check, so pull requests run it only when the
-# module or this workflow changes; edits to a PR's text never rerun it, and
-# main uses the same path scope; manual dispatch verifies it.
+# This optional check runs for changes to the network module, its workflow
+# or its test tools on PRs and main. Manual dispatch always runs it.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
     paths:
       - "connector/**"
       - ".github/workflows/connector.yml"
+      - ".github/actions/tailnet/**"
   push:
     branches: [main]
     paths:
       - "connector/**"
       - ".github/workflows/connector.yml"
+      - ".github/actions/tailnet/**"
   workflow_dispatch:
 
 permissions:
@@ -54,19 +54,9 @@ jobs:
             CGO_ENABLED=1 GOOS=$os go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}{{end}}{{end}}' .
           done | sort -u > "$RUNNER_TEMP/graph"
           sed -nE 's/^- `([^`]+)` ([^ ]+) .*/\1 \2/p' THIRD_PARTY_LICENSES.md | diff - "$RUNNER_TEMP/graph"
-      - name: Restore pinned Headscale and DERP
-        id: tailnet-bin
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: ./.github/actions/tailnet
         with:
-          path: ${{ runner.temp }}/bin
-          key: tailnet-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/connector.yml', 'connector/go.mod') }}
-      - name: Install pinned Headscale and DERP
-        if: steps.tailnet-bin.outputs.cache-hit != 'true'
-        env:
-          CGO_ENABLED: "0"  # static, so a cached copy runs on any later runner
-        run: |
-          GOBIN="$RUNNER_TEMP/bin" go install github.com/juanfont/headscale/cmd/headscale@v0.29.8
-          GOBIN="$RUNNER_TEMP/bin" go install "tailscale.com/cmd/derper@$(go list -m -f '{{.Version}}' tailscale.com)"
+          module: connector
       - name: Test, including the network proof
         env:
           OM_HEADSCALE: ${{ runner.temp }}/bin/headscale
@@ -89,19 +79,9 @@ jobs:
         with:
           go-version-file: connector/go.mod
           cache-dependency-path: connector/go.sum
-      - name: Restore pinned Headscale and DERP
-        id: tailnet-bin
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: ./.github/actions/tailnet
         with:
-          path: ${{ runner.temp }}/bin
-          key: tailnet-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/connector.yml', 'connector/go.mod') }}
-      - name: Install pinned Headscale and DERP
-        if: steps.tailnet-bin.outputs.cache-hit != 'true'
-        env:
-          CGO_ENABLED: "0"
-        run: |
-          GOBIN="$RUNNER_TEMP/bin" go install github.com/juanfont/headscale/cmd/headscale@v0.29.8
-          GOBIN="$RUNNER_TEMP/bin" go install "tailscale.com/cmd/derper@$(go list -m -f '{{.Version}}' tailscale.com)"
+          module: connector
       - name: Test, including the network proof
         env:
           OM_HEADSCALE: ${{ runner.temp }}/bin/headscale.exe

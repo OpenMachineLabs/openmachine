@@ -72,6 +72,7 @@
     "repository": {
       "boundary_tests": [],
       "sources": [
+        ".github/actions/tailnet/action.yml",
         ".github/workflows/connector.yml",
         ".github/workflows/dco.yml",
         "scripts/check_dco.py",
