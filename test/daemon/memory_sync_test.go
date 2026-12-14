@@ -665,9 +665,16 @@ func TestMemorySyncLargeStore(t *testing.T) {
 	a.haltMemory()
 	b.haltMemory()
 	at := time.Now().Add(-time.Hour)
+	// Fill each file to the 1 MiB limit. Keep a large JSON field in one
+	// copied note and put the rest of the padding in the document bodies.
+	padding := strings.Repeat("x", 1<<20)
 	for i := range 70 {
 		id := memNoteID(at, i)
-		text := memNoteText(id, "padding: \""+strings.Repeat("x", 1<<20-400)+"\"")
+		text := memNoteText(id)
+		if i == 1 {
+			text = memNoteText(id, `padding: "`+padding[:len(padding)-400]+`"`)
+		}
+		text += padding[len(text):]
 		a.write(".openmachine/memory/app/records/"+id+".md", text)
 	}
 	// B holds the first ID in another folder, so the file A sends at that path is left.
@@ -693,8 +700,15 @@ func TestMemorySyncLargeStore(t *testing.T) {
 		b.frame(false)
 	}
 	n.settle()
-	if got := len(b.stored()); got != 70 {
+	stored := b.stored()
+	if got := len(stored); got != 70 {
 		t.Fatalf("B holds %d files", got)
+	}
+	for i := 1; i < 70; i++ {
+		id := memNoteID(at, i)
+		if size := len(stored["app/records/"+id+".md"]); size != 1<<20 {
+			t.Errorf("B holds %d bytes of %s, want 1 MiB", size, id)
+		}
 	}
 	a.n.mu.Lock()
 	manifests, printed := slices.Clone(a.manifests), slices.Clone(a.printed)
@@ -710,7 +724,7 @@ func TestMemorySyncLargeStore(t *testing.T) {
 	if !strings.Contains(string(manifests[1]), "app/records/"+left+".md\t") {
 		t.Errorf("the second manifest lacks the entry left: %q", manifests[1])
 	}
-	if _, ok := b.stored()["app/records/"+left+".md"]; ok {
+	if _, ok := stored["app/records/"+left+".md"]; ok {
 		t.Errorf("the entry left was written")
 	}
 }
