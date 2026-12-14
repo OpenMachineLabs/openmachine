@@ -58,7 +58,7 @@ def jobs_for(path: str) -> set[str]:
         return set()
     if path == "pyproject.toml" or path.startswith("access/"):
         return {"om", "package", "core"}  # Windows sessions and packaging both install Core
-    if path.startswith("test/"):
+    if path == "test/ownership.json" or (path.startswith("test/") and path.endswith(".py")):
         return {"core"}  # quality tests Core elsewhere
     return ALL
 
@@ -70,8 +70,12 @@ def select(event: str, before: str) -> set[str]:
         base = before
     else:
         return ALL
-    diff = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--"],
-                          stdout=subprocess.PIPE, timeout=30)
+    try:
+        diff = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--"],
+                              stdout=subprocess.PIPE, timeout=30)
+    except subprocess.TimeoutExpired:
+        print("Timed out reading the change range. Running all jobs.")
+        return ALL
     if diff.returncode:
         return ALL
     selected = set()

@@ -262,6 +262,9 @@ class RepositoryChecks(unittest.TestCase):
             (("test/README.md",), set()),
             (("access/openmachine_access/cli.py", "test/unit/access/test_x.py", "connector/go.mod"), {"om", "package", "core"}),
             (("test/repository/test_repository.py",), {"core"}),
+            (("test/ownership.json",), {"core"}),
+            (("test/new_package/new_test.go",), everything),
+            (("test/new_package/fixture.dat",), everything),
             (("connector/node.go",), set()),  # its release checks the pin
             (("daemon/local.go",), {"go", "licenses", "om", "skills", "package"}),
             (("headless/install_windows.go",), {"go", "licenses", "om", "skills", "package", "identity"}),
@@ -303,6 +306,9 @@ class RepositoryChecks(unittest.TestCase):
         self.assertEqual(selector.select("workflow_dispatch", ""), everything)
         for before in ("", "0" * 40, "--stat"):
             self.assertEqual(selector.select("push", before), everything)
+        timeout = subprocess.TimeoutExpired("git", 30)
+        with redirect_stdout(io.StringIO()), patch.object(subprocess, "run", side_effect=timeout):
+            self.assertEqual(selector.select("pull_request", ""), everything)
         workflow = (ROOT / ".github/workflows/device.yml").read_text()
         self.assertIn("run: python3 scripts/select_device_jobs.py", workflow)
         self.assertIn("github.event.pull_request.number || github.run_id", workflow)
