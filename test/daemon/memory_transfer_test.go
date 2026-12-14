@@ -181,15 +181,16 @@ func TestMemoryImportZip(t *testing.T) {
 	confirm(pair)
 	other := a.new(memDoc(memConclusion, `topic: "asr-pair"`, `claim: "Another view."`, `basis: "inferred"`), "propose")
 	confirm(other)
-	gone := a.new(memDoc(memConclusion, `topic: "asr-gone"`, `claim: "A view given up."`, `basis: "inferred"`), "propose")
-	confirm(gone)
+	gone := a.new(memDoc(memConclusion, `topic: "asr-gone"`, `claim: "A decision given up."`), "propose")
 	a.ok("", "mark", "archive", gone, "--author", "alice", "--reason", "given up")
-	// In dispute with a decision; and a membership on no one's word.
+	// In dispute with a decision; a membership on no one's word, and one on the sharer's.
 	disputed := a.new(memDoc(memConclusion, `topic: "asr-disputed"`, `claim: "A confirmed guess."`, `basis: "inferred"`), "propose")
 	confirm(disputed)
 	disputes := a.new(memDoc(memConclusion, `topic: "asr-disputed"`, `claim: "The sharer disagrees."`), "propose", "--dispute")
 	member := "K-20261201T000000.000000Z-0000000e"
 	memPut(t, a.store, "inference", "knowledge", member, "topic: \"group\"\nclaim: \"In group secret.\"\nbasis: \"experiment\"\nproject: \"inference\"\ngroups: [\"secret\"]\n")
+	joined := "K-20261201T000000.000000Z-00000010"
+	memPut(t, a.store, "inference", "knowledge", joined, "topic: \"group\"\nclaim: \"In group shared.\"\nbasis: \"user_stated\"\nproject: \"inference\"\nmachine: \"other\"\ngroups: [\"shared\"]\n")
 	inference := a.dir
 	a.dir = filepath.Join(a.home, "train")
 	a.repo(a.dir, "https://github.com/alice/train.git")
@@ -202,7 +203,7 @@ func TestMemoryImportZip(t *testing.T) {
 	a.ok("", "export", "inference", "--to", zipped)
 	entries := memUnzip(t, zipped)
 	delete(entries, "README.md")
-	if want := memOf(memStored(a.store), exp, note, decided, guess, same, pair, other, gone, kept, keeps, disputed, disputes, member, later); !maps.Equal(entries, want) {
+	if want := memOf(memStored(a.store), exp, note, decided, guess, same, pair, other, gone, kept, keeps, disputed, disputes, member, joined, later); !maps.Equal(entries, want) {
 		t.Errorf("the export holds %v, want %v", slices.Sorted(maps.Keys(entries)), slices.Sorted(maps.Keys(want)))
 	}
 	a.ok("", "export", "inference", "train", "--to", both)
@@ -210,7 +211,7 @@ func TestMemoryImportZip(t *testing.T) {
 	printed := func(n, unwritten, left int, file string) string {
 		out := fmt.Sprintf("imported %d files of inference; %d not written; %d left out (see README.md in %s)\n", n, unwritten, left, file)
 		if file == zipped { // decided, keeps and disputes
-			out += "The sharer's decisions left out: 3. List each for the person by its topic and claim, and ask which they want to keep (README.md in " + file + " says how).\n"
+			out += "Left out 3 of the sharer's decisions that still hold: list each for the person by its topic and claim, and ask which to keep (README.md in " + file + " says how).\n"
 		}
 		return out
 	}

@@ -254,12 +254,12 @@ func (c *command) importFrom(file string, projects []string) error {
 	// The sharer's decisions that hold, which the person may want: the agent shows them now.
 	decisions := 0
 	for _, d := range zipped.docs {
-		if ours(d) && d.folder == "knowledge" && !d.later && live(d) && d.str("basis") == "user_stated" && !membership(d) {
+		if ours(d) && live(d) && d.str("basis") == "user_stated" && !membership(d) {
 			decisions++
 		}
 	}
 	if decisions > 0 {
-		fmt.Fprintf(c.stdout, "The sharer's decisions left out: %d. List each for the person by its topic and claim, and ask which they want to keep (README.md in %s says how).\n", decisions, oneLine(file))
+		fmt.Fprintf(c.stdout, "Left out %d of the sharer's decisions that still hold: list each for the person by its topic and claim, and ask which to keep (README.md in %s says how).\n", decisions, oneLine(file))
 	}
 	return nil
 }
