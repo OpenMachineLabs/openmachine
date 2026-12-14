@@ -81,6 +81,7 @@
         "scripts/premerge.py",
         "scripts/run_tests.py",
         "scripts/select_device_jobs.py",
+        "scripts/test_om.sh",
         ".github/CODEOWNERS",
         "assets/openmachine-mark-light.svg",
         "assets/openmachine-mark-dark.svg",

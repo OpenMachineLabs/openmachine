@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -265,6 +266,7 @@ class RepositoryChecks(unittest.TestCase):
             (("go.mod",), {"go", "licenses", "pin", *WINDOWS}),
             (("go.sum",), {"go", "licenses", "pin", *WINDOWS}),
             (("test/daemon/x_test.go",), {"go", "om", "skills"}),
+            (("scripts/test_om.sh",), {"go", "om", "skills"}),
             (("device/openmachine_device/store.py",), {"python", "identity", "package"}),
             (("test/device/test_connector.py",), {"python", "identity"}),
             (("scripts/install.sh",), {"python"}),
@@ -305,12 +307,43 @@ class RepositoryChecks(unittest.TestCase):
         windows = workflow.split("\n  windows:\n")[1].split("\n  verifier:\n")[0]
         self.assertIn("    runs-on: windows-2025", windows)
         self.assertIn("      fail-fast: false\n      matrix:\n        suite: ${{ fromJSON(needs.changes.outputs.suites) }}", windows)
-        self.assertIn("${{ matrix.suite == 'om' && '-skip' || '-run' }} '^TestSkills' ./...", windows)
+        self.assertIn("run: bash scripts/test_om.sh all", workflow)
+        self.assertIn("SUITE: ${{ matrix.suite }}", windows)
+        self.assertIn('run: bash scripts/test_om.sh "$SUITE"', windows)
         self.assertIn("    if: always()\n    needs: [changes, go, python, windows, verifier, licenses, pin]\n", workflow)
         self.assertIn('test "$CHANGES" = success', workflow)
         for job in (*DEVICE_JOBS, "windows"):
             self.assertIn("${{ needs.changes.outputs.%s }}:${{ needs.%s.result }}" % (job, job), workflow)
         self.assertIn("grep -vxE 'true:success|false:skipped'", workflow)
+
+    def test_om_runs_each_test_once_and_reports_failure_from_any_group(self):
+        # Use the workflow's shell, including Git Bash rather than WSL on Windows.
+        bash = r"C:\Program Files\Git\bin\bash.exe" if sys.platform == "win32" else "bash"
+
+        def commands(suite, fail=""):
+            script = 'go() { echo "$*"; [[ $* != "$FAIL" ]]; }\nsource scripts/test_om.sh "$1"'
+            result = subprocess.run([bash, "-c", script, "ci", suite], cwd=ROOT, timeout=15, text=True,
+                                    capture_output=True, env={**os.environ, "FAIL": fail})
+            self.assertEqual(result.returncode == 0, not fail, (suite, fail, result.stderr))
+            return result.stdout.splitlines()
+
+        names = {"TestFuture", "TestSkillsFuture"}
+        for path in (ROOT / "test").rglob("*_test.go"):
+            names.update(re.findall(r"^func (Test\w+)\(", path.read_text(encoding="utf-8"), re.MULTILINE))
+        for suites in (("all",), ("om", "skills")):
+            ran = []
+            for suite in suites:
+                for command in commands(suite):
+                    self.assertIn("test -count=1 ", command)
+                    mode, pattern, package = command.split()[-3:]
+                    self.assertIn(mode, ("-run", "-skip"))
+                    self.assertEqual(package, "./...")
+                    matched = {name for name in names if bool(re.search(pattern, name)) == (mode == "-run")}
+                    if suite == "skills":
+                        self.assertEqual(matched, {name for name in names if name.startswith("TestSkills")})
+                    ran.extend(matched)
+                    commands(suite, fail=command)
+            self.assertCountEqual(ran, names)
 
     def test_every_pull_request_commit_is_checked_for_sign_off(self):
         dco = (ROOT / ".github/workflows/dco.yml").read_text()

@@ -33,7 +33,7 @@ def jobs_for(path: str) -> set[str]:
         return {"om"}
     if path in {"test/headless/test_windows_build.py", "scripts/build_runtime_payload.py", "scripts/build_bash.py"}:
         return {"package"}
-    if path.startswith(("test/daemon/", "test/headless/")):
+    if path == "scripts/test_om.sh" or path.startswith(("test/daemon/", "test/headless/")):
         return {"go", "om", "skills"}
     if path.startswith("test/vectors/"):
         return {"go", "python", "verifier", "om", "skills", "identity"}

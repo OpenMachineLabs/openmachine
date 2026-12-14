@@ -68,9 +68,8 @@ jobs:
           test -z "$(gofmt -l cmd daemon headless test)"
           go vet ./...
           go build ./cmd/om
-      # The parallel tests mostly wait, so more of them run at once than the runner's 3 or 4 CPUs.
       - name: Test
-        run: go test -count=1 -parallel 8 ./...
+        run: bash scripts/test_om.sh all
 
   python:
     name: python (${{ matrix.os }})
@@ -181,16 +180,16 @@ jobs:
         env:
           OM_WINDOWS_BUILD: ${{ runner.temp }}/build
         run: python -m unittest -v test/headless/test_windows_build.py
-      # The skills tests have a runner of their own. One pattern and complementary filters
-      # cover ./... including new tests. The session tests stay with Headscale, DERP and Core.
+      # The session tests stay with Headscale, DERP and Core.
       - name: Test om
         if: matrix.suite == 'om' || matrix.suite == 'skills'
         timeout-minutes: 25
         env:
+          SUITE: ${{ matrix.suite }}
           OM_HEADSCALE: ${{ runner.temp }}/bin/headscale.exe
           OM_DERPER: ${{ runner.temp }}/bin/derper.exe
           OM_CORE_PYTHON: ${{ runner.temp }}/core/Scripts/python.exe
-        run: go test -v -count=1 -parallel 8 -timeout 20m ${{ matrix.suite == 'om' && '-skip' || '-run' }} '^TestSkills' ./...
+        run: bash scripts/test_om.sh "$SUITE"
       - name: Test Core
         if: matrix.suite == 'core'
         run: python scripts/run_tests.py --full
