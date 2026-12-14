@@ -157,8 +157,14 @@ func TestSkillsOwnVersions(t *testing.T) {
 
 	// A rollback to the account version clears the pin and proposes nothing.
 	v6 := a.updated("pdf", "# PDF 6\n")
+	n.until("Cloud to receive A's proposal", func() bool { return n.cloud.proposedBy("pdf", "dev_1") == v6 })
 	n.settle()
 	a.ok("", "rollback", "pdf", "--yes", "--to", short(v1))
+	// Idle can precede the next lock poll. Wait for A's report before checking what Cloud kept.
+	n.until("A to report the rollback", func() bool {
+		e := n.cloud.last("dev_1", "pdf")
+		return e != nil && e.Digest != nil && *e.Digest == v1
+	})
 	n.settle()
 	if a.pinned("pdf") != "" || !a.has("pdf", v1) || n.cloud.proposedBy("pdf", "dev_1") != "" {
 		t.Fatalf("A after a rollback to the account version: pinned %q, proposed %q", a.pinned("pdf"), n.cloud.proposedBy("pdf", "dev_1"))
