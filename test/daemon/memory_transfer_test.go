@@ -77,7 +77,8 @@ func memOf(stored map[string]string, ids ...string) map[string]string {
 
 // om memory export PROJECT... zips each project's files that sync and their events, byte for
 // byte at their paths, then README.md; it names a file with a secret's shape, which it leaves
-// out, and writes nothing for a project it lacks or over a file that exists.
+// out, leaves out one that would stand otherwise in the zip, and writes nothing for a project
+// it lacks or over a file that exists.
 func TestMemoryExportZip(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
@@ -86,7 +87,8 @@ func TestMemoryExportZip(t *testing.T) {
 	note := m.new(memDoc(memNote), "record")
 	decided := m.new(memDoc(memConclusion), "propose")
 	m.ok("", "mark", "archive", note, "--author", "alice", "--reason", "done")
-	m.new(memDoc(memNote, `replaces: "`+note+`"`), "record", "--global") // a file of no project, and not a stub: not exported
+	older := m.new(memDoc(memNote), "record")
+	m.new(memDoc(memNote, `replaces: "`+older+`"`), "record", "--global") // of no project: so older, which would stand in the zip, is left out
 	m.dir = filepath.Join(m.home, "train")
 	m.repo(m.dir, "https://github.com/alice/train.git")
 	train := m.new(memDoc(memNote), "record")
@@ -154,11 +156,15 @@ func TestMemoryImportZip(t *testing.T) {
 	exp := a.new(memDoc(memExperiment), "record")
 	note := a.new(memDoc(memNote), "record")
 	a.ok("", "mark", "archive", note, "--author", "alice", "--reason", "done")
-	a.new(memDoc(memConclusion, `claim: "The sharer decided this."`), "propose")
+	decided := a.new(memDoc(memConclusion, `claim: "The sharer decided this."`), "propose")
 	guess := a.new(memDoc(memConclusion, `topic: "asr-guess"`, `claim: "A guess."`, `basis: "inferred"`), "propose")
 	same := a.new(memDoc(memConclusion, `topic: "asr-shared"`, `claim: "A confirmed view."`, `basis: "inferred"`), "propose")
 	confirm(same)
-	// Superseded by a decision, and by an event's by, each of which the sharer then forgot.
+	// Superseded by a decision; and by a decision, and by an event's by, each of which the sharer
+	// then forgot, so that the export leaves them out.
+	kept := a.new(memDoc(memConclusion, `topic: "asr-kept"`, `claim: "A kept guess."`, `basis: "inferred"`), "propose")
+	confirm(kept)
+	keeps := a.new(memDoc(memConclusion, `topic: "asr-kept"`, `claim: "The sharer kept it."`), "propose", "--supersede", kept, "--reason", "measured")
 	old := a.new(memDoc(memConclusion, `topic: "asr-old"`, `claim: "An old guess."`, `basis: "inferred"`), "propose")
 	confirm(old)
 	settled := a.new(memDoc(memConclusion, `topic: "asr-old"`, `claim: "The sharer settled it."`), "propose", "--supersede", old, "--reason", "measured")
@@ -170,15 +176,27 @@ func TestMemoryImportZip(t *testing.T) {
 	for _, id := range []string{settled, second} {
 		a.ok("", "forget", id, "--author", "alice", "--reason", "asked to")
 	}
+	// In dispute with a decision; and a membership on no one's word.
+	disputed := a.new(memDoc(memConclusion, `topic: "asr-disputed"`, `claim: "A confirmed guess."`, `basis: "inferred"`), "propose")
+	confirm(disputed)
+	disputes := a.new(memDoc(memConclusion, `topic: "asr-disputed"`, `claim: "The sharer disagrees."`), "propose", "--dispute")
+	member := "K-20261201T000000.000000Z-0000000e"
+	memPut(t, a.store, "inference", "knowledge", member, "topic: \"group\"\nclaim: \"In group secret.\"\nbasis: \"experiment\"\nproject: \"inference\"\ngroups: [\"secret\"]\n")
 	inference := a.dir
 	a.dir = filepath.Join(a.home, "train")
 	a.repo(a.dir, "https://github.com/alice/train.git")
 	train := a.new(memDoc(memNote), "record")
 	a.dir = inference
-	memPut(t, a.store, "inference", "records", "EXP-20261201T000000.000000Z-0000000b", "kind: \"benchmark\"\nproject: \"inference\"\n")
+	later := "EXP-20261201T000000.000000Z-0000000b"
+	memPut(t, a.store, "inference", "records", later, "kind: \"benchmark\"\nproject: \"inference\"\n")
 	dir := t.TempDir()
 	zipped, both := filepath.Join(dir, "inference.zip"), filepath.Join(dir, "both.zip")
 	a.ok("", "export", "inference", "--to", zipped)
+	entries := memUnzip(t, zipped)
+	delete(entries, "README.md")
+	if want := memOf(memStored(a.store), exp, note, decided, guess, same, kept, keeps, disputed, disputes, member, later); !maps.Equal(entries, want) {
+		t.Errorf("the export holds %v, want %v", slices.Sorted(maps.Keys(entries)), slices.Sorted(maps.Keys(want)))
+	}
 	a.ok("", "export", "inference", "train", "--to", both)
 	taken := memOf(memStored(a.store), exp, note, guess, same)
 	printed := func(n, unwritten, left int, file string) string {
@@ -193,7 +211,7 @@ func TestMemoryImportZip(t *testing.T) {
 	}
 	defer os.RemoveAll(temporary)
 	b.dir = temporary
-	if got := b.ok("", "import", zipped); got != printed(6, 0, 7, zipped) {
+	if got := b.ok("", "import", zipped); got != printed(6, 0, 9, zipped) {
 		t.Errorf("import printed %q", got)
 	}
 	b.dir = filepath.Join(b.home, "inference")
@@ -209,7 +227,7 @@ func TestMemoryImportZip(t *testing.T) {
 	if got, all := memIDs(b.ok("", "query", "records")), memIDs(b.ok("", "query", "records", "--history")); !slices.Equal(got, []string{exp}) || !slices.Contains(all, note) {
 		t.Errorf("records %q, with history %q: the experiment stands and the archived note stays archived", got, all)
 	}
-	if got := b.ok("", "import", zipped); got != printed(0, 6, 7, zipped) || !maps.Equal(memStored(b.store), taken) {
+	if got := b.ok("", "import", zipped); got != printed(0, 6, 9, zipped) || !maps.Equal(memStored(b.store), taken) {
 		t.Errorf("a second import printed %q", got)
 	}
 
@@ -227,14 +245,15 @@ func TestMemoryImportZip(t *testing.T) {
 	// Into a store that holds a conclusion of the topic and scope of one the sharer confirmed.
 	h := memHome(t)
 	hers := h.new(memDoc(memConclusion, `topic: "asr-shared"`, `claim: "Her own view."`), "propose")
-	if got := h.ok("", "import", zipped); got != printed(4, 0, 9, zipped) {
+	if got := h.ok("", "import", zipped); got != printed(4, 0, 11, zipped) {
 		t.Errorf("an import beside her conclusion printed %q", got)
 	}
 	if got := memLines(h.ok("", "query", "knowledge", "topic=asr-shared")); len(got) != 1 || got[0][0] != hers || got[0][1] != "current" {
 		t.Errorf("her conclusion stands as %q", got)
 	}
 
-	// A stub: over a file she holds, and of an event, neither is written.
+	// A stub: over a file she holds, and of an event, neither is written, nor the file the event
+	// archives, which would then stand.
 	expPath, notePath := "inference/records/"+exp+".md", "inference/records/"+note+".md"
 	var archive string // the note's archive
 	for path := range memOf(taken, note) {
@@ -253,7 +272,7 @@ func TestMemoryImportZip(t *testing.T) {
 	}
 	memZip(t, event, memEntry{name: notePath, text: taken[notePath]}, memEntry{name: archive, text: stubs[archive]})
 	g := memHome(t)
-	if got := g.ok("", "import", event); got != "imported 1 file of inference; 0 not written; 1 left out (see README.md in "+event+")\n" {
+	if got := g.ok("", "import", event); got != "imported 0 files of inference; 0 not written; 2 left out (see README.md in "+event+")\n" || len(memStored(g.store)) != 0 {
 		t.Errorf("an import of an event's stub printed %q", got)
 	}
 
@@ -261,7 +280,7 @@ func TestMemoryImportZip(t *testing.T) {
 	// and its confirm, are taken.
 	c := memHome(t)
 	memPut(t, c.store, "other", "records", exp, "kind: \"note\"\nproject: \"other\"\n")
-	if got := c.ok("", "import", zipped); got != printed(5, 1, 7, zipped) {
+	if got := c.ok("", "import", zipped); got != printed(5, 1, 9, zipped) {
 		t.Errorf("an import over an ID held elsewhere printed %q", got)
 	}
 	if _, err := os.Stat(filepath.Join(c.store, filepath.FromSlash(expPath))); err == nil {
@@ -277,7 +296,7 @@ func TestMemoryImportZip(t *testing.T) {
 		if err := os.Symlink(elsewhere, filepath.Join(d.store, "inference")); err != nil {
 			t.Fatal(err)
 		}
-		if got := d.ok("", "import", zipped); got != printed(0, 6, 7, zipped) {
+		if got := d.ok("", "import", zipped); got != printed(0, 6, 9, zipped) {
 			t.Errorf("an import through a link printed %q", got)
 		}
 		if names, _ := os.ReadDir(elsewhere); len(names) != 0 {
@@ -295,10 +314,11 @@ func TestMemoryImportZip(t *testing.T) {
 	// An entry that is not a file of the store refuses the zip, which writes nothing; so does a
 	// zip of no project's file.
 	f := memHome(t)
+	linked := "NOTE-20261201T000000.000000Z-0000000d"
 	for name, bad := range map[string]memEntry{
 		"up":      {name: "../" + expPath, text: taken[expPath]},
-		"big":     {name: "inference/records/NOTE-20261201T000000.000000Z-0000000c.md", text: strings.Repeat("x", 2<<20)},
-		"link":    {name: "inference/records/NOTE-20261201T000000.000000Z-0000000d.md", text: "/etc/passwd", flag: tar.TypeSymlink},
+		"big":     {name: "README.md", text: strings.Repeat("x", 2<<20)},
+		"link":    {name: "inference/records/" + linked + ".md", text: "---\nid: \"" + linked + "\"\nkind: \"note\"\nproject: \"inference\"\n---\n", flag: tar.TypeSymlink},
 		"unknown": {name: "notes.txt", text: "hello"},
 		"twice":   {name: expPath, text: taken[expPath]},
 	} {

@@ -622,12 +622,12 @@ machine never syncs. The daemon does it.
 ### Export and import
 
 A person hands a project's memory to someone as one zip; nothing goes through
-Cloud. Both commands use `~/.openmachine/memory` in any folder.
+Cloud. Both work on `~/.openmachine/memory` from any folder.
 
 | Command | What it does |
 | --- | --- |
-| `om memory export PROJECT... [--to FILE]` | Writes a new zip, `om-memory.zip` unless `--to` names another: each file of the projects that [sync](#sync) would copy, and each event or stub that changes how one stands, byte for byte at its path, at most 64 MiB, then a `README.md` for the agent that receives it |
-| `om memory import FILE [PROJECT...]` | Brings in an export's projects, all unless some are named, writing each file as sync does, but never a stub, and adding no ID to `memory-received`, so `sync off --remove` keeps them. It leaves out the sharer's decisions, conclusions that no longer hold, any of the topic and scope of one held here, files of a newer `om`, and any that would change how a file held here stands. A zip holding anything but `README.md` and files of the store is refused, and nothing is written |
+| `om memory export PROJECT... [--to FILE]` | Writes a new zip of at most 64 MiB, `om-memory.zip` unless `--to` names another: each file of the projects that [sync](#sync) would copy, and each event that names one, byte for byte at its path, then a `README.md` for the agent that receives it. It leaves out files that look like secrets, and any that would stand otherwise in the zip |
+| `om memory import FILE [PROJECT...]` | Brings in an export's projects, all unless some are named, writing each file as sync does, but never a stub, and adding no ID to `memory-received`, so `sync off --remove` keeps them. It leaves out the sharer's decisions and group memberships, conclusions that no longer hold or whose topic and scope one held here has, files of a newer `om` or that look like secrets, and any that would stand otherwise here or change how a file held here stands. A zip holding anything but `README.md` and files of the store is refused, and nothing is written |
 
 ## Skills
 

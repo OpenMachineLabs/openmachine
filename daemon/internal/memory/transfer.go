@@ -24,46 +24,44 @@ import (
 var exportText string
 
 // exportTo is om memory export PROJECT...: a zip, made at to only when nothing is there, of each
-// file that syncs whose project is one of projects, case ignored; each file of no project, an
-// event or a stub, that changes how one of those stands; and each stub such an event names in
-// by; at its path in the store, then README.md. A file of them with a secret's shape is left
-// out, named on stderr. It writes nothing when it fails.
+// file that syncs whose project is one of projects, case ignored, and each event that names one,
+// at its path in the store, then README.md. It leaves out a file with a secret's shape, named
+// on stderr, and any that would stand otherwise in the zip than here. It writes nothing when it
+// fails.
 func (c *command) exportTo(projects []string, to string) error {
 	projects = unique(projects)
+	c.load(nil, io.Discard)
 	l := &Listing{root: c.root}
 	l.list()
-	paths := slices.Sorted(maps.Keys(l.files))
-	// By ID, the project of each file taken, and of each stub a taken event names in by: its
-	// index in projects.
-	of, by := map[string]int{}, map[string]int{}
-	counts := make([][3]int, len(projects)) // each project's records, conclusions and events
-	var picked, secrets []string
-	var size int64
-	for pass := range 3 {
-		for _, path := range paths {
-			f := l.files[path]
-			if !f.loaded {
-				continue
-			}
-			folder := slices.Index([]string{"records", "knowledge", "events"}, syncPath.FindStringSubmatch(path)[2])
-			_, done := of[f.id]
-			i, ok := of[f.changes]
-			switch pass {
-			case 0:
-				i = slices.IndexFunc(projects, func(p string) bool { return strings.EqualFold(p, f.project) })
-				ok = f.project != "" && i >= 0
-			case 2:
-				i, ok = by[f.id]
-			}
+	// project is the index in projects of d's project, or of the file an event of it names.
+	project := func(d *doc) int {
+		if d.folder == "events" {
+			d = c.byID[d.str("target")]
+		}
+		return slices.IndexFunc(projects, func(p string) bool { return d.str("project") != "" && strings.EqualFold(p, d.str("project")) })
+	}
+	picked := map[string]bool{}
+	var docs []*doc
+	var secrets []string
+	for _, events := range []bool{false, true} {
+		for _, path := range slices.Sorted(maps.Keys(l.files)) {
+			f, d := l.files[path], c.byID[l.files[path].id]
 			switch {
-			case done || !ok || pass > 0 && (f.project != "" || folder != 2 && !f.forgotten):
+			case !f.loaded || d == nil || docPath(d) != path || events != (d.folder == "events"),
+				events && !picked[d.str("target")] || !events && project(d) < 0:
 			case f.secret:
 				secrets = append(secrets, filepath.Join(c.root, path))
 			case f.shared:
-				of[f.id], by[f.by], picked, size = i, i, append(picked, path), size+f.size
-				counts[i][folder]++
+				picked[d.id], docs = !events, append(docs, d)
 			}
 		}
+	}
+	docs = settle(&store{byID: map[string]*doc{}}, docs)
+	counts := make([][3]int, len(projects)) // each project's records, conclusions and events
+	var size int64
+	for _, d := range docs {
+		counts[project(d)][slices.Index([]string{"records", "knowledge", "events"}, d.folder)]++
+		size += l.files[docPath(d)].size
 	}
 	for i, p := range projects {
 		if counts[i][0]+counts[i][1] == 0 {
@@ -73,7 +71,7 @@ func (c *command) exportTo(projects []string, to string) error {
 	now := time.Now()
 	readme := c.readme(projects, counts, now)
 	if size += int64(len(readme)); size > MaxExport {
-		return fmt.Errorf("these projects hold %.1f MiB; an export holds at most 64 MiB", float64(size)/(1<<20))
+		return fmt.Errorf("the export would be %.1f MiB; the limit is 64 MiB", float64(size)/(1<<20))
 	}
 	r, err := os.OpenRoot(c.root)
 	if err != nil {
@@ -89,7 +87,8 @@ func (c *command) exportTo(projects []string, to string) error {
 		}
 		return err
 	}
-	for _, path := range picked {
+	for _, d := range docs {
+		path := docPath(d)
 		data, err := readRegular(r, path)
 		if sum := sha256.Sum256(data); err != nil || hex.EncodeToString(sum[:]) != l.files[path].sum {
 			return fmt.Errorf("%s changed as it was read: run again", oneLine(filepath.Join(c.root, path)))
@@ -119,7 +118,7 @@ func (c *command) exportTo(projects []string, to string) error {
 	for _, path := range secrets {
 		fmt.Fprintf(c.stderr, "om: left out %s: it holds what looks like a secret\n", oneLine(path))
 	}
-	fmt.Fprintf(c.stdout, "exported %s of %s to %s\n", plural(len(picked), "file"), oneLine(strings.Join(projects, ", ")), oneLine(to))
+	fmt.Fprintf(c.stdout, "exported %s of %s to %s\n", plural(len(docs), "file"), oneLine(strings.Join(projects, ", ")), oneLine(to))
 	return nil
 }
 
@@ -138,20 +137,19 @@ func (c *command) readme(projects []string, counts [][3]int, now time.Time) stri
 	b.WriteString(exportText)
 	for _, p := range projects {
 		if codedName.MatchString(p) {
-			fmt.Fprintf(&b, "- Project %s takes its name from the sharer's folder, so brief may not list it here: `om memory query records project=%s` and `om memory query knowledge project=%s` find it.\n", oneLine(p), word(p), word(p))
-			break
+			fmt.Fprintf(&b, "- `om memory brief` may not list project %s, named after the sharer's folder: `om memory query records project=%s` and `om memory query knowledge project=%s` find it.\n", oneLine(p), word(p), word(p))
 		}
 	}
 	return b.String()
 }
 
-// importFrom is om memory import FILE [PROJECT...]: the files of projects in the export at file,
-// all when none is named, but those an export's README.md says it leaves out, any with a
-// secret's shape, and any of an ID not held here that would change how a file here stands. It first reads every entry: README.md, or a file that load reads at a path
-// where one syncs, of an ID no other entry has, at most 64 MiB in all; any other refuses the
-// zip, which then writes nothing. The rest it judges together, as load does a store. Then,
-// under the store's lock, it writes each file it takes as a pull does, but never a stub, and
-// adds no ID to the received list.
+// importFrom is om memory import FILE [PROJECT...]: the files of projects in the export at
+// file, all when none is named, but those an export's README.md says it leaves out. It first
+// reads every entry: README.md, or a file that load reads at a path where one syncs, of an ID
+// no other entry has, at most 64 MiB in all; any other refuses the zip, which then writes
+// nothing. The rest it judges together, as load does a store. Then, under the store's lock,
+// it writes each file it takes as a pull does, but never a stub, and adds no ID to the
+// received list.
 func (c *command) importFrom(file string, projects []string) error {
 	z, err := zip.OpenReader(file)
 	if err != nil {
@@ -163,7 +161,7 @@ func (c *command) importFrom(file string, projects []string) error {
 	size := 0
 	for _, f := range z.File {
 		refused := fmt.Errorf("%s is not an om memory export: %s", oneLine(file), oneLine(f.Name))
-		if !f.Mode().IsRegular() || f.UncompressedSize64 > maxDoc {
+		if !f.Mode().IsRegular() {
 			return refused
 		}
 		r, err := f.Open()
@@ -214,8 +212,8 @@ func (c *command) importFrom(file string, projects []string) error {
 			}
 		}
 		// The files of the projects: their records and conclusions, then the events that name one.
-		// One of an ID held here is not written; one of another may change how none here stands.
-		of, taken := map[string]bool{}, map[string]bool{}
+		// One with a new ID must not change how a file here stands.
+		of := map[string]bool{}
 		var files []*doc
 		for _, events := range []bool{false, true} {
 			for _, d := range zipped.docs {
@@ -224,21 +222,24 @@ func (c *command) importFrom(file string, projects []string) error {
 				}
 				of[d.id] = true
 				switch held := c.byID[d.id] != nil; {
-				case d.later, d.forgotten(), secret[d.id], events && !taken[d.str("target")],
+				case d.later, d.forgotten(), secret[d.id], membership(d),
 					d.folder == "knowledge" && (!oneOf("current|pending|disputed", d.standing) || d.str("basis") == "user_stated" || !held && live[d.scope()]),
 					!held && slices.ContainsFunc([]string{d.str("target"), d.str("supersedes"), d.str("replaces")}, c.exists):
 					left++
+				case held:
+					unwritten++
 				default:
-					taken[d.id], files = true, append(files, d)
+					files = append(files, d)
 				}
 			}
 		}
+		kept := settle(c.store, files)
+		left += len(files) - len(kept)
 		// Events first, so that no record is ever seen here without its archive.
 		pull := &Pull{home: c.home}
-		for _, d := range slices.Backward(files) {
-			path := d.domain + "/" + d.folder + "/" + d.id + ".md"
-			if ok, err := pull.write(path, data[d.id], nil); err != nil {
-				return unwritable(filepath.Join(c.root, path), err)
+		for _, d := range slices.Backward(kept) {
+			if ok, err := pull.write(docPath(d), data[d.id], nil); err != nil {
+				return unwritable(filepath.Join(c.root, docPath(d)), err)
 			} else if ok {
 				wrote++
 			} else {
@@ -253,6 +254,33 @@ func (c *command) importFrom(file string, projects []string) error {
 	fmt.Fprintf(c.stdout, "imported %s of %s; %d not written; %d left out (see README.md in %s)\n", plural(wrote, "file"), oneLine(strings.Join(projects, ", ")), unwritten, left, oneLine(file))
 	return nil
 }
+
+// settle is docs but each that would stand otherwise, judged with them and the files of base,
+// than it stands now, and each event whose file is not among them or in base: those left out
+// may change how others stand, so it leaves out until none does.
+func settle(base *store, docs []*doc) []*doc {
+	was := map[*doc]string{}
+	for _, d := range docs {
+		was[d] = d.standing
+	}
+	for {
+		s := &store{docs: slices.Concat(base.docs, docs), byID: maps.Clone(base.byID), skipped: base.skipped, unread: base.unread}
+		for _, d := range docs {
+			s.byID[d.id] = d
+		}
+		s.judge()
+		kept := slices.DeleteFunc(slices.Clone(docs), func(d *doc) bool {
+			return d.standing != was[d] || d.folder == "events" && s.byID[d.str("target")] == nil
+		})
+		if len(kept) == len(docs) {
+			return docs
+		}
+		docs = kept
+	}
+}
+
+// docPath is d's path in the store, as sync and an export give it.
+func docPath(d *doc) string { return d.domain + "/" + d.folder + "/" + d.id + ".md" }
 
 // unique is projects with each name once, case ignored, as first spelled.
 func unique(projects []string) []string {
