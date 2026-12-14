@@ -350,6 +350,9 @@ func TestWindowsSessions(t *testing.T) {
 		// A disconnect ends the shell with 129, while its & job and its foreground command keep running, and
 		// pty-host exits once both have ended.
 		term.run(t, "cat /proc/$$/winpid > ~/hangup.pid; "+job("hangup")+" echo started-$((3+4)); "+waits("front"), "started-7")
+		// The echo can show before bash has started its two programs, and ending bash first loses them.
+		h.started(t, "hangup")
+		h.started(t, "front")
 		shell := h.process(t, "hangup")
 		term.client.Close()
 		if code := exitCode(t, shell); code != 129 {
@@ -375,6 +378,7 @@ func TestWindowsSessions(t *testing.T) {
 		// Killing om, here ending the target's daemon, ends an open shell with 129, while its & job keeps running.
 		term := h.terminal(t)
 		term.run(t, "cat /proc/$$/winpid > ~/kill.pid; "+job("kill")+" echo started-$((4+4))", "started-8")
+		h.started(t, "kill")
 		shell := h.process(t, "kill")
 		h.stop()
 		if code := exitCode(t, shell); code != 129 {
@@ -542,10 +546,11 @@ func (term *terminal) run(t *testing.T, line, want string) {
 	}
 }
 
-// waits is a bash command that writes name.alive in the target's HOME once the test writes name.go there, for a
-// few minutes at most, in a bash of its own: a program bash starts, as `sleep 600` is. job runs it in the background.
+// waits is a bash command that writes name.started in the target's HOME as it starts, then name.alive once the
+// test writes name.go there, for a few minutes at most, in a bash of its own: a program bash starts, as `sleep 600`
+// is. job runs it in the background.
 func waits(name string) string {
-	return fmt.Sprintf(`bash -c 'cd && for i in $(seq 600); do [ -e %[1]s.go ] && { : > %[1]s.alive; break; }; sleep 0.2; done' >/dev/null 2>&1`, name)
+	return fmt.Sprintf(`bash -c 'cd && : > %[1]s.started; for i in $(seq 600); do [ -e %[1]s.go ] && { : > %[1]s.alive; break; }; sleep 0.2; done' >/dev/null 2>&1`, name)
 }
 
 func job(name string) string { return waits(name) + " &" }
@@ -569,6 +574,15 @@ func ptyHosts(t *testing.T) []uint32 {
 		}
 	}
 	return hosts
+}
+
+// started waits until the job name has started.
+func (h *sessions) started(t *testing.T, name string) {
+	t.Helper()
+	waitFor(t, 30*time.Second, "the job "+name+" to start", func() bool {
+		_, err := os.Stat(filepath.Join(h.target, name+".started"))
+		return err == nil
+	})
 }
 
 // answers checks that the job name still runs: it answers once told to.
