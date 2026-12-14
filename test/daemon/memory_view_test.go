@@ -110,8 +110,8 @@ func TestMemoryView(t *testing.T) {
 	v.send("\x1b[B\x1b[B\r")
 	v.screen("search “batch” · 2 in use", "audio_hours_per_wall_sec 0.153 (higher is better)")
 	// Close experiments, then follow the conclusion's link back into it without losing the search.
-	v.send("\x1b[D\r")
-	v.screen("▸ experiments", "!▾ experiments")
+	v.send("\x1b[D\r/\t\r") // Tab has no completion for "batch" and leaves the folder closed.
+	v.screen("search “batch”", "▸ experiments", "!▾ experiments")
 	v.send("kl\r")
 	v.screen("search “batch”", "▾ experiments", "audio_hours_per_wall_sec 0.153 (higher is better)")
 	// A search finds the note by its text, which shows with its control characters inert.

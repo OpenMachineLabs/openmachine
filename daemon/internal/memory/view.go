@@ -883,13 +883,15 @@ func (v *viewer) handle(k key) bool {
 			}
 			return true
 		case "tab":
-			if _, hs := v.hints(); len(hs) > 0 {
-				i := 0
-				if v.h > 10 && v.hintPick >= 0 && v.hintPick < len(hs) {
-					i = v.hintPick
-				}
-				v.complete(hs[i])
+			_, hs := v.hints()
+			if len(hs) == 0 {
+				return true
 			}
+			i := 0
+			if v.h > 10 && v.hintPick >= 0 && v.hintPick < len(hs) {
+				i = v.hintPick
+			}
+			v.complete(hs[i])
 		case "click":
 			_, hs := v.hints()
 			i := v.hintTop + k.y - v.hintAt[2]
