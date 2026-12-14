@@ -1,0 +1,34 @@
+name: Prepare Headscale and DERP
+description: Reuse the static network test binaries across jobs with the same toolchain and pins.
+inputs:
+  module:
+    description: Go module that selects the Tailscale version
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: versions
+      shell: bash
+      working-directory: ${{ inputs.module }}
+      run: |
+        go_version=$(go env GOVERSION)
+        echo "go=$go_version" >> "$GITHUB_OUTPUT"
+        go list -m -f 'derper={{.Version}}' tailscale.com >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: binaries
+      with:
+        path: ${{ runner.temp }}/bin
+        key: tailnet-bin-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.go }}-${{ steps.versions.outputs.derper }}-${{ hashFiles('.github/actions/tailnet/action.yml') }}
+    - if: steps.binaries.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: ${{ inputs.module }}
+      env:
+        CGO_ENABLED: "0"
+        GOBIN: ${{ runner.temp }}/bin
+        # Keep the tools' build graph out of setup-go's cache for the product.
+        GOCACHE: ${{ runner.temp }}/tailnet-build
+        GOMODCACHE: ${{ runner.temp }}/tailnet-mod
+        DERPER: ${{ steps.versions.outputs.derper }}
+      run: |
+        go install github.com/juanfont/headscale/cmd/headscale@v0.29.8
+        go install "tailscale.com/cmd/derper@$DERPER"

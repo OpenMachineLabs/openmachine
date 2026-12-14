@@ -17,7 +17,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: device-${{ github.event.pull_request.number || github.ref }}
+  # Each push selects its own range. Only newer revisions of the same PR supersede a run.
+  group: device-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -32,86 +33,18 @@ jobs:
       verifier: ${{ steps.select.outputs.verifier }}
       pin: ${{ steps.select.outputs.pin }}
       windows: ${{ steps.select.outputs.windows }}
+      suites: ${{ steps.select.outputs.suites }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          # Keep the merge's parents for a PR and the full before/after range for a push.
+          fetch-depth: ${{ github.event_name != 'push' && 2 || 0 }}
           persist-credentials: false
       - name: Select the jobs the changed paths need
         id: select
         env:
-          EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
-        run: |
-          # A pull request is checked out as its merge commit; its first parent is the base.
-          range=
-          if [ "$EVENT" = pull_request ]; then
-            range="HEAD^1 HEAD"
-          elif [ "$EVENT" = push ] && [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
-            range="$BEFORE HEAD"
-          fi
-          # An unlisted path runs every job, so this fails toward running.
-          if [ -z "$range" ] || ! changed=$(git -c core.quotePath=false diff --name-only --no-renames $range); then
-            changed="(unknown range)"
-          fi
-          go=false python=false licenses=false verifier=false pin=false windows=false
-          while IFS= read -r path; do
-            case "$path" in
-              "") ;;
-              go.mod|go.sum)
-                go=true licenses=true pin=true windows=true ;;
-              cmd/*|daemon/*|headless/*)
-                go=true licenses=true windows=true ;;  # licenses: the build graph of ./cmd/om
-              device/requirements.lock)
-                python=true licenses=true windows=true ;;
-              test/headless/test_install_script.py|device/*|test/device/*)
-                python=true windows=true ;;
-              scripts/install.sh)
-                python=true ;;
-              scripts/install.ps1)
-                windows=true ;;  # TestInstallScript
-              test/daemon/*|test/headless/*)
-                go=true windows=true ;;
-              test/vectors/*)
-                go=true python=true verifier=true windows=true ;;
-              scripts/verify-logs.mjs|test/verifier/*)
-                verifier=true ;;
-              scripts/build_bundle.py)
-                python=true windows=true ;;  # test/device reads the bundle builder; windows builds it
-              scripts/build_runtime_payload.py|scripts/build_bash.py)
-                windows=true ;;  # windows builds om's three folders
-              scripts/bash-inputs.json)
-                licenses=true windows=true ;;
-              access/openmachine_access/__init__.py)
-                python=true pin=true windows=true ;;  # the release version, which test/device reads
-              requirements.lock)
-                licenses=true windows=true ;;  # windows: Core's dependencies
-              scripts/runtime-inputs.json)
-                licenses=true windows=true ;;
-              THIRD_PARTY_LICENSES.md)
-                licenses=true ;;
-              scripts/check_licenses.py)
-                licenses=true windows=true ;;  # windows: Core's full suite tests it
-              pyproject.toml|scripts/run_tests.py|scripts/premerge.py|scripts/check_repository.py|scripts/check_dco.py)
-                windows=true ;;  # Core's install, its test runner and what its full suite tests
-              # The connector, whose release checks the pin.
-              connector/*)
-                ;;
-              .github/workflows/device.yml)
-                go=true python=true licenses=true verifier=true pin=true windows=true ;;
-              .github/*|assets/*|docs/*|*.md|LICENSE|NOTICE|.gitignore)
-                ;;
-              # Core, tested here on Windows only (the quality workflow tests it elsewhere).
-              access/*|test/*)
-                windows=true ;;
-              *)
-                go=true python=true licenses=true verifier=true pin=true windows=true ;;
-            esac
-          done <<EOF
-          $changed
-          EOF
-          printf '%s\n' "$changed"
-          printf 'go=%s\npython=%s\nlicenses=%s\nverifier=%s\npin=%s\nwindows=%s\n' "$go" "$python" "$licenses" "$verifier" "$pin" "$windows" | tee -a "$GITHUB_OUTPUT"
+        run: python3 scripts/select_device_jobs.py
 
   go:
     name: go (${{ matrix.os }})
@@ -136,9 +69,8 @@ jobs:
           test -z "$(gofmt -l cmd daemon headless test)"
           go vet ./...
           go build ./cmd/om
-      # The parallel tests mostly wait, so more of them run at once than the runner's 3 or 4 CPUs.
       - name: Test
-        run: go test -count=1 -parallel 8 ./...
+        run: bash scripts/test_om.sh all
 
   python:
     name: python (${{ matrix.os }})
@@ -176,11 +108,7 @@ jobs:
       # their requests, each have a runner of their own. The patterns are complementary, so
       # ./... is covered, new tests included. The session tests stay with Headscale, DERP and Core.
       matrix:
-        include:
-          - {suite: om, tests: "-skip '^Test(Memory|Log|Skills)'"}
-          - {suite: memory, tests: "-run '^Test(Memory|Log)'"}
-          - {suite: skills, tests: "-run '^TestSkills'"}
-          - {suite: package}
+        suite: ${{ fromJSON(needs.changes.outputs.suites) }}
     runs-on: windows-2025
     timeout-minutes: 40
     defaults:
@@ -189,6 +117,7 @@ jobs:
     env:
       OM_BASH: C:\Program Files\Git
       TS_DISABLE_FEATURE: useproxy
+      PYTHON312_SHA256: 4b6f0beebbb695a0f3ea237b8c3eaa5bd424f47a7bc25b2fbe3a43390c770f08
     steps:
       - name: Check out files as committed
         run: git config --global core.autocrlf false
@@ -200,11 +129,14 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        if: matrix.suite == 'om' || matrix.suite == 'memory' || matrix.suite == 'skills' || matrix.suite == 'package'
         with:
           go-version-file: go.mod
-          # The Go test runners share one cache; package builds om with other flags.
-          cache: ${{ matrix.suite != 'package' }}
-          cache-dependency-path: go.sum
+          # All three test jobs compile the same packages. Give the static -trimpath build its own cache.
+          cache-dependency-path: |
+            go.mod
+            go.sum
+            ${{ matrix.suite == 'package' && 'scripts/build_bundle.py' || '' }}
       # build_bash.py needs 3.14's zstd; set up first, so 3.12 stays python.
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         id: py314
@@ -212,6 +144,7 @@ jobs:
         with:
           python-version: "3.14"
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        if: matrix.suite != 'skills' && matrix.suite != 'memory'
         with:
           python-version: "3.12"
       - name: Vet and build om
@@ -219,35 +152,36 @@ jobs:
         run: |
           go vet ./...
           go build ./cmd/om
-      - name: Restore pinned Headscale and DERP
+      - uses: ./.github/actions/tailnet
         if: matrix.suite == 'om'
-        id: tailnet-bin
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/bin
-          key: tailnet-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/device.yml', 'go.mod') }}
-      - name: Install pinned Headscale and DERP
-        if: matrix.suite == 'om' && steps.tailnet-bin.outputs.cache-hit != 'true'
-        env:
-          CGO_ENABLED: "0"
-        run: |
-          GOBIN="$RUNNER_TEMP/bin" go install github.com/juanfont/headscale/cmd/headscale@v0.29.8
-          GOBIN="$RUNNER_TEMP/bin" go install "tailscale.com/cmd/derper@$(go list -m -f '{{.Version}}' tailscale.com)"
+          module: .
       - name: Install Core for sessions and packaging
+        if: matrix.suite == 'om' || matrix.suite == 'package'
         run: |
-          python -m venv "$RUNNER_TEMP/core"
-          "$RUNNER_TEMP/core/Scripts/python.exe" -m pip install -r requirements.lock
-          "$RUNNER_TEMP/core/Scripts/python.exe" -m pip install --no-deps --no-build-isolation .
+          python -m venv --without-pip "$RUNNER_TEMP/core"
+          python -m pip --python "$RUNNER_TEMP/core" install -r requirements.lock
+          python -m pip --python "$RUNNER_TEMP/core" wheel --no-deps --no-build-isolation -w "$RUNNER_TEMP/wheel" .
+          python -m pip --python "$RUNNER_TEMP/core" install --no-deps "$RUNNER_TEMP"/wheel/*.whl
+      # Each builder verifies its inputs against their pinned digests, including on a cache hit.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.suite == 'package'
+        with:
+          path: ${{ runner.temp }}/inputs
+          key: windows-inputs-${{ runner.arch }}-${{ env.PYTHON312_SHA256 }}-${{ hashFiles('scripts/bash-inputs.json', 'scripts/runtime-inputs.json') }}
       - name: Build om's Windows folders
         if: matrix.suite == 'package'
         env:
           PY314: ${{ steps.py314.outputs.python-path }}
         run: |
           out="$RUNNER_TEMP/build"
-          curl -fsSLo "$RUNNER_TEMP/python312.tar.gz" https://github.com/astral-sh/python-build-standalone/releases/download/20261003/cpython-3.12.15%2B20261003-x86_64-pc-windows-msvc-install_only.tar.gz
-          python scripts/build_bundle.py --target windows-x86_64 --python-archive "$RUNNER_TEMP/python312.tar.gz" --python-sha256 4b6f0beebbb695a0f3ea237b8c3eaa5bd424f47a7bc25b2fbe3a43390c770f08 --output "$out/connector"
-          "$RUNNER_TEMP/core/Scripts/python.exe" -m pip wheel --no-deps --no-build-isolation -w "$RUNNER_TEMP/wheel" .
-          "$RUNNER_TEMP/core/Scripts/python.exe" scripts/build_runtime_payload.py --target windows-x86_64 --wheel "$(ls "$RUNNER_TEMP"/wheel/*.whl)" --requirements requirements.lock --commit "$GITHUB_SHA" --output "$out/core" --cache "$RUNNER_TEMP/inputs"
+          mkdir -p "$RUNNER_TEMP/inputs"
+          archive="$RUNNER_TEMP/inputs/$PYTHON312_SHA256.tar.gz"
+          if [[ ! -f "$archive" ]]; then
+            curl -fsSLo "$archive" https://github.com/astral-sh/python-build-standalone/releases/download/20261003/cpython-3.12.15%2B20261003-x86_64-pc-windows-msvc-install_only.tar.gz
+          fi
+          python scripts/build_bundle.py --target windows-x86_64 --python-archive "$archive" --python-sha256 "$PYTHON312_SHA256" --output "$out/connector"
+          "$RUNNER_TEMP/core/Scripts/python.exe" scripts/build_runtime_payload.py --target windows-x86_64 --wheel "$RUNNER_TEMP"/wheel/*.whl --requirements requirements.lock --commit "$GITHUB_SHA" --output "$out/core" --cache "$RUNNER_TEMP/inputs"
           "$PY314" scripts/build_bash.py --output "$out/bash" --cache "$RUNNER_TEMP/inputs"
       - name: Test om's Windows folders
         if: matrix.suite == 'package'
@@ -255,18 +189,19 @@ jobs:
           OM_WINDOWS_BUILD: ${{ runner.temp }}/build
         run: python -m unittest -v test/headless/test_windows_build.py
       - name: Test om
-        if: matrix.suite != 'package'
+        if: matrix.suite == 'om' || matrix.suite == 'memory' || matrix.suite == 'skills'
         timeout-minutes: 25
         env:
+          SUITE: ${{ matrix.suite }}
           OM_HEADSCALE: ${{ runner.temp }}/bin/headscale.exe
           OM_DERPER: ${{ runner.temp }}/bin/derper.exe
           OM_CORE_PYTHON: ${{ runner.temp }}/core/Scripts/python.exe
-        run: go test -v -count=1 -parallel 8 -timeout 20m ${{ matrix.tests }} ./...
+        run: bash scripts/test_om.sh "$SUITE"
       - name: Test Core
-        if: matrix.suite == 'package'
+        if: matrix.suite == 'core'
         run: python scripts/run_tests.py --full
       - name: Test device identity
-        if: matrix.suite == 'package'
+        if: matrix.suite == 'identity'
         run: |
           python -m pip install -r device/requirements.lock
           python -m unittest discover -s test/device -p 'test_*.py'
@@ -378,5 +313,9 @@ jobs:
             ${{ needs.changes.outputs.windows }}:${{ needs.windows.result }}
         run: |
           test "$CHANGES" = success
-          printf '%s\n' $JOBS
-          test -z "$(printf '%s\n' $JOBS | grep -vxE 'true:success|false:skipped')"
+          read -r -a results <<< "$JOBS"
+          test "${#results[@]}" -eq 6
+          for result in "${results[@]}"; do
+            echo "$result"
+            [[ $result == true:success || $result == false:skipped ]] || exit 1
+          done

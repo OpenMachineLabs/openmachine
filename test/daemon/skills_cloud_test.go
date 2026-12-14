@@ -638,7 +638,11 @@ func (c *stubCloud) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		var answer map[string]any
 		json.Unmarshal(body, &answer)
-		c.answers[answer["id"].(string)] = answer
+		id := answer["id"].(string)
+		if _, seen := c.answers[id]; seen {
+			c.t.Errorf("duplicate signed answer to read %s", id)
+		}
+		c.answers[id] = answer
 		w.WriteHeader(204)
 	case "skills/upload":
 		var asked struct {
