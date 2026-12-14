@@ -70,22 +70,3 @@ instructions.
 Run the checks in [CONTRIBUTING.md](CONTRIBUTING.md#test-your-change) for what
 you changed, and report PASS, FAIL and NOT RUN separately. Sign off every
 commit (`git commit -s`); the `dco` check fails without it.
-
-## Lessons
-
-- A PR checkout at depth two includes both parents of GitHub's merge commit.
-  Push checks need the full before/after range, and DCO needs every PR commit.
-- Windows jobs sharing a `hashFiles` cache key need matching `core.autocrlf`
-  settings before checkout. Line ending conversions change the file hash.
-- On Linux, run Go tests with `TMPDIR=/tmp` and ordinary file permissions.
-  The memory tests use the system temporary roots, and unrestricted root can
-  read files the permission tests expect to be inaccessible.
-- Use `testing/synctest` for Go tests whose waits depend only on timers and
-  channels. Tests using real sockets or subprocesses need wall time.
-- When forwarding a fixed-length HTTP stream, stop reads at its declared
-  length. Go's transport can check for EOF after the server starts the reply
-  and closes the incoming body.
-- Measure Skills request spacing at dispatch. The signing challenge can delay
-  one request more than the next, shortening the gap seen by the test server.
-- In Skills sync tests, `settle` can return during retry backoff. Use the
-  machine's `posted` hook for changes that must precede the next attempt.
