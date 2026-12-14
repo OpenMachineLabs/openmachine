@@ -35,7 +35,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          # Keep the merge's parents for a PR and the full before/after range for a push.
+          fetch-depth: ${{ github.event_name != 'push' && 2 || 0 }}
           persist-credentials: false
       - name: Select the jobs the changed paths need
         id: select
