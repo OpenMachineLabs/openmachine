@@ -6,12 +6,14 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
-import textwrap
 import unittest
 from unittest.mock import patch
+
+from test.support.repository import RepositoryFixture
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("check_repository", ROOT / "scripts/check_repository.py")
@@ -20,32 +22,46 @@ SPEC.loader.exec_module(rules)
 RUNNER_SPEC = importlib.util.spec_from_file_location("run_tests", ROOT / "scripts/run_tests.py")
 runner = importlib.util.module_from_spec(RUNNER_SPEC)
 RUNNER_SPEC.loader.exec_module(runner)
-DEVICE_JOBS = ("go", "python", "licenses", "verifier", "pin", "windows")
-# The bash a workflow step runs: on Windows, Git for Windows', which the runner has; a bare bash there is WSL's.
+DEVICE_JOBS = ("go", "python", "licenses", "verifier", "pin")
+WINDOWS = {"om", "memory", "skills", "package", "core", "identity"}
+# Use the workflow's shell, including Git Bash on Windows.
 BASH = r"C:\Program Files\Git\bin\bash.exe" if sys.platform == "win32" else "bash"
+SELECT_SPEC = importlib.util.spec_from_file_location("select_device_jobs", ROOT / "scripts/select_device_jobs.py")
+selector = importlib.util.module_from_spec(SELECT_SPEC)
+SELECT_SPEC.loader.exec_module(selector)
 
 
-def select_device_jobs(event: str, *paths: str) -> dict:
-    """Run device.yml's selection step on a commit that adds these paths."""
-    workflow = (ROOT / ".github/workflows/device.yml").read_text()
-    step = workflow.split("      - name: Select the jobs the changed paths need\n", 1)[1]
-    script = textwrap.dedent(step.split("        run: |\n", 1)[1].split("\n\n", 1)[0])
-    with tempfile.TemporaryDirectory() as directory:
-        repo = Path(directory)
-        env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
-               "EVENT": event, "BEFORE": "", "GITHUB_OUTPUT": str(repo / ".output")}
-        git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
-        subprocess.run(["git", "init", "-q", str(repo)], env=env, check=True)
-        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "base"], env=env, check=True)
-        for path in paths:
-            (repo / path).parent.mkdir(parents=True, exist_ok=True)
-            (repo / path).write_text("change\n")
-        subprocess.run([*git, "add", "--", *paths], env=env, check=True)
-        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "change"], env=env, check=True)
-        subprocess.run([BASH, "-e", "-o", "pipefail", "-c", script], cwd=repo, env=env, check=True,
-                       capture_output=True)
-        output = dict(line.split("=", 1) for line in (repo / ".output").read_text().splitlines())
-    return {job for job in DEVICE_JOBS if output[job] == "true"}
+class DeviceRange(RepositoryFixture, unittest.TestCase):
+    def selected(self, event, before=""):
+        output = self.root / ".git/output"
+        output.unlink(missing_ok=True)
+        env = {**os.environ, "GITHUB_EVENT_NAME": event, "BEFORE": before, "GITHUB_OUTPUT": str(output)}
+        subprocess.run([sys.executable, str(ROOT / "scripts/select_device_jobs.py")], env=env, cwd=self.root,
+                       check=True, capture_output=True)
+        values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        suites = json.loads(values.pop("suites"))
+        self.assertEqual(len(set(suites)), len(suites))
+        self.assertLessEqual(set(suites), WINDOWS)
+        self.assertEqual(values.pop("windows"), "true" if suites else "false")
+        self.assertEqual(set(values), set(DEVICE_JOBS))
+        self.assertTrue(set(values.values()) <= {"true", "false"})
+        return {key for key, value in values.items() if value == "true"}.union(suites)
+
+    def test_change_range_includes_both_ends_of_renames_and_every_pushed_commit(self):
+        self.write("test/daemon/old name.go", "source")
+        self.commit()
+        base = self.git("rev-parse", "HEAD")
+        self.write("scripts/install.sh", "installer")
+        self.commit()
+        self.git("mv", "test/daemon/old name.go", "notes.md")
+        self.commit()
+        self.assertEqual(self.selected("pull_request"), {"go", "om", "memory", "skills"})
+        self.assertEqual(self.selected("push", base), {"go", "python", "om", "memory", "skills"})
+        self.assertEqual(self.selected("push", "f" * 40), {*DEVICE_JOBS, *WINDOWS})
+        self.assertEqual(self.selected("workflow_dispatch"), {*DEVICE_JOBS, *WINDOWS})
+        self.write("notes.md", "documentation")
+        self.commit()
+        self.assertEqual(self.selected("pull_request"), set())
 
 
 class RepositoryChecks(unittest.TestCase):
@@ -199,8 +215,11 @@ class RepositoryChecks(unittest.TestCase):
         self.assertNotIn("edited", connector)
         self.assertIn("  connector:\n    name: connector\n", connector)
         self.assertIn("go test -count=1 -v ./...", connector)
-        self.assertIn('CGO_ENABLED: "0"', connector)
-        self.assertIn("if: steps.tailnet-bin.outputs.cache-hit != 'true'", connector)
+        self.assertEqual(connector.count('      - ".github/actions/tailnet/**"'), 2)
+        self.assertEqual(connector.count("uses: ./.github/actions/tailnet"), 2)
+        action = (ROOT / ".github/actions/tailnet/action.yml").read_text()
+        self.assertIn('CGO_ENABLED: "0"', action)
+        self.assertIn("if: steps.binaries.outputs.cache-hit != 'true'", action)
         self.assertIn("persist-credentials: false", connector)
         self.assertNotIn("pull_request_target:", connector)
         self.assertNotIn(": write", connector)
@@ -237,59 +256,128 @@ class RepositoryChecks(unittest.TestCase):
                     self.assertNotIn("runs-on: " + chr(36) + "{{", workflow)
 
     def test_device_runs_only_the_jobs_a_change_needs_and_fails_toward_running(self):
-        everything = set(DEVICE_JOBS)
+        everything = {*DEVICE_JOBS, *WINDOWS}
         for paths, jobs in [
             (("README.md", "docs/om.md", "docs/\u4e2d\u6587 notes.md", ".github/AGENTS.md", "assets/x.png"), set()),
             (("test/README.md",), set()),
-            (("access/openmachine_access/cli.py", "test/unit/access/test_x.py", "connector/go.mod"), {"windows"}),
-            (("connector/node.go",), set()),  # its release, not its change, checks the pin
-            (("daemon/local.go",), {"go", "licenses", "windows"}),
-            (("go.mod",), {"go", "licenses", "pin", "windows"}),
-            (("go.sum",), {"go", "licenses", "pin", "windows"}),
-            (("test/daemon/x_test.go",), {"go", "windows"}),
-            (("device/openmachine_device/store.py",), {"python", "windows"}),
+            (("access/openmachine_access/cli.py", "test/unit/access/test_x.py", "connector/go.mod"), {"om", "package", "core"}),
+            (("test/repository/test_repository.py",), {"core"}),
+            (("test/ownership.json",), {"core"}),
+            (("test/new_package/new_test.go",), everything),
+            (("test/device/coverage_test.go",), everything),
+            (("test/verifier/coverage_test.go",), everything),
+            (("device/coverage_test.go",), everything),
+            (("access/coverage_test.go",), everything),
+            (("test/__init__.py",), {"core", "package"}),
+            (("test/headless/__init__.py",), {"go", "om", "memory", "skills", "package"}),
+            (("test/new_package/fixture.dat",), everything),
+            (("connector/node.go",), set()),  # its release checks the pin
+            (("daemon/local.go",), {"go", "licenses", "om", "memory", "skills", "package"}),
+            (("headless/install_windows.go",), {"go", "licenses", "om", "memory", "skills", "package", "identity"}),
+            (("go.mod",), {"go", "licenses", "pin", *WINDOWS}),
+            (("go.sum",), {"go", "licenses", "pin", *WINDOWS}),
+            (("test/daemon/x_test.go",), {"go", "om", "memory", "skills"}),
+            (("scripts/test_om.sh",), {"go", "om", "memory", "skills", "core"}),
+            (("device/openmachine_device/store.py",), {"python", "identity", "package"}),
+            (("test/device/test_connector.py",), {"python", "identity"}),
             (("scripts/install.sh",), {"python"}),
-            (("scripts/install.ps1",), {"windows"}),
-            (("scripts/build_bundle.py",), {"python", "windows"}),
-            (("scripts/build_runtime_payload.py", "scripts/build_bash.py"), {"windows"}),
-            (("scripts/bash-inputs.json",), {"licenses", "windows"}),
-            (("scripts/runtime-inputs.json",), {"licenses", "windows"}),
-            (("access/openmachine_access/__init__.py",), {"python", "pin", "windows"}),
-            (("device/requirements.lock",), {"python", "licenses", "windows"}),
-            (("requirements.lock", "THIRD_PARTY_LICENSES.md"), {"licenses", "windows"}),
+            (("test/headless/test_install_script.py",), {"python"}),
+            (("scripts/install.ps1",), {"om"}),
+            (("test/headless/test_windows_build.py",), {"package"}),
+            (("scripts/build_bundle.py",), {"python", "identity", "package"}),
+            (("scripts/build_runtime_payload.py", "scripts/build_bash.py"), {"package"}),
+            (("scripts/bash-inputs.json",), {"licenses", "package", "core"}),
+            (("scripts/runtime-inputs.json",), {"licenses", "package", "core"}),
+            (("access/openmachine_access/__init__.py",), {"python", "pin", *WINDOWS}),
+            (("device/requirements.lock",), {"python", "licenses", "identity", "package"}),
+            (("requirements.lock", "THIRD_PARTY_LICENSES.md"), {"licenses", "om", "package", "core"}),
             (("THIRD_PARTY_LICENSES.md",), {"licenses"}),
-            (("pyproject.toml", "scripts/run_tests.py"), {"windows"}),
-            (("scripts/check_dco.py",), {"windows"}),
-            (("scripts/check_licenses.py",), {"licenses", "windows"}),
+            (("pyproject.toml", "scripts/run_tests.py"), {"om", "package", "core"}),
+            (("scripts/check_dco.py",), {"core"}),
+            (("scripts/check_licenses.py",), {"licenses", "core"}),
             (("scripts/verify-logs.mjs",), {"verifier"}),
-            (("test/vectors/logs.json",), {"go", "python", "verifier", "windows"}),
+            (("test/vectors/logs.json",), {"go", "python", "verifier", "om", "memory", "skills", "identity"}),
             ((".github/workflows/device.yml",), everything),
+            (("scripts/select_device_jobs.py",), everything),
+            ((".github/actions/tailnet/action.yml",), {"om"}),
             (("README.md", "new/unknown.txt"), everything),
         ]:
             with self.subTest(paths=paths):
-                self.assertEqual(select_device_jobs("pull_request", *paths), jobs)
+                self.assertEqual(set().union(*(selector.jobs_for(path) for path in paths)), jobs)
         # Core's runner leaves these paths to the device workflow, so each must select a job.
         for prefix in runner.DEVICE_PATHS:
             with self.subTest(path=prefix):
                 path = prefix + "x" if prefix.endswith("/") else prefix
-                self.assertTrue(select_device_jobs("pull_request", path))
-        self.assertEqual(select_device_jobs("workflow_dispatch", "README.md"), everything)
-        self.assertEqual(select_device_jobs("push", "README.md"), everything)  # no readable range
+                self.assertTrue(selector.jobs_for(path))
+        self.assertEqual(selector.select("workflow_dispatch", ""), everything)
+        for before in ("", "0" * 40, "--stat"):
+            self.assertEqual(selector.select("push", before), everything)
+        timeout = subprocess.TimeoutExpired("git", 30)
+        with redirect_stdout(io.StringIO()), patch.object(subprocess, "run", side_effect=timeout):
+            self.assertEqual(selector.select("pull_request", ""), everything)
         workflow = (ROOT / ".github/workflows/device.yml").read_text()
+        self.assertIn("run: python3 scripts/select_device_jobs.py", workflow)
+        self.assertIn("github.event.pull_request.number || github.run_id", workflow)
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", workflow)
         self.assertNotIn("ready_for_review", workflow)
         windows = workflow.split("\n  windows:\n")[1].split("\n  verifier:\n")[0]
         self.assertIn("    runs-on: windows-2025", windows)
-        self.assertIn("""          - {suite: om, tests: "-skip '^Test(Memory|Log|Skills)'"}
-          - {suite: memory, tests: "-run '^Test(Memory|Log)'"}
-          - {suite: skills, tests: "-run '^TestSkills'"}
-          - {suite: package}
-""", windows)
-        self.assertIn("-parallel 8 -timeout 20m ${{ matrix.tests }} ./...", windows)
+        self.assertIn("      fail-fast: false\n", windows)
+        self.assertIn("      matrix:\n        suite: ${{ fromJSON(needs.changes.outputs.suites) }}", windows)
+        self.assertIn("run: bash scripts/test_om.sh all", workflow)
+        self.assertIn("SUITE: ${{ matrix.suite }}", windows)
+        self.assertIn('run: bash scripts/test_om.sh "$SUITE"', windows)
         self.assertIn("    if: always()\n    needs: [changes, go, python, windows, verifier, licenses, pin]\n", workflow)
         self.assertIn('test "$CHANGES" = success', workflow)
-        for job in DEVICE_JOBS:
+        for job in (*DEVICE_JOBS, "windows"):
             self.assertIn("${{ needs.changes.outputs.%s }}:${{ needs.%s.result }}" % (job, job), workflow)
-        self.assertIn("grep -vxE 'true:success|false:skipped'", workflow)
+        gate = workflow.split("\n  device:\n")[1].split("        run: |\n")[1]
+        selected = ["true:success"] + ["false:skipped"] * len(DEVICE_JOBS)
+        for changes, jobs, success in [
+            ("success", selected, True), ("failure", selected, False), ("success", selected[:-1], False),
+            ("success", ["true:failure", *selected[1:]], False),
+            ("success", ["true:skipped", *selected[1:]], False),
+            ("success", [*selected[:-1], "false:success"], False),
+        ]:
+            result = subprocess.run([BASH, "-e", "-c", gate], capture_output=True, timeout=15,
+                                    env={**os.environ, "CHANGES": changes, "JOBS": " ".join(jobs)})
+            self.assertEqual(result.returncode == 0, success, (changes, jobs, result.stderr))
+
+    def test_om_runs_each_test_once_and_reports_failure_from_any_group(self):
+        def commands(suite, fail=""):
+            script = 'go() { echo "$*"; [[ $* != "$FAIL" ]]; }\nsource scripts/test_om.sh "$1"'
+            result = subprocess.run([BASH, "-c", script, "ci", suite], cwd=ROOT, timeout=15, text=True,
+                                    capture_output=True, env={**os.environ, "FAIL": fail})
+            self.assertEqual(result.returncode == 0, not fail, (suite, fail, result.stderr))
+            return result.stdout.splitlines()
+
+        names = {"TestFuture", "TestSkillsFuture", "TestSkillsDailyPassFuture"}
+        for path in (ROOT / "test").rglob("*_test.go"):
+            names.update(re.findall(r"^func (Test\w+)\(", path.read_text(encoding="utf-8"), re.MULTILINE))
+        for suites in (("all",), ("om", "memory", "skills")):
+            ran = []
+            for suite in suites:
+                groups = commands(suite)
+                for command in groups:
+                    self.assertIn("test -count=1 ", command)
+                    args = command.split()
+                    self.assertEqual(args[-1], "./...")
+                    self.assertTrue("-run" in args or "-skip" in args)
+                    self.assertNotIn("-short", args)
+                    matched = names.copy()
+                    if "-run" in args:
+                        pattern = args[args.index("-run") + 1]
+                        matched = {name for name in matched if re.search(pattern, name)}
+                    if "-skip" in args:
+                        pattern = args[args.index("-skip") + 1]
+                        matched = {name for name in matched if not re.search(pattern, name)}
+                    if suite == "memory":
+                        self.assertEqual(matched, {name for name in names if name.startswith(("TestMemory", "TestLog"))})
+                    if suite == "skills":
+                        self.assertEqual(matched, {name for name in names if name.startswith("TestSkills")})
+                    ran.extend(matched)
+                    self.assertCountEqual(commands(suite, fail=command), groups)
+            self.assertCountEqual(ran, names)
 
     def test_every_pull_request_commit_is_checked_for_sign_off(self):
         dco = (ROOT / ".github/workflows/dco.yml").read_text()

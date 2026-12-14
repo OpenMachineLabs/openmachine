@@ -72,6 +72,7 @@
     "repository": {
       "boundary_tests": [],
       "sources": [
+        ".github/actions/tailnet/action.yml",
         ".github/workflows/connector.yml",
         ".github/workflows/dco.yml",
         "scripts/check_dco.py",
@@ -79,6 +80,8 @@
         "scripts/check_repository.py",
         "scripts/premerge.py",
         "scripts/run_tests.py",
+        "scripts/select_device_jobs.py",
+        "scripts/test_om.sh",
         ".github/CODEOWNERS",
         "assets/openmachine-mark-light.svg",
         "assets/openmachine-mark-dark.svg",
@@ -182,6 +185,7 @@
     ],
     "test/support/repository.py": [
       "test/repository/test_premerge.py",
+      "test/repository/test_repository.py",
       "test/repository/test_runner.py"
     ],
     "test/support/service_cases.py": [

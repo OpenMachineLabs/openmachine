@@ -953,6 +953,11 @@ python -m unittest discover -s test/headless -p 'test_install_script.py'
 node --test test/verifier/verify-logs.test.mjs
 ```
 
+To run the Go tests in CI's parallel groups, use
+[`bash scripts/test_om.sh all`](../scripts/test_om.sh) on Linux or macOS.
+On Windows, run `bash scripts/test_om.sh om`, `bash scripts/test_om.sh memory`, and
+`bash scripts/test_om.sh skills` in Git Bash.
+
 The session tests run two daemons over the Headscale and DERP of the
 [network proof](../connector/README.md#test); without `OM_HEADSCALE` and
 `OM_DERPER` they are skipped. On Windows, run `go test` elevated in Git Bash

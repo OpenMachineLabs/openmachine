@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -239,10 +240,21 @@ func TestSkillsSentToTheTeamSpace(t *testing.T) {
 	}
 
 	t.Run("a version not held whole is not sent", func(t *testing.T) {
-		n.cloud.script("skills/store", slices.Repeat([]int{503}, 1000)...)
+		// Hold the first failure until the edit. Otherwise a retry can have
+		// packed the intact version before the edit and arrive after it.
+		edited := make(chan struct{})
+		resume := sync.OnceFunc(func() { close(edited) })
+		defer resume()
+		a.set(func() {
+			a.posted = func(route string) {
+				if route == "skills/store" {
+					<-edited
+				}
+			}
+		})
+		defer a.set(func() { a.posted = nil })
+		n.cloud.script("skills/store", 503)
 		broken := a.added("broken", "# Broken\n")
-		n.settle()
-		a.write(".openmachine/skills/personal/.versions/broken/"+strings.TrimPrefix(broken, "sha256:")+"/SKILL.md", skMD("broken", "# Damaged\n"))
 		tries := func() (count int) {
 			for _, p := range n.cloud.posts("dev_1", "skills/store") {
 				if _, digest, _ := scExport(p.body); digest == broken {
@@ -251,13 +263,14 @@ func TestSkillsSentToTheTeamSpace(t *testing.T) {
 			}
 			return count
 		}
-		from := tries()
-		n.cloud.script("skills/store")
+		n.until("A to send the intact version", func() bool { return tries() == 1 })
+		a.write(".openmachine/skills/personal/.versions/broken/"+strings.TrimPrefix(broken, "sha256:")+"/SKILL.md", skMD("broken", "# Damaged\n"))
+		resume()
 		time.Sleep(a.times.RetryMax)
 		n.cloud.do(func() {})
 		n.settle()
-		if tries() != from || n.cloud.stored("broken", broken) != nil {
-			t.Fatalf("A sent a version it does not hold whole %d times", tries()-from)
+		if got := tries(); got != 1 || n.cloud.stored("broken", broken) != nil {
+			t.Fatalf("A sent a version it does not hold whole %d times", got-1)
 		}
 	})
 
@@ -318,10 +331,13 @@ func TestSkillsJoiningATeam(t *testing.T) {
 	a := n.a
 	pdf := a.added("pdf", "# PDF\n")
 	n.settle() // Let the first sync record this version before proposing a change to it.
+	// Keep a background pass from rewriting the lock between preview and confirmation.
+	a.halt()
 	a.write("src/held/SKILL.md", skMD("held", skFinding1))
 	a.ok("", "add", a.path("src/held"), "--yes", "--version", a.version(a.ok("", "add", a.path("src/held"))))
 	a.write("src/pdf/SKILL.md", skMD("pdf", skFinding1))
 	a.ok("", "add", a.path("src/pdf"), "--yes", "--version", a.version(a.ok("", "add", a.path("src/pdf"))))
+	a.start()
 	n.settle()
 	a.says("held", "waiting for review in the Console")
 	a.says("pdf", "active", "waiting for review in the Console")

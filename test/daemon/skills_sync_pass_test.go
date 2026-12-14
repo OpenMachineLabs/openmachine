@@ -245,8 +245,8 @@ func TestSkillsLockChangeIsReportedWithinFifteenSeconds(t *testing.T) {
 	a.times = daemon.SkillsTimes{}
 	a.start()
 	a.frame(true)
-	n.until("the first report", func() bool { return a.sent() == 1 })
-	time.Sleep(100 * time.Millisecond)
+	// Let the first pass finish before editing the lock, so the next poll sees the change.
+	n.until("the first pass to finish", func() bool { return a.sent() == 1 && a.idle() })
 	start := time.Now()
 	a.added("pdf", "# PDF\n")
 	n.until("the account to have pdf", func() bool { return n.cloud.last("dev_1", "pdf") != nil })

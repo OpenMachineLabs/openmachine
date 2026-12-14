@@ -665,13 +665,20 @@ func TestMemorySyncLargeStore(t *testing.T) {
 	a.haltMemory()
 	b.haltMemory()
 	at := time.Now().Add(-time.Hour)
-	// Fill the Markdown body once. A large JSON field would also be decoded
-	// and checked a second time as a front matter value on every listing.
-	body := strings.Repeat("x", 1<<20-400)
+	// Fill each file to 1 MiB. Keep a large JSON field in one copied note
+	// without making every listing decode 70 large front matter values.
+	padding := strings.Repeat("x", 1<<20)
+	note := func(id string) string {
+		text := memNoteText(id)
+		if id == memNoteID(at, 1) {
+			text = memNoteText(id, `padding: "`+padding[:len(padding)-400]+`"`)
+		}
+		return text + padding[len(text):]
+	}
 	const count = 70
 	for i := range count {
 		id := memNoteID(at, i)
-		a.write(".openmachine/memory/app/records/"+id+".md", memNoteText(id)+body)
+		a.write(".openmachine/memory/app/records/"+id+".md", note(id))
 	}
 	// B holds the first ID in another folder, so the file A sends at that path is left.
 	left := memNoteID(at, 0)
@@ -722,7 +729,7 @@ func TestMemorySyncLargeStore(t *testing.T) {
 	}
 	for i := 1; i < count; i++ {
 		id := memNoteID(at, i)
-		if got, ok := strings.CutPrefix(stored["app/records/"+id+".md"], memNoteText(id)); !ok || got != body {
+		if got := stored["app/records/"+id+".md"]; len(got) != 1<<20 || got != note(id) {
 			t.Errorf("B did not receive %s intact", id)
 		}
 	}
