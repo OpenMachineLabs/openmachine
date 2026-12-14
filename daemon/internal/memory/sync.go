@@ -351,9 +351,10 @@ type syncFile struct {
 	size              int64
 	mod               time.Time
 	sum, id           string
-	loaded, forgotten bool // load reads it; it is a stub
-	secret            bool // it holds a secret's shape
-	shared            bool // it syncs: load reads it, of no ID read before it, with no secret
+	project, target   string // its project and its target, for an export to a person
+	loaded, forgotten bool   // load reads it; it is a stub
+	secret            bool   // it holds a secret's shape
+	shared            bool   // it syncs: load reads it, of no ID read before it, with no secret
 }
 
 // NewListing returns the listing of the person's store in home, not yet read.
@@ -404,7 +405,7 @@ func (l *Listing) list() {
 						d, secretShape, err := synced(path, data)
 						file.sum, file.loaded, file.secret = hex.EncodeToString(sum[:]), err == nil, secretShape
 						if err == nil {
-							file.id, file.forgotten = d.id, d.forgotten()
+							file.id, file.forgotten, file.project, file.target = d.id, d.forgotten(), d.str("project"), d.str("target")
 						}
 					}
 				}
@@ -581,7 +582,7 @@ func (p *Pull) Take(path string) (more, brought, stopped bool, err error) {
 					return nil
 				}
 				var err error
-				wrote, err = p.write(e.path, data)
+				wrote, err = p.write(e.path, data, receive)
 				return err
 			})
 			if err != nil {
@@ -627,11 +628,11 @@ func (p *Pull) each(path string, f func(*tar.Header, []byte) error) error {
 }
 
 // write writes the received file data at path, under the lock: at a new path, under folders
-// none of which is a link, when its ID is nowhere else in the store; or as the stub forget
-// would write over the file there. It reports whether it wrote. Every folder it makes and
-// every file it opens, links or renames goes through the store root, so a folder swapped for a
-// link after its check cannot lead outside the store.
-func (p *Pull) write(path string, data []byte) (bool, error) {
+// none of which is a link, when its ID is nowhere else in the store, once receive, when given,
+// keeps its ID; or as the stub forget would write over the file there. It reports whether it
+// wrote. Every folder it makes and every file it opens, links or renames goes through the
+// store root, so a folder swapped for a link after its check cannot lead outside the store.
+func (p *Pull) write(path string, data []byte, receive func(home, id string) error) (bool, error) {
 	root := filepath.Join(p.home, ".openmachine", "memory")
 	r, err := os.OpenRoot(root)
 	if err != nil {
@@ -660,8 +661,10 @@ func (p *Pull) write(path string, data []byte) (bool, error) {
 				return false, nil // there, or in a folder it cannot look in
 			}
 		}
-		if err := receive(p.home, id); err != nil {
-			return false, err
+		if receive != nil {
+			if err := receive(p.home, id); err != nil {
+				return false, err
+			}
 		}
 		for _, dir := range made {
 			if err := r.Mkdir(dir, 0o700); err != nil {

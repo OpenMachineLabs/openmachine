@@ -2190,6 +2190,8 @@ const memUsage = `usage: om memory brief                                    what
        om memory restore ID --author NAME --reason TEXT   only when the person asks: bring back an archived file
        om memory sync [on | off [--remove]]               for a person: share memory with your other machines
        om memory export                                   run by your other machines over Open Machine
+       om memory export PROJECT... [--to FILE]            for a person: hand memory to someone as a zip
+       om memory import FILE [PROJECT...]                 bring in memory someone exported
        om memory view                                     for a person, in a terminal
        om memory setup [--remove | --status]              for a person
        om memory hook start|prompt|antigravity            run by an agent's hooks

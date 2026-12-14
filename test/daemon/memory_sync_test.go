@@ -245,9 +245,11 @@ func (m *skMachine) mem() *mem {
 }
 
 // stored are the files of the machine's store, as on the disk, by path in the store, with /.
-func (m *skMachine) stored() map[string]string {
+func (m *skMachine) stored() map[string]string { return memStored(m.path(".openmachine/memory")) }
+
+// memStored is each file of the store under root, by its path there, with its text.
+func memStored(root string) map[string]string {
 	files := map[string]string{}
-	root := m.path(".openmachine/memory")
 	filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err == nil && d.Type().IsRegular() && !strings.HasPrefix(d.Name(), ".") {
 			b, _ := os.ReadFile(path)
@@ -812,7 +814,7 @@ func TestMemorySyncCommand(t *testing.T) {
 		}
 	}
 	for _, args := range [][]string{{"sync", "maybe"}, {"sync", "on", "--remove"}, {"sync", "on", "off"}, {"sync", "--remove"}, {"sync", "off", "--status"},
-		{"export", "x"}, {"export", "--remove"}} {
+		{"export", "--to", "x"}, {"export", "--remove"}} {
 		if code, out, errs := m.run("", args...); code != 2 || out != "" || !strings.HasPrefix(errs, "usage: om memory brief") {
 			t.Errorf("om memory %q: %d %q %q", args, code, out, errs)
 		}
