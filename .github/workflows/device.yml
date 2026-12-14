@@ -32,6 +32,7 @@ jobs:
       verifier: ${{ steps.select.outputs.verifier }}
       pin: ${{ steps.select.outputs.pin }}
       windows: ${{ steps.select.outputs.windows }}
+      suites: ${{ steps.select.outputs.suites }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -104,7 +105,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [om, skills, package]
+        suite: ${{ fromJSON(needs.changes.outputs.suites) }}
     runs-on: windows-2025
     timeout-minutes: 40
     defaults:
@@ -120,6 +121,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        if: matrix.suite == 'om' || matrix.suite == 'skills' || matrix.suite == 'package'
         with:
           go-version-file: go.mod
           # Only om populates the shared Go cache, after the tests have built.
@@ -132,6 +134,7 @@ jobs:
         with:
           python-version: "3.14"
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        if: matrix.suite != 'skills'
         with:
           python-version: "3.12"
       - name: Vet and build om
@@ -144,6 +147,7 @@ jobs:
         with:
           module: .
       - name: Install Core for sessions and packaging
+        if: matrix.suite == 'om' || matrix.suite == 'package'
         run: |
           python -m venv "$RUNNER_TEMP/core"
           "$RUNNER_TEMP/core/Scripts/python.exe" -m pip install -r requirements.lock
@@ -167,7 +171,7 @@ jobs:
       # The skills tests have a runner of their own. One pattern and complementary filters
       # cover ./... including new tests. The session tests stay with Headscale, DERP and Core.
       - name: Test om
-        if: matrix.suite != 'package'
+        if: matrix.suite == 'om' || matrix.suite == 'skills'
         timeout-minutes: 25
         env:
           OM_HEADSCALE: ${{ runner.temp }}/bin/headscale.exe
@@ -175,10 +179,10 @@ jobs:
           OM_CORE_PYTHON: ${{ runner.temp }}/core/Scripts/python.exe
         run: go test -v -count=1 -parallel 8 -timeout 20m ${{ matrix.suite == 'om' && '-skip' || '-run' }} '^TestSkills' ./...
       - name: Test Core
-        if: matrix.suite == 'package'
+        if: matrix.suite == 'core'
         run: python scripts/run_tests.py --full
       - name: Test device identity
-        if: matrix.suite == 'package'
+        if: matrix.suite == 'identity'
         run: |
           python -m pip install -r device/requirements.lock
           python -m unittest discover -s test/device -p 'test_*.py'

@@ -21,7 +21,8 @@ SPEC.loader.exec_module(rules)
 RUNNER_SPEC = importlib.util.spec_from_file_location("run_tests", ROOT / "scripts/run_tests.py")
 runner = importlib.util.module_from_spec(RUNNER_SPEC)
 RUNNER_SPEC.loader.exec_module(runner)
-DEVICE_JOBS = ("go", "python", "licenses", "verifier", "pin", "windows")
+DEVICE_JOBS = ("go", "python", "licenses", "verifier", "pin")
+WINDOWS = {"om", "skills", "package", "core", "identity"}
 SELECT_SPEC = importlib.util.spec_from_file_location("select_device_jobs", ROOT / "scripts/select_device_jobs.py")
 selector = importlib.util.module_from_spec(SELECT_SPEC)
 SELECT_SPEC.loader.exec_module(selector)
@@ -29,15 +30,19 @@ SELECT_SPEC.loader.exec_module(selector)
 
 class DeviceRange(RepositoryFixture, unittest.TestCase):
     def selected(self, event, before=""):
-        output = self.root / ".output"
+        output = self.root / ".git/output"
         output.unlink(missing_ok=True)
         env = {**os.environ, "GITHUB_EVENT_NAME": event, "BEFORE": before, "GITHUB_OUTPUT": str(output)}
         subprocess.run([sys.executable, str(ROOT / "scripts/select_device_jobs.py")], env=env, cwd=self.root,
                        check=True, capture_output=True)
         values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        suites = json.loads(values.pop("suites"))
+        self.assertEqual(len(set(suites)), len(suites))
+        self.assertLessEqual(set(suites), WINDOWS)
+        self.assertEqual(values.pop("windows"), "true" if suites else "false")
         self.assertEqual(set(values), set(DEVICE_JOBS))
         self.assertTrue(set(values.values()) <= {"true", "false"})
-        return {key for key, value in values.items() if value == "true"}
+        return {key for key, value in values.items() if value == "true"}.union(suites)
 
     def test_change_range_includes_both_ends_of_renames_and_every_pushed_commit(self):
         self.write("test/daemon/old name.go", "source")
@@ -47,9 +52,13 @@ class DeviceRange(RepositoryFixture, unittest.TestCase):
         self.commit()
         self.git("mv", "test/daemon/old name.go", "notes.md")
         self.commit()
-        self.assertEqual(self.selected("pull_request"), {"go", "windows"})
-        self.assertEqual(self.selected("push", base), {"go", "python", "windows"})
-        self.assertEqual(self.selected("push", "f" * 40), set(DEVICE_JOBS))
+        self.assertEqual(self.selected("pull_request"), {"go", "om", "skills"})
+        self.assertEqual(self.selected("push", base), {"go", "python", "om", "skills"})
+        self.assertEqual(self.selected("push", "f" * 40), {*DEVICE_JOBS, *WINDOWS})
+        self.assertEqual(self.selected("workflow_dispatch"), {*DEVICE_JOBS, *WINDOWS})
+        self.write("notes.md", "documentation")
+        self.commit()
+        self.assertEqual(self.selected("pull_request"), set())
 
 
 class RepositoryChecks(unittest.TestCase):
@@ -244,35 +253,40 @@ class RepositoryChecks(unittest.TestCase):
                     self.assertNotIn("runs-on: " + chr(36) + "{{", workflow)
 
     def test_device_runs_only_the_jobs_a_change_needs_and_fails_toward_running(self):
-        everything = set(DEVICE_JOBS)
+        everything = {*DEVICE_JOBS, *WINDOWS}
         for paths, jobs in [
             (("README.md", "docs/om.md", "docs/\u4e2d\u6587 notes.md", ".github/AGENTS.md", "assets/x.png"), set()),
             (("test/README.md",), set()),
-            (("access/openmachine_access/cli.py", "test/unit/access/test_x.py", "connector/go.mod"), {"windows"}),
-            (("connector/node.go",), set()),  # its release, not its change, checks the pin
-            (("daemon/local.go",), {"go", "licenses", "windows"}),
-            (("go.mod",), {"go", "licenses", "pin", "windows"}),
-            (("go.sum",), {"go", "licenses", "pin", "windows"}),
-            (("test/daemon/x_test.go",), {"go", "windows"}),
-            (("device/openmachine_device/store.py",), {"python", "windows"}),
+            (("access/openmachine_access/cli.py", "test/unit/access/test_x.py", "connector/go.mod"), {"om", "package", "core"}),
+            (("test/repository/test_repository.py",), {"core"}),
+            (("connector/node.go",), set()),  # its release checks the pin
+            (("daemon/local.go",), {"go", "licenses", "om", "skills", "package"}),
+            (("headless/install_windows.go",), {"go", "licenses", "om", "skills", "package", "identity"}),
+            (("go.mod",), {"go", "licenses", "pin", *WINDOWS}),
+            (("go.sum",), {"go", "licenses", "pin", *WINDOWS}),
+            (("test/daemon/x_test.go",), {"go", "om", "skills"}),
+            (("device/openmachine_device/store.py",), {"python", "identity", "package"}),
+            (("test/device/test_connector.py",), {"python", "identity"}),
             (("scripts/install.sh",), {"python"}),
-            (("scripts/install.ps1",), {"windows"}),
-            (("scripts/build_bundle.py",), {"python", "windows"}),
-            (("scripts/build_runtime_payload.py", "scripts/build_bash.py"), {"windows"}),
-            (("scripts/bash-inputs.json",), {"licenses", "windows"}),
-            (("scripts/runtime-inputs.json",), {"licenses", "windows"}),
-            (("access/openmachine_access/__init__.py",), {"python", "pin", "windows"}),
-            (("device/requirements.lock",), {"python", "licenses", "windows"}),
-            (("requirements.lock", "THIRD_PARTY_LICENSES.md"), {"licenses", "windows"}),
+            (("test/headless/test_install_script.py",), {"python"}),
+            (("scripts/install.ps1",), {"om"}),
+            (("test/headless/test_windows_build.py",), {"package"}),
+            (("scripts/build_bundle.py",), {"python", "identity", "package"}),
+            (("scripts/build_runtime_payload.py", "scripts/build_bash.py"), {"package"}),
+            (("scripts/bash-inputs.json",), {"licenses", "package", "core"}),
+            (("scripts/runtime-inputs.json",), {"licenses", "package", "core"}),
+            (("access/openmachine_access/__init__.py",), {"python", "pin", *WINDOWS}),
+            (("device/requirements.lock",), {"python", "licenses", "identity", "package"}),
+            (("requirements.lock", "THIRD_PARTY_LICENSES.md"), {"licenses", "om", "package", "core"}),
             (("THIRD_PARTY_LICENSES.md",), {"licenses"}),
-            (("pyproject.toml", "scripts/run_tests.py"), {"windows"}),
-            (("scripts/check_dco.py",), {"windows"}),
-            (("scripts/check_licenses.py",), {"licenses", "windows"}),
+            (("pyproject.toml", "scripts/run_tests.py"), {"om", "package", "core"}),
+            (("scripts/check_dco.py",), {"core"}),
+            (("scripts/check_licenses.py",), {"licenses", "core"}),
             (("scripts/verify-logs.mjs",), {"verifier"}),
-            (("test/vectors/logs.json",), {"go", "python", "verifier", "windows"}),
+            (("test/vectors/logs.json",), {"go", "python", "verifier", "om", "skills", "identity"}),
             ((".github/workflows/device.yml",), everything),
             (("scripts/select_device_jobs.py",), everything),
-            ((".github/actions/tailnet/action.yml",), {"windows"}),
+            ((".github/actions/tailnet/action.yml",), {"om"}),
             (("README.md", "new/unknown.txt"), everything),
         ]:
             with self.subTest(paths=paths):
@@ -290,11 +304,11 @@ class RepositoryChecks(unittest.TestCase):
         self.assertNotIn("ready_for_review", workflow)
         windows = workflow.split("\n  windows:\n")[1].split("\n  verifier:\n")[0]
         self.assertIn("    runs-on: windows-2025", windows)
-        self.assertIn("      fail-fast: false\n      matrix:\n        suite: [om, skills, package]", windows)
+        self.assertIn("      fail-fast: false\n      matrix:\n        suite: ${{ fromJSON(needs.changes.outputs.suites) }}", windows)
         self.assertIn("${{ matrix.suite == 'om' && '-skip' || '-run' }} '^TestSkills' ./...", windows)
         self.assertIn("    if: always()\n    needs: [changes, go, python, windows, verifier, licenses, pin]\n", workflow)
         self.assertIn('test "$CHANGES" = success', workflow)
-        for job in DEVICE_JOBS:
+        for job in (*DEVICE_JOBS, "windows"):
             self.assertIn("${{ needs.changes.outputs.%s }}:${{ needs.%s.result }}" % (job, job), workflow)
         self.assertIn("grep -vxE 'true:success|false:skipped'", workflow)
 
