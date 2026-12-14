@@ -279,8 +279,12 @@ class RepositoryChecks(unittest.TestCase):
         self.assertNotIn("ready_for_review", workflow)
         windows = workflow.split("\n  windows:\n")[1].split("\n  verifier:\n")[0]
         self.assertIn("    runs-on: windows-2025", windows)
-        self.assertIn("      fail-fast: false\n      matrix:\n        suite: [om, stores, package]", windows)
-        self.assertIn("${{ matrix.suite == 'om' && '-skip' || '-run' }} '^Test(Memory|Log|Skills)' ./...", windows)
+        self.assertIn("""          - {suite: om, tests: "-skip '^Test(Memory|Log|Skills)'"}
+          - {suite: memory, tests: "-run '^Test(Memory|Log)'"}
+          - {suite: skills, tests: "-run '^TestSkills'"}
+          - {suite: package}
+""", windows)
+        self.assertIn("-parallel 8 -timeout 20m ${{ matrix.tests }} ./...", windows)
         self.assertIn("    if: always()\n    needs: [changes, go, python, windows, verifier, licenses, pin]\n", workflow)
         self.assertIn('test "$CHANGES" = success', workflow)
         for job in DEVICE_JOBS:

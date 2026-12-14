@@ -172,8 +172,15 @@ jobs:
     if: needs.changes.outputs.windows == 'true'
     strategy:
       fail-fast: false
+      # The memory and log tests, most of the parallel time, and the skills tests, which time
+      # their requests, each have a runner of their own. The patterns are complementary, so
+      # ./... is covered, new tests included. The session tests stay with Headscale, DERP and Core.
       matrix:
-        suite: [om, stores, package]
+        include:
+          - {suite: om, tests: "-skip '^Test(Memory|Log|Skills)'"}
+          - {suite: memory, tests: "-run '^Test(Memory|Log)'"}
+          - {suite: skills, tests: "-run '^TestSkills'"}
+          - {suite: package}
     runs-on: windows-2025
     timeout-minutes: 40
     defaults:
@@ -195,8 +202,8 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-          # Only om populates the shared Go cache, after the tests have built.
-          cache: ${{ matrix.suite == 'om' }}
+          # The Go test runners share one cache; package builds om with other flags.
+          cache: ${{ matrix.suite != 'package' }}
           cache-dependency-path: go.sum
       # build_bash.py needs 3.14's zstd; set up first, so 3.12 stays python.
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -247,9 +254,6 @@ jobs:
         env:
           OM_WINDOWS_BUILD: ${{ runner.temp }}/build
         run: python -m unittest -v test/headless/test_windows_build.py
-      # The memory, log and skills stores' tests, most of the parallel time, have a runner of their
-      # own. One pattern and complementary filters cover ./... including new tests. The session
-      # tests stay with Headscale, DERP and Core.
       - name: Test om
         if: matrix.suite != 'package'
         timeout-minutes: 25
@@ -257,7 +261,7 @@ jobs:
           OM_HEADSCALE: ${{ runner.temp }}/bin/headscale.exe
           OM_DERPER: ${{ runner.temp }}/bin/derper.exe
           OM_CORE_PYTHON: ${{ runner.temp }}/core/Scripts/python.exe
-        run: go test -v -count=1 -parallel 8 -timeout 20m ${{ matrix.suite == 'om' && '-skip' || '-run' }} '^Test(Memory|Log|Skills)' ./...
+        run: go test -v -count=1 -parallel 8 -timeout 20m ${{ matrix.tests }} ./...
       - name: Test Core
         if: matrix.suite == 'package'
         run: python scripts/run_tests.py --full
