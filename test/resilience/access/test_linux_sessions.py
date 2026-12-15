@@ -208,15 +208,15 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
         placeholders = self.placeholders()
         for item in sandbox.HOME_DENIED:
             path = self.account / item
-            info = path.lstat()
             if item in sandbox.HOME_FILES:
-                self.assertEqual((stat.S_ISREG(info.st_mode), stat.S_IMODE(info.st_mode), info.st_size), (True, 0o600, 0), item)
-                self.assertNotIn(str(path), placeholders)  # Kept: none is removed.
+                self.assertFalse(os.path.lexists(path), item)  # Hidden by its name: nothing is made.
             else:
+                info = path.lstat()
                 self.assertEqual((stat.S_ISDIR(info.st_mode), stat.S_IMODE(info.st_mode)), (True, 0o700), item)
                 self.assertIn(str(path), placeholders)
-        self.assertIn(str(self.account / ".local/share/fish"), placeholders)
+        self.assertFalse((self.account / ".local/share/fish").exists())
         # The host writes them while the instance lives, in place as a tool that appends does.
+        (self.account / ".local/share/fish").mkdir()
         for item in sandbox.HOME_DENIED:
             path = self.account / item
             with open(path if item in sandbox.HOME_FILES else path / "secret", "a") as stream:
@@ -230,6 +230,83 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
         self.assertNotIn("SECRET", out)
         self.assertEqual([line for line in out.splitlines() if line and not line.endswith(":")], [])
 
+    def test_denied_files_the_host_saves_atomically_stay_hidden_from_an_instances_work(self):
+        """A save writes a copy beside the file and renames it over the name, which detaches every mount there."""
+        dotfiles, config, fish, folder = (self.account / "dotfiles", self.account / ".config/app",
+                                          self.account / ".local/share/fish", self.root / "code")
+        for path in (dotfiles, config, fish, folder):
+            path.mkdir(parents=True)
+        for name in (".netrc", ".local/share/fish/fish_history", "dotfiles/git-credentials"):
+            (self.account / name).write_text("SECRET-0\n")  # The others are missing.
+        (self.account / ".git-credentials").symlink_to("dotfiles/git-credentials")
+        for name in (".bashrc", "dotfiles/vimrc", ".config/app/c"):
+            (self.account / name).write_text("kept\n")
+        reads = (f"cat {' '.join(str(self.account / item) for item in sandbox.HOME_FILES)} {dotfiles}/git-credentials "
+                 f"{self.account}/.bashrc {dotfiles}/vimrc {config}/c; ls -A {self.account} {dotfiles} {fish}")
+        lifetime = self.lifetime()
+        running, reply = self.start(self.request(lifetime, "workspace", "exec", (
+            f"while [ ! -e {folder}/go ]; do sleep 0.1; done; {reads}"), folders=[str(folder)]))
+        self.assertEqual(reply["status"], "admitted", reply)
+        # Each, where it leads, and the link itself, which a save replaces with a file. The save's lock stays.
+        saved = [*(Path(os.path.realpath(self.account / item)) for item in sandbox.HOME_FILES), self.account / ".git-credentials"]
+        for path in [*saved, self.account / ".bashrc", config / "c"]:
+            path.with_name(path.name + ".lock").write_text(f"SECRET-1 {path.name}\n" if path in saved else "")
+            copy = path.with_name(path.name + ".tmp")
+            copy.write_text(f"SECRET-1 {path.name}\n" if path in saved else "live\n")
+            os.replace(copy, path)  # Succeeds: nothing on the host's side holds the name.
+        # A directory that holds one, removed and made again.
+        shutil.rmtree(fish)
+        fish.mkdir()
+        (fish / "fish_history").write_text("SECRET-2\n")
+        (folder / "go").write_text("")
+        first, err = running.communicate(timeout=60)
+        self.assertEqual(running.returncode, 0, err)
+        reply, code, second, err = self.session(lifetime, "workspace", f"{reads}; echo w > {folder}/new.txt && echo wrote",
+                                                folders=[str(folder)])
+        self.assertEqual((reply["status"], code), ("admitted", 0), err)
+        self.assertEqual(len(self.instances(lifetime)), 1)  # The same instance.
+        for out in (first.decode(), second):
+            self.assertNotIn("SECRET", out)
+            for name in ("netrc", "credentials", "history"):
+                self.assertNotIn(name, out)
+            # Beside them, a file replaced in the snapshot keeps its first version; below it, entries are live.
+            self.assertIn("kept\nkept\nlive\n", out)
+            self.assertIn("vimrc", out)
+        self.assertEqual((folder / "new.txt").read_text(), "w\n")
+        self.assertEqual([path.read_text() for path in saved if path.parent != fish],
+                         [f"SECRET-1 {path.name}\n" for path in saved if path.parent != fish])
+
+    def test_binding_the_sandbox_home_cannot_restore_a_hidden_file(self):
+        self.assertEqual(self.session(self.lifetime())[1], 0)
+        (self.home / "settings").write_text("private\n")
+        (self.account / ".npmrc").symlink_to(self.home / "settings")
+        reply, _, out, _ = self.session(self.lifetime(), command="echo ran")
+        self.assertEqual((reply["status"], out), ("denied", ""), reply)
+        self.assertEqual((reply["error"]["code"], reply["error"]["effect"]), ("scope_unsupported", "known_no_effect"))
+        self.assertIn(str(self.home.parent), reply["error"]["message"])
+
+    def test_a_link_on_the_way_to_a_denied_file_stays_as_it_was(self):
+        """As a dotfiles manager makes it; the host may later replace it with a directory that holds the file."""
+        share, dotfiles, folder = self.account / ".local/share", self.account / "dotfiles/fish", self.root / "code"
+        for path in (share, dotfiles, folder):
+            path.mkdir(parents=True)
+        (dotfiles / "fish_history").write_text("SECRET-0\n")
+        (share / "fish").symlink_to("../../dotfiles/fish")
+        reads = f"cat {share}/fish/fish_history {dotfiles}/fish_history; ls -A {share}/fish/"
+        lifetime = self.lifetime()
+        running, reply = self.start(self.request(lifetime, "workspace", "exec", (
+            f"while [ ! -e {folder}/go ]; do sleep 0.1; done; {reads}"), folders=[str(folder)]))
+        self.assertEqual(reply["status"], "admitted", reply)
+        (share / "fish").unlink()
+        (share / "fish").mkdir()
+        (share / "fish/fish_history").write_text("SECRET-1\n")
+        (folder / "go").write_text("")
+        first, err = running.communicate(timeout=60)
+        reply, code, second, _ = self.session(lifetime, "workspace", reads, folders=[str(folder)])
+        self.assertEqual(reply["status"], "admitted", reply)
+        self.assertEqual(len(self.instances(lifetime)), 1)  # The same instance.
+        self.assertEqual([first.decode(), second], ["", ""])  # Neither file, and nothing in the directory.
+
     def test_a_denied_area_that_cannot_be_created_refuses_restricted_sessions(self):
         (self.account / ".aws").symlink_to(f"/dev/shm/{self.root.name}/aws")  # A system directory anyone writes.
         process, reply = self.start(self.request(self.lifetime(), "read_only", "exec", "echo ran"))
@@ -240,6 +317,15 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
         self.assertFalse(os.path.lexists(f"/dev/shm/{self.root.name}"))
         self.assertEqual(sorted(os.listdir(self.account)), [".aws", ".local"])  # Nothing but the sandbox's home.
         self.assertEqual(sorted(os.listdir(self.account / ".local/share")), ["openmachine-sandbox", "openmachine-sandbox-homes"])
+
+    def test_an_instance_that_needs_more_arguments_than_bubblewrap_takes_is_refused(self):
+        prelude = "from openmachine_access.linux import sandbox as _b\n_b.MAX_ARGUMENTS = 5\n"
+        process, reply = self.start(self.request(self.lifetime(), "read_only", "exec", "echo ran"), prelude)
+        out, _ = process.communicate(timeout=60)
+        self.assertEqual((reply["status"], reply["error"]["code"], reply["error"]["effect"], out),
+                         ("denied", "scope_unsupported", "known_no_effect", b""), reply)
+        self.assertIn(str(self.account), reply["error"]["message"])
+        self.assertEqual(self.placeholders(), [])  # Removed, as no instance lives.
 
     def test_a_read_only_parent_needs_no_placeholders_below_it(self):
         config = self.account / ".config"
@@ -770,7 +856,7 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
         (folder / ".idea").mkdir()  # The owner's own, and empty.
         made = sorted(str(folder / name) for name in sandbox.PROTECTED if name != ".idea")
         home = sorted({str(self.account / item) for item in sandbox.HOME_DENIED if item not in sandbox.HOME_FILES}
-                      | {str(self.account / item) for item in (".config", ".local/share/fish")})
+                      | {str(self.account / ".config")})
         first, second, third = self.lifetime(), self.lifetime(), self.lifetime()
         self.assertEqual(self.session(first, "workspace", "true", folders=[str(folder)])[1], 0)
         self.assertEqual(self.placeholders(), sorted([*made, *home]))
@@ -794,9 +880,9 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
         self.kill(third)
         self.assertEqual(self.session(self.lifetime(), command="true")[1], 0)
         # The start removed every empty placeholder, children first, then made those of the home again: what
-        # is not empty stays, unrecorded, as .config/gh and so .config, and .local/share/fish with its history.
+        # is not empty stays, unrecorded, as .config/gh and so .config.
         self.assertEqual(stat.S_IMODE(replaced.stat().st_mode), 0o750)
-        kept = {str(self.account / item) for item in (".aws", ".config", ".config/gh", ".local/share/fish")}
+        kept = {str(self.account / item) for item in (".aws", ".config", ".config/gh")}
         self.assertEqual(self.placeholders(), sorted(set(home) - kept))
         self.assertEqual(sorted(os.listdir(folder)), [".idea", ".vscode"])
         self.assertEqual((self.account / ".config/gh/hosts.yml").read_text(), "SECRET\n")

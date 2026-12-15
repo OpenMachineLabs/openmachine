@@ -197,6 +197,16 @@ class LinuxFolderRuleTests(unittest.TestCase):
             self.refused("folder_protected", 0, self.root / "data")
             self.refused("folder_protected", 0, Path("/lib"))
 
+    def test_folders_hidden_by_a_linked_files_prefix_are_refused_at_selection_and_admission(self):
+        backup, sibling = self.home / "dotfiles/netrc-work", self.home / "dotfiles/worker"
+        (backup / "src").mkdir(parents=True)
+        sibling.mkdir()
+        (self.home / ".netrc").symlink_to("dotfiles/netrc")
+        for admission in (False, True):
+            self.assertEqual(self.check(sibling, admission=admission), [sibling])
+            for path in (backup, backup / "src"):
+                self.refused("folder_protected", 0, path, admission=admission)
+
     def test_no_folder_lies_in_oms_folder_where_a_link_leads(self):
         """A hidden entry of the home is refused already; om's folder behind a link is refused where it is."""
         store, moved = self.home / ".openmachine", self.root / "data/om"

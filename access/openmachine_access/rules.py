@@ -91,17 +91,18 @@ def _inside(path: Path, other: Path) -> bool:
     return path == other or path.is_relative_to(other)
 
 
-def _areas() -> tuple[Path, list[Path]]:
+def _areas() -> tuple[Path, list[Path], tuple[str, ...]]:
     """The account home, and everything the sandbox denies before a folder's grant, which would re-open it:
     the denied areas, devices and Core's runtime trees, and on Linux the system directories. Also om's folder
     where it physically is, which a grant would make writable, though a link in the home leads elsewhere."""
     home, store = account_home(), Path(os.path.realpath(account_store()))
     if sys.platform == "linux":
-        return home, [*sandbox.read_denials(home), *sandbox.system_directories(), store]
-    return home, [*seatbelt.read_denials(home)[0], Path("/dev"), seatbelt.user_temp() / "omc", store]
+        prefixes = tuple(os.path.realpath(home / item) for item in sandbox.HOME_FILES)
+        return home, [*sandbox.read_denials(home), *sandbox.system_directories(), store], prefixes
+    return home, [*seatbelt.read_denials(home)[0], Path("/dev"), seatbelt.user_temp() / "omc", store], ()
 
 
-def _refusal(path: Path, home: Path, denied: list[Path], control: tuple[Path, ...]) -> str | None:
+def _refusal(path: Path, home: Path, denied: list[Path], prefixes: tuple[str, ...], control: tuple[Path, ...]) -> str | None:
     """Why the rule refuses a kernel path, if it does."""
     def touches(items) -> bool:
         return any(_inside(path, item) or _inside(item, path) for item in items)
@@ -115,7 +116,9 @@ def _refusal(path: Path, home: Path, denied: list[Path], control: tuple[Path, ..
     # A hidden entry directly under the home is where programs that run outside the sandbox keep what
     # they execute; Core's runtime trees and persistent home lie in one.
     hidden = path.is_relative_to(home) and path.relative_to(home).parts[0].startswith(".")
-    return "folder_conflict" if touches(control) else "folder_protected" if hidden or touches(denied) else None
+    if touches(control):
+        return "folder_conflict"
+    return "folder_protected" if hidden or touches(denied) or str(path).startswith(prefixes) else None
 
 
 def folders(paths: list[str], control: tuple[Path, ...], *, admission: bool) -> list[Path]:
@@ -126,7 +129,7 @@ def folders(paths: list[str], control: tuple[Path, ...], *, admission: bool) -> 
     reads none, so that no privacy prompt holds a launch, and refuses a folder whose kernel path is no
     longer the stored one.
     """
-    home, denied = _areas()
+    areas = _areas()
     found, roots = [], {}
     for index, text in enumerate(paths):
         try:
@@ -147,7 +150,7 @@ def folders(paths: list[str], control: tuple[Path, ...], *, admission: bool) -> 
             raise FolderFault("folder_not_directory", index, text) from None
         except OSError:
             raise FolderFault("folder_access_denied", index, text) from None
-        code = "folder_changed" if admission and str(path) != text else _refusal(path, home, denied, control)
+        code = "folder_changed" if admission and str(path) != text else _refusal(path, *areas, control)
         if code:
             raise FolderFault(code, index, text)
         if sys.platform == "linux" and not admission:
