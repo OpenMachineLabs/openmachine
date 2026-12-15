@@ -157,6 +157,9 @@ class SandboxArgumentTests(unittest.TestCase):
         # So is one that is something else, which the host can replace with a directory.
         (share / "fish").write_text("x\n")
         self.assertEqual(self.snapshots(home)[0], found)
+        # A missing parent hides only its own name, not unrelated applications beside it.
+        (share / "fisher").mkdir()
+        self.assertIn(str(share / "fisher"), pairs(self.snapshots(home)[0], "--ro-bind-try"))
         # A link on the way is held as it is, and where it leads is hidden too.
         (share / "fish").unlink()
         (home / "dotfiles/fish").mkdir(parents=True)
@@ -206,6 +209,15 @@ class SandboxArgumentTests(unittest.TestCase):
             found, covered = self.snapshots(home, SYSTEM=(str(system),))
         self.assertNotIn(str(system), found)
         self.assertNotIn(system / "npmrc", covered)
+
+    def test_another_snapshot_cannot_restore_a_hidden_name_or_its_backups(self):
+        home = self.root / "home"
+        backup = home / ".netrc.backup"
+        backup.mkdir(parents=True)
+        (backup / "other").touch()
+        (home / ".npmrc").symlink_to(".netrc.backup/config")
+        found, _ = self.snapshots(home)
+        self.assertFalse(any(item.startswith(str(backup)) for item in found))
 
     def test_a_home_at_the_root_is_never_a_snapshot(self):
         # It would bring back the machine's /dev, /proc, /tmp and /run over the instance's own.
@@ -351,6 +363,12 @@ class SandboxArgumentTests(unittest.TestCase):
         reused = [*arguments, "--tmpfs", "/home/dev/.ssh"]
         self.assertEqual(sandbox.foreign([*instance, ("/home/dev/.ssh", "0:77", "/")], reused,
                                          [*machine, ("/run/user/1000", "0:77", "/")], machine), [])
+        # A detached host mount is still checked at any unexpected point or with another root.
+        for stray in (("/unexpected", "0:77", "/"), ("/home/dev/.ssh", "0:77", "/other")):
+            self.assertEqual(sandbox.foreign([*instance, stray], reused, [*machine, ("/media", "0:77", "/")], machine),
+                             [stray[0]])
+        # A link's text is data, even if it looks like a mount option.
+        self.assertEqual(sandbox.foreign(instance, [*arguments, "--symlink", "--bind", "/home/dev/link"], machine), [])
         # A directory swapped for a link while bubblewrap mounted. The mount holds the link's target at the
         # folder's path, or the folder at the target's, or, through a relative link, the target at its own
         # path, over what hid it: also when the target is one of the machine's mounts, there once already.
