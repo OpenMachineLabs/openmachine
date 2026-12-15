@@ -49,7 +49,10 @@ def jobs_for(path: str) -> set[str]:
     if path.startswith(("test/daemon/", "test/headless/")):
         return {"go", "om", "memory", "skills"}
     if path.startswith("test/vectors/"):
-        return {"go", "python", "verifier", "om", "memory", "skills", "identity"}
+        jobs = {"go", "python", "verifier", "om", "memory", "skills", "identity"}
+        if path == "test/vectors/session.json":
+            jobs.add("core")
+        return jobs
     if path == "scripts/verify-logs.mjs" or path.startswith("test/verifier/"):
         return {"verifier"}
     if path == "access/openmachine_access/__init__.py":
