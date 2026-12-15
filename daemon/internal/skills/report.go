@@ -283,11 +283,25 @@ func (s *Sync) Prepare(daily bool) (*Report, error) {
 		if team, ok := s.m.Team(); ok {
 			person = team == ""
 			if team != "" && team != l.Team && (l.Recovered == nil || l.Team != "") {
+				named := map[string]bool{}
 				for _, e := range l.Skills {
 					if !s.mine(e) {
 						e.Cloud = &cloud{Refused: "joined_team"}
 					}
+					for _, digest := range versionsOf(e) {
+						named[id(digest)] = true
+					}
 				}
+				// What else waits in .staged was for the person's account: it goes, unreported.
+				c.after = append(c.after, func() error {
+					entries, _ := os.ReadDir(filepath.Join(c.scoped(), ".staged"))
+					for _, d := range entries {
+						if !named[d.Name()] {
+							os.RemoveAll(filepath.Join(c.scoped(), ".staged", d.Name()))
+						}
+					}
+					return nil
+				})
 			}
 			l.Team = team
 		}

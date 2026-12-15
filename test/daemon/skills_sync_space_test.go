@@ -343,8 +343,11 @@ func TestSkillsJoiningATeam(t *testing.T) {
 	n.settle()
 	a.says("held", "waiting for review in the Console")
 	a.says("pdf", "active", "waiting for review in the Console")
-	// Moved into a team: the same home, a device of the team's account.
+	// Moved into a team: the same home, a device of the team's account. What the person's
+	// account had staged here, an import say, goes unreported.
 	a.halt()
+	orphan := strings.Repeat("a", 64)
+	a.write(".openmachine/skills/personal/.staged/"+orphan+"/orphan/SKILL.md", skMD("orphan", "# Orphan\n"))
 	n.cloud = newStubCloud(t)
 	b := n.teamed(n.registered(a, "dev_9"))
 	b.times.Day = 300 * time.Millisecond
@@ -353,8 +356,13 @@ func TestSkillsJoiningATeam(t *testing.T) {
 	if n.cloud.offers("dev_9", "pdf", 0) != 0 || b.lock().Team != "lab" || !b.has("pdf", pdf) {
 		t.Fatalf("B after joining:\n%s", b.tree())
 	}
+	// An upload of a skill of the same name is not shown against the one here before.
+	upload, result := b.imported(map[string]any{"kind": "upload"}, []byte("pdf.zip"), skZip(t, skEntry{name: "pdf/SKILL.md", text: skMD("pdf", "# Another PDF\n")}))
+	if found := n.cloud.found("dev_9", upload, "pdf"); result["state"] != "ready" || found == nil || found.Changes != nil {
+		t.Fatalf("B's upload of pdf: %v", result)
+	}
 	// None of their names or versions reaches the team, from the first report on.
-	private := []string{"personal/pdf", "personal/held", pdf[len("sha256:"):], held, pdf2}
+	private := []string{"personal/pdf", "personal/held", pdf[len("sha256:"):], held, pdf2, orphan}
 	n.cloud.set(func() {
 		for _, sent := range n.cloud.machine("dev_9").sent {
 			for _, word := range private {
