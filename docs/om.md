@@ -403,15 +403,14 @@ while `om memory sync` is on ([Sync](#sync)).
   conclusions in one line, and how many conclusions wait for the person's
   yes. In a place of no project it lists what names no project, and counts
   what `no-project` keeps in one line.
-  It then names up to three skills worth drafting from the notes there, or
-  in any project the draft that waits for the person's answer, and the last
-  eight workloads noted there ([Skills](#skills)); none in a temporary folder.
-  It counts the runs, the GPU-hours they record and those baseline or adopted,
-  and how many were rejected or failed, each with its query; then it lists the
-  five newest notes. It ends with how to keep what the turn settles and how to
-  search for more. When not all fits, the closing lines, om's own lines and
-  the person's decisions go in first, the other conclusions last; a line may
-  be cut, the notes' first.
+  As space allows, it lists the last eight workloads, counts runs and GPU-hours,
+  points to baseline, adopted, rejected and failed runs, and lists the five
+  newest notes. The opening description and a note can be cut mid-line.
+  The closing lines say how to keep and find more. They include one reminder
+  for up to three [skill suggestions](#skills) or a draft awaiting an answer.
+  Suggestions never displace a decision. If the names do not fit, the reminder
+  points to `om memory brief --skills`, which shows the full suggestions and
+  recent workloads. Temporary folders show neither.
 - A note may say what kind of task it was and how it ended: `workload`, a
   name of 1 to 64 of `a-z`, `0-9`, `_` and `-` that later notes of that kind
   reuse, as a decision for that kind does; `outcome`, one of `verified`,
