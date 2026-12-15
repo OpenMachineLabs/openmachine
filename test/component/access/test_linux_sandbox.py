@@ -101,11 +101,13 @@ class SandboxArgumentTests(unittest.TestCase):
         self.assertEqual(sandbox.absent_denials(self.root / "link"), (directories, files))
         # Nothing is created in a system directory, nor in another user's, while this user could create there.
         (home / ".aws").unlink()
-        (home / ".aws").symlink_to(f"/dev/shm/{self.root.name}/aws")
-        with self.assertRaises(Fault) as refused:
+        system = self.root / "system"
+        system.mkdir()
+        (home / ".aws").symlink_to(system / "aws")
+        with patch.object(sandbox, "SYSTEM", (str(system),)), self.assertRaises(Fault) as refused:
             sandbox.absent_denials(home)
         self.assertEqual((refused.exception.code, refused.exception.effect), ("scope_unsupported", "known_no_effect"))
-        self.assertIn("/dev/shm", str(refused.exception))
+        self.assertIn(str(system), str(refused.exception))
         (home / ".aws").unlink()
         with patch.object(sandbox.os, "getuid", return_value=os.getuid() + 4242), self.assertRaises(Fault):
             sandbox.absent_denials(home)

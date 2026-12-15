@@ -64,16 +64,17 @@ def absent_denials(account: Path) -> tuple[list[Path], list[Path]]:
     first, and the missing files. Nothing is needed where this user cannot create anything. A Fault where it
     can but the area would be created in another user's directory, or in a system directory outside the
     account home."""
-    directories, files = {}, []
+    directories, files = set(), []
     home, system = Path(os.path.realpath(account)), system_directories()
     for item in HOME_DENIED:
         path = Path(os.path.realpath(account / item))
         if os.path.lexists(path):
             continue
-        file = item in HOME_FILES
-        missing = [path, *path.parents] if not file else list(path.parents)
-        missing = missing[:next(index for index, parent in enumerate(missing) if os.path.lexists(parent))]
-        anchor = (missing[-1] if missing else path).parent
+        parents = []
+        for anchor in path.parents:
+            if os.path.lexists(anchor):
+                break
+            parents.append(anchor)
         info = anchor.lstat()
         if not stat.S_ISDIR(info.st_mode):
             continue  # Nothing can be created below it.
@@ -84,10 +85,12 @@ def absent_denials(account: Path) -> tuple[list[Path], list[Path]]:
             raise Fault("scope_unsupported", f"{path} does not exist, and a restricted session cannot hide it while "
                         f"{anchor} is a system directory or another user's. Create it, or remove the link that leads "
                         "there.", effect="known_no_effect")
-        directories.update(dict.fromkeys(reversed(missing)))
-        if file:
+        directories.update(parents)
+        if item in HOME_FILES:
             files.append(path)
-    return sorted(directories, key=lambda path: len(path.parts)), files
+        else:
+            directories.add(path)
+    return sorted(directories), files
 
 
 def system_directories() -> list[Path]:
