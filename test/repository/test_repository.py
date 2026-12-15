@@ -243,7 +243,7 @@ class RepositoryChecks(unittest.TestCase):
                 self.assertIn("persist-credentials: false", workflow)
                 self.assertNotIn("pull_request_target:", workflow)
                 if name == "device.yml":
-                    # Two jobs per hosted runner, named literally in their matrix; the selection, the
+                    # Go and Python name hosted runners literally in their matrices. Also check the selection, the
                     # verifier, the license check, the connector pin and `device`, which can be required
                     # because it always runs.
                     self.assertEqual(workflow.count("    runs-on: " + chr(36) + "{{ matrix.os }}"), 2)
@@ -299,7 +299,7 @@ class RepositoryChecks(unittest.TestCase):
             (("test/vectors/logs.json",), {"go", "python", "verifier", "om", "memory", "skills", "identity"}),
             ((".github/workflows/device.yml",), everything),
             (("scripts/select_device_jobs.py",), everything),
-            ((".github/actions/tailnet/action.yml",), {"om"}),
+            ((".github/actions/tailnet/action.yml",), {"go", "om"}),
             (("README.md", "new/unknown.txt"), everything),
         ]:
             with self.subTest(paths=paths):

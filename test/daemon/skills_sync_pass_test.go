@@ -170,11 +170,12 @@ func TestSkillsSyncOnlyOnAChange(t *testing.T) {
 	t.Parallel()
 	n := skNetwork(t)
 	a := n.a
-	a.times.Local = 20 * time.Millisecond
+	// Leave room for a pass to finish between ticks, with two ticks in the quiet window.
+	a.times.Local = 100 * time.Millisecond
 	a.start()
-	a.added("pdf", "# PDF\n")
-	n.until("the account to have pdf", func() bool { return n.cloud.last("dev_1", "pdf") != nil && a.entry("pdf").Cloud != nil })
-	time.Sleep(100 * time.Millisecond)
+	version := a.added("pdf", "# PDF\n")
+	a.waitForReport("pdf", version)
+	n.until("the offer to be answered", func() bool { return a.entry("pdf").Cloud != nil && a.idle() })
 
 	// A renewal that leaves skills as it was, a reconnect and the 15-minute pass send nothing; a pass that
 	// writes nothing starts no further pass.
@@ -195,7 +196,10 @@ func TestSkillsSyncOnlyOnAChange(t *testing.T) {
 	// A change to skills.lock sends one report.
 	from := a.sent()
 	a.ok("", "disable", "pdf")
-	n.until("the report", func() bool { e := n.cloud.last("dev_1", "pdf"); return e != nil && e.Off })
+	n.until("the disable report to be answered", func() bool {
+		e := n.cloud.last(a.id, "pdf")
+		return e != nil && e.Off && a.idle()
+	})
 	n.quiet(150*time.Millisecond, nil)
 	if got := a.sent() - from; got != 1 {
 		t.Fatalf("a change to skills.lock sent %d reports", got)
@@ -203,8 +207,10 @@ func TestSkillsSyncOnlyOnAChange(t *testing.T) {
 
 	// The pass restores a link that was deleted, with nothing sent.
 	a.ok("", "enable", "pdf")
-	n.until("the report", func() bool { e := n.cloud.last("dev_1", "pdf"); return e != nil && !e.Off })
-	time.Sleep(50 * time.Millisecond)
+	n.until("the enable report to be answered", func() bool {
+		e := n.cloud.last(a.id, "pdf")
+		return e != nil && !e.Off && a.idle()
+	})
 	n.quiet(150*time.Millisecond, func() {
 		if err := os.Remove(a.path(".claude/skills/pdf")); err != nil {
 			t.Fatal(err)
@@ -371,6 +377,7 @@ func TestSkillsCrossingACommand(t *testing.T) {
 
 	// B disables pdf after its report was sent and before the reply, which installs a version, is acted on.
 	v2 := a.updated("pdf", "# PDF 2\n")
+	a.waitForReport("pdf", v2)
 	n.settle()
 	crossed := false
 	b.set(func() {
@@ -390,6 +397,7 @@ func TestSkillsCrossingACommand(t *testing.T) {
 
 	// A command run while the daemon fetches does not wait for it.
 	notes := a.added("notes", "# Notes\n")
+	a.waitForReport("notes", notes)
 	n.settle()
 	gate := make(chan struct{})
 	a.set(func() { a.gate = gate })

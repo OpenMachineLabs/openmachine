@@ -16,6 +16,7 @@ import (
 func (n *skNet) shared(name, body string) string {
 	n.t.Helper()
 	version := n.a.added(name, body)
+	n.a.waitForReport(name, version)
 	n.settle()
 	n.cloud.target(name, "*")
 	n.settle()
@@ -237,6 +238,7 @@ func TestSkillsHoldersAnswer(t *testing.T) {
 		// A, the only machine with it, is no longer wanted: it keeps the version staged, and serves it.
 		b := n.machines[1]
 		staged := a.added("notes", "# Notes\n")
+		a.waitForReport("notes", staged)
 		n.settle()
 		b.halt()
 		n.cloud.target("notes", "dev_2")
