@@ -2,11 +2,14 @@ package daemon
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/tls"
 	"crypto/x509"
 	"net"
 	"net/http"
 	"time"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
 )
 
 // CloudClient is the client of every request this device makes to Cloud: enrollment, the Code
@@ -58,4 +61,22 @@ func CloudTransport(dial func(ctx context.Context, network, addr string) (net.Co
 	}
 	useProxy(t, dial, roots)
 	return t
+}
+
+type cloudError = deviceapi.Error
+
+func (id *Identity) api() deviceapi.Client {
+	return deviceapi.New(id.Origin, id.DeviceID, id.Key, CloudClient)
+}
+
+// Sign returns the om-device-v1 proof Cloud verifies: the device key over the
+// origin, method, path, challenge and SHA-256 of the exact body bytes.
+func Sign(key ed25519.PrivateKey, origin, method, path, challengeID, challenge string, body []byte) string {
+	return deviceapi.Sign(key, origin, method, path, challengeID, challenge, body)
+}
+
+// DevicePost returns a SkillsMachine's Post for the device registered under deviceID at
+// origin: one signed om-device-v1 request under a fresh challenge.
+func DevicePost(client *http.Client, origin, deviceID string, key ed25519.PrivateKey) func(ctx context.Context, route, contentType string, body []byte, limit int64) (int, http.Header, []byte, error) {
+	return deviceapi.New(origin, deviceID, key, client).Post
 }

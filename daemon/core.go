@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"time"
 )
@@ -99,10 +100,12 @@ var errCoreProtocol = errors.New("native: Core speaks another access protocol; u
 // capabilities asks Core's access launcher what it supports; an error means it
 // runs no session for this daemon. A Core of another access protocol is one:
 // its answer comes back with errCoreProtocol.
-func (c Core) capabilities() (coreCapabilities, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (c Core) capabilities(ctx context.Context) (coreCapabilities, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	out, err := c.command(ctx, "capabilities").Output()
+	cmd := c.command(ctx, "capabilities")
+	cmd.WaitDelay = time.Second // a child holding the output pipe cannot stall shutdown
+	out, err := cmd.Output()
 	var caps coreCapabilities
 	if err == nil {
 		err = json.Unmarshal(out, &caps)
@@ -198,3 +201,44 @@ func admit(control *os.File, r coreRequest, launcher *exec.Cmd) (int, error) {
 
 // errLauncher is Core's access launcher that did not start.
 var errLauncher = &coreDenied{"launcher_unavailable", "Core's access launcher could not start", "known_no_effect"}
+
+// Folders is a Linux machine's own check of l's Workspace folders: nil, or the
+// first refusal. That is Core's, or folder_changed for a folder whose path is
+// not the kernel's, which admission refuses, or folders_unavailable when Core
+// gave no answer. A Mac runs no check here: its
+// folders are checked in the app before they are saved.
+func (d *daemon) Folders(l Lease) *Refusal {
+	if runtime.GOOS != "linux" || l.Target == nil {
+		return nil
+	}
+	p, err := parsePolicy(l.Target.Policy)
+	if err != nil || p.Mode != "workspace" {
+		return nil
+	}
+	request, _ := json.Marshal(map[string]any{"folders": p.Folders})
+	d.foldersMu.Lock()
+	out, err := d.core.Folders(request)
+	d.foldersMu.Unlock()
+	var reply struct {
+		Folders []string
+		Error   *struct {
+			Code  string
+			Index *int
+		}
+	}
+	if err == nil {
+		err = json.Unmarshal(out, &reply)
+	}
+	switch e := reply.Error; {
+	case err == nil && e != nil && policyState.MatchString(e.Code) && e.Index != nil && *e.Index >= 0 && *e.Index < len(p.Folders):
+		return &Refusal{e.Code, *e.Index}
+	case err == nil && e == nil && len(reply.Folders) == len(p.Folders):
+		for i, folder := range p.Folders {
+			if reply.Folders[i] != folder {
+				return &Refusal{"folder_changed", i}
+			}
+		}
+		return nil
+	}
+	return &Refusal{"folders_unavailable", 0}
+}

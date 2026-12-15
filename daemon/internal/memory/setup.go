@@ -129,6 +129,59 @@ const (
 	named           // Antigravity's hooks.json, which gains om's SessionStart handler
 )
 
+// instructions chooses the file the agent reads before any write can move the
+// line. An absent agent has no dir. Setup also removes the line from old.
+func (a agent) instructions(home string) (dir, path, old string) {
+	dir = filepath.Join(home, a.folder)
+	if moved := os.Getenv(a.variable); moved != "" {
+		dir = filepath.Join(moved, a.under)
+	}
+	path = filepath.Join(dir, a.file)
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return "", path, ""
+	}
+	if a.override != "" {
+		old = filepath.Join(dir, a.override)
+		if !blank(old) {
+			path, old = old, path
+		}
+	} else if a.instead != "" && !there(path) {
+		if instead := filepath.Join(home, a.instead); there(instead) {
+			path = instead
+		}
+	}
+	return dir, path, old
+}
+
+// The instruction line alone turns memory on, even if a hook is missing,
+// the line names an earlier om or the last write failed.
+func agentState(path string) string {
+	if text, _, err := contents(path); err == nil && holdsLine(string(text)) {
+		return "on"
+	}
+	return "off"
+}
+
+// SetupStatus is what sync reports for all agents together. It reads only
+// the instruction files, without building hooks or parsing the CLI's table.
+func SetupStatus(self, home string) string {
+	// As for setup --status, a launcher the agent cannot name reports no tools.
+	if _, err := fullPath(self); err != nil {
+		return "none"
+	}
+	home = realHome(home)
+	state := "none"
+	for _, a := range agents {
+		if dir, path, _ := a.instructions(home); dir != "" {
+			if agentState(path) == "on" {
+				return "on"
+			}
+			state = "off"
+		}
+	}
+	return state
+}
+
 // setup is om memory setup: it turns memory on, or off, for each agent found in the home, or
 // only says how each stands. It prints one line per agent, and never reads or writes the
 // store: it only makes its folders, for Claude Code.
@@ -164,26 +217,18 @@ func (c *command) setup(remove, status bool) error {
 	windows := runtime.GOOS == "windows"
 	antigravityFound := false
 	for _, a := range agents {
-		dir := filepath.Join(c.home, a.folder)
-		if moved := os.Getenv(a.variable); moved != "" {
-			dir = filepath.Join(moved, a.under)
-		}
-		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-			fmt.Fprintf(c.stdout, "%s\tnot found\t%s\n", a.name, oneLine(filepath.Join(dir, a.file)))
+		dir, path, old := a.instructions(c.home)
+		if dir == "" {
+			fmt.Fprintf(c.stdout, "%s\tnot found\t%s\n", a.name, oneLine(path))
 			continue
 		}
 		antigravityFound = antigravityFound || a.antigravity
-		// The files are chosen before any is written, so a write does not move the line.
-		files := []kept{{path: filepath.Join(dir, a.file), text: line}}
-		switch other, instead := filepath.Join(dir, a.override), filepath.Join(c.home, a.instead); {
-		case a.own:
+		files := []kept{{path: path, text: line}}
+		if a.own {
 			files[0].kind, files[0].text = ours, line+"\n"
-		case a.override != "" && blank(other):
-			files = append(files, kept{path: other, old: true})
-		case a.override != "":
-			files = []kept{{path: other, text: line}, {path: files[0].path, old: true}}
-		case a.instead != "" && !there(files[0].path) && there(instead):
-			files[0].path = instead
+		}
+		if old != "" {
+			files = append(files, kept{path: old, old: true})
 		}
 		if a.text != "" {
 			files = append(files, kept{path: filepath.Join(dir, a.allow), kind: ours, text: texts.Replace(a.text)})
@@ -208,15 +253,7 @@ func (c *command) setup(remove, status bool) error {
 		for _, f := range files {
 			turn(f)
 		}
-		// How it stands is read back from the file the line is in, whatever was written: the
-		// line is what has the agent use the store, so while it stays the agent is on, even
-		// when an entry is missing or could not be taken out. The line an older om wrote, or one
-		// that names another om, has it on too: setup run again then writes this om's.
-		state := "off"
-		if text, _, err := contents(files[0].path); err == nil && holdsLine(string(text)) {
-			state = "on"
-		}
-		fmt.Fprintf(c.stdout, "%s\t%s\t%s\n", a.name, state, oneLine(files[0].path))
+		fmt.Fprintf(c.stdout, "%s\t%s\t%s\n", a.name, agentState(path), oneLine(path))
 	}
 	// The shared files can outlive all three agent folders, including when Gemini CLI moved.
 	if antigravityFound || remove {

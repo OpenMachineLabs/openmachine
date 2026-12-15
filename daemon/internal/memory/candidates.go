@@ -379,9 +379,7 @@ type Records struct {
 
 // Read reads the store in home for a command run in dir, against what om skills holds.
 func Read(home, dir string, g Grown) *Records {
-	if real, err := filepath.EvalSymlinks(home); err == nil {
-		home = real
-	}
+	home = realHome(home)
 	c := &command{home: home, place: locate(dir, home), root: filepath.Join(home, ".openmachine", "memory")}
 	c.load(nil, io.Discard)
 	return &Records{c, g}

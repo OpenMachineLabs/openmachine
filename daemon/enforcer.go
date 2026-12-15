@@ -127,14 +127,12 @@ func (d *daemon) Apply(l Lease) {
 	for _, c := range closing {
 		c.ssh.Close()
 	}
-	d.githubMu.Lock()
-	gh, hf := d.github, d.hf
-	d.githubMu.Unlock()
-	if gh != nil {
-		gh.broker.Reroute()
+	routes := d.routes.snapshot()
+	if routes.github != nil {
+		routes.github.Reroute()
 	}
-	if hf != nil && dropped != nil {
-		hf.Drop(dropped...)
+	if routes.hf != nil && dropped != nil {
+		routes.hf.Drop(dropped...)
 	}
 	if node := d.node.Load(); node != nil {
 		go node.Revalidate()
@@ -180,12 +178,29 @@ func (d *daemon) retire(lt *lifetime) {
 		d.saveLifetimes()
 	}
 	d.mu.Unlock()
-	d.githubMu.Lock()
-	hf := d.hf
-	d.githubMu.Unlock()
-	if hf != nil && mine {
+	if hf := d.routes.snapshot().hf; hf != nil && mine {
 		hf.Drop(lt.ID)
 	}
+}
+
+func (l *Lease) allows(source, plugin string) bool {
+	if l == nil {
+		return false
+	}
+	i := slices.IndexFunc(l.Sources, func(s Source) bool { return s.DeviceID == source })
+	return i >= 0 && slices.Contains(l.Sources[i].Allow, plugin)
+}
+
+// live checks that an existing channel can still use its broker.
+func (c *conn) live() error {
+	d := c.d
+	d.mu.Lock()
+	err := d.admissible(c)
+	d.mu.Unlock()
+	if err == nil && d.id.Admission() != nil {
+		return disconnected("the target")
+	}
+	return err
 }
 
 // passBinding returns the binding of the lifetime id while it exists and, under the lease applied
@@ -197,11 +212,7 @@ func (d *daemon) passBinding(id string) (PassBinding, bool) {
 		if lt.ID != id {
 			continue
 		}
-		allowed := d.applied == nil
-		if !allowed {
-			i := slices.IndexFunc(d.applied.Sources, func(s Source) bool { return s.DeviceID == b.Source })
-			allowed = i >= 0 && slices.Contains(d.applied.Sources[i].Allow, "huggingface")
-		}
+		allowed := d.applied == nil || d.applied.allows(b.Source, "huggingface")
 		return PassBinding{b.Source, b.SourceGrantRevision, b.TargetGrant, b.TargetGrantRevision, b.PolicyRevision}, allowed
 	}
 	return PassBinding{}, false

@@ -620,8 +620,8 @@ func TestHuggingFaceRefusesBeforeCloud(t *testing.T) {
 
 	// Cloud's refusals are printed the same way; an approval's topic is its request.
 	request := strings.Repeat("ab", 16)
-	const asked = "Open Machine needs the user's approval to read a/b on Hugging Face. Ask them to allow it in Open Machine Desktop " +
-		"or the Console within 5 minutes, then run this again. This machine won't ask again for it."
+	const asked = "Open Machine needs the user's approval to read a/b on Hugging Face. " + approvalHint +
+		", then run this again. This machine won't ask again for it."
 	c.script(nil, func(w http.ResponseWriter, r *http.Request) {
 		refuse(w, 403, map[string]any{"error": "huggingface_approval_required", "message": asked, "request": request, "expires_in": 300})
 	})
@@ -964,6 +964,35 @@ func TestHuggingFaceDroppedDuringItsFirstCallEndsThePassCloudGives(t *testing.T)
 	mode(t, path, 0o400)
 }
 
+// A pass issued after its lifetime was dropped still needs an end. If that
+// end fails, a restart must retry it even though no session used the pass.
+func TestHuggingFaceRetriesLatePassEndAfterRestart(t *testing.T) {
+	c, origin := newHFCloud(t)
+	m := newHFMachine(t, origin)
+	h, stop := m.start(t)
+	release := make(chan struct{})
+	answer := sync.OnceFunc(func() { close(release) })
+	defer answer()
+	c.script(func(body map[string]any) (int, any) {
+		if body["end"] != nil {
+			return 503, map[string]string{"error": "unavailable"}
+		}
+		<-release
+		return c.answer(body)
+	}, nil)
+	h.Environment("lt1", true)
+	c.next(t, `pass {"v":1}`)
+	m.drop("lt1")
+	h.Drop("lt1")
+	answer()
+	const end = `pass {"end":"lifetime","pass":"pass-1","v":1}`
+	c.next(t, end)
+	stop()
+	c.script(nil, nil)
+	m.start(t)
+	c.next(t, end)
+}
+
 func TestHuggingFaceForwardsAtMost64RequestsOfAPass(t *testing.T) {
 	c, origin := newHFCloud(t)
 	m := newHFMachine(t, origin)
@@ -1290,7 +1319,7 @@ class Keep(logging.Handler):
         logs.append(record.getMessage())
 logging.getLogger("huggingface_hub").addHandler(Keep())
 from huggingface_hub import HfApi, HfFileSystem, hf_hub_download, snapshot_download
-mode, api, asked = sys.argv[1], HfApi(), "Ask them to allow it in Open Machine Desktop or the Console"
+mode, api, asked = sys.argv[1], HfApi(), sys.argv[2]
 
 def refused(call, text):
     try:
@@ -1366,8 +1395,8 @@ func TestHuggingFaceWithRealClients(t *testing.T) {
 		target := strings.TrimPrefix(r.RequestURI, "/api/devices/dev_target/code/huggingface/hub")
 		if strings.Contains(target, "/dev/private") {
 			refuse(w, 403, map[string]any{"error": "huggingface_approval_required", "request": request, "expires_in": 300,
-				"message": "Open Machine needs the user's approval to read dev/private on Hugging Face. Ask them to allow it in " +
-					"Open Machine Desktop or the Console within 5 minutes, then run this again. This machine won't ask again for it."})
+				"message": "Open Machine needs the user's approval to read dev/private on Hugging Face. " + approvalHint +
+					", then run this again. This machine won't ask again for it."})
 			return
 		}
 		r2 := r.Clone(r.Context())
@@ -1382,7 +1411,7 @@ func TestHuggingFaceWithRealClients(t *testing.T) {
 		full           bool
 	}{{"lt1", "full", true}, {"lt2", "restricted", false}} {
 		env := h.Environment(run.lifetime, run.full)
-		cmd := exec.Command(python, "-I", "-c", hfClients, run.mode)
+		cmd := exec.Command(python, "-I", "-c", hfClients, run.mode, approvalHint)
 		cmd.Env = []string{"HOME=" + t.TempDir(), "HF_HOME=" + t.TempDir(), "PATH=/usr/bin:/bin", "HF_HUB_DISABLE_PROGRESS_BARS=1",
 			"HF_HUB_DISABLE_TELEMETRY=1", "TRANSFORMERS_VERBOSITY=error",
 			"NO_PROXY=127.0.0.1"} // Python reads a Mac's system proxy, which may take loopback too

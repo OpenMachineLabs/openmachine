@@ -425,7 +425,7 @@ func TestSkillsCrossingACommand(t *testing.T) {
 		b.posted = func(route string) {
 			if route == "skills" && len(crossing) > 0 {
 				b.ok("", crossing[0], "pdf")
-				crossing = crossing[1:]
+				b.set(func() { crossing = crossing[1:] })
 			}
 		}
 	})

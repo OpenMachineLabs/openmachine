@@ -51,11 +51,11 @@ func omClient(t *testing.T) string {
 }
 
 const (
-	request     = "0123456789abcdef0123456789abcdef"
-	readMessage = "Open Machine needs the user’s approval to use owner/app.\n" +
-		"Ask them to allow it in Open Machine Desktop or the Console within 5 minutes, then run this command again."
-	pushMessage = "Open Machine needs the user’s approval to push to main.\n" +
-		"Ask them to allow it in Open Machine Desktop or the Console within 5 minutes, then run this command again."
+	request = "0123456789abcdef0123456789abcdef"
+	// The approval instruction both test services send to a client.
+	approvalHint = "Ask them to allow it in Desktop or the Console within 5 minutes"
+	readMessage  = "Open Machine needs the user’s approval to use owner/app.\n" + approvalHint + ", then run this command again."
+	pushMessage  = "Open Machine needs the user’s approval to push to main.\n" + approvalHint + ", then run this command again."
 	// What om shows as a command waits for its person's approval, and each StillEvery while it waits.
 	approvalLines = "Open Machine needs your approval.\nAllow it in Desktop or the Console.\n" +
 		"Waiting up to 5 minutes. If this command stops, run it again.\n"
@@ -674,16 +674,50 @@ func TestBrokerWaitsOnceAtATime(t *testing.T) {
 	for range 19 {
 		v1(t, b, capability, "/v1/wait", wait)
 	}
-	go func() { // its answer outlives the test
-		req, _ := http.NewRequest("POST", b.URL+"/v1/wait", bytes.NewReader(wait))
-		req.Header.Set("Authorization", "Bearer "+capability)
-		if res, err := daemon.PinnedClient(b.Pin, 0).Do(req); err == nil {
-			res.Body.Close()
-		}
-	}()
+	go waitForApproval(b, capability, wait)
 	time.Sleep(time.Second)
 	if n := cloud.waits.Load(); n != 20 {
 		t.Fatalf("%d wait calls in a minute", n)
+	}
+}
+
+// waitForApproval sends a request whose client can lose the connection on shutdown.
+func waitForApproval(b *daemon.Broker, capability string, body []byte) {
+	req, _ := http.NewRequest("POST", b.URL+"/v1/wait", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+capability)
+	if res, err := daemon.PinnedClient(b.Pin, 0).Do(req); err == nil {
+		res.Body.Close()
+	}
+}
+
+// Close ends the shared Cloud request, even while a session still waits.
+func TestBrokerCloseCancelsApprovalWait(t *testing.T) {
+	began, canceled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	defer close(release)
+	cloud := &teamCloud{scriptedCloud: &scriptedCloud{account: strings.Repeat("a", 32), ttl: 15 * time.Minute}, expiry: 300}
+	cloud.wait = func(_ int, _ http.ResponseWriter, r *http.Request) {
+		close(began)
+		select {
+		case <-r.Context().Done():
+			close(canceled)
+		case <-release:
+		}
+	}
+	cloud.asks.Store(1)
+	b, capability, _, _ := openBroker(t, cloud, daemon.GitSession{Mode: "read_only"})
+	credential(t, b, capability, "github.com/owner/app")
+	body, _ := json.Marshal(map[string]string{"request": request})
+	go waitForApproval(b, capability, body)
+	select {
+	case <-began:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Cloud received no wait")
+	}
+	b.Close()
+	select {
+	case <-canceled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Cloud wait continued after broker shutdown")
 	}
 }
 

@@ -4,9 +4,11 @@ package daemon
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -34,6 +36,27 @@ func core(t *testing.T, body string) daemon.Core {
 	c := coreScript(t, t.TempDir(), body)
 	c.Args = []string{"--config", "C", "--state-dir", "S"}
 	return c
+}
+
+// A second daemon must be able to reuse the broker address of detached jobs.
+func TestDaemonReleasesBrokerPort(t *testing.T) {
+	_, srv := codeCloud(t)
+	home := newHome(t)
+	signIn(t, home, srv.URL, "dev_routes", make([]byte, ed25519.SeedSize))
+	onHardware(t, "hardware-A", nil)
+	stop := runFor(t, coreScript(t, home, `echo '{"protocol":4,"version":"1.0.0","huggingface":"include"}'`))
+	file := filepath.Join(daemon.StateDir(home), "devices", "dev_routes", "huggingface-broker.json")
+	var saved struct{ Port int }
+	waitFor(t, 10*time.Second, "the broker's saved port", func() bool {
+		b, err := os.ReadFile(file)
+		return err == nil && json.Unmarshal(b, &saved) == nil && saved.Port > 0
+	})
+	stop()
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", saved.Port))
+	if err != nil {
+		t.Fatalf("broker port unavailable after daemon shutdown: %v", err)
+	}
+	ln.Close()
 }
 
 // TestCoreFolders checks Workspace folders, which Mac and Linux have: on

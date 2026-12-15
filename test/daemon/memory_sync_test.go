@@ -975,6 +975,29 @@ func TestMemorySyncAccount(t *testing.T) {
 	}
 }
 
+// Sync follows the file an agent reads, including a nonblank Codex override.
+func TestMemorySyncAgentStatus(t *testing.T) {
+	t.Parallel()
+	n := &skNet{t: t, cloud: newStubCloud(t)}
+	m := n.idle("dev_1")
+	n.a, m.times = m, memTimes
+	if err := os.Remove(m.path(".claude")); err != nil {
+		t.Fatal(err)
+	}
+	m.startMemory()
+	want := func(state string) {
+		t.Helper()
+		n.converge("memory "+state, func() bool { return n.cloud.memLast(m.id).Memory == state })
+	}
+	want("none")
+	m.write(".codex/AGENTS.md", memLine+"\n")
+	want("on")
+	m.write(".codex/AGENTS.override.md", "Project instructions.\n")
+	want("off")
+	m.write(".codex/AGENTS.override.md", " \n")
+	want("on")
+}
+
 // A machine whose memory is off neither copies nor is a peer; on again, it catches up.
 func TestMemorySyncMemoryOff(t *testing.T) {
 	t.Parallel()
@@ -1215,7 +1238,11 @@ func TestMemorySyncReports(t *testing.T) {
 
 	// A 404, then a 403.
 	n.cloud.set(func() { n.cloud.statuses = []int{404}; n.cloud.memChanged() })
-	n.converge("a 404", func() bool { return len(n.cloud.statuses) == 0 })
+	n.converge("a 404", func() bool {
+		n.cloud.mu.Lock()
+		defer n.cloud.mu.Unlock()
+		return len(n.cloud.statuses) == 0
+	})
 	before = reports()
 	for range 3 {
 		n.cloud.set(n.cloud.memChanged)

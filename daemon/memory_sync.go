@@ -100,7 +100,7 @@ type memoryFailure struct {
 // NewMemorySync returns the memory sync of the machine m, whose device is deviceID, on the
 // person's store in home.
 func NewMemorySync(home, deviceID string, m SkillsMachine, t SkillsTimes) *MemorySync {
-	return &MemorySync{reporter: reporter{m: m, device: deviceID, t: t.filled(10*time.Second, 10*time.Minute), wake: make(chan struct{}, 1)},
+	return &MemorySync{reporter: newReporter(m, deviceID, t, 10*time.Second, 10*time.Minute),
 		home: home, self: hookOM(home), list: memory.NewListing(home), pulled: map[string]string{}, failed: map[string]*memoryFailure{}}
 }
 
@@ -164,7 +164,7 @@ func (s *MemorySync) reportable() bool {
 func (s *MemorySync) Idle() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return !s.wants.any && !s.busy.Load()
+	return !s.pending && !s.busy
 }
 
 // read reads the switch, bound to the lease's account, what setup --status says and the
@@ -184,7 +184,7 @@ func (s *MemorySync) read() bool {
 	if s.list.Read() {
 		clear(s.pulled) // a file gone, removed or deleted by hand, is copied again
 	}
-	state := memoryState{memory: s.setup(), sync: sw.On, removed: sw.Removed, digest: s.list.Digest}
+	state := memoryState{memory: memory.SetupStatus(s.self, s.home), sync: sw.On, removed: sw.Removed, digest: s.list.Digest}
 	changed := state != s.state || started
 	s.state = state
 	return changed
@@ -198,28 +198,10 @@ func (s *MemorySync) lease() (string, bool) {
 	return s.m.Account(), s.m.Person()
 }
 
-// setup is memory's switch as setup --status says it: on while any agent's line is there,
-// none when no agent was found, else off.
-func (s *MemorySync) setup() string {
-	var out bytes.Buffer
-	memory.Main(s.self, s.home, "", "", "", []string{"setup", "--status"}, strings.NewReader(""), &out, io.Discard, nil, nil)
-	state := "none"
-	for _, line := range strings.Split(out.String(), "\n") {
-		switch fields := strings.Split(line, "\t"); {
-		case len(fields) < 2 || fields[1] == "not found":
-		case fields[1] == "on":
-			return "on"
-		default:
-			state = "off"
-		}
-	}
-	return state
-}
-
 // pass is one pass: the report, where the rule says one goes, and the change its reply asks
 // for; then a copy from each peer due; then again while that changed what to report, at most
 // three times.
-func (s *MemorySync) pass(ctx context.Context, w skillsWant) {
+func (s *MemorySync) pass(ctx context.Context, news bool) {
 	defer func() {
 		// What the last round changed is reported, by the rule, at the next look.
 		_, sum := s.body()
@@ -229,7 +211,7 @@ func (s *MemorySync) pass(ctx context.Context, w skillsWant) {
 	}()
 	for round := 0; round < 3 && ctx.Err() == nil; round++ {
 		s.read()
-		if !s.report(ctx, w.news) {
+		if !s.report(ctx, news) {
 			return
 		} else if s.apply() {
 			continue // what it changed is read and reported before any copy
@@ -295,7 +277,7 @@ func (s *MemorySync) report(ctx context.Context, news bool) bool {
 		s.later() // no answer
 		s.unanswered = sum
 		s.mu.Lock()
-		s.wants.news = false // news that came before the answer goes with the retry, not sooner
+		s.news = false // news that came before the answer goes with the retry, not sooner
 		s.mu.Unlock()
 		return true
 	case status == http.StatusForbidden && refusal.Code == "memory_person_required":
@@ -435,8 +417,11 @@ func (s *MemorySync) pull(ctx context.Context) bool {
 // an export ends with no .more, else the failure's code; stopped, when it found sync off.
 func (s *MemorySync) copy(ctx context.Context, p memoryPeer, passed map[string]bool) (code string, stopped bool) {
 	h := s.host(p.Device)
+	if h == nil {
+		return "other", false
+	}
 	dir, err := os.MkdirTemp("", "om-memory-")
-	if h == nil || err != nil {
+	if err != nil {
 		return "other", false
 	}
 	defer os.RemoveAll(dir)

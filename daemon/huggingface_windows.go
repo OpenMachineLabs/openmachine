@@ -14,8 +14,8 @@ import (
 // systemRoots is Windows' ROOT store as a PEM bundle, exported after one request to the Hub
 // through client: Windows verifies it, and so fetches a root this PC lacks. Without an answer
 // there is no bundle.
-func systemRoots(client *http.Client) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+func systemRoots(ctx context.Context, client *http.Client) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodHead, HubOrigin, nil)
 	if err != nil {

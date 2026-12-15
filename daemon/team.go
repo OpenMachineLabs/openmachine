@@ -178,10 +178,7 @@ func (d *daemon) hold(device string) (<-chan struct{}, func()) {
 func (d *daemon) Changed() {
 	d.holds.Changed()
 	d.readRequests(false)
-	d.githubMu.Lock()
-	hf := d.hf
-	d.githubMu.Unlock()
-	if hf != nil {
+	if hf := d.routes.snapshot().hf; hf != nil {
 		hf.Changed()
 	}
 }
@@ -251,7 +248,7 @@ func (d *daemon) readRequestsNow() {
 		Requests []map[string]any  `json:"requests"`
 		Notices  []json.RawMessage `json:"notices"`
 	}
-	if err := d.post(context.Background(), "requests", map[string]any{"v": 1, "after": after}, &r); err != nil {
+	if err := d.id.api().PostJSON(context.Background(), "requests", map[string]any{"v": 1, "after": after}, &r); err != nil {
 		log.Printf("native: reading the person's requests: %v", err)
 		return
 	}
@@ -289,7 +286,7 @@ func (d *daemon) decide(uc net.Conn, line string) []byte {
 	if json.Unmarshal([]byte(line), &c) != nil {
 		return []byte(`{"error":{"code":"invalid_fields","message":"send the request and the decision"}}` + "\n")
 	}
-	err := d.post(context.Background(), "decide", map[string]any{"v": 1, "request": c.Request, "decision": c.Decision}, &reply)
+	err := d.id.api().PostJSON(context.Background(), "decide", map[string]any{"v": 1, "request": c.Request, "decision": c.Decision}, &reply)
 	d.readRequests(true)
 	var out any = reply
 	var ce *cloudError
