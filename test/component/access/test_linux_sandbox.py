@@ -117,8 +117,9 @@ class SandboxArgumentTests(unittest.TestCase):
             self.assertEqual(sandbox.absent_denials(home), [])
 
     def snapshots(self, home, **patches):
-        """sandbox.snapshots of a fixture in /tmp, which an instance otherwise has as its own."""
-        with patch.multiple(sandbox, OWN=("/dev",), **patches):
+        """sandbox.snapshots of a fixture that may lie in /tmp, which an instance otherwise has as its own and
+        which is a system directory."""
+        with patch.multiple(sandbox, **{"OWN": ("/dev",), "SYSTEM": (), **patches}):
             return sandbox.snapshots(home)
 
     def test_a_snapshot_hides_each_denied_file_by_name_down_from_the_home(self):
