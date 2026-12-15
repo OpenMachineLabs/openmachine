@@ -73,7 +73,7 @@ ssh gpu-01.om
 | 承诺 | 代码 |
 | --- | --- |
 | **无需开放端口。** 你的机器之间私密互联，端到端加密。 | [`connector/`](connector) |
-| **记忆留在本地。** 它直接在你的机器之间同步。我们永远看不到它。 | [`daemon/internal/memory/`](daemon/internal/memory), [`daemon/memory_sync.go`](daemon/memory_sync.go) |
+| **记忆留在本地。** 它直接在你的机器之间同步。我们永远看不到它。 | [`daemon/internal/memory/`](daemon/internal/memory), [`daemon/internal/sharing/memory.go`](daemon/internal/sharing/memory.go) |
 | **不在我们的云端运行任何东西。** 每条命令都在你自己的机器上运行。 | [`access/`](access), [`daemon/ssh.go`](daemon/ssh.go) |
 | **开源。** 本仓库中的代码运行在你的机器上，以 Apache 2.0 开源。 | [`LICENSE`](LICENSE) |
 

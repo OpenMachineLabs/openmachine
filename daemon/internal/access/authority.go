@@ -55,6 +55,8 @@ type Refusal struct {
 var (
 	// ErrNoAuthority reports that Cloud grants this device no Code authority.
 	ErrNoAuthority = errors.New("native: this device has no Code authority")
+	// ErrUnreachable is a machine that cannot currently be dialed.
+	ErrUnreachable = errors.New("offline or unreachable")
 	// ErrUnavailable reports that Cloud cannot be reached: existing Code
 	// sessions continue, but nothing new is admitted until it can.
 	ErrUnavailable = errors.New("native: Cloud is unavailable; existing Code sessions only")

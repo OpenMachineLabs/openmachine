@@ -73,7 +73,7 @@ Cada promesa la cumple código de este repositorio, así que puedes comprobarla.
 | Promesa | El código |
 | --- | --- |
 | **Sin puertos que abrir.** Tus máquinas se conectan entre sí de forma privada, con cifrado de extremo a extremo. | [`connector/`](connector) |
-| **La memoria se queda en local.** Se sincroniza directamente entre tus máquinas. Nunca la vemos. | [`daemon/internal/memory/`](daemon/internal/memory), [`daemon/memory_sync.go`](daemon/memory_sync.go) |
+| **La memoria se queda en local.** Se sincroniza directamente entre tus máquinas. Nunca la vemos. | [`daemon/internal/memory/`](daemon/internal/memory), [`daemon/internal/sharing/memory.go`](daemon/internal/sharing/memory.go) |
 | **Nada se ejecuta en nuestra nube.** Cada comando se ejecuta en tu propia máquina. | [`access/`](access), [`daemon/ssh.go`](daemon/ssh.go) |
 | **Código abierto.** El código de este repositorio se ejecuta en tus máquinas y es abierto bajo Apache 2.0. | [`LICENSE`](LICENSE) |
 

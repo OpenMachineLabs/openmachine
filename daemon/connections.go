@@ -21,7 +21,7 @@ import (
 const codePort = 22
 
 // ErrUnreachable is in dial's error for a machine that is offline.
-var ErrUnreachable = errors.New("offline or unreachable")
+var ErrUnreachable = access.ErrUnreachable
 
 // Admission reports whether this computer is online.
 func (d *daemon) Admission() error { return d.id.Admission() }

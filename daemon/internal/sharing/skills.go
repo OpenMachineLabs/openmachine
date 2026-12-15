@@ -1,4 +1,4 @@
-package daemon
+package sharing
 
 import (
 	"bytes"
@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"slices"
 	"time"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/access"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/skills"
 )
@@ -45,14 +47,13 @@ type SkillsSync struct {
 	storeOff time.Duration     // the backoff of a store the space neither took nor refused, as a report's
 }
 
-// NewSkillsSync returns the skills sync of the machine m, whose device is deviceID, on the
-// store of home and the computer host.
-func NewSkillsSync(home, deviceID string, host SkillsSystem, m SkillsMachine, t SkillsTimes) *SkillsSync {
-	s := &SkillsSync{reporter: newReporter(m, deviceID, t, 6*time.Second, time.Minute), run: context.Background(),
+// NewSkillsSync connects the skills store to this machine and its account.
+func NewSkillsSync(home string, sys skills.System, machine skills.Machine, m Machine, t Times) *SkillsSync {
+	s := &SkillsSync{reporter: newReporter(m, machine.Device, t, 6*time.Second, time.Minute), run: context.Background(),
 		spaced: map[string]string{}}
-	s.sync = skills.NewSync(home, skills.System{Git: host.Git, XcodeSelect: host.XcodeSelect, Transport: host.Transport, Now: host.Now, Env: host.Env}, skills.Machine{
-		Device: deviceID, Team: s.team, Reach: func(holder string) bool { return s.host(holder) != nil }, Export: s.export, Version: s.version,
-		Store: s.store, Name: m.Name, Upload: s.upload, Public: host.Public, Resolve: host.Resolve})
+	machine.Team, machine.Reach = s.team, func(holder string) bool { return s.host(holder) != nil }
+	machine.Export, machine.Version, machine.Store, machine.Name, machine.Upload = s.export, s.version, s.store, m.Name, s.upload
+	s.sync = skills.NewSync(home, sys, machine)
 	return s
 }
 
@@ -69,7 +70,7 @@ func (s *SkillsSync) team() (string, bool) {
 
 // Frame is told what one of Cloud's frames says of the account's skills, and returns the ID
 // of the import it took from it, "" for none.
-func (s *SkillsSync) Frame(f SkillsFrame) string {
+func (s *SkillsSync) Frame(f access.SkillsFrame) string {
 	switch {
 	case f.Import != nil:
 		// Taken under a lease with a target, and only while no pass runs: a busy machine leaves
@@ -285,7 +286,7 @@ func (s *SkillsSync) noteWaiting() {
 // answer answers the Console's read r with one signed request, under a current lease with a
 // target: the version's files as skills.Files gives them. Cloud waits 30 seconds for it, so
 // one that cannot go by then is not sent.
-func (s *SkillsSync) answer(ctx context.Context, r *SkillsRead) {
+func (s *SkillsSync) answer(ctx context.Context, r *access.SkillsRead) {
 	if lease := s.m.Lease(); lease == nil || lease.Target == nil {
 		return
 	}
@@ -381,7 +382,7 @@ func (s *SkillsSync) store(tar []byte) int {
 func (s *SkillsSync) export(holder, spec string) ([]byte, int, error) {
 	h := s.host(holder)
 	if h == nil {
-		return nil, 0, ErrUnreachable
+		return nil, 0, access.ErrUnreachable
 	}
 	var out bytes.Buffer
 	status, err := s.remote(s.run, h, "Skills", "om skills export "+spec, nil, &limited{w: &out, left: skillsExport})

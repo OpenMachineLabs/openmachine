@@ -1,4 +1,4 @@
-package daemon
+package sharing
 
 import (
 	"bytes"
@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/access"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
 )
@@ -99,13 +101,13 @@ type memoryFailure struct {
 
 // NewMemorySync returns the memory sync of the machine m, whose device is deviceID, on the
 // person's store in home.
-func NewMemorySync(home, deviceID string, m SkillsMachine, t SkillsTimes) *MemorySync {
+func NewMemorySync(home, deviceID, self string, m Machine, t Times) *MemorySync {
 	return &MemorySync{reporter: newReporter(m, deviceID, t, 10*time.Second, 10*time.Minute),
-		home: home, self: hookOM(home), list: memory.NewListing(home), pulled: map[string]string{}, failed: map[string]*memoryFailure{}}
+		home: home, self: self, list: memory.NewListing(home), pulled: map[string]string{}, failed: map[string]*memoryFailure{}}
 }
 
 // Frame is told what one of Cloud's frames says of the account's memory.
-func (s *MemorySync) Frame(f SkillsFrame) {
+func (s *MemorySync) Frame(f access.SkillsFrame) {
 	switch {
 	case f.Presence != "":
 		s.mu.Lock()

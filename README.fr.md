@@ -73,7 +73,7 @@ Chaque promesse est tenue par du code de ce dépôt : vous pouvez donc la vérif
 | Promesse | Le code |
 | --- | --- |
 | **Aucun port à ouvrir.** Vos machines se joignent en privé, avec un chiffrement de bout en bout. | [`connector/`](connector) |
-| **La mémoire reste locale.** Elle se synchronise directement entre vos machines. Nous ne la voyons jamais. | [`daemon/internal/memory/`](daemon/internal/memory), [`daemon/memory_sync.go`](daemon/memory_sync.go) |
+| **La mémoire reste locale.** Elle se synchronise directement entre vos machines. Nous ne la voyons jamais. | [`daemon/internal/memory/`](daemon/internal/memory), [`daemon/internal/sharing/memory.go`](daemon/internal/sharing/memory.go) |
 | **Rien ne tourne dans notre cloud.** Chaque commande s'exécute sur votre propre machine. | [`access/`](access), [`daemon/ssh.go`](daemon/ssh.go) |
 | **Open source.** Le code de ce dépôt tourne sur vos machines et est ouvert sous Apache 2.0. | [`LICENSE`](LICENSE) |
 
