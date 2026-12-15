@@ -170,7 +170,8 @@ func TestSkillsSyncOnlyOnAChange(t *testing.T) {
 	t.Parallel()
 	n := skNetwork(t)
 	a := n.a
-	a.times.Local = 20 * time.Millisecond
+	// Leave room for a pass to finish between ticks, with two ticks in the quiet window.
+	a.times.Local = 100 * time.Millisecond
 	a.start()
 	version := a.added("pdf", "# PDF\n")
 	a.waitForReport("pdf", version)
@@ -376,6 +377,7 @@ func TestSkillsCrossingACommand(t *testing.T) {
 
 	// B disables pdf after its report was sent and before the reply, which installs a version, is acted on.
 	v2 := a.updated("pdf", "# PDF 2\n")
+	a.waitForReport("pdf", v2)
 	n.settle()
 	crossed := false
 	b.set(func() {
@@ -395,6 +397,7 @@ func TestSkillsCrossingACommand(t *testing.T) {
 
 	// A command run while the daemon fetches does not wait for it.
 	notes := a.added("notes", "# Notes\n")
+	a.waitForReport("notes", notes)
 	n.settle()
 	gate := make(chan struct{})
 	a.set(func() { a.gate = gate })
