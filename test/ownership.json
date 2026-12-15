@@ -191,6 +191,9 @@
     "test/support/service_cases.py": [
       "test/component/service/test_maintenance.py",
       "test/resilience/service/test_maintenance_process.py"
+    ],
+    "test/vectors/session.json": [
+      "test/unit/access/test_sessions.py"
     ]
   }
 }

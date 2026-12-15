@@ -41,7 +41,7 @@ type session struct {
 	ch                 ssh.Channel
 	input              io.Reader // the command's: ch, after what was held of it
 	held               net.Conn  // the pipe ch's input is held in, when it is
-	stopped            bool      // it starts nothing more: a rule stopped it, or its terminal started once
+	started            bool      // accepted a start request, even if Core never acknowledged it
 	env                map[string]string
 	term               string
 	tty                *launch.PTY // its terminal, when requested
@@ -91,7 +91,7 @@ func (s *session) request(r *ssh.Request) {
 		if p.Term == "" {
 			p.Term = "dumb" // a client without TERM
 		}
-		if err == nil && s.cmd == nil && s.tty == nil && termName.MatchString(p.Term) {
+		if err == nil && !s.started && s.tty == nil && termName.MatchString(p.Term) {
 			if s.tty, err = launch.OpenTerminal(p.Modes, p.Cols, p.Rows); err == nil {
 				s.term, ok = p.Term, true
 			}
@@ -103,7 +103,7 @@ func (s *session) request(r *ssh.Request) {
 		}
 	case "env":
 		var p struct{ Name, Value string }
-		if s.cmd == nil && ssh.Unmarshal(r.Payload, &p) == nil && envName.MatchString(p.Name) && envValue.MatchString(p.Value) {
+		if !s.started && ssh.Unmarshal(r.Payload, &p) == nil && envName.MatchString(p.Name) && envValue.MatchString(p.Value) {
 			if _, set := s.env[p.Name]; set || len(s.env) < 32 {
 				s.env[p.Name], ok = p.Value, true
 			}
@@ -138,19 +138,19 @@ func (s *session) request(r *ssh.Request) {
 
 // start launches the session's command once, as a new admission.
 func (s *session) start(r *ssh.Request, kind, command string) {
-	if s.cmd != nil || s.stopped {
+	if s.started {
 		r.Reply(false, nil)
 		return
 	}
+	s.started = true // another request may already be queued when a failed launch closes the channel
 	// OpenSSH discards stderr when the request itself is rejected, and a client
 	// may send a script only after the reply. Report a launch error as its
 	// result, including Core's effect classification, and a stop as a rule's.
 	r.Reply(true, nil)
-	s.stopped = s.tty != nil // a terminal starts once
 	if err := s.launch(kind, command); err != nil {
 		message, status := fmt.Sprintf("om: %v\r\n", err), uint32(255)
 		if stop := (*Stop)(nil); errors.As(err, &stop) {
-			message, status, s.stopped = stop.Message, 126, true
+			message, status = stop.Message, 126
 		} else if denied := (*launch.Denied)(nil); errors.As(err, &denied) && denied.Code == "command_too_long" {
 			message = fmt.Sprintf("This command is longer than Windows allows (32,767 characters); send it on stdin instead: ssh %s.om bash -s < script\r\n", s.c.d.alias())
 		}
@@ -179,13 +179,8 @@ func (s *session) check(adm *admission, kind, line string) ([]byte, *Stop) {
 }
 
 // hold returns the channel's input when it ends within 300 ms and 65,536
-// bytes, else nil: a conversation. What it read stays the command's input. It
-// holds once: a request after a failed launch finds the input held, and
-// checked, already.
+// bytes, else nil: a conversation. What it read stays the command's input.
 func (s *session) hold() []byte {
-	if s.held != nil {
-		return nil
-	}
 	r, w := net.Pipe() // which has read deadlines on every platform
 	go func() { io.Copy(w, s.ch); w.Close() }()
 	r.SetReadDeadline(time.Now().Add(300 * time.Millisecond))

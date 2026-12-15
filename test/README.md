@@ -1,10 +1,9 @@
 # Tests
 
-This page covers Core's Python tests. `om`, device identity and the log
-verifier have their own tests in `test/daemon`, `test/headless`, `test/device`,
-`test/vectors` and `test/verifier`, which the `device` workflow runs and Core's
-runner leaves out; see
-[CONTRIBUTING.md](../CONTRIBUTING.md#test-your-change).
+This page covers Core's Python tests. The `device` workflow covers `test/daemon`,
+`test/headless`, `test/device`, `test/vectors` and `test/verifier`. The Go sender
+and Core's Python parser share `test/vectors/session.json`. Changing that file
+alone runs both checks. See [CONTRIBUTING.md](../CONTRIBUTING.md#test-your-change).
 
 ## Isolated macOS first-use check
 

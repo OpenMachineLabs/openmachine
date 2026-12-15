@@ -270,6 +270,15 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
         self.assertEqual([path.read_text() for path in saved if path.parent != fish],
                          [f"SECRET-1 {path.name}\n" for path in saved if path.parent != fish])
 
+    def test_binding_the_sandbox_home_cannot_restore_a_hidden_file(self):
+        self.assertEqual(self.session(self.lifetime())[1], 0)
+        (self.home / "settings").write_text("private\n")
+        (self.account / ".npmrc").symlink_to(self.home / "settings")
+        reply, _, out, _ = self.session(self.lifetime(), command="echo ran")
+        self.assertEqual((reply["status"], out), ("denied", ""), reply)
+        self.assertEqual((reply["error"]["code"], reply["error"]["effect"]), ("scope_unsupported", "known_no_effect"))
+        self.assertIn(str(self.home.parent), reply["error"]["message"])
+
     def test_a_link_on_the_way_to_a_denied_file_stays_as_it_was(self):
         """As a dotfiles manager makes it; the host may later replace it with a directory that holds the file."""
         share, dotfiles, folder = self.account / ".local/share", self.account / "dotfiles/fish", self.root / "code"

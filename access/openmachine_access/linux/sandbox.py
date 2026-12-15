@@ -66,6 +66,12 @@ def _system(path: Path, home: Path, system: list[Path]) -> bool:
     return not path.is_relative_to(home) and (path == Path("/") or any(path.is_relative_to(item) for item in system))
 
 
+def _check_size(account: Path, count: int) -> None:
+    if count > MAX_ARGUMENTS - MAX_PROTECTION:
+        raise Fault("scope_unsupported", f"{account} or a directory holding one of its denied areas has too many "
+                    "entries for a restricted session. Move some entries into a directory.", effect="known_no_effect")
+
+
 def snapshots(account: Path, exposed: list[Path]) -> tuple[list[str], list[Path]]:
     """The mounts that hide each denied area of the account home by its name, and where a link there
     leads, and the paths they hide. exposed are the physical paths an instance needs.
@@ -87,7 +93,8 @@ def snapshots(account: Path, exposed: list[Path]) -> tuple[list[str], list[Path]
     where it can, a Fault, as for a directory that cannot be listed and for an exposed path in what is
     hidden."""
     home, system = Path(os.path.realpath(account)), system_directories()
-    names, covered = {}, []  # By directory: those hidden with the names that begin with them, and those made empty.
+    directories, covered = set(), []
+    files, empty, missing = [], set(), set()
     for item in HOME_DENIED:
         path = account / item
         links = {Path(os.path.realpath(part.parent)) / part.name for part in path.parents
@@ -106,43 +113,54 @@ def snapshots(account: Path, exposed: list[Path]) -> tuple[list[str], list[Path]
                     continue  # Nor can this user's processes replace it: _masks hides it.
                 raise Fault("scope_unsupported", f"A restricted session cannot hide {target} while {directory} is a "
                             "system directory. Move it, or remove the link that leads there.", effect="known_no_effect")
-            held = names.setdefault(directory, (set(), set()))  # A link's directory holds it as it is.
+            directories.add(directory)  # A link's directory holds it as it is.
             if target not in links:
-                held[0 if item in HOME_FILES else 1].add(name)
                 covered.append(target)
-    # Nothing in a directory made empty is shown, though a denied file's link may lead there.
-    made = [directory / name for directory, (_, empty) in names.items() for name in empty]
-    directories = {directory for directory in names if not any(directory.is_relative_to(path) for path in made)}
+                if item not in HOME_FILES:
+                    empty.add(directory / name)
+                else:
+                    files.append(str(target))
+                    if directory != target.parent:
+                        missing.add(directory / name)  # A missing parent hides only its exact name.
+    prefixes = tuple(files)
+    omitted = empty | missing
+
+    def hidden(path: Path) -> bool:
+        return str(path).startswith(prefixes) or any(path.is_relative_to(item) for item in omitted)
+
+    for path in exposed:
+        if hidden(path):
+            raise Fault("scope_unsupported", f"A restricted session hides {path}. Move it.", effect="known_no_effect")
     for directory in list(directories):
         directories.update(parent for parent in directory.parents if parent.is_relative_to(home) and parent != Path("/"))
         while (not directory.is_relative_to(home) and directory.parent != Path("/")
                and os.access(directory.parent, os.W_OK | os.X_OK, effective_ids=True)):
             directory = directory.parent  # This user can rename what it holds.
             directories.add(directory)
+    # A link may lead into a hidden entry. Never mount a snapshot back inside it.
+    directories = {path for path in directories if not hidden(path)}
     found = []
     for directory in sorted(directories, key=lambda path: path.parts):  # Parents first.
+        found += ["--tmpfs", str(directory)]
+        entries = []
         try:
             with os.scandir(directory) as listing:
-                entries = sorted(listing, key=lambda entry: entry.name)
+                for entry in listing:
+                    path = Path(entry.path)
+                    if entry.path.startswith(prefixes) or path in omitted or path in directories:
+                        continue  # Hidden, or its own snapshot.
+                    entries.append(entry)
+                    _check_size(account, len(found) + 3 * len(entries))
         except OSError as error:
             raise Fault("scope_unsupported", f"{directory} cannot be listed, so a restricted session cannot hide "
                         "what it holds. Make it readable.", effect="known_no_effect") from error
-        found += ["--tmpfs", str(directory)]
-        for entry in entries:
-            if Path(entry.path) in directories:
-                continue  # Its own snapshot.
-            prefixes, empty = names.get(directory, ((), ()))
-            if entry.name in empty or any(entry.name.startswith(name) for name in prefixes):
-                needed = next((path for path in exposed if path.is_relative_to(entry.path)), None)
-                if needed:
-                    raise Fault("scope_unsupported", (f"A restricted session hides {needed}" if needed == Path(entry.path)
-                                else f"{needed} lies in {entry.path}, which a restricted session hides") + ". Move it.",
-                                effect="known_no_effect")
-                continue
+        for entry in sorted(entries, key=lambda entry: entry.name):
             # An entry the host removes meanwhile is just not there.
             found += (["--symlink", os.readlink(entry.path), entry.path] if entry.is_symlink()
                       else ["--ro-bind-try", entry.path, entry.path])
-        found += [item for name in sorted(names.get(directory, ((), ()))[1]) for item in ("--dir", str(directory / name))]
+        for path in sorted(empty):
+            if path.parent == directory and not str(path).startswith(prefixes):
+                found += ["--dir", str(path)]
     # Read-only once every mount point in them is made.
     return found + [item for directory in sorted(directories) for item in ("--remount-ro", str(directory))], covered
 
@@ -305,18 +323,21 @@ def arguments(*, account: Path, home: Path, roots: dict[Path, list[Path]], hidde
     python = [Path(os.path.realpath(item)) for item in (sys.prefix, sys.base_prefix, *sys.path) if os.path.isdir(item)]
     exposed = dict.fromkeys(python, "--ro-bind") | {client: "--ro-bind", private: "--bind", home: "--bind"}
     exposed |= dict.fromkeys(routing, "--ro-bind")
-    snapshot, covered = snapshots(account, [Path(os.path.realpath(path)) for path in (*exposed, *roots)])
+    required = [Path(os.path.realpath(path)) for path in (*exposed, *roots)]
+    snapshot, covered = snapshots(account, required)
     found += snapshot
+    # A later bind of an ancestor would replace the snapshot with the host's live directory.
+    for path in required:
+        if any(target.is_relative_to(path) for target in covered):
+            raise Fault("scope_unsupported", f"A restricted session cannot mount {path} because it contains a hidden "
+                        "path. Move it or remove the link to it.", effect="known_no_effect")
     for path in sorted(exposed):
         if path.is_relative_to("/tmp") or path.is_relative_to("/run"):
             found += [exposed[path], str(path), str(path)]
     found += _masks([*(path for path in hidden if path not in covered), private.parent], exposed)
     for path in (home, *roots):
         found += ["--bind", str(path), str(path)]
-    if len(found) > MAX_ARGUMENTS - MAX_PROTECTION:
-        raise Fault("scope_unsupported", f"{account}, or a directory that holds one of its denied areas, holds too "
-                    "many entries for a restricted session to hide them. Move some entries into a directory.",
-                    effect="known_no_effect")
+    _check_size(account, len(found))
     return found + protection(roots)
 
 
@@ -346,11 +367,19 @@ def foreign(instance: list[tuple[str, str, str]], arguments: list[str], *machine
     against the arguments. Each bind that cannot be missing is there, its source at its destination; and
     nothing is there more often than the binds, the machine's mounts below their sources and the devices
     bubblewrap puts in /dev account for. machine is the machine's mounts before and after the instance
-    started, since they change. Only devices the machine still has afterwards are counted: one it unmounted
-    meanwhile frees its number for a filesystem the instance makes, such as a tmpfs.
+    started, since they change. A filesystem the instance creates can reuse the device number of one
+    unmounted in the meantime, but only at its own mount point and with its own root.
     """
-    binds, tried = ([(arguments[index + 1], arguments[index + 2]) for index, item in enumerate(arguments)
-                     if item in kinds] for kinds in (("--bind", "--ro-bind", "--dev-bind"), ("--ro-bind-try",)))
+    binds, tried = [], []
+    private = {"/", "/dev/pts", "/dev/shm"}
+    items = iter(arguments)
+    for option in items:
+        if option == "--symlink":
+            next(items)  # Link text may itself be an option. All mount paths are absolute.
+        elif option in ("--tmpfs", "--proc", "--dev"):
+            private.add(next(items))
+        elif option in ("--bind", "--ro-bind", "--dev-bind", "--ro-bind-try"):
+            (tried if option == "--ro-bind-try" else binds).append((next(items), next(items)))
     nodes = [(f"/dev/{name}",) * 2 for name in ("null", "zero", "full", "random", "urandom", "tty")]
     asked, most = [], []
     for mounts in machine:
@@ -361,8 +390,10 @@ def foreign(instance: list[tuple[str, str, str]], arguments: list[str], *machine
             below = source.rstrip("/") + "/"
             most[-1].update((point.rstrip("/") + "/" + inner[len(below):], device, root)
                             for inner, device, root in mounts if inner.startswith(below))
-    devices = {mount[1] for mount in machine[-1]}
-    found = collections.Counter(mount for mount in instance if mount[1] in devices)
+    devices = {mount[1] for mounts in machine for mount in mounts}
+    removed = devices - {mount[1] for mount in machine[-1]}
+    found = collections.Counter((point, device, root) for point, device, root in instance if device in devices
+                                and not (device in removed and point in private and root == "/"))
     return sorted({mount[0] for mount, count in found.items() if count > max(expected[mount] for expected in most)}
                   | {mount[0] for expected in asked for mount in expected
                      if found[mount] < min(other[mount] for other in asked)})

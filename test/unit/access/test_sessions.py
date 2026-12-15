@@ -35,6 +35,24 @@ class RequestTests(unittest.TestCase):
     def parse(self, value):
         return sessions.parse(json.dumps(value).encode())
 
+    def assert_invalid(self, value):
+        with self.assertRaises(Fault) as caught:
+            self.parse(value)
+        self.assertEqual((caught.exception.code, caught.exception.effect), ("request_invalid", "known_no_effect"))
+
+    def test_protocol_4_session_vectors(self):
+        vectors = json.loads((Path(__file__).parents[2] / "vectors/session.json").read_text(encoding="utf-8"))
+        for name, omitted in (("exec", {"folders": None, "home": None, "team": False, "terminal": None}),
+                              ("workspace_shell", {"command": None})):
+            with self.subTest(case=name):
+                wire = vectors[name]
+                defaults = omitted | {"github": None, "huggingface": None}
+                self.assertFalse(wire.keys() & defaults.keys())
+                self.assertEqual(self.parse(wire).model_dump(), wire | defaults)
+        for name in ("missing_command", "folders_on_full_access", "wrong_protocol"):
+            with self.subTest(case=name):
+                self.assert_invalid(vectors["invalid"][name])
+
     def test_a_valid_request_is_typed_and_bounded(self):
         request = self.parse(VALID | {"terminal": {"term": "xterm-256color"}, "environment": {"LANG": "en_US.UTF-8"}})
         self.assertEqual((request.kind, request.terminal.term, request.environment), ("exec", "xterm-256color",
@@ -61,9 +79,7 @@ class RequestTests(unittest.TestCase):
                                                              "100.64.0.2  52144 100.64.0.1 22", "100.64.0.2 -1 100.64.0.1 22",
                                                              "fe80::2%eth0 52144 fe80::1 22"))):
             with self.subTest(change=change):
-                with self.assertRaises(Fault) as caught:
-                    self.parse(VALID | change)
-                self.assertEqual((caught.exception.code, caught.exception.effect), ("request_invalid", "known_no_effect"))
+                self.assert_invalid(VALID | change)
         with self.assertRaises(Fault):
             sessions.parse(b" " * (sessions.MAX_REQUEST + 1))
 

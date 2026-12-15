@@ -67,7 +67,8 @@ def require_clean(root: Path) -> None:
 
 def inventory(root: Path) -> set[str]:
     names = set(filter(None, git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0")))
-    return {name for name in names if (root / name).exists() and not name.startswith(DEVICE_PATHS)}
+    return {name for name in names if (root / name).exists()
+            and (not name.startswith(DEVICE_PATHS) or name == "test/vectors/session.json")}
 
 
 def candidate_digest(root: Path, files: set[str]) -> str:

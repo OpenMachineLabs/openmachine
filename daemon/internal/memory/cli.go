@@ -67,13 +67,6 @@ var (
 	release  = regexp.MustCompile(`^[0-9A-Za-z.+-]{1,32}$`)
 )
 
-func realHome(home string) string {
-	if real, err := filepath.EvalSymlinks(home); err == nil {
-		return real
-	}
-	return home
-}
-
 // Main runs om memory in the folder dir on the store in home, and returns its exit status: 0;
 // 1 with one line on stderr and nothing written; 2 with the usage for a command line it does
 // not have. self is the name om was started by, which the commands it prints start with, as
@@ -138,7 +131,7 @@ func Main(self, home, dir, tool, version string, args []string, stdin io.Reader,
 	c.by = "om_tool: " + quote(tool) + "\nom_version: " + quote(version) + "\n"
 	// The store's folder is chosen here and nowhere else: a temporary folder's own, but for a
 	// person's view, setup, sync, export and import, and the export the person's other machines run.
-	c.root = filepath.Join(home, ".openmachine", "memory")
+	c.root = storeRoot(home)
 	if len(args) > 0 && c.place.key != "" && !oneOf("view|setup|sync|export|import", args[0]) {
 		c.root = filepath.Join(home, ".openmachine", "scratch", c.place.key)
 	}
@@ -246,7 +239,14 @@ func (c *command) run(args []string) error {
 	case command == "group" && has(-2, nil, "also", "new-name", "author", "reason") && !(words[0] == "alone" && *also):
 		return c.group(words[0], words[1:], *also, o.newNames, *author, *why)
 	case command == "setup" && has(0, nil, "remove", "status") && !(*remove && *status):
-		return c.setup(*remove, *status)
+		var result error
+		Setup(c.started, c.home, *remove, *status, func(agent, state, path string) {
+			fmt.Fprintf(c.stdout, "%s\t%s\t%s\n", agent, state, oneLine(path))
+		}, func(err error) {
+			fmt.Fprintln(c.stderr, "om:", err)
+			result = errSaid
+		})
+		return result
 	case command == "sync" && (has(0, nil) || has(1, nil, "remove") && (words[0] == "on" && !*remove || words[0] == "off")):
 		return c.sync(words, *remove)
 	case command == "export" && has(0, nil):
