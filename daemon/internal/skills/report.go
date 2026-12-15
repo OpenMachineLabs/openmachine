@@ -271,11 +271,17 @@ type wireReport struct {
 // until a command changes it. An entry the account synced with this device is the team's,
 // since a device never changes account, and is not marked; nor is a lock recover made, on
 // the pass that finds its team unknown.
+//
+// Unless the lease is a person's, the report leaves those entries out: their names, versions
+// and findings stay here. One the team has a skill of the same name for is told as a
+// conflict, by its key alone.
 func (s *Sync) Prepare(daily bool) (*Report, error) {
 	c := s.command()
+	person := false // the lease is a person's
 	links, err := c.commit(func(l *lock) error {
 		s.tidy(l)
 		if team, ok := s.m.Team(); ok {
+			person = team == ""
 			if team != "" && team != l.Team && (l.Recovered == nil || l.Team != "") {
 				for _, e := range l.Skills {
 					if !s.mine(e) {
@@ -301,12 +307,34 @@ func (s *Sync) Prepare(daily bool) (*Report, error) {
 	}
 	s.queued = nil
 	r := &Report{lock: l, offered: map[string]*string{}}
-	body := wireReport{V: 1, Git: gitFine(s.sys), Skills: []wireEntry{}, Staged: c.stagedVersions(), Proposals: []map[string]any{}, Imports: []map[string]any{}}
-	keys := l.order()
+	// The versions only entries here before the team are told of stay out of staged too.
+	withheld := map[string]bool{}
+	if !person {
+		for _, e := range l.Skills {
+			if joined(e) {
+				for _, digest := range versionsOf(e) {
+					withheld[digest] = true
+				}
+			}
+		}
+		for _, e := range l.Skills {
+			if !joined(e) {
+				for _, digest := range versionsOf(e) {
+					delete(withheld, digest)
+				}
+			}
+		}
+	}
+	body := wireReport{V: 1, Git: gitFine(s.sys), Skills: []wireEntry{}, Staged: c.stagedVersions(withheld), Proposals: []map[string]any{}, Imports: []map[string]any{}}
+	keys := l.order(!person)
 	keys = keys[:min(len(keys), reportLimit)]
 	for _, k := range keys {
 		name, _ := keyed(k)
 		e := l.Skills[k]
+		if !person && joined(e) {
+			body.Skills = append(body.Skills, wireEntry{Key: k, State: "conflict", Held: []string{}})
+			continue
+		}
 		w := wireEntry{Key: k, Digest: e.Digest, Own: s.mine(e) && e.Pin != nil, Off: e.Off, Held: heldVersions(e)}
 		w.State, w.Detail = s.state(c, l, name, e, links[name])
 		if e.Review != nil {
@@ -346,7 +374,7 @@ func (s *Sync) Prepare(daily bool) (*Report, error) {
 		}
 	}
 	for _, p := range l.Proposals {
-		if !slices.Contains(keys, p.Key) && l.Skills[p.Key] != nil {
+		if !slices.Contains(keys, p.Key) && l.Skills[p.Key] != nil || !person && joined(l.Skills[p.Key]) {
 			continue
 		}
 		if w := s.proposal(c, l, p); w != nil && fits(w) {
@@ -432,9 +460,27 @@ func heldVersions(e *entry) []string {
 	return held
 }
 
-// stagedVersions are the versions in .staged, which this machine can serve too: the last
-// staged first.
-func (s *store) stagedVersions() []string {
+// versionsOf are the versions of e the lock names.
+func versionsOf(e *entry) []string {
+	var digests []string
+	if e.Digest != nil {
+		digests = append(digests, *e.Digest)
+	}
+	if e.Review != nil {
+		digests = append(digests, e.Review.Digest)
+	}
+	if e.Found != nil {
+		digests = append(digests, e.Found.Digest)
+	}
+	for _, k := range e.Versions {
+		digests = append(digests, k.Digest)
+	}
+	return digests
+}
+
+// stagedVersions are the versions in .staged, which this machine can serve too, but for
+// those withheld: the last staged first.
+func (s *store) stagedVersions(withheld map[string]bool) []string {
 	entries, _ := os.ReadDir(filepath.Join(s.scoped(), ".staged"))
 	at := map[string]time.Time{}
 	for _, e := range entries {
@@ -445,7 +491,7 @@ func (s *store) stagedVersions() []string {
 	slices.SortStableFunc(entries, func(a, b os.DirEntry) int { return at[b.Name()].Compare(at[a.Name()]) })
 	staged := []string{}
 	for _, e := range entries {
-		if digest := "sha256:" + e.Name(); digestForm.MatchString(digest) && len(staged) < maxStaged {
+		if digest := "sha256:" + e.Name(); digestForm.MatchString(digest) && !withheld[digest] && len(staged) < maxStaged {
 			if inside, _ := os.ReadDir(filepath.Join(s.scoped(), ".staged", e.Name())); len(inside) > 0 {
 				staged = append(staged, digest)
 			}

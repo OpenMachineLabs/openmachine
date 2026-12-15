@@ -334,9 +334,11 @@ func TestSkillsJoiningATeam(t *testing.T) {
 	// Keep a background pass from rewriting the lock between preview and confirmation.
 	a.halt()
 	a.write("src/held/SKILL.md", skMD("held", skFinding1))
-	a.ok("", "add", a.path("src/held"), "--yes", "--version", a.version(a.ok("", "add", a.path("src/held"))))
+	held := a.version(a.ok("", "add", a.path("src/held")))
+	a.ok("", "add", a.path("src/held"), "--yes", "--version", held)
 	a.write("src/pdf/SKILL.md", skMD("pdf", skFinding1))
-	a.ok("", "add", a.path("src/pdf"), "--yes", "--version", a.version(a.ok("", "add", a.path("src/pdf"))))
+	pdf2 := a.version(a.ok("", "add", a.path("src/pdf")))
+	a.ok("", "add", a.path("src/pdf"), "--yes", "--version", pdf2)
 	a.start()
 	n.settle()
 	a.says("held", "waiting for review in the Console")
@@ -351,6 +353,17 @@ func TestSkillsJoiningATeam(t *testing.T) {
 	if n.cloud.offers("dev_9", "pdf", 0) != 0 || b.lock().Team != "lab" || !b.has("pdf", pdf) {
 		t.Fatalf("B after joining:\n%s", b.tree())
 	}
+	// None of their names or versions reaches the team, from the first report on.
+	private := []string{"personal/pdf", "personal/held", pdf[len("sha256:"):], held, pdf2}
+	n.cloud.set(func() {
+		for _, sent := range n.cloud.machine("dev_9").sent {
+			for _, word := range private {
+				if strings.Contains(string(sent), word) {
+					t.Errorf("B reported %s to the team:\n%s", word, sent)
+				}
+			}
+		}
+	})
 	b.says("pdf", "active", "not synced: here before this machine joined the team")
 	// Nobody reviews what the team is never offered.
 	if line := b.line("held"); !strings.Contains(line, "  not synced: here before this machine joined the team  ") || strings.Contains(line, "review") {
@@ -384,9 +397,17 @@ func TestSkillsJoiningATeam(t *testing.T) {
 	n.settle()
 	n.cloud.target("pdf", "*")
 	n.settle()
-	if e := n.cloud.last("dev_9", "pdf"); e == nil || e.State != "conflict" || !b.has("pdf", pdf) {
+	if e := n.cloud.last("dev_9", "pdf"); e == nil || e.State != "conflict" || e.Digest != nil || e.Own || e.Off || !scNull(e.Detail) || len(e.Held) != 0 ||
+		e.Review != nil || e.Found != nil || e.Newer != nil || e.Offer != nil || !b.has("pdf", pdf) {
 		t.Fatalf("B reported pdf as %+v:\n%s", e, b.tree())
 	}
+	n.cloud.set(func() {
+		m := n.cloud.machine("dev_9")
+		if last := string(m.sent[len(m.sent)-1]); strings.Contains(last, "personal/held") || strings.Contains(last, pdf[len("sha256:"):]) ||
+			strings.Contains(last, held) || strings.Contains(last, pdf2) {
+			t.Errorf("B's report with the conflict:\n%s", last)
+		}
+	})
 	n.cloud.remove("pdf")
 	n.settle()
 	b.says("pdf", "not synced: here before this machine joined the team")
