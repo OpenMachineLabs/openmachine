@@ -192,9 +192,6 @@ func (r sessionRoutes) configure(s *session, adm *admission, req *launch.Request
 				defer c.d.mu.Unlock()
 				return access.Allows(c.d.applied, b.Source, "github")
 			}})
-		if s.endGitHub != nil {
-			s.endGitHub() // an earlier request of this channel that did not start its command
-		}
 		s.endGitHub = end
 		req.GitHub = &launch.GitHub{Environment: r.github.Environment(capability), Client: r.client}
 	}

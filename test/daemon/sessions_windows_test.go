@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -465,50 +464,6 @@ func startWindows(t *testing.T) *sessions {
 	}
 	waitFor(t, time.Minute, "om's request to the Hub", asked.Load)
 	return h
-}
-
-// dial connects to target.om as the client's ssh does, through the client's daemon.
-func (h *sessions) dial(t *testing.T) *ssh.Client {
-	ours, theirs := net.Pipe()
-	go func() {
-		daemon.Proxy(daemon.StateDir(h.client), "target.om", theirs, theirs)
-		theirs.Close()
-	}()
-	c, chans, reqs, err := ssh.NewClientConn(ours, "target.om", &ssh.ClientConfig{User: h.core.Login, HostKeyCallback: ssh.InsecureIgnoreHostKey()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	client := ssh.NewClient(c, chans, reqs)
-	t.Cleanup(func() { client.Close() })
-	return client
-}
-
-// channel opens a session channel, and returns it and what its command exits with, -1 for no exit status.
-func channel(t *testing.T, c *ssh.Client) (ssh.Channel, <-chan int) {
-	ch, reqs, err := c.OpenChannel("session", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	status := make(chan int, 1)
-	go func() {
-		code := -1
-		for r := range reqs {
-			var p struct{ Status uint32 }
-			if r.Type == "exit-status" && ssh.Unmarshal(r.Payload, &p) == nil {
-				code = int(p.Status)
-			}
-		}
-		status <- code
-	}()
-	return ch, status
-}
-
-// send sends the channel request name with payload, which the target must accept.
-func send(t *testing.T, ch ssh.Channel, name string, payload []byte) {
-	t.Helper()
-	if ok, err := ch.SendRequest(name, true, payload); !ok || err != nil {
-		t.Fatalf("%s answered %v, %v", name, ok, err)
-	}
 }
 
 // terminal is an interactive shell on the target, on a connection of its own.
