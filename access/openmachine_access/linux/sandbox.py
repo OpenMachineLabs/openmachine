@@ -125,8 +125,11 @@ def snapshots(account: Path, exposed: list[Path], control: list[Path],
             # A second link in a live directory can change after the snapshot.
             dest = os.path.realpath(link)
             pinned[str(link)] = dest if os.path.isabs(os.readlink(link)) else os.path.relpath(dest, link.parent)
-        for target in dict.fromkeys((Path(os.path.realpath(path.parent)) / path.name, Path(os.path.realpath(path)),
-                                     *sorted(links))):
+        targets = [Path(os.path.realpath(path.parent)) / path.name, Path(os.path.realpath(path)), *sorted(links)]
+        # Resolving a wildcard itself misses the physical destination of each linked host key.
+        if owner == "system" and "*" in path.name:
+            targets.extend(Path(os.path.realpath(item)) for item in glob.glob(str(path)) if os.path.islink(item))
+        for target in dict.fromkeys(targets):
             if any(target.is_relative_to(own) for own in OWN):
                 continue
             directory, name = target.parent, target.name
@@ -134,15 +137,14 @@ def snapshots(account: Path, exposed: list[Path], control: list[Path],
                 directory, name = directory.parent, directory.name
             if not stat.S_ISDIR(directory.lstat().st_mode):
                 directory, name = directory.parent, directory.name  # The host can replace it with a directory.
-            if owner != "home" and not directory.is_relative_to(home) and (
-                    directory == Path("/") or not _replaceable(directory)):
-                continue  # The root, or nor can this user's processes replace it: _masks hides it.
-            if directory == Path("/") or _system(directory, home, system):
+            if owner != "home" and (directory == Path("/") or
+                                    not directory.is_relative_to(home) and not _replaceable(directory)):
+                continue  # Leave the root and non-replaceable directories to _masks.
+            if owner == "home" and (directory == Path("/") or _system(directory, home, system)):
                 if not os.access(directory, os.W_OK | os.X_OK, effective_ids=True):
-                    continue  # Nor can this user's processes replace it: _masks hides it.
-                if owner == "home":
-                    raise Fault("scope_unsupported", f"A restricted session cannot hide {target} while {directory} is "
-                                "a system directory. Move it, or remove the link that leads there.", effect="known_no_effect")
+                    continue
+                raise Fault("scope_unsupported", f"A restricted session cannot hide {target} while {directory} is "
+                            "a system directory. Move it, or remove the link that leads there.", effect="known_no_effect")
             directories.add(directory)  # A link's directory holds it as it is.
             if target not in links:
                 covered.append(target)
@@ -157,8 +159,11 @@ def snapshots(account: Path, exposed: list[Path], control: list[Path],
                 elif directory != target.parent:
                     missing.add(directory / name)
                 else:
-                    patterns.add((directory, f"*{name}*"))
-                    covered += [Path(item) for item in glob.glob(str(target))]
+                    # Only the configured name is a pattern. A link's destination is literal.
+                    pattern = name if name == path.name else glob.escape(name)
+                    patterns.add((directory, f"*{pattern}*"))
+                    if "*" in pattern:
+                        covered.extend(directory.glob(pattern))
     prefixes = tuple(files)
     omitted = empty | missing
 

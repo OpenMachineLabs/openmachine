@@ -364,6 +364,11 @@ class SandboxArgumentTests(unittest.TestCase):
         for path in (etc / "ssh", etc / "sudoers.d", etc / "security", self.root / "home"):
             path.mkdir(parents=True)
         (etc / "sudoers.d/admins").write_text("x\n")
+        keys = self.root / "keys"
+        keys.mkdir()
+        (keys / "host[1]").write_text("secret")
+        (keys / "host1").write_text("ordinary")
+        (etc / "ssh/ssh_host_link_key").symlink_to(keys / "host[1]")
         for name in ("shadow", "shadow-", "shadow+", "shadow.lock", "gshadow", "gshadow-", "nshadow", ".#shadowAb12Cd", ".pwd.lock",
                      ".pwdA1b2C3", "sudoers", "sudoers.tmp", "sudoers.dpkg-old", ".sudoers.tmp.swp", ".ansible_tmpAb12sudoers",
                      "passwd", "hosts", "ssh/ssh_host_ed25519_key", "ssh/ssh_host_ed25519_key.pub",
@@ -383,6 +388,9 @@ class SandboxArgumentTests(unittest.TestCase):
         self.assertFalse([item for item in found if item.startswith(f"{etc}/") and ("shadow" in item or ".pwd" in item
                           or "sudoers" in item and item != str(etc / "sudoers.d") or "ssh_host" in item or "passwd" in item
                           and item != str(etc / "passwd"))])
+        self.assertIn(keys / "host[1]", covered)
+        self.assertNotIn(str(keys / "host[1]"), found)
+        self.assertIn(str(keys / "host1"), pairs(found, "--ro-bind-try"))
         # No mask over what the snapshot hides, which bubblewrap could not make in it.
         self.assertTrue({etc / "shadow", etc / "ssh/ssh_host_ed25519_key", etc / "security/opasswd"} <= set(covered))
         # Where there is none yet, as before openssh-server is installed, the name of what would hold them.

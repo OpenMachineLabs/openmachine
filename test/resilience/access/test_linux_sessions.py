@@ -376,7 +376,7 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
             # Empty, and what is beside them stays.
             self.assertIn("kept\nconfig= openmachine= openmachine-om= openmachine-connector=\n", out)
 
-    @unittest.skipUnless(os.getuid() == 0, "requires root")
+    @unittest.skipUnless(sys.platform == "linux" and os.getuid() == 0, "requires root")
     def test_system_secrets_the_host_adds_or_replaces_stay_hidden_from_root_sessions(self):
         """As shadow-utils, pam_unix and systemd save through a copy, and ssh-keygen -A makes host keys later."""
         # Where root can replace them, as in /etc. In the account home, so that no snapshot reaches the user's
@@ -387,12 +387,17 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
         # With a backup, and a copy that systemd-sysusers has yet to rename over the name.
         for name in ("shadow", "shadow-", ".#shadowAb12Cd", "sudoers", "ssh/ssh_host_rsa_key", "security/opasswd"):
             (etc / name).write_text("SECRET-0\n")
+        # A host key may be a symlink. Its physical file needs the same protection across saves.
+        keys = self.account / "keys"
+        keys.mkdir()
+        (keys / "host[1]").write_text("SECRET-0\n")
+        (etc / "ssh/ssh_host_link_key").symlink_to(keys / "host[1]")
         for name in ("passwd", "ssh/sshd_config"):
             (etc / name).write_text("kept\n")
         files = [str(etc / item) for item in ("shadow", "gshadow", ".pwd", "sudoers", "ssh/ssh_host_*_key", "security/opasswd")]
         self.prelude += ("from openmachine_access.linux import sandbox as _b\n"
                          f"_b.SYSTEM_FILES = {tuple(files)!r}\n_b.SYSTEM_DENIED = (*_b.SYSTEM_FILES, {str(etc / 'sudoers.d')!r})\n")
-        reads = (f"cat {etc}/* {etc}/.[!.]* {etc}/sudoers.d/* {etc}/ssh/* {etc}/security/*; "
+        reads = (f"cat {etc}/* {etc}/.[!.]* {etc}/sudoers.d/* {etc}/ssh/* {etc}/security/* {keys}/*; "
                  f"echo sudoers.d=$(ls -A {etc}/sudoers.d) ssh=$(ls -A {etc}/ssh) security=$(ls -A {etc}/security)")
         lifetime = self.lifetime()
         running, reply = self.start(self.request(lifetime, "workspace", "exec", (
@@ -400,6 +405,8 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
         self.assertEqual(reply["status"], "admitted", reply)
         # Saved through a copy renamed over the name, with a backup; made later; and a key made where there was none.
         os.replace(etc / ".#shadowAb12Cd", etc / "shadow")
+        (keys / "save").write_text("SECRET-1\n")
+        (keys / "save").replace(keys / "host[1]")
         for copy, name in (("shadow+", "shadow"), ("nshadow", "shadow"), (".pwdA1b2C3", "shadow"), ("gshadow+", "gshadow"),
                            ("sudoers.tmp", "sudoers"), ("ssh/ssh_host_rsa_key.Ab12Cd34Ef", "ssh/ssh_host_rsa_key"),
                            ("ssh/ssh_host_ed25519_key.Ab12Cd34Ef", "ssh/ssh_host_ed25519_key"),
