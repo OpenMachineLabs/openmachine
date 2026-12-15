@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/host"
+
 	"github.com/OpenMachineLabs/openmachine/connector"
 )
 
@@ -104,7 +106,7 @@ func (d *daemon) alias() string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.applied != nil && d.applied.Machine != nil {
-		return clean(d.applied.Machine.Name)
+		return host.PlainText(d.applied.Machine.Name)
 	}
 	return "<name>"
 }

@@ -1,4 +1,4 @@
-package daemon
+package host
 
 import (
 	"bytes"
@@ -82,7 +82,7 @@ func Screen(args []string, stdout, stderr *os.File) int {
 	default:
 		return usage()
 	}
-	var chords [][]keyInput
+	var chords [][]KeyInput
 	if command == "key" {
 		for _, k := range args[1:] {
 			in, err := ParseKeys(k)
@@ -120,7 +120,7 @@ func Screen(args []string, stdout, stderr *os.File) int {
 		fmt.Fprintln(w, "ID\tPID\tPROGRAM\tSIZE\tTITLE")
 		for _, h := range topWindows() {
 			r := rect(h)
-			fmt.Fprintf(w, "%d\t%d\t%s\t%dx%d\t%s\n", h, pid(h), program(pid(h)), r.Right-r.Left, r.Bottom-r.Top, clean(title(h)))
+			fmt.Fprintf(w, "%d\t%d\t%s\t%dx%d\t%s\n", h, pid(h), program(pid(h)), r.Right-r.Left, r.Bottom-r.Top, PlainText(title(h)))
 		}
 		w.Flush()
 		return 0
@@ -433,7 +433,7 @@ func front(top windows.HWND) bool {
 		return true
 	}
 	const f24, up = 0x87, 0x0002
-	send([]keyInput{{typ: 1, vk: f24}, {typ: 1, vk: f24, flags: up}})
+	send([]KeyInput{{typ: 1, vk: f24}, {typ: 1, vk: f24, flags: up}})
 	setForegroundWindow.Call(uintptr(top))
 	for range 20 {
 		if iconic, _, _ := isIconic.Call(uintptr(top)); iconic == 0 && inFront(top) { // restored, as ShowWindowAsync does not wait
@@ -507,8 +507,8 @@ func pushButton(b windows.HWND) bool {
 	return false
 }
 
-// keyInput and mouseInput are SendInput's INPUT on 64-bit Windows, of 40 bytes.
-type keyInput struct {
+// KeyInput and mouseInput are SendInput's INPUT on 64-bit Windows, of 40 bytes.
+type KeyInput struct {
 	typ         uint32
 	_           uint32
 	vk, scan    uint16
@@ -544,7 +544,7 @@ func click() error {
 }
 
 // send gives Windows the inputs in one SendInput.
-func send[T keyInput | mouseInput](in []T) error {
+func send[T KeyInput | mouseInput](in []T) error {
 	if len(in) == 0 {
 		return nil // such as type of ""
 	}
@@ -565,7 +565,7 @@ var (
 
 // ParseKeys reads a key such as enter, f5, a or ctrl+shift+s as the inputs
 // that press and release it.
-func ParseKeys(name string) ([]keyInput, error) {
+func ParseKeys(name string) ([]KeyInput, error) {
 	parts := strings.Split(strings.ToLower(name), "+")
 	var held []uint16
 	for _, m := range parts[:len(parts)-1] {
@@ -591,29 +591,29 @@ func ParseKeys(name string) ([]keyInput, error) {
 	}
 	held = append(held, vk)
 	const extendedKey, up = 0x0001, 0x0002
-	in := make([]keyInput, 2*len(held))
+	in := make([]KeyInput, 2*len(held))
 	for i, vk := range held {
 		var flags uint32
 		if extended[vk] {
 			flags = extendedKey
 		}
-		in[i], in[len(in)-1-i] = keyInput{typ: 1, vk: vk, flags: flags}, keyInput{typ: 1, vk: vk, flags: flags | up}
+		in[i], in[len(in)-1-i] = KeyInput{typ: 1, vk: vk, flags: flags}, KeyInput{typ: 1, vk: vk, flags: flags | up}
 	}
 	return in, nil
 }
 
 // typed is the inputs that type text as Unicode characters, a new line as
 // enter.
-func typed(text string) []keyInput {
+func typed(text string) []KeyInput {
 	const unicode, up, enter = 0x0004, 0x0002, 0x0D
-	var in []keyInput
+	var in []KeyInput
 	for _, u := range windows.StringToUTF16(strings.ReplaceAll(text, "\r\n", "\n")) {
 		switch u {
 		case 0:
 		case '\n':
-			in = append(in, keyInput{typ: 1, vk: enter}, keyInput{typ: 1, vk: enter, flags: up})
+			in = append(in, KeyInput{typ: 1, vk: enter}, KeyInput{typ: 1, vk: enter, flags: up})
 		default:
-			in = append(in, keyInput{typ: 1, scan: u, flags: unicode}, keyInput{typ: 1, scan: u, flags: unicode | up})
+			in = append(in, KeyInput{typ: 1, scan: u, flags: unicode}, KeyInput{typ: 1, scan: u, flags: unicode | up})
 		}
 	}
 	return in

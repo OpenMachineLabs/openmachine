@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/host"
+
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/rules"
 )
 
@@ -137,7 +139,7 @@ func (p *Approval) of(alias string) string {
 // name is empty once cleaned, is none, and any field it does not know is ignored.
 func (m message) lease() (Lease, error) {
 	l := Lease{Epoch: m.Epoch, Revision: m.Revision}
-	if json.Unmarshal(m.Machine, &l.Machine) != nil || l.Machine != nil && clean(l.Machine.Name) == "" {
+	if json.Unmarshal(m.Machine, &l.Machine) != nil || l.Machine != nil && host.PlainText(l.Machine.Name) == "" {
 		l.Machine = nil
 	}
 	if len(m.Target) > 0 {

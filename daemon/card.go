@@ -3,8 +3,9 @@ package daemon
 import (
 	"fmt"
 	"strings"
-	"unicode"
 	"unicode/utf8"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/host"
 )
 
 // Card is what a person who opens a terminal on this machine reads first: the
@@ -16,18 +17,18 @@ import (
 // not a plain https address is left out, and a name that cleaning leaves empty
 // gives "".
 func Card(m *Machine, mode string, folders []string, recorded bool, system, term string, cols int) string {
-	name := clean(m.Name)
+	name := host.PlainText(m.Name)
 	if name == "" {
 		return ""
 	}
 	owner, readers := "Personal", "the owner"
 	if m.Team != nil {
-		owner, readers = clean(*m.Team), "team admins"
+		owner, readers = host.PlainText(*m.Team), "team admins"
 	}
 	permission := map[string]string{"read_only": "Read only", "full_access": "Full access"}[mode]
 	folder := ""
 	if mode == "workspace" {
-		folder = clean(folders[0])
+		folder = host.PlainText(folders[0])
 		permission = "Workspace · " + folder
 		if n := len(folders) - 1; n > 0 {
 			permission += fmt.Sprintf(" and %d more", n)
@@ -97,15 +98,4 @@ func Card(m *Machine, mode string, folders []string, recorded bool, system, term
 	}
 	line()
 	return b.String()
-}
-
-// clean drops s's control and format characters, which include the
-// bidirectional overrides, and changes nothing else.
-func clean(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
-			return -1
-		}
-		return r
-	}, s)
 }

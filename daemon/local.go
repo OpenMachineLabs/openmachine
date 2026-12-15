@@ -25,6 +25,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/host"
+
 	"golang.org/x/crypto/ssh"
 )
 
@@ -342,8 +344,8 @@ func PeerUID(proc []byte, peer, local netip.AddrPort) (uint32, bool) {
 		if len(f) < 8 {
 			continue
 		}
-		from, ok := procAddr(f[1])
-		to, tok := procAddr(f[2])
+		from, ok := host.ProcAddr(f[1])
+		to, tok := host.ProcAddr(f[2])
 		uid, err := strconv.ParseUint(f[7], 10, 32)
 		// A socket of both families holds an IPv4 address as an IPv6 one.
 		same := func(a, b netip.AddrPort) bool { return a.Port() == b.Port() && a.Addr().Unmap() == b.Addr().Unmap() }
@@ -363,15 +365,15 @@ func own(h http.Header) {
 }
 
 func (l *Local) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	host := strings.ToLower(r.Host)
-	if host == "localhost:"+l.entry {
+	localHost := strings.ToLower(r.Host)
+	if localHost == "localhost:"+l.entry {
 		l.enter(w, r)
 		return
 	}
 	// A page answers only to its own address, so no name that resolves here reaches it.
-	at, _ := strconv.Atoi(strings.TrimPrefix(host, "127.0.0.1:"))
+	at, _ := strconv.Atoi(strings.TrimPrefix(localHost, "127.0.0.1:"))
 	page := ""
-	if host == "127.0.0.1:"+strconv.Itoa(at) && at >= l.first && at <= l.last {
+	if localHost == "127.0.0.1:"+strconv.Itoa(at) && at >= l.first && at <= l.last {
 		page = l.pageAt(at)
 	}
 	if page == "" {
@@ -380,7 +382,7 @@ func (l *Local) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	alias, port, _ := strings.Cut(page, ":")
-	origin, served := "http://"+host, strconv.Itoa(at)
+	origin, served := "http://"+localHost, strconv.Itoa(at)
 	devices := l.o.Devices()
 	key, err := l.o.Key()
 	if err != nil {
@@ -535,8 +537,8 @@ func (l *Local) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			n, _ := strconv.Atoi(port)
 			// A redirect to this port's address stays on the page.
-			if u, err := url.Parse(res.Header.Get("Location")); err == nil && u.Host != "" && here(u, n) {
-				u.Host = host
+			if u, err := url.Parse(res.Header.Get("Location")); err == nil && u.Host != "" && host.Here(u, n) {
+				u.Host = localHost
 				res.Header.Set("Location", u.String())
 			}
 			return nil

@@ -13,6 +13,8 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/host"
+
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/launch"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
@@ -368,3 +370,12 @@ func ReportBlock(event []byte) { launch.ReportBlock(event) }
 
 // LastBlock returns the latest blocked-file line for status.
 func LastBlock() string { return launch.LastBlock() }
+
+// Screen runs om screen for this Windows session.
+func Screen(args []string, stdout, stderr *os.File) int { return host.Screen(args, stdout, stderr) }
+
+// ScreenStatus describes the screen and any waiting administrator prompt.
+func ScreenStatus() (string, error) { return host.ScreenStatus() }
+
+// ParseKeys translates a chord into Windows keyboard inputs.
+func ParseKeys(name string) ([]host.KeyInput, error) { return host.ParseKeys(name) }
