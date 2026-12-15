@@ -276,18 +276,23 @@ func (s *SkillsSync) noteWaiting() {
 }
 
 // answer answers the Console's read r with one signed request, under a current lease with a
-// target: the version's files as Sync.Files gives them under the lease it goes with. Cloud
-// waits 30 seconds for it, so one that cannot go by then is not sent.
+// target: the version's files as Sync.Files gives them under the lease it goes with, sent
+// only while the lease is still of the account it was read for. Cloud waits 30 seconds for
+// it, so one that cannot go by then is not sent.
 func (s *SkillsSync) answer(ctx context.Context, r *access.SkillsRead) {
 	if lease := s.m.Lease(); lease == nil || lease.Target == nil {
 		return
 	}
+	team, known := s.team()
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if !s.spend(ctx, skillsSigned, time.Time{}) {
 		return
 	}
 	body := s.sync.Files(r.ID, r.Key, r.Version, r.File, r.Base)
+	if now, still := s.team(); now != team || still != known {
+		return
+	}
 	s.m.Post(ctx, "skills/file", "application/json", body, 1024)
 }
 

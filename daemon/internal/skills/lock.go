@@ -71,6 +71,10 @@ type entry struct {
 	Cloud    *cloud    `json:"cloud,omitempty"`    // what the account last said of this entry
 	Pin      *pin      `json:"pin,omitempty"`      // the version in use is this machine's own
 	Upstream *upstream `json:"upstream,omitempty"`
+	// Before are the versions it named while it was here before this machine joined its team,
+	// recorded when a command makes it the team's: the team's machine never gives Cloud one,
+	// nor names it, unless it is put in use again.
+	Before []string `json:"before,omitempty"`
 }
 
 // A lacked is the account's version as this machine's checks see it: staged here and not
@@ -423,13 +427,73 @@ func joined(e *entry) bool {
 	return e != nil && e.Cloud != nil && e.Cloud.Refused == "joined_team"
 }
 
+// before reports whether digest is a version e named while it was here before this machine
+// joined its team.
+func (e *entry) before(digest string) bool {
+	return slices.Contains(e.Before, digest)
+}
+
+// unjoin makes e, one a command changes, no longer refused: one here before this machine
+// joined its team becomes the team's, its pin goes, and the versions it names then but
+// digest, the one the command brings, are recorded as before.
+func (e *entry) unjoin(digest string) {
+	if joined(e) {
+		named := versionsOf(e)
+		if e.Pin != nil && e.Pin.Base != nil {
+			// The person's account's version it followed then: the team's follows none yet.
+			named = append(named, *e.Pin.Base)
+		}
+		for _, d := range named {
+			if d != digest && !e.before(d) {
+				e.Before = append(e.Before, d)
+			}
+		}
+		e.Pin = nil
+		if e.Upstream != nil {
+			// A newer version its source had then was never the team's either.
+			e.Upstream.Newer = nil
+		}
+	}
+	e.Cloud = nil
+}
+
+// apart reports whether a team's machine keeps e on this machine only: one here before it
+// joined the team, or one whose only versions, in use or held for review, are from then.
+func apart(e *entry) bool {
+	switch {
+	case joined(e):
+		return true
+	case e == nil || e.Cloud != nil && e.Cloud.Device != "":
+		// The team's account has it on a device: the team's, whatever version is in use.
+		return false
+	case e.Review != nil && !e.before(e.Review.Digest):
+		return false
+	case e.Digest != nil:
+		return e.before(*e.Digest)
+	}
+	return e.Review != nil
+}
+
+// teamVersions are the versions of e the lock names that a team's machine may give Cloud:
+// none of one here before it joined the team, and none from then of one a command made the
+// team's since.
+func teamVersions(e *entry) []string {
+	if joined(e) {
+		return nil
+	}
+	return slices.DeleteFunc(versionsOf(e), e.before)
+}
+
 // order is the lock's keys as a report takes them: the skills this machine's account has
 // confirmed first, then the rest, each by name. A team's machine leaves out those here before
 // it joined the team, but for one the team has a skill of the same name.
 func (l *lock) order() []string {
 	keys := slices.Sorted(maps.Keys(l.Skills))
 	if l.Team != "" {
-		keys = slices.DeleteFunc(keys, func(k string) bool { return joined(l.Skills[k]) && l.Skills[k].Cloud.Status == "" })
+		keys = slices.DeleteFunc(keys, func(k string) bool {
+			e := l.Skills[k]
+			return apart(e) && (e.Cloud == nil || e.Cloud.Status == "")
+		})
 	}
 	slices.SortStableFunc(keys, func(a, b string) int {
 		switch x, y := l.confirmed(l.Skills[a]), l.confirmed(l.Skills[b]); {

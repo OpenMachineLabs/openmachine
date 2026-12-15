@@ -183,6 +183,12 @@ func (s *Sync) Apply(r *Report, body []byte, fresh, daily bool) (*Outcome, error
 			st.ours = true
 		case offers[sk.Key] != "":
 			st.ours, st.offer = true, offers[sk.Key]
+		case R.Active && r.lock.Recovered != nil && r.lock.Team != "" && joined(e) && sk.Space &&
+			sk.Version != nil && e.Digest != nil && *sk.Version == *e.Digest:
+			// After recovery, only rejoin a matching version the team space can supply.
+			// Naming its ID alone cannot give the team this machine's copy.
+			v, _, waiting := s.fetch(name, *sk.Version, nil, true)
+			st.ours, st.waiting = v != nil, waiting
 		}
 		steps = append(steps, st)
 		if st.ours && R.Active && !leaving(sk.Key) {
@@ -227,6 +233,10 @@ func (s *Sync) Apply(r *Report, body []byte, fresh, daily bool) (*Outcome, error
 			if !bytes.Equal(decided(e), st.was) {
 				// A command changed it since the report: the next pass reports it as it is now.
 				continue
+			}
+			if !st.ours && st.waiting != "" {
+				// Retry recovery when the space is reachable again.
+				l.Recovered = r.lock.Recovered
 			}
 			s.settle(c, l, e, st, R.Active, now)
 		}
@@ -292,6 +302,15 @@ func (s *Sync) plan(c *command, r *Report, st *step, out *Outcome) {
 		return
 	}
 	want := *sk.Version
+	// A team's machine takes the account's version from its own store only as holds lets it
+	// give Cloud: one from before it joined the team, or the person's account left it, is the
+	// team's only as its holders or space send it, since once in use this machine gives Cloud
+	// it too. Nor is an edited copy adopted as one of those.
+	files, held := c.held(st.name, want)
+	local := r.lock.Team == "" || !held && (e == nil || !e.before(want))
+	if r.lock.Team != "" && held {
+		files, local = c.holds(r.lock)(st.name, want)
+	}
 	var v *version
 	var refused *refusal
 	if e != nil && e.Digest != nil && c.altered(st.name, *e.Digest) {
@@ -299,11 +318,11 @@ func (s *Sync) plan(c *command, r *Report, st *step, out *Outcome) {
 		files, err := readTree(c.work(st.name))
 		if err != nil {
 			return
-		} else if v, refused = check(st.name, files); refused != nil || v.digest != want {
+		} else if v, refused = check(st.name, files); refused != nil || v.digest != want || !local {
 			return
 		}
 		st.adopt = true
-	} else if files, held := c.held(st.name, want); held {
+	} else if held && local {
 		v, refused = check(st.name, files)
 	} else if sk.Holders == nil {
 		// The reply left this key's holders for a later one.
@@ -402,6 +421,10 @@ func (s *Sync) settle(c *command, l *lock, e *entry, st *step, active bool, now 
 		}
 		l.Skills[st.key] = e
 	}
+	if joined(e) {
+		// Only the recovered version verified above belongs to the team, not its history.
+		e.unjoin(*sk.Version)
+	}
 	was := e.Cloud
 	e.Cloud = &cloud{Device: s.m.Device, Version: sk.Version, Change: sk.Change, Status: sk.Status}
 	if was != nil && was.Device == s.m.Device {
@@ -483,9 +506,12 @@ func (s *Sync) leave(c *command, l *lock, k string, e *entry, keep []string, our
 		e.Cloud = &cloud{Removed: true}
 		return
 	}
+	// A version from before this machine joined its team neither moves to .staged nor stays
+	// there: with the entry gone, nothing would tell it from the team's.
+	keep = slices.DeleteFunc(slices.Clone(keep), e.before)
 	for _, k := range e.Versions {
 		if slices.Contains(keep, k.Digest) {
-			if files, ok := load(c.kept(name, k.Digest), k.Digest); ok && c.stage(name, k.Digest, files) == nil && ours && !joined(e) && !slices.Contains(l.Staged, k.Digest) {
+			if files, ok := load(c.kept(name, k.Digest), k.Digest); ok && c.stage(name, k.Digest, files) == nil && ours && slices.Contains(teamVersions(e), k.Digest) && !slices.Contains(l.Staged, k.Digest) {
 				l.Staged = append(l.Staged, k.Digest)
 			}
 		}

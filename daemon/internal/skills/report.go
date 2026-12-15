@@ -191,9 +191,10 @@ func (s *Sync) tidy(l *lock) {
 			delete(l.Skills, k)
 			continue
 		}
-		// A newer version is no longer newer once it is in use here, or is the account's.
+		// A newer version is no longer newer once it is in use here, or is the account's; one
+		// from before this machine joined its team was never the team's.
 		if up := e.Upstream; up != nil && up.Newer != nil && (e.Digest != nil && up.Newer.Digest == *e.Digest ||
-			s.mine(e) && e.Cloud.Version != nil && up.Newer.Digest == *e.Cloud.Version) {
+			s.mine(e) && e.Cloud.Version != nil && up.Newer.Digest == *e.Cloud.Version || e.before(up.Newer.Digest)) {
 			up.Newer = nil
 		}
 	}
@@ -276,8 +277,7 @@ type wireReport struct {
 // On the first lease of a team other than the lock's team, every entry then in the lock
 // stays on this machine only: the account refused it as joined_team, and it is never offered
 // until a command changes it. An entry the account synced with this device is the team's,
-// since a device never changes account, and is not marked; nor is a lock recover made, on
-// the pass that finds its team unknown.
+// since a device never changes account. A rebuilt lock proves no such ownership.
 //
 // Without a lease with a target, only reconcile and return no report. On a team, those
 // entries are left out. A name the team wants here is reported only as a conflict.
@@ -288,11 +288,16 @@ func (s *Sync) Prepare(daily bool) (*Report, error) {
 	links, err := c.commit(func(l *lock) error {
 		s.tidy(l)
 		if known && team != l.Team {
-			if team != "" && (l.Recovered == nil || l.Team != "") {
+			if team != "" {
 				for _, e := range l.Skills {
 					if !s.mine(e) {
 						e.Cloud = &cloud{Refused: "joined_team"}
 					}
+				}
+			} else {
+				// A person's machine gives the person's account all it holds.
+				for _, e := range l.Skills {
+					e.Before = nil
 				}
 			}
 			l.Team, l.Keep, l.Staged, moved = team, []string{}, nil, true
@@ -334,19 +339,23 @@ func (s *Sync) Prepare(daily bool) (*Report, error) {
 	for _, k := range keys {
 		name, _ := keyed(k)
 		e := l.Skills[k]
-		if team != "" && joined(e) {
+		if team != "" && apart(e) {
 			body.Skills = append(body.Skills, wireEntry{Key: k, State: "conflict", Held: []string{}})
 			continue
 		}
+		// Of a skill a command made the team's, the versions from before it joined go unnamed.
 		w := wireEntry{Key: k, Digest: e.Digest, Own: s.mine(e) && e.Pin != nil, Off: e.Off, Held: heldVersions(e)}
+		if e.Digest != nil && e.before(*e.Digest) {
+			w.Digest = nil
+		}
 		w.State, w.Detail = s.state(c, l, name, e, links[name])
-		if e.Review != nil {
+		if e.Review != nil && !e.before(e.Review.Digest) {
 			w.Review = &wireReview{Digest: e.Review.Digest}
 		}
-		if e.Found != nil {
+		if e.Found != nil && !e.before(e.Found.Digest) {
 			w.Found = &wireFound{Digest: e.Found.Digest}
 		}
-		if e.Upstream != nil {
+		if e.Upstream != nil && (e.Upstream.Newer == nil || !e.before(e.Upstream.Newer.Digest)) {
 			w.Newer = e.Upstream.Newer
 		}
 		if len(encoded(w)) > maxEntry {
@@ -377,7 +386,7 @@ func (s *Sync) Prepare(daily bool) (*Report, error) {
 		}
 	}
 	for _, p := range l.Proposals {
-		if !slices.Contains(keys, p.Key) && l.Skills[p.Key] != nil || team != "" && joined(l.Skills[p.Key]) {
+		if !slices.Contains(keys, p.Key) && l.Skills[p.Key] != nil || team != "" && apart(l.Skills[p.Key]) {
 			continue
 		}
 		if w := s.proposal(c, l, p); w != nil && fits(w) {
@@ -454,11 +463,14 @@ func (s *Sync) Answered(r *Report) {
 	s.results = slices.DeleteFunc(s.results, func(result importResult) bool { return slices.Contains(r.results, result.body["id"].(string)) })
 }
 
-// heldVersions are the versions of e kept here that a report names, last used first.
+// heldVersions are the versions of e kept here that a report names, last used first: not
+// those from before this machine joined its team.
 func heldVersions(e *entry) []string {
 	held := []string{}
-	for _, k := range e.Versions[:min(len(e.Versions), maxHeld)] {
-		held = append(held, k.Digest)
+	for _, k := range e.Versions {
+		if !e.before(k.Digest) && len(held) < maxHeld {
+			held = append(held, k.Digest)
+		}
 	}
 	return held
 }
@@ -590,10 +602,11 @@ func (s *Sync) offer(c *command, l *lock, name string, e *entry, daily bool) (*w
 		return nil, nil
 	}
 	offer := &wireOffer{Via: "local"}
+	// Never a version from before this machine joined its team.
 	digest := ""
-	if e.Digest != nil {
+	if e.Digest != nil && !e.before(*e.Digest) {
 		digest = *e.Digest
-	} else if e.Review != nil {
+	} else if e.Review != nil && !e.before(e.Review.Digest) {
 		digest = e.Review.Digest
 	}
 	v := c.described(name, digest, e)
@@ -602,11 +615,11 @@ func (s *Sync) offer(c *command, l *lock, name string, e *entry, daily bool) (*w
 	}
 	// An own version of an earlier device's keeps the account version it followed as its base.
 	var base *version
-	if e.Pin != nil && e.Pin.Base != nil && e.Digest != nil && e.Pin.Digest == *e.Digest && *e.Pin.Base != digest {
+	if e.Pin != nil && e.Pin.Base != nil && e.Digest != nil && e.Pin.Digest == *e.Digest && *e.Pin.Base != digest && !e.before(*e.Pin.Base) {
 		base = c.version(name, *e.Pin.Base)
 	}
 	offer.Version = v.record(base)
-	if e.Digest != nil && e.Approved != nil {
+	if e.Digest != nil && *e.Digest == digest && e.Approved != nil {
 		if e.Approved.Via == "draft" {
 			offer.Via, offer.By = "draft", e.Approved.By
 			if offer.By != nil && utf8.RuneCountInString(*offer.By) > 256 {
@@ -634,7 +647,7 @@ func (s *Sync) proposal(c *command, l *lock, p pending) map[string]any {
 	}
 	name, _ := keyed(p.Key)
 	e := l.Skills[p.Key]
-	if e == nil || p.Kind != "version" {
+	if e == nil || p.Kind != "version" || e.before(p.Digest) {
 		return nil
 	}
 	v := c.described(name, p.Digest, e)
@@ -651,7 +664,8 @@ func (s *Sync) proposal(c *command, l *lock, p pending) map[string]any {
 
 // basis is the version a version of this machine's own is shown against: the account
 // version it last followed, else the account's, else the one in use; nil when none of them
-// is another version kept here. It returns that version's commit too.
+// is another version kept here, or one from before this machine joined its team. It returns
+// that version's commit too.
 func (c *command) basis(name string, e *entry, digest string) (*version, string) {
 	var candidates []*string
 	if e.Pin != nil {
@@ -662,7 +676,7 @@ func (c *command) basis(name string, e *entry, digest string) (*version, string)
 	}
 	candidates = append(candidates, e.Digest)
 	for _, candidate := range candidates {
-		if candidate != nil && *candidate != digest {
+		if candidate != nil && *candidate != digest && !e.before(*candidate) {
 			if base := c.version(name, *candidate); base != nil {
 				return base, commitOf(e, *candidate)
 			}

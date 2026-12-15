@@ -6,6 +6,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -353,6 +354,9 @@ func TestSkillsJoiningATeam(t *testing.T) {
 	pdf2Digest, heldDigest := a.lock().Skills["personal/pdf"].Review.Digest, a.lock().Skills["personal/held"].Review.Digest
 	n.cloud = newStubCloud(t)
 	b := n.teamed(n.registered(a, "dev_9"))
+	if code, out, errs := b.run("", "export", "pdf@"+pdf); code != 3 || out != "" || errs != "" {
+		t.Errorf("export before the new device synced: %d, %d bytes, %q", code, len(out), errs)
+	}
 	// Before the team's first pass marks them, the Console reads none of them either.
 	times := b.times
 	b.times.Poll, b.times.Local = time.Hour, time.Hour
@@ -571,14 +575,25 @@ func TestSkillsJoiningATeam(t *testing.T) {
 		t.Fatalf("B after pdf changed:\n%s", b.read(".openmachine/skills.lock"))
 	}
 
-	t.Run("a lock recover wrote is not marked", func(t *testing.T) {
+	t.Run("a recovered team version rejoins without its private history", func(t *testing.T) {
 		b.halt()
+		earlier := b.entry("pdf").Versions[1].Digest
 		b.write(".openmachine/skills.lock", "{")
 		b.recovered()
+		n.cloud.script("skills/version", slices.Repeat([]int{503}, 100)...)
 		b.start()
+		n.settle()
+		if answer := b.asked("pdf", pdf, "SKILL.md", ""); answer["code"] != "not_held" {
+			t.Error("the team could read a recovered version it only named")
+		}
+		n.cloud.script("skills/version")
+		n.cloud.do(func() {})
 		n.settle()
 		if e := b.entry("pdf"); e.Cloud == nil || e.Cloud.Device != "dev_7" || b.lock().Team != "lab" {
 			t.Fatalf("B after recover:\n%s", b.read(".openmachine/skills.lock"))
+		}
+		if answer := b.asked("pdf", earlier, "SKILL.md", ""); answer["code"] != "not_held" || answer["files"] != nil {
+			t.Error("the team could read the recovered skill's private history")
 		}
 	})
 
@@ -760,4 +775,416 @@ func TestSkillsAnUpdatesBaseFromTheTeamSpace(t *testing.T) {
 	if asked() != 1 || len(a.exports()) != 0 {
 		t.Fatalf("A asked the space for the base %d times, and exported %v", asked(), a.exports())
 	}
+}
+
+// preTeam moves the network's machine into the team lab, as dev_9, with pdf from before: the
+// person's account had it with a secret, then a version of the machine's own pinned to it.
+func (n *skNet) preTeam() (b *skMachine, secret, own string) {
+	n.t.Helper()
+	a := n.a
+	secret = a.added("pdf", "# PDF\nsecret: hunter2\n")
+	n.settle()
+	own = a.added("pdf", "# PDF 1\n")
+	n.settle()
+	if e := a.entry("pdf"); e.Pin == nil || e.Pin.Base == nil || *e.Pin.Base != secret {
+		n.t.Fatalf("A's pdf before joining:\n%s", a.read(".openmachine/skills.lock"))
+	}
+	n.cloud = newStubCloud(n.t)
+	b = n.teamed(n.registered(a, "dev_9"))
+	b.start()
+	n.until("B's first pass with the team", func() bool {
+		e := b.lock().Skills["personal/pdf"]
+		return b.lock().Team == "lab" && e != nil && e.Cloud != nil && e.Cloud.Refused == "joined_team"
+	})
+	return b, secret, own
+}
+
+// TestSkillsAPreTeamSkillChangedOnTheTeam: a command that changes a skill a team's machine had
+// before joining makes it the team's, but not the versions it had then. Cloud gets none of
+// their names or files, as the version, a read's before, a base or history, nor from a send
+// or an update import that names them, until the person puts one in use again.
+func TestSkillsAPreTeamSkillChangedOnTheTeam(t *testing.T) {
+	t.Parallel()
+	n := skNetwork(t)
+	v, origin := n.hosted()
+	const repo = "git.example.com/team/skills.git"
+	v.commit(repo, "main", "skills/pdf/SKILL.md", skMD("pdf", "# PDF 4\n"))
+	b, secret, own := n.preTeam()
+	// The person takes the secret out on B: the new version is the team's.
+	pdf := b.added("pdf", "# PDF 2\n")
+	n.settle()
+	if n.cloud.accountVersion("pdf") != pdf || n.cloud.stored("pdf", pdf) == nil {
+		t.Fatalf("the team did not take B's pdf:\n%s", b.read(".openmachine/skills.lock"))
+	}
+	if answer := b.asked("pdf", pdf, "SKILL.md", ""); first(t, answer) != skMD("pdf", "# PDF 2\n") {
+		t.Fatalf("B's answer to a read of the team's pdf: %v", answer)
+	}
+	// Neither earlier version is read, as itself or as what the new one was before.
+	for _, earlier := range []string{secret, own} {
+		if answer := b.asked("pdf", earlier, "SKILL.md", ""); answer["code"] != "not_held" || answer["files"] != nil {
+			t.Fatalf("B's answer to a read of %s: %v", earlier, answer)
+		}
+		if answer := b.asked("pdf", pdf, "SKILL.md", earlier); first(t, answer) != skMD("pdf", "# PDF 2\n") || answer["files"].([]any)[0].(map[string]any)["before"] != nil {
+			t.Fatalf("B's answer to a read of pdf against %s: %v", earlier, answer)
+		}
+	}
+	// Nor sent to the space, though a Cloud that learned them asks.
+	n.cloud.set(func() { n.cloud.machine("dev_9").stale = []string{"personal/pdf " + secret, "personal/pdf " + own} })
+	b.frame(true)
+	n.settle()
+	n.cloud.set(func() { n.cloud.machine("dev_9").stale = nil })
+	// The next version of B's own is shown against the team's, not the one it followed before.
+	pdf3 := b.added("pdf", "# PDF 3\n")
+	n.settle()
+	var proposed *scVersion
+	n.cloud.set(func() {
+		if s := n.cloud.skills["personal/pdf"]; s.proposed["dev_9"] == pdf3 {
+			proposed = s.records[pdf3]
+		}
+	})
+	if proposed == nil || proposed.Changes == nil || proposed.Changes.Base == nil || *proposed.Changes.Base != pdf {
+		t.Fatalf("B's proposal of pdf 3: %+v\n%s", proposed, b.read(".openmachine/skills.lock"))
+	}
+	// Cloud names an earlier version the team's: B waits for the space to send it, and an
+	// update import asked against it is shown against none of B's versions.
+	n.cloud.do(func() {
+		s := n.cloud.skills["personal/pdf"]
+		s.version, s.change = &secret, s.change+1
+	})
+	id, result := b.imported(map[string]any{"kind": "update", "key": "personal/pdf",
+		"source": map[string]any{"type": "git", "url": origin + "/git/" + repo, "ref": "main", "commit": nil, "path": "skills/pdf"}})
+	if found := n.cloud.found("dev_9", id, "pdf"); result["state"] != "ready" || found == nil || found.Changes != nil {
+		t.Fatalf("the update's result: %v", result)
+	}
+	n.settle()
+	if b.has("pdf", secret) || !b.has("pdf", pdf3) {
+		t.Fatalf("B put the version with the secret back from its own store:\n%s", b.read(".openmachine/skills.lock"))
+	}
+	if answer := b.asked("pdf", secret, "SKILL.md", ""); answer["code"] != "not_held" || answer["files"] != nil {
+		t.Fatalf("B's answer to a read of the account's version from before: %v", answer)
+	}
+	n.cloud.do(func() {
+		s := n.cloud.skills["personal/pdf"]
+		s.version, s.change = &pdf, s.change+1
+	})
+	n.settle()
+	if !b.has("pdf", pdf) {
+		t.Fatalf("B did not follow the team's pdf:\n%s", b.read(".openmachine/skills.lock"))
+	}
+	n.cloud.set(func() {
+		for _, sent := range n.cloud.machine("dev_9").sent {
+			for _, earlier := range []string{secret, own} {
+				if strings.Contains(string(sent), earlier[len("sha256:"):]) {
+					t.Errorf("B reported %s to the team:\n%s", earlier, sent)
+				}
+			}
+		}
+	})
+	for _, p := range n.cloud.posts("dev_9", "skills/store") {
+		if name, digest, _ := scExport(p.body); name == "pdf" && (digest == secret || digest == own) {
+			t.Fatalf("B sent the team space pdf@%s", digest)
+		}
+	}
+	// On B, every version is still there to roll back to. One the person puts in use again is
+	// the team's from then: the other is still not.
+	b.ok("", "rollback", "pdf", "--yes", "--to", own[len("sha256:"):len("sha256:")+7])
+	n.settle()
+	if !b.has("pdf", own) {
+		t.Fatalf("B's pdf after the rollback:\n%s", b.tree())
+	}
+	if answer := b.asked("pdf", own, "SKILL.md", ""); first(t, answer) != skMD("pdf", "# PDF 1\n") {
+		t.Fatalf("B's answer to a read of the version put back: %v", answer)
+	}
+	if answer := b.asked("pdf", secret, "SKILL.md", ""); answer["code"] != "not_held" || answer["files"] != nil {
+		t.Fatalf("B's answer to a read of the secret after the rollback: %v", answer)
+	}
+	b.ok("", "rollback", "pdf", "--yes", "--to", secret[len("sha256:"):len("sha256:")+7])
+	if !b.has("pdf", secret) {
+		t.Fatalf("B's pdf after the rollback to the first:\n%s", b.tree())
+	}
+}
+
+// TestSkillsAPreTeamSkillHeldForReviewOnTheTeam: an update held for review makes a skill from
+// before joining the team's too, but the version still in use is from then: the team is
+// offered the one held, against nothing, and gets nothing of the one in use.
+func TestSkillsAPreTeamSkillHeldForReviewOnTheTeam(t *testing.T) {
+	t.Parallel()
+	n := skNetwork(t)
+	b, secret, own := n.preTeam()
+	b.write("src/pdf/SKILL.md", skMD("pdf", skFinding1))
+	held := b.version(b.ok("", "update", "pdf"))
+	b.ok("", "update", "pdf", "--yes", "--version", held)
+	n.settle()
+	e := n.cloud.last("dev_9", "pdf")
+	if e == nil || e.Digest != nil || len(e.Held) != 0 || e.Review == nil || !strings.HasPrefix(e.Review.Digest, "sha256:"+held) || !b.has("pdf", own) {
+		t.Fatalf("B reported pdf as %+v:\n%s", e, b.read(".openmachine/skills.lock"))
+	}
+	var offered []*scVersion
+	n.cloud.set(func() { offered = slices.Collect(maps.Values(n.cloud.skills["personal/pdf"].records)) })
+	if len(offered) != 1 || offered[0].Digest != e.Review.Digest || offered[0].Changes != nil {
+		t.Fatalf("B offered pdf as %+v", offered)
+	}
+	if answer := b.asked("pdf", e.Review.Digest, "SKILL.md", own); first(t, answer) != skMD("pdf", skFinding1) || answer["files"].([]any)[0].(map[string]any)["before"] != nil {
+		t.Fatalf("B's answer to a read of the version held: %v", answer)
+	}
+	for _, earlier := range []string{secret, own} {
+		if answer := b.asked("pdf", earlier, "SKILL.md", ""); answer["code"] != "not_held" || answer["files"] != nil {
+			t.Fatalf("B's answer to a read of %s: %v", earlier, answer)
+		}
+	}
+	// The team takes it for review, and the Console undoes it: the skill is the team's on B,
+	// reported without the version in use, not as a conflict of names.
+	n.cloud.undo("pdf", "dev_9")
+	n.settle()
+	if e := b.entry("pdf"); e.Review != nil || e.Cloud == nil || e.Cloud.Device != "dev_9" {
+		t.Fatalf("B's pdf after the undo:\n%s", b.read(".openmachine/skills.lock"))
+	}
+	if e := n.cloud.last("dev_9", "pdf"); e == nil || e.State == "conflict" || e.Digest != nil || len(e.Held) != 0 {
+		t.Fatalf("B reported pdf after the undo as %+v", e)
+	}
+	// Another update held for review is proposed against none of the versions from before.
+	b.write("src/pdf/SKILL.md", skMD("pdf", skFinding1+"\nAgain.\n"))
+	again := b.version(b.ok("", "update", "pdf"))
+	b.ok("", "update", "pdf", "--yes", "--version", again)
+	n.settle()
+	var proposed *scVersion
+	n.cloud.set(func() {
+		s := n.cloud.skills["personal/pdf"]
+		if p := s.proposed["dev_9"]; strings.HasPrefix(p, "sha256:"+again) {
+			proposed = s.records[p]
+		}
+	})
+	if proposed == nil || proposed.Changes != nil && proposed.Changes.Base != nil && (*proposed.Changes.Base == own || *proposed.Changes.Base == secret) {
+		t.Fatalf("B's proposal of the second update: %+v\n%s", proposed, b.read(".openmachine/skills.lock"))
+	}
+	n.cloud.set(func() {
+		for _, sent := range n.cloud.machine("dev_9").sent {
+			for _, earlier := range []string{secret, own} {
+				if strings.Contains(string(sent), earlier[len("sha256:"):]) {
+					t.Errorf("B reported %s to the team:\n%s", earlier, sent)
+				}
+			}
+		}
+	})
+}
+
+// TestSkillsAPreTeamVersionTheTeamLeftOut: a version from before a team's machine joined is
+// not kept for the team when the team leaves the skill out, whatever the reply's keep says,
+// so Cloud cannot then name it the team's and have the machine put it in use; nor is a newer
+// version its source had then named once a command makes the skill the team's.
+func TestSkillsAPreTeamVersionTheTeamLeftOut(t *testing.T) {
+	t.Parallel()
+	n := skNetwork(t)
+	b, secret, own := n.preTeam()
+	// While pdf is the machine's only, its source has a version the person does not take.
+	b.write("src/pdf/SKILL.md", skMD("pdf", "# PDF draft\nsecret2: x\n"))
+	b.ok("", "update", "pdf")
+	e := b.entry("pdf")
+	if e.Upstream == nil || e.Upstream.Newer == nil {
+		t.Fatalf("B's pdf after the preview:\n%s", b.read(".openmachine/skills.lock"))
+	}
+	draft := e.Upstream.Newer.Digest
+	// The person puts the first version back: that one is the team's, the other is not.
+	b.ok("", "rollback", "pdf", "--yes", "--to", secret[len("sha256:"):len("sha256:")+7])
+	n.settle()
+	if n.cloud.accountVersion("pdf") != secret || n.cloud.stored("pdf", secret) == nil {
+		t.Fatalf("the team did not take B's pdf:\n%s", b.read(".openmachine/skills.lock"))
+	}
+	if e := n.cloud.last("dev_9", "pdf"); e == nil || e.Newer != nil {
+		t.Fatalf("B reported pdf as %+v", e)
+	}
+	// The team leaves it out, keeping the version from before; then names that one its own.
+	n.cloud.set(func() { n.cloud.machine("dev_9").keep = []string{own} })
+	n.cloud.target("pdf", "")
+	n.settle()
+	if b.lock().Skills["personal/pdf"] != nil {
+		t.Fatalf("B kept pdf:\n%s", b.read(".openmachine/skills.lock"))
+	}
+	n.cloud.do(func() {
+		s := n.cloud.skills["personal/pdf"]
+		s.version, s.change = &own, s.change+1
+		n.cloud.aim(s, []string{"*"})
+	})
+	n.settle()
+	if b.has("pdf", own) {
+		t.Fatalf("B put the version from before in use from its own store:\n%s", b.tree())
+	}
+	if answer := b.asked("pdf", own, "SKILL.md", ""); answer["code"] != "not_held" || answer["files"] != nil {
+		t.Fatalf("B's answer to a read of the version from before: %v", answer)
+	}
+	if n.cloud.stored("pdf", own) != nil {
+		t.Fatal("B sent the team space the version from before")
+	}
+	n.cloud.set(func() {
+		for _, sent := range n.cloud.machine("dev_9").sent {
+			for _, earlier := range []string{own, draft} {
+				if strings.Contains(string(sent), earlier[len("sha256:"):]) {
+					t.Errorf("B reported %s to the team:\n%s", earlier, sent)
+				}
+			}
+		}
+	})
+}
+
+// TestSkillsAPreTeamVersionIsNotExported: a team's machine exports, to a teammate that asks
+// it as a holder, only what it may give Cloud: not a version of a skill it had before joining
+// the team, nor one from then of a skill a command made the team's since.
+func TestSkillsAPreTeamVersionIsNotExported(t *testing.T) {
+	t.Parallel()
+	n := skNetwork(t)
+	b, secret, own := n.preTeam()
+	for _, earlier := range []string{secret, own} {
+		if code, out, errs := b.run("", "export", "pdf@"+earlier); code != 3 || out != "" || errs != "" {
+			t.Fatalf("B's export of joined pdf@%s: %d, %d bytes, %q", earlier, code, len(out), errs)
+		}
+	}
+	pdf := b.added("pdf", "# PDF 2\n")
+	n.settle()
+	for _, earlier := range []string{secret, own} {
+		if code, out, errs := b.run("", "export", "pdf@"+earlier); code != 3 || out != "" || errs != "" {
+			t.Fatalf("B's export of pdf@%s from before: %d, %d bytes, %q", earlier, code, len(out), errs)
+		}
+	}
+	if _, digest, err := scExport([]byte(b.ok("", "export", "pdf@"+pdf))); err != nil || digest != pdf {
+		t.Fatalf("B's export of the team's pdf: %s %v", digest, err)
+	}
+}
+
+// Losing the lock or recovering local files does not give the team their contents.
+func TestSkillsPreTeamRecovery(t *testing.T) {
+	t.Parallel()
+	n := skNetwork(t)
+	b, secret, own := n.preTeam()
+	b.halt()
+	if err := os.Remove(b.path(".openmachine/skills.lock")); err != nil {
+		t.Fatal(err)
+	}
+	check := func(when string) {
+		t.Helper()
+		if code, out, errs := b.run("", "export", "pdf@"+secret); code != 3 || out != "" || errs != "" {
+			t.Errorf("export %s: %d, %d bytes, %q", when, code, len(out), errs)
+		}
+	}
+	check("without a lock")
+	b.recovered()
+	check("after recovery")
+	b.start()
+	n.settle()
+	check("after team sync")
+	if !b.has("pdf", own) || n.cloud.last("dev_9", "pdf") != nil || n.cloud.stored("pdf", own) != nil {
+		t.Error("the recovered skill did not stay local")
+	}
+	if answer := b.asked("pdf", secret, "SKILL.md", ""); answer["code"] != "not_held" || answer["files"] != nil {
+		t.Error("the Console could read private history after recovery")
+	}
+}
+
+// TestSkillsALeftPersonVersionIsNotTheTeams: a version the person's account left in .staged
+// is not the team's when the team's Cloud names it: the machine neither installs it from its
+// own store nor adopts an edited copy as it, and so neither reads nor stores it for the team,
+// until the space sends it.
+func TestSkillsALeftPersonVersionIsNotTheTeams(t *testing.T) {
+	t.Parallel()
+	n := skNetwork(t)
+	a := n.a
+	secret := a.added("pdf", "# PDF\nsecret: hunter2\n")
+	n.settle()
+	n.cloud.set(func() { n.cloud.machine("dev_1").keep = []string{secret} })
+	n.cloud.target("pdf", "")
+	n.settle()
+	if a.lock().Skills["personal/pdf"] != nil || !a.staged("pdf", secret) {
+		t.Fatalf("A's pdf after the account left it out:\n%s", a.tree())
+	}
+	// A person's machine exports what it holds.
+	tar := []byte(a.ok("", "export", "pdf@"+secret))
+	n.cloud = newStubCloud(t)
+	b := n.teamed(n.registered(a, "dev_9"))
+	b.start()
+	n.until("B's first pass with the team", func() bool { return b.lock().Team == "lab" })
+	// The team's pdf, from the space, is B's; then the person edits it to the secret.
+	pdf := n.cloud.put("pdf", skTar(t, false, skEntry{name: "pdf/SKILL.md", text: skMD("pdf", "# PDF 2\n")}), "dev_9")
+	n.settle()
+	if !b.has("pdf", pdf) {
+		t.Fatalf("B did not install the team's pdf:\n%s", b.read(".openmachine/skills.lock"))
+	}
+	b.write(".openmachine/skills/personal/pdf/SKILL.md", skMD("pdf", "# PDF\nsecret: hunter2\n"))
+	n.cloud.do(func() {
+		s := n.cloud.skills["personal/pdf"]
+		s.version, s.change = &secret, s.change+1
+	})
+	n.settle()
+	refused := func(what string) {
+		t.Helper()
+		if e := b.entry("pdf"); e == nil || e.Digest == nil || *e.Digest == secret || b.keeps("pdf", secret) {
+			t.Fatalf("B took the secret %s:\n%s", what, b.read(".openmachine/skills.lock"))
+		}
+		if answer := b.asked("pdf", secret, "SKILL.md", ""); answer["code"] != "not_held" || answer["files"] != nil {
+			t.Fatalf("B's answer to a read of the secret %s: %v", what, answer)
+		}
+		if n.cloud.stored("pdf", secret) != nil {
+			t.Fatalf("B sent the team space the secret %s", what)
+		}
+	}
+	refused("as its edited copy")
+	// With the edit undone, B does not install it from .staged either.
+	b.write(".openmachine/skills/personal/pdf/SKILL.md", skMD("pdf", "# PDF 2\n"))
+	n.cloud.do(func() { n.cloud.skills["personal/pdf"].change++ })
+	n.settle()
+	refused("from its own store")
+	// Once the space has it, B installs it from there.
+	n.cloud.do(func() {
+		n.cloud.space["personal/pdf "+secret] = tar
+		n.cloud.skills["personal/pdf"].change++
+	})
+	n.settle()
+	if !b.has("pdf", secret) {
+		t.Fatalf("B did not install the space's version:\n%s", b.read(".openmachine/skills.lock"))
+	}
+}
+
+// TestSkillsAPreTeamNewerVersionIsNotReported: a newer version a skill's source has that is
+// one from before the machine joined its team is never named to the team, though a preview
+// of the update records it since; one that is not still is.
+func TestSkillsAPreTeamNewerVersionIsNotReported(t *testing.T) {
+	t.Parallel()
+	n := skNetwork(t)
+	b, secret, own := n.preTeam()
+	b.added("pdf", "# PDF 2\n")
+	n.settle()
+	if e := b.entry("pdf"); !slices.Contains(e.Before, own) || !slices.Contains(e.Before, secret) {
+		t.Fatalf("B's pdf after the team took it:\n%s", b.read(".openmachine/skills.lock"))
+	}
+	reported := n.cloud.reports("dev_9")
+	b.write("src/pdf/SKILL.md", skMD("pdf", "# PDF 1\n"))
+	b.ok("", "update", "pdf")
+	if e := b.entry("pdf"); e.Upstream == nil || e.Upstream.Newer == nil || e.Upstream.Newer.Digest != own {
+		t.Fatalf("B's pdf after the preview:\n%s", b.read(".openmachine/skills.lock"))
+	}
+	n.cloud.do(func() {})
+	n.settle()
+	if n.cloud.reports("dev_9") == reported {
+		t.Fatal("B sent no report after the preview")
+	}
+	if e := n.cloud.last("dev_9", "pdf"); e == nil || e.Newer != nil {
+		t.Fatalf("B reported pdf as %+v", e)
+	}
+	// A version its source has that the machine never had before is named.
+	b.write("src/pdf/SKILL.md", skMD("pdf", "# PDF 3\n"))
+	b.ok("", "update", "pdf")
+	newer := b.entry("pdf").Upstream.Newer.Digest
+	n.cloud.do(func() {})
+	n.settle()
+	n.until("B's report of the newer version", func() bool {
+		e := n.cloud.last("dev_9", "pdf")
+		return e != nil && e.Newer != nil && e.Newer.Digest == newer
+	})
+	n.cloud.set(func() {
+		for _, sent := range n.cloud.machine("dev_9").sent {
+			for _, earlier := range []string{secret, own} {
+				if strings.Contains(string(sent), earlier[len("sha256:"):]) {
+					t.Errorf("B reported %s to the team:\n%s", earlier, sent)
+				}
+			}
+		}
+	})
 }

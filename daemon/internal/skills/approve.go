@@ -127,6 +127,8 @@ func (c *command) use(e *entry, name string, v *version, approved approval, comm
 		return errUnwritable
 	}
 	e.Digest, e.Approved = &digest, &approved
+	// A version from before this machine joined its team, put in use again, is the team's.
+	e.Before = slices.DeleteFunc(e.Before, func(d string) bool { return d == digest })
 	e.Versions = slices.DeleteFunc(e.Versions, func(k kept) bool { return k.Digest == digest })
 	e.Versions = slices.Insert(e.Versions, 0, kept{Digest: digest, At: stamp(c.sys.Now()), Commit: commit, Flags: &approved.Flags})
 	if e.Upstream != nil && e.Upstream.Newer != nil && e.Upstream.Newer.Digest == digest {
@@ -149,8 +151,9 @@ func (c *command) own(l *lock, e *entry, name, digest string) {
 	// The person chose to have this skill here: an ask to take this machine off it goes.
 	l.withdraw("remove", k)
 	if e.Cloud != nil && e.Cloud.Device == "" {
-		// A copy the account left out, or an offer it refused, is offered again once a command changes it.
-		e.Cloud = nil
+		// A copy the account left out, or an offer it refused, is offered again once a command
+		// changes it; one here before this machine joined its team is the team's.
+		e.unjoin(digest)
 	}
 	if !l.confirmed(e) {
 		return
@@ -190,15 +193,15 @@ func (c *command) hold(p *proposal) error {
 			e = &entry{Source: *p.source, Versions: []kept{}, Links: []string{}}
 			l.Skills[key(p.name)] = e
 		}
-		e.Review = &review{Digest: p.v.digest, Flags: p.v.findings, At: stamp(c.sys.Now())}
-		if p.commit != nil {
-			e.Review.Commit = *p.commit
-		}
 		// A version held for review is offered or proposed, never this machine's own: the
 		// account's review installs it.
 		l.withdraw("remove", key(p.name))
 		if e.Cloud != nil && e.Cloud.Device == "" {
-			e.Cloud = nil
+			e.unjoin(p.v.digest)
+		}
+		e.Review = &review{Digest: p.v.digest, Flags: p.v.findings, At: stamp(c.sys.Now())}
+		if p.commit != nil {
+			e.Review.Commit = *p.commit
 		}
 		if l.confirmed(e) {
 			l.propose("version", key(p.name), p.v.digest, c.sys.Now())

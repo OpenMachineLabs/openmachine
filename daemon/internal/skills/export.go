@@ -12,20 +12,30 @@ import (
 	"unicode/utf8"
 )
 
-// errNotHeld is an export of a version this machine holds no copy of: exit 3, nothing printed.
+// errNotHeld is an export of a version this machine holds no copy of, or may not give: exit
+// 3, nothing printed.
 var errNotHeld = &refusal{}
 
 // export is om skills export NAME@sha256:HEX: a tar of that version on stdout, for another
 // of the person's machines to install. It is read from .versions or .staged, never the
-// working copy, and hashed first, so what it prints is that ID's content or nothing. It
-// writes nothing, and so runs in Read only and Workspace sessions.
+// working copy, and hashed first, so what it prints is that ID's content or nothing. A team's
+// machine exports only what holds lets it give Cloud. Until this device has synced, the
+// lock may belong to another account. It writes nothing, even in a Read only session.
 func (c *command) export(spec string) error {
 	name, digest, ok := strings.Cut(spec, "@")
 	if !ok || !named(name) || !digestForm.MatchString(digest) {
 		return errUsage
 	}
-	files, held := c.held(name, digest)
-	if !held {
+	held := c.held
+	l, state := readLock(c.lockFile())
+	if state != lockFine || l.standing() == unsynced || c.sys.Device == "" || l.Account.Device != c.sys.Device {
+		return errNotHeld
+	}
+	if l.Team != "" {
+		held = c.holds(l)
+	}
+	files, ok := held(name, digest)
+	if !ok {
 		return errNotHeld
 	}
 	out := bufio.NewWriter(c.stdout)
@@ -90,39 +100,37 @@ func (s *Sync) Files(id, key, digest, name, base string) []byte {
 	if team, known := s.m.Team(); known && team == "" {
 		held = s.store.held
 	} else if l, state := readLock(s.store.lockFile()); known && state == lockFine && l.Team == team {
-		held = s.holds(l)
+		held = s.store.holds(l)
 	}
 	return files(held, id, key, digest, name, base)
 }
 
 // holds reads, as store.held does, only what a team's machine may give Cloud of l: a version
-// the entry of its name names, unless the machine had that skill before joining the team; or
-// one waiting in .staged that teamStaged allows. Never another the store holds.
-func (s *Sync) holds(l *lock) func(name, digest string) ([]file, bool) {
+// teamVersions gives of the entry of its name, or one waiting in .staged that teamStaged
+// allows. Never another the store holds, nor one from before the machine joined the team.
+func (s *store) holds(l *lock) func(name, digest string) ([]file, bool) {
 	allowed := teamStaged(l)
 	return func(name, digest string) ([]file, bool) {
 		e := l.Skills[key(name)]
 		switch {
-		case e != nil && !joined(e) && slices.Contains(versionsOf(e), digest):
-			return s.store.held(name, digest)
+		case e != nil && slices.Contains(teamVersions(e), digest):
+			return s.held(name, digest)
 		case !digestForm.MatchString(digest) || !allowed[digest]:
 			return nil, false
 		}
-		return load(s.store.staged(name, digest), digest)
+		return load(s.staged(name, digest), digest)
 	}
 }
 
 // teamStaged are the versions in .staged a team's machine may give Cloud and list as staged:
-// those its entries name but for the skills it had before joining the team, and those it
-// staged for the team. Not what the person's account left, nor a version a skill here
-// before the team no longer names, even when the reply's keep names it.
+// those teamVersions gives of its entries, and those it staged for the team. Not what the
+// person's account left, nor a version a skill here before the team no longer names, even
+// when the reply's keep names it.
 func teamStaged(l *lock) map[string]bool {
 	allowed := map[string]bool{}
 	for _, e := range l.Skills {
-		if !joined(e) {
-			for _, digest := range versionsOf(e) {
-				allowed[digest] = true
-			}
+		for _, digest := range teamVersions(e) {
+			allowed[digest] = true
 		}
 	}
 	for _, digest := range l.Staged {

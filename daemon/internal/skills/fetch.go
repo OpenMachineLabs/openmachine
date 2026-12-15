@@ -112,7 +112,8 @@ func (s *Sync) fetch(name, digest string, holders []string, space bool) (*versio
 // tag, one it refused not that day. Once one gets another answer or none, or the minute's
 // signed requests leave none, the rest wait with it for the daemon's retry. A team's machine
 // sends only what holds lets it give Cloud, and only while its lease is the team r was made
-// for: nothing of a skill it had before joining the team.
+// for, as it still is right before each store: nothing of a skill it had before joining the
+// team.
 func (s *Sync) send(r *Report, R *reply) {
 	now := s.sys.Now()
 	maps.DeleteFunc(s.stored, func(_, tag string) bool { return tag != R.Tag })
@@ -122,7 +123,7 @@ func (s *Sync) send(r *Report, R *reply) {
 	}
 	held := s.store.held
 	if team != "" {
-		held = s.holds(r.lock)
+		held = s.store.holds(r.lock)
 	}
 	for _, asked := range R.Send {
 		name, valid := keyed(asked.Key)
@@ -138,6 +139,8 @@ func (s *Sync) send(r *Report, R *reply) {
 		var tar bytes.Buffer
 		if !ok || writeExport(&tar, name, files) != nil {
 			continue
+		} else if now, known := s.m.Team(); !known || now != team {
+			return
 		}
 		switch s.m.Store(tar.Bytes()) {
 		case 204, 409:
@@ -327,6 +330,10 @@ func (s *Sync) run(c *command, l *lock, j job, skills map[string]*replySkill) {
 	}
 	list := []any{}
 	var stage []*version
+	held := c.held
+	if l.Team != "" {
+		held = s.store.holds(l)
+	}
 	for _, f := range h.found {
 		if f.refusal != nil {
 			item := map[string]any{"name": f.name, "code": f.refusal.code, "path": nil}
@@ -346,14 +353,16 @@ func (s *Sync) run(c *command, l *lock, j job, skills map[string]*replySkill) {
 		rec := v.record(nil)
 		// Shown against what the skill is now: for an update, the account's version, which a
 		// holder has; for a link or an upload, this machine's version of a skill of that name,
-		// but for one here before the machine joined its team.
+		// but for one here before the machine joined its team. A team's machine shows neither
+		// against a version from before it joined: of the account's, it reads only what holds
+		// lets it give Cloud.
 		e := l.Skills[key(v.name)]
 		var base *version
 		old := ""
 		switch {
 		case j.Kind == "update":
 			if sk := skills[j.Key]; sk != nil && sk.Version != nil && *sk.Version != v.digest {
-				if files, held := c.held(v.name, *sk.Version); held {
+				if files, held := held(v.name, *sk.Version); held {
 					base = &version{name: v.name, files: files, digest: *sk.Version}
 				} else if sk.Holders != nil {
 					base, _, _ = s.fetch(v.name, *sk.Version, *sk.Holders, sk.Space)
@@ -362,7 +371,7 @@ func (s *Sync) run(c *command, l *lock, j job, skills map[string]*replySkill) {
 			if j.Source.Commit != nil {
 				old = *j.Source.Commit
 			}
-		case e != nil && e.Digest != nil && *e.Digest != v.digest && (l.Team == "" || !joined(e)):
+		case e != nil && e.Digest != nil && *e.Digest != v.digest && (l.Team == "" || !joined(e) && !e.before(*e.Digest)):
 			base, old = c.version(v.name, *e.Digest), commitOf(e, *e.Digest)
 		}
 		if base != nil {
