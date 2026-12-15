@@ -2,9 +2,11 @@ package local
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,18 +27,22 @@ type pageConn struct {
 }
 
 // holds reports whether h, the page's host in the lease now, is the one p
-// opened to: it has the same node key, key and user.
+// opened to: it has the same device, node key, key and user.
 func (p *pageConn) holds(h *access.Host) bool {
-	return h != nil && p.host.NodeKey == h.NodeKey && p.host.Key == h.Key && p.host.User == h.User
+	return h != nil && p.host.DeviceID == h.DeviceID && p.host.NodeKey == h.NodeKey && p.host.Key == h.Key && p.host.User == h.User
 }
 
-// stream opens one stream of the page addr names, alias:port, to localhost
-// at that port on the machine, over the page's connection, once fewer than
-// 30 are open. It is asked for once more, on a new connection, when the
-// machine refuses it because its authority changed or when the connection
-// ended meanwhile.
+// stream opens one stream of the page addr names, <device in hex>.alias:port,
+// to localhost at that port on the machine, over the page's connection, once
+// fewer than 30 are open. It is asked for once more, on a new connection, when
+// the machine refuses it because its authority changed or when the connection
+// ended meanwhile. It opens none to a machine other than the device's, as when
+// the alias names another one meanwhile.
 func (l *Local) stream(_ context.Context, _, addr string) (net.Conn, error) {
-	alias, port, _ := net.SplitHostPort(addr)
+	at, port, _ := net.SplitHostPort(addr)
+	hexDevice, alias, _ := strings.Cut(at, ".")
+	device, _ := hex.DecodeString(hexDevice)
+	addr = alias + ":" + port
 	for first := true; ; first = false {
 		lease, err := l.o.Lease()
 		if err != nil {
@@ -46,9 +52,15 @@ func (l *Local) stream(_ context.Context, _, addr string) (net.Conn, error) {
 		if h == nil {
 			return nil, fmt.Errorf("%s is not a machine this computer can use", alias)
 		}
+		if h.DeviceID != string(device) {
+			return nil, fmt.Errorf("%s names another machine now", alias)
+		}
 		l.mu.Lock()
+		// A connection to another host than h's, which its watch closes within
+		// a second, takes no new stream: a guard against a request for another
+		// device opening it meanwhile.
 		p := l.pages[addr]
-		if p == nil {
+		if p == nil || !p.holds(h) {
 			p = &pageConn{host: *h, ready: make(chan struct{}), ended: make(chan struct{}), slots: make(chan struct{}, pageStreams)}
 			l.pages[addr] = p
 			go l.open(addr, alias, p)

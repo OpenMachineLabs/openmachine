@@ -103,11 +103,14 @@ carry no keys, URL queries or home path.
 serves only its own OS user. `localhost:11400/<alias>/<port>` opens that port
 of a host.
 Each opened port gets a port of its own on `127.0.0.1`, over an OM SSH
-connection of its own, as `-L` does, once the person has agreed to that page;
-until then nothing reaches the machine. A page's server gets only the cookies
-that page set. The browser keeps one set of cookies for `127.0.0.1`, whatever
-the port, so another opened page's script can read the cookies a page's script
-can.
+connection of its own, as `-L` does, once the person has agreed to that page
+on the machine its alias names; until then nothing reaches the machine. When
+the alias names another machine, `om` asks again. Agreeing clears what the
+browser stores and caches for that port, so none of it stays for the next
+machine. A page's server gets only the cookies that page set on that machine.
+The browser keeps one set of cookies for `127.0.0.1`, whatever the port, so
+another opened page's script, or the next machine's at that page, can read
+the cookies a page's script can.
 
 ## Rules
 

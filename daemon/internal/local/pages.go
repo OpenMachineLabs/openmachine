@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"regexp"
@@ -72,13 +73,17 @@ type Local struct {
 	table   []Page               // nil until read; the one opened last first
 	serving context.Context      // set while Serve runs
 	server  *http.Server
-	bound   map[int][]net.Listener       // the pages' listeners, by port
-	set     map[string]map[string]string // the cookies each page set for its script, by page, name and value, while om runs
+	bound   map[int][]net.Listener          // the pages' listeners, by port
+	set     map[onMachine]map[string]string // the cookies each page set for its script, by page and machine, name and value, while om runs
 }
 
-// hostOf returns the host alias names in lease, if any.
+// onMachine is a page on the machine of a device.
+type onMachine struct{ page, device string }
+
+// hostOf returns the host alias names in lease, if any. One without a device
+// is none, so nothing is confirmed for it.
 func hostOf(lease *access.Lease, alias string) *access.Host {
-	if i := slices.IndexFunc(lease.Hosts, func(h access.Host) bool { return slices.Contains(h.Aliases, alias) }); i >= 0 {
+	if i := slices.IndexFunc(lease.Hosts, func(h access.Host) bool { return slices.Contains(h.Aliases, alias) }); i >= 0 && lease.Hosts[i].DeviceID != "" {
 		return &lease.Hosts[i]
 	}
 	return nil
@@ -87,12 +92,13 @@ func hostOf(lease *access.Lease, alias string) *access.Host {
 // New returns the entry of the device deviceID, which listens on port.
 func New(o Opener, deviceID, port string) *Local {
 	n, _ := strconv.Atoi(port)
-	l := &Local{o: o, device: deviceID, entry: port, first: n + 1, last: n + pagePorts, pages: map[string]*pageConn{}, bound: map[int][]net.Listener{}, set: map[string]map[string]string{},
+	l := &Local{o: o, device: deviceID, entry: port, first: n + 1, last: n + pagePorts, pages: map[string]*pageConn{}, bound: map[int][]net.Listener{}, set: map[onMachine]map[string]string{},
 		path: regexp.MustCompile(`^/(` + label + `(?:\.` + label + `)?)/([1-9][0-9]{0,4})/?$`)}
-	// Each stream is one direct-tcpip channel. The page's alias and port stand
-	// in for an address. The transport bounds the dials that wait; stream
-	// counts the streams, as the transport counts WebSockets apart and stops
-	// counting one once it is open.
+	// Each stream is one direct-tcpip channel. The page's alias and port, after
+	// the device its request was confirmed for, stand in for an address, so no
+	// stream kept for one machine carries a request for another. The transport
+	// bounds the dials that wait; stream counts the streams, as the transport
+	// counts WebSockets apart and stops counting one once it is open.
 	l.transport = &http.Transport{DialContext: l.stream, MaxConnsPerHost: pageStreams, MaxIdleConnsPerHost: pageStreams,
 		IdleConnTimeout: time.Minute, DisableCompression: true}
 	return l
@@ -175,7 +181,7 @@ func (l *Local) listen(port int) error {
 func (l *Local) forget(port int) {
 	l.table = slices.DeleteFunc(l.table, func(p Page) bool {
 		if p.Port == port {
-			delete(l.set, p.Page)
+			maps.DeleteFunc(l.set, func(k onMachine, _ map[string]string) bool { return k.page == p.Page })
 		}
 		return p.Port == port
 	})
