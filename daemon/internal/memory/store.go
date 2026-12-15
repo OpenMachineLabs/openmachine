@@ -14,6 +14,19 @@ import (
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
 )
 
+func realHome(home string) string {
+	if real, err := filepath.EvalSymlinks(home); err == nil {
+		return real
+	}
+	return home
+}
+
+func storeRoot(home string) string { return filepath.Join(home, ".openmachine", "memory") }
+
+func cannotWrite(path string, err error) error {
+	return fmt.Errorf("cannot write %s: %s", oneLine(path), reason(err))
+}
+
 // A store is what one command read of the folder: <domain>/records, knowledge and events.
 type store struct {
 	root    string
