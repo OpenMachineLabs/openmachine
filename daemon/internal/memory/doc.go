@@ -34,6 +34,8 @@ var (
 	scopeKeys = []string{"gpu", "machine", "workload", "task", "project"}
 	// naming are the keys whose values are the IDs of other files.
 	naming = []string{"baseline", "evidence", "replaces", "supersedes", "target", "by", "archives"}
+	// backName says what a file is to one that names it under a key.
+	backName = map[string]string{"evidence": "evidence for", "replaces": "replaced by", "supersedes": "superseded by", "baseline": "baseline of", "target": "event", "by": "named by", "archives": "undone by"}
 	// mentionForm finds an ID in a file's text.
 	mentionForm = regexp.MustCompile(`\b[A-Z]+-\d{8}T\d{6}\.\d{6}Z-[0-9a-f]{8}\b`)
 )
@@ -187,7 +189,10 @@ func (d *doc) mentions() []string {
 
 // stamp is the instant and the random part of d's ID: a later document's is greater, unless
 // two were written in one microsecond.
-func (d *doc) stamp() string { return idForm.FindStringSubmatch(d.id)[2] }
+func (d *doc) stamp() string {
+	_, stamp, _ := strings.Cut(d.id, "-") // admit already checked idForm
+	return stamp
+}
 
 // scope is a conclusion's topic and where it holds. Two conclusions with one scope say
 // what holds for the same thing.

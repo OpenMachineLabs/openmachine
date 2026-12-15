@@ -66,11 +66,11 @@ func (s *store) projects() []string {
 // byName orders projects by name, case ignored.
 func byName(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) }
 
-// grouped are the groups some project is in, each with its projects as their memberships name
-// them, sorted.
-func (s *store) grouped() map[string][]string {
+// grouped indexes the same current memberships by group and by project.
+func (s *store) grouped() (map[string][]string, map[string]*doc) {
+	current := s.memberships()
 	in := map[string][]string{}
-	for _, m := range s.memberships() {
+	for _, m := range current {
 		for _, g := range m.list("groups") {
 			in[g] = append(in[g], m.str("project"))
 		}
@@ -78,7 +78,7 @@ func (s *store) grouped() map[string][]string {
 	for _, projects := range in {
 		slices.Sort(projects)
 	}
-	return in
+	return in, current
 }
 
 // nameKey is a project's name as a group's name is matched with it.
@@ -126,12 +126,13 @@ func (c *command) groups(history bool) error {
 		fmt.Fprintln(c.stdout, "om memory groups: no projects yet.")
 		return nil
 	}
-	rows, many := c.table()
+	in, current := c.grouped()
+	rows, many := groupTable(projects, in, current)
 	width := 0
 	for _, row := range rows {
 		width = max(width, len(row[0])+1)
 	}
-	fmt.Fprintf(c.stdout, "om memory groups: %s, %s\n", plural(len(projects), "project"), plural(len(c.grouped()), "group"))
+	fmt.Fprintf(c.stdout, "om memory groups: %s, %s\n", plural(len(projects), "project"), plural(len(in), "group"))
 	for _, row := range rows {
 		line := fmt.Sprintf("%-*s", width-1, row[0])
 		for i, p := range row[1:] {
@@ -149,16 +150,15 @@ func (c *command) groups(history bool) error {
 	return nil
 }
 
-// table is what om memory groups lists, and view's Groups page: a row for each group, then one
+// groupTable is what om memory groups lists, and view's Groups page: a row for each group, then one
 // for the projects in no group, each a name with a colon and its projects, a + after one in
 // two groups or more; and whether one is.
-func (s *store) table() (rows [][]string, many bool) {
-	in, current := s.grouped(), s.memberships()
+func groupTable(projects []string, in map[string][]string, current map[string]*doc) (rows [][]string, many bool) {
 	for _, g := range slices.Sorted(maps.Keys(in)) {
 		rows = append(rows, append([]string{g + ":"}, in[g]...))
 	}
 	alone := []string{"no group:"}
-	for _, p := range s.projects() {
+	for _, p := range projects {
 		if len(groupsIn(current[strings.ToLower(p)])) == 0 {
 			alone = append(alone, p)
 		}
@@ -236,7 +236,8 @@ func (c *command) group(name string, projects []string, also bool, newNames []st
 		}
 	}
 	c.load(nil, io.Discard)
-	g, alone, known := strings.ToLower(name), name == "alone", c.grouped()
+	g, alone := strings.ToLower(name), name == "alone"
+	known, current := c.grouped()
 	switch {
 	case !alone && g == "alone":
 		return fmt.Errorf("alone cannot name a group. To take projects out of their groups: %s memory group alone PROJECT...", c.self)
@@ -249,7 +250,7 @@ func (c *command) group(name string, projects []string, also bool, newNames []st
 			return fmt.Errorf("group %s is close to the group %s: use that name, or run again with --new-name %s", g, other, g)
 		}
 	}
-	stored, current := c.projects(), c.memberships()
+	stored := c.projects()
 	var changes []change
 	for _, p := range projects {
 		i := slices.IndexFunc(stored, func(s string) bool { return strings.EqualFold(s, p) })
@@ -465,7 +466,7 @@ func (c *command) join(written *doc) {
 		return
 	}
 	k, best := nameKey(p), ""
-	grouped, current := c.grouped(), c.memberships()
+	grouped, current := c.grouped()
 	for g := range grouped {
 		if (k == g || strings.HasPrefix(k, g+"-")) && len(g) > len(best) {
 			best = g

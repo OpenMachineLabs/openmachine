@@ -83,13 +83,6 @@ func inUseOf(use, all int) string {
 	return strconv.Itoa(use) + " in use · " + strconv.Itoa(all) + " in all"
 }
 
-func plural(n int, word string) string {
-	if n == 1 {
-		return "1 " + word
-	}
-	return strconv.Itoa(n) + " " + word + "s"
-}
-
 func fg(n int) string { return "\x1b[38;5;" + strconv.Itoa(n) + "m" }
 func bg(n int) string { return "\x1b[48;5;" + strconv.Itoa(n) + "m" }
 
