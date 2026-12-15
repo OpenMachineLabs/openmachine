@@ -17,9 +17,20 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 )
+
+const ticketMargin = time.Minute
+
+var requestID = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+func secret() string {
+	b := make([]byte, 32)
+	rand.Read(b)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
 
 // serveBroker runs a loopback broker over HTTP/1.1. Git can receive a
 // refusal while it is still sending its request, then drain the rest.

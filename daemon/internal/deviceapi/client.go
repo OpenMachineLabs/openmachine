@@ -47,6 +47,12 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("Cloud: %s (%d): %s", e.Code, e.Status, e.Message)
 }
 
+// Final reports whether a refusal ends an approval wait or a pass.
+// Rate limits and server failures can be temporary.
+func (e *Error) Final() bool {
+	return e.Status >= 400 && e.Status < 500 && e.Status != http.StatusTooManyRequests
+}
+
 // Sign returns the om-device-v1 proof Cloud verifies: the device key over the
 // origin, method, path, challenge and SHA-256 of the exact body bytes.
 func Sign(key ed25519.PrivateKey, origin, method, path, challengeID, challenge string, body []byte) string {
