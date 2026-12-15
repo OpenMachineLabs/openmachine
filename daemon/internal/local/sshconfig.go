@@ -11,9 +11,7 @@ import (
 	"strings"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/access"
-
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
-
 	"golang.org/x/crypto/ssh"
 )
 

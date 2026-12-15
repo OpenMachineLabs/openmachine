@@ -13,11 +13,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
-
-	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
-
 	"github.com/OpenMachineLabs/openmachine/connector"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 	"golang.org/x/crypto/ssh"
 )
 

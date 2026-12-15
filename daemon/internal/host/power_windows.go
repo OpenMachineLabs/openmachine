@@ -11,7 +11,6 @@ import (
 	"unsafe"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
-
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )

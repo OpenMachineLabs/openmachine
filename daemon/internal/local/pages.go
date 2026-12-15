@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/access"
-	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
 )
 
 // Opener is the daemon side of a Local: this computer's lease, its view of
@@ -118,7 +117,7 @@ func (l *Local) Serve(ctx context.Context, port string) {
 	l.mu.Unlock()
 	for _, addr := range []string{"127.0.0.1:" + port, "[::1]:" + port} {
 		go func() {
-			for logged := false; ctx.Err() == nil; deviceapi.Sleep(ctx, 30*time.Second) {
+			for logged := false; ctx.Err() == nil; {
 				ln, err := net.Listen("tcp", addr)
 				if err == nil {
 					err = srv.Serve(ownPeers{ln})
@@ -126,6 +125,11 @@ func (l *Local) Serve(ctx context.Context, port string) {
 				if !logged && ctx.Err() == nil {
 					log.Printf("native: serving pages on %s: %v", addr, err)
 					logged = true
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(30 * time.Second):
 				}
 			}
 		}()

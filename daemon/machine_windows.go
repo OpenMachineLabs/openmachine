@@ -14,18 +14,13 @@ import (
 	"time"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
-	"tailscale.com/net/tshttpproxy"
-
-	"github.com/OpenMachineLabs/openmachine/daemon/internal/local"
-
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/host"
-
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/launch"
-
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/local"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
-
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+	"tailscale.com/net/tshttpproxy"
 )
 
 // Offered returns the newer release Cloud offers this machine, "" when there

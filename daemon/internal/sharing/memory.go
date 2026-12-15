@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/access"
-
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
 )
 

@@ -21,9 +21,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
-
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 )
 
 // ErrNoHub is systemRoots' error on Windows when its request to the Hub fails.

@@ -21,9 +21,7 @@ import (
 	"time"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/access"
-
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/host"
-
 	"golang.org/x/crypto/ssh"
 )
 

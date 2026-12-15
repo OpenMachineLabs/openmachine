@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
-
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/host"
 )
 

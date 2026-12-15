@@ -5,7 +5,6 @@ package state
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -98,11 +97,7 @@ func readAt(dir int, name string, max int64, ok func(mode uint32, links uint64) 
 	if err != nil || st.Size > max || !ok(mode, uint64(st.Nlink)) {
 		return nil, errors.New("not a bounded private file")
 	}
-	b, err := io.ReadAll(io.LimitReader(f, max+1))
-	if err != nil || int64(len(b)) > max {
-		return nil, errors.New("unreadable")
-	}
-	return b, nil
+	return readBounded(f, max)
 }
 
 // IntentFile reads the intent file at path, an exact absolute path, as the

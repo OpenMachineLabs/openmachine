@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/launch"
-
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 )
 

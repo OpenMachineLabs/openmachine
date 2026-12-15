@@ -8,9 +8,7 @@ import (
 	"time"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
-
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
-
 	"github.com/tailscale/go-winio"
 	"golang.org/x/sys/windows"
 )
@@ -27,7 +25,7 @@ func Listen(st *state.Store) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	name := `\\.\pipe\openmachine-om-` + state.RandomID()
+	name := `\\.\pipe\openmachine-om-` + state.RandomHex(16)
 	ln, err := winio.ListenPipe(name, &winio.PipeConfig{SecurityDescriptor: "O:BA" + sddl, MessageMode: true})
 	if err == nil {
 		if err = st.Write("pipe", []byte(name)); err != nil {

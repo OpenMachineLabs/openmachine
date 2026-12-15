@@ -1,4 +1,3 @@
-// Package daemon is Open Machine's device-side Code integration.
 // Package access holds the device lease and its signed activity log.
 package access
 
@@ -15,9 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/OpenMachineLabs/openmachine/daemon/internal/host"
-
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/host"
 )
 
 // Device is the device side of an Authority.

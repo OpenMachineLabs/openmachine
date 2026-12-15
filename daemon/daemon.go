@@ -1,3 +1,6 @@
+// Package daemon runs Open Machine on a device. Run joins the network and
+// connects access decisions to SSH sessions, local clients, and sync.
+// The packages under internal own their protocols and platform operations.
 package daemon
 
 import (
@@ -14,16 +17,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/OpenMachineLabs/openmachine/daemon/internal/local"
-
+	"github.com/OpenMachineLabs/openmachine/connector"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/access"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
-
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/launch"
-
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/local"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
-
-	"github.com/OpenMachineLabs/openmachine/connector"
 	"golang.org/x/crypto/ssh"
 )
 

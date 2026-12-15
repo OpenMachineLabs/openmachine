@@ -3,7 +3,6 @@ package broker
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -22,12 +21,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/OpenMachineLabs/openmachine/daemon/internal/launch"
-
-	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
-
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/launch"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 )
 
 const (
@@ -241,9 +238,7 @@ func (b *Broker) Close() error {
 // returns its capability, and a function that ends the session's GitHub access, called when the
 // session ends.
 func (b *Broker) Open(s GitSession) (string, func()) {
-	id := make([]byte, 16)
-	rand.Read(id)
-	g, capability := &gitSession{GitSession: s, closed: make(chan struct{}), route: filepath.Join(b.routes, fmt.Sprintf("%x", id))}, secret()
+	g, capability := &gitSession{GitSession: s, closed: make(chan struct{}), route: filepath.Join(b.routes, state.RandomHex(16))}, secret()
 	file := filepath.Join(b.proofs, capability)
 	if s.Mode == "full_access" {
 		g.proof = secret()

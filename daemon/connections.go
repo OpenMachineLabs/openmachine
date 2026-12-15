@@ -11,11 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/OpenMachineLabs/openmachine/daemon/internal/access"
-
-	"github.com/OpenMachineLabs/openmachine/daemon/internal/host"
-
 	"github.com/OpenMachineLabs/openmachine/connector"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/access"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/host"
 )
 
 const codePort = 22

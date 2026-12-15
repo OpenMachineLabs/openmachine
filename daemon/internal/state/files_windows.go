@@ -3,7 +3,6 @@ package state
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 
@@ -107,11 +106,7 @@ func readChecked(path string, max int64, links uint32) ([]byte, error) {
 	if err != nil || int64(fi.FileSizeHigh)<<32|int64(fi.FileSizeLow) > max || links != 0 && fi.NumberOfLinks != links {
 		return nil, errors.New("not a bounded private file")
 	}
-	b, err := io.ReadAll(io.LimitReader(f, max+1))
-	if err != nil || int64(len(b)) > max {
-		return nil, errors.New("unreadable")
-	}
-	return b, nil
+	return readBounded(f, max)
 }
 
 // StderrDiscarded is true: on Windows the daemon always logs to daemon.log,

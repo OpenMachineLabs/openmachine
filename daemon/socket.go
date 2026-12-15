@@ -12,9 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/OpenMachineLabs/openmachine/daemon/internal/local"
-
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/launch"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/local"
 )
 
 // proxyGrace bounds a ProxyCommand's stream once its side has ended, as when

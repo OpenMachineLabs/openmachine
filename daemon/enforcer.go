@@ -2,8 +2,6 @@ package daemon
 
 import (
 	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,11 +11,9 @@ import (
 	"runtime"
 	"slices"
 
-	"github.com/OpenMachineLabs/openmachine/daemon/internal/rules"
-
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/access"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
-
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/rules"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 )
 
@@ -100,20 +96,13 @@ func (d *daemon) lifetimeFor(c *conn) (*lifetime, error) {
 	if lt := d.lifetimes[b]; lt != nil {
 		return lt, nil
 	}
-	lt := &lifetime{ID: "c" + newID(), Binding: b}
+	lt := &lifetime{ID: "c" + state.RandomHex(12), Binding: b}
 	d.lifetimes[b] = lt
 	if err := d.saveLifetimes(); err != nil {
 		delete(d.lifetimes, b)
 		return nil, err
 	}
 	return lt, nil
-}
-
-// newID returns a random identifier; lifetime IDs are never reused.
-func newID() string {
-	b := make([]byte, 12)
-	rand.Read(b)
-	return hex.EncodeToString(b)
 }
 
 // retire drops a lifetime Core refused, so later work uses a new one.

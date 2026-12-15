@@ -16,12 +16,11 @@ import (
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/access"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/host"
-
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/launch"
-
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/rules"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/skills"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -63,7 +62,7 @@ func (c *conn) session(nch ssh.NewChannel) {
 	if err != nil {
 		return
 	}
-	s := &session{c: c, ch: ch, input: ch, env: map[string]string{}, id: newID()}
+	s := &session{c: c, ch: ch, input: ch, env: map[string]string{}, id: state.RandomHex(12)}
 	for r := range reqs {
 		s.request(r)
 	}

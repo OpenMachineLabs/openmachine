@@ -9,7 +9,6 @@ import (
 	"syscall"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
-
 	"golang.org/x/sys/unix"
 )
 

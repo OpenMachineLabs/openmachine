@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
-
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )

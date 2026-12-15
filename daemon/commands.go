@@ -18,10 +18,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
-
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/skills"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 	"golang.org/x/term"
 )
 

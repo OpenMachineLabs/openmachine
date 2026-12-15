@@ -8,7 +8,6 @@ import (
 	"os"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
-
 	"golang.org/x/sys/unix"
 )
 
@@ -35,8 +34,23 @@ type PTY struct{ master, slave *os.File }
 
 // OpenTerminal returns a new terminal with a pty-req's encoded modes and size.
 func OpenTerminal(modes string, cols, rows uint32) (*PTY, error) {
-	master, slave, err := openPTY()
+	// os.OpenFile keeps both ends close-on-exec, so no other command holds the session open.
+	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY, 0)
 	if err != nil {
+		return nil, err
+	}
+	var name string
+	var slave *os.File
+	err = fsys.Control(master, func(fd uintptr) error {
+		var e error
+		name, e = unlockPTY(fd)
+		return e
+	})
+	if err == nil {
+		slave, err = os.OpenFile(name, os.O_RDWR|unix.O_NOCTTY, 0)
+	}
+	if err != nil {
+		master.Close()
 		return nil, err
 	}
 	if err = setModes(slave, modes); err != nil {

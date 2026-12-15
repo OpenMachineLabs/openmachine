@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -169,9 +170,9 @@ func (s *Store) HostKey(registered bool) (ssh.Signer, error) {
 	return ssh.NewSignerFromKey(key)
 }
 
-// RandomID returns 32 random hex digits for queues, visits and private pipes.
-func RandomID() string {
-	b := make([]byte, 16)
+// RandomHex returns a new identifier of n random bytes in lowercase hex.
+func RandomHex(n int) string {
+	b := make([]byte, n)
 	rand.Read(b)
 	return hex.EncodeToString(b)
 }
@@ -189,4 +190,13 @@ func Version() string {
 		}
 	}
 	return m.Version
+}
+
+// Check the length again in case the file grew after the platform's ownership and size checks.
+func readBounded(f *os.File, max int64) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil || int64(len(b)) > max {
+		return nil, errors.New("unreadable")
+	}
+	return b, nil
 }

@@ -18,9 +18,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
-
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/secret"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 )
 
 // The bounds of a machine's log.
@@ -199,7 +198,7 @@ func (l *Log) open() (err error) {
 	// A queue with no file left no longer knows its next place, and Cloud
 	// skips a place it has taken: a new queue, which Cloud records.
 	if slices.Sort(l.files); q.Queue == "" || len(l.files) == 0 {
-		q.Queue, l.files = state.RandomID(), []int64{1}
+		q.Queue, l.files = state.RandomHex(16), []int64{1}
 		if err := st.WriteJSON("queue.json", q); err != nil {
 			return err
 		}
@@ -330,7 +329,7 @@ func (l *Log) renew() error {
 	}
 	q := struct {
 		Queue string `json:"queue"`
-	}{state.RandomID()}
+	}{state.RandomHex(16)}
 	if err := (&state.Store{Dir: l.dir}).WriteJSON("queue.json", q); err != nil {
 		return err
 	}
@@ -425,7 +424,7 @@ func (l *Log) visit(source, app string) *Visit {
 	if i := slices.IndexFunc(l.visits, func(v *Visit) bool { return v.source == source && v.app == app }); i >= 0 {
 		return l.visits[i]
 	}
-	v := &Visit{l: l, id: "vis_" + state.RandomID(), source: source, app: app, closed: time.Now(), refused: map[string]bool{}, noticed: map[string]bool{}}
+	v := &Visit{l: l, id: "vis_" + state.RandomHex(16), source: source, app: app, closed: time.Now(), refused: map[string]bool{}, noticed: map[string]bool{}}
 	l.visits = append(l.visits, v)
 	l.save()
 	return v

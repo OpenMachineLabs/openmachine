@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/rand"
 	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -19,6 +17,7 @@ import (
 	"time"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 )
 
 // What om itself answers a Hugging Face client with, in one or two plain sentences that every client prints.
@@ -152,9 +151,7 @@ func fileRow(method string, tail []string) (hubRow, bool) {
 // topic is a fresh X-HF-Warning topic for code, so that huggingface_hub, which logs a topic once per
 // process, prints every refusal.
 func topic(code string) string {
-	b := make([]byte, 4)
-	rand.Read(b)
-	return "om-" + code + "-" + hex.EncodeToString(b)
+	return "om-" + code + "-" + state.RandomHex(4)
 }
 
 // refuseHub answers a Hugging Face client with text, which every client prints: in X-Error-Message, in

@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/host"
-
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/rules"
 )
 

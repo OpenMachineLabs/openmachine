@@ -12,11 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/OpenMachineLabs/openmachine/daemon/internal/broker"
-
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/access"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/broker"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
-
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/launch"
 )
 

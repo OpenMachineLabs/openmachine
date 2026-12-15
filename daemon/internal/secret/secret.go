@@ -1,4 +1,4 @@
-// Package secret holds the shapes that make a value a secret whatever names it.
+// Package secret detects credentials and redacts them in logs.
 package secret
 
 import (
@@ -48,4 +48,30 @@ func Found(s string) string {
 // random reports whether s looks generated: it holds a digit, or both an upper and a lower case letter.
 func random(s string) bool {
 	return strings.ContainsFunc(s, unicode.IsDigit) || strings.ContainsFunc(s, unicode.IsUpper) && strings.ContainsFunc(s, unicode.IsLower)
+}
+
+var (
+	secretName = `[\w-]*(?i:PASS|PWD|SECRET|TOKEN|KEY|CREDENTIAL|AUTH|COOKIE|SESSION|PRIVATE|SIGNATURE)[\w-]*`
+	// shellWord is the rest of a shell word: quoted strings, escapes and plain characters.
+	shellWord = `(?:'[^']*'|"(?:[^"\\]|\\.)*"|\\.|[^\s;|&<>'"\\])*`
+	// Redact hides a value by its shape or the name before it, preserving the matched groups.
+	redactions = []*regexp.Regexp{
+		PrivateKey,
+		// A header, as far as its quote or, unquoted, its command.
+		regexp.MustCompile(`('` + secretName + `:[ \t]*)[^'\n]*|("` + secretName + `:[ \t]*)[^"\n]*|((?:^|[\s=])` + secretName + `:[ \t]*)[^'"\n;|&]*`),
+		// NAME=value: an assignment, an option or a URL's query parameter.
+		regexp.MustCompile(`(\b` + secretName + `=)` + shellWord),
+		regexp.MustCompile(`(--` + secretName + `[ \t]+)(?:'[^']*'|"(?:[^"\\]|\\.)*"|\\.|[^\s;|&<>'"\\-])` + shellWord),
+		URLPassword,
+		Token,
+		JWT,
+	}
+)
+
+// Redact hides the passwords and tokens of a command or script.
+func Redact(s string) string {
+	for _, r := range redactions {
+		s = r.ReplaceAllString(s, "${1}${2}${3}[hidden]${4}")
+	}
+	return s
 }
