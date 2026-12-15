@@ -101,15 +101,10 @@ func (s Switch) write(home string) error {
 	return nil
 }
 
-// cannotWrite is om memory sync's failure: the path, and the system's reason.
-func cannotWrite(path string, err error) error {
-	return fmt.Errorf("cannot write %s: %s", oneLine(path), reason(err))
-}
-
 // locked runs f under the lock of the person's store root, which forget takes too, after
 // making the root: the switch, the received list and a pull's writes change only under it.
 func locked(home string, f func() error) error {
-	root := filepath.Join(home, ".openmachine", "memory")
+	root := storeRoot(home)
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return cannotWrite(root, err)
 	}
@@ -179,41 +174,42 @@ func (c *command) sync(words []string, remove bool) error {
 		}
 		return nil
 	}
-	if words[0] == "on" {
-		if err := locked(c.home, func() error { return Switch{V: 1, On: true}.write(c.home) }); err != nil {
-			return err
-		}
-		fmt.Fprintln(c.stdout, "on")
-		return nil
+	removed, err := SetSync(c.home, words[0] == "on", remove)
+	if err != nil {
+		return err
 	}
-	// Off is written first, so a removal that stops part way leaves it off, and running it
-	// again removes the rest. It keeps removed: on writes it false.
-	removed := 0
-	err := locked(c.home, func() error {
-		if err := (Switch{V: 1, Removed: readSwitch(c.home).Removed}).write(c.home); err != nil || !remove {
+	fmt.Fprintln(c.stdout, words[0])
+	if remove {
+		fmt.Fprintf(c.stdout, "removed %d\n", removed)
+	}
+	return nil
+}
+
+// SetSync writes the switch and returns the number of received files removed.
+// Write off first so an interrupted removal leaves sync off and can be retried.
+func SetSync(home string, on, remove bool) (removed int, err error) {
+	home = realHome(home)
+	err = locked(home, func() error {
+		if on {
+			return Switch{V: 1, On: true}.write(home)
+		}
+		if err := (Switch{V: 1, Removed: readSwitch(home).Removed}).write(home); err != nil || !remove {
 			return err
 		}
-		path := filepath.Join(c.home, ".openmachine", receivedName)
-		ids, err := received(c.home)
+		path := filepath.Join(home, ".openmachine", receivedName)
+		ids, err := received(home)
 		if err != nil {
 			return cannotWrite(path, err)
 		}
-		if removed, err = unreceive(c.root, ids); err != nil {
+		if removed, err = unreceive(storeRoot(home), ids); err != nil {
 			return err
 		}
 		if err := os.WriteFile(path, nil, 0o600); err != nil {
 			return cannotWrite(path, err)
 		}
-		return Switch{V: 1, Removed: true}.write(c.home)
+		return Switch{V: 1, Removed: true}.write(home)
 	})
-	if err != nil {
-		return err
-	}
-	fmt.Fprintln(c.stdout, "off")
-	if remove {
-		fmt.Fprintf(c.stdout, "removed %d\n", removed)
-	}
-	return nil
+	return removed, err
 }
 
 // received reads the IDs of the files the store in home got from the person's other
@@ -358,7 +354,7 @@ type syncFile struct {
 
 // NewListing returns the listing of the person's store in home, not yet read.
 func NewListing(home string) *Listing {
-	return &Listing{root: filepath.Join(home, ".openmachine", "memory"), files: map[string]syncFile{}}
+	return &Listing{root: storeRoot(home), files: map[string]syncFile{}}
 }
 
 // Read lists the store again when its stamp changed, and reports whether a file that synced
@@ -632,7 +628,7 @@ func (p *Pull) each(path string, f func(*tar.Header, []byte) error) error {
 // wrote. Every folder it makes and every file it opens, links or renames goes through the
 // store root, so a folder swapped for a link after its check cannot lead outside the store.
 func (p *Pull) write(path string, data []byte, receive func(home, id string) error) (bool, error) {
-	root := filepath.Join(p.home, ".openmachine", "memory")
+	root := storeRoot(p.home)
 	r, err := os.OpenRoot(root)
 	if err != nil {
 		return false, err

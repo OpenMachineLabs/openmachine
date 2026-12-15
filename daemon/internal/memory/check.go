@@ -179,7 +179,7 @@ func (c *command) ref(id string) (*doc, error) {
 // kept reports whether the person's store holds a file of id while this command uses a
 // temporary folder's own store; only the file's name is looked for.
 func (c *command) kept(id string) bool {
-	person := filepath.Join(c.home, ".openmachine", "memory")
+	person := storeRoot(c.home)
 	if c.root == person || !idForm.MatchString(id) {
 		return false
 	}

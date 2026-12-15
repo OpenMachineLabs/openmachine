@@ -182,14 +182,16 @@ func SetupStatus(self, home string) string {
 	return state
 }
 
-// setup is om memory setup: it turns memory on, or off, for each agent found in the home, or
-// only says how each stands. It prints one line per agent, and never reads or writes the
-// store: it only makes its folders, for Claude Code.
-func (c *command) setup(remove, status bool) error {
-	om, err := fullPath(c.started)
+// Setup updates each agent in order, or only reports its state for status.
+// A nil row skips the per-agent status reads. A failed file is reported once
+// and does not prevent changes to the other files.
+func Setup(started, home string, remove, status bool, row func(agent, state, path string), fail func(error)) {
+	om, err := fullPath(started)
 	if err != nil {
-		return err
+		fail(err)
+		return
 	}
+	home = realHome(home)
 	self := word(om)
 	line := lineTexts[0][0] + self + lineTexts[0][1]
 	// Codex's rules name om's path as it is, and the commands; Gemini CLI's name each command
@@ -204,22 +206,27 @@ func (c *command) setup(remove, status bool) error {
 	texts := strings.NewReplacer("<om>", quote(om), "<allowed>", joined("", allowed), "<asked>", joined("", asked), "<drafting>", joined("", drafting),
 		"<allowed commands>", joined(self+" memory ", allowed)+", "+joined(self+" skills ", drafting), "<asked commands>", joined(self+" memory ", asked)+", "+joined("om memory ", asked),
 		"<start>", quote(hookCommand(self, "start")), "<prompt>", quote(hookCommand(self, "prompt")))
-	failed := map[string]bool{} // the files that could not be written, each said once
+	failed := map[string]bool{}
+	report := func(path string, err error) {
+		if err != nil && !failed[path] {
+			fail(cannotWrite(path, err))
+			failed[path] = true
+		}
+	}
 	turn := func(f kept) {
 		if !status && (remove || !f.old) {
-			if err := f.turn(!remove); err != nil && !failed[f.path] {
-				fmt.Fprintf(c.stderr, "om: cannot write %s: %s\n", oneLine(f.path), reason(err))
-				failed[f.path] = true
-			}
+			report(f.path, f.turn(!remove))
 		}
 	}
 	// On Windows only Claude Code's hooks are known to run, in Git Bash: the others' are only taken out.
 	windows := runtime.GOOS == "windows"
 	antigravityFound := false
 	for _, a := range agents {
-		dir, path, old := a.instructions(c.home)
+		dir, path, old := a.instructions(home)
 		if dir == "" {
-			fmt.Fprintf(c.stdout, "%s\tnot found\t%s\n", a.name, oneLine(path))
+			if row != nil {
+				row(a.name, "not found", path)
+			}
 			continue
 		}
 		antigravityFound = antigravityFound || a.antigravity
@@ -237,11 +244,8 @@ func (c *command) setup(remove, status bool) error {
 			// Claude Code's sandbox on Linux lets a command write only a folder that is there
 			// when the session starts, so the store's folders are made now, empty. They are never removed.
 			for _, folder := range []string{"memory", "scratch", "drafts"} {
-				if store := filepath.Join(c.home, ".openmachine", folder); !status && !remove {
-					if err := os.MkdirAll(store, 0o700); err != nil {
-						fmt.Fprintf(c.stderr, "om: cannot write %s: %s\n", oneLine(store), reason(err))
-						failed[store] = true
-					}
+				if store := filepath.Join(home, ".openmachine", folder); !status && !remove {
+					report(store, os.MkdirAll(store, 0o700))
 				}
 			}
 		}
@@ -253,19 +257,17 @@ func (c *command) setup(remove, status bool) error {
 		for _, f := range files {
 			turn(f)
 		}
-		fmt.Fprintf(c.stdout, "%s\t%s\t%s\n", a.name, agentState(path), oneLine(path))
+		if row != nil {
+			row(a.name, agentState(path), path)
+		}
 	}
 	// The shared files can outlive all three agent folders, including when Gemini CLI moved.
 	if antigravityFound || remove {
-		turn(kept{path: filepath.Join(c.home, ".gemini/config/hooks.json"), kind: named, text: self, old: windows})
+		turn(kept{path: filepath.Join(home, ".gemini/config/hooks.json"), kind: named, text: self, old: windows})
 	}
 	if remove && !antigravityFound {
-		turn(kept{path: filepath.Join(c.home, ".gemini/GEMINI.md")})
+		turn(kept{path: filepath.Join(home, ".gemini/GEMINI.md")})
 	}
-	if len(failed) > 0 {
-		return errSaid
-	}
-	return nil
 }
 
 // fullPath is the full path of the om started as self, which the line and the entries
