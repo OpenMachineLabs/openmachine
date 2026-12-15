@@ -736,7 +736,9 @@ exits 3, printing nothing, for a version this machine does not hold.
 - **A draft** is one `SKILL.md` in `~/.openmachine/drafts/<name>/`, beside
   `draft.json`, which says what it is for; it is in no agent's folder and not
   in `skills.lock`. One waits at a time; `brief` names it until it is
-  answered or its 14 days end, so a later task of its kind asks again. `draft`
+  answered or its 14 days end, so a later task of its kind asks again.
+  Revising a draft keeps its deadline. If interrupted, `show` and `brief`
+  still find the last complete draft. `draft`
   refuses, naming the line or the part, a draft nothing proposes, with no
   verified record, a missing section, no pitfall while a record went wrong,
   a date outside code, the story of one run, a finding of the checks above,

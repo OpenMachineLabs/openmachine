@@ -547,6 +547,51 @@ func TestSkillsDraft(t *testing.T) {
 	}
 }
 
+func TestSkillsDraftReplacement(t *testing.T) {
+	t.Parallel()
+	g := growHome(t)
+	const w, dir = "ios-release-upload", ".openmachine/drafts/"
+	g.three(w, 10)
+	g.draft(growMD("ios-release"), "--workload", w)
+	original := g.ok("", "show", "ios-release")
+	text := g.read(dir + "ios-release/SKILL.md")
+	record := g.read(dir + "ios-release/draft.json")
+	file := g.write("work/next.md", growMD("testflight"))
+
+	// A name change must not cost the person either the draft or an unrelated folder.
+	other := g.write(dir+"testflight/notes", "keep")
+	g.refused("cannot write ~/.openmachine/drafts here", "draft", "--file", file, "--workload", w)
+	if g.ok("", "show", "ios-release") != original || g.read(dir+"testflight/notes") != "keep" {
+		t.Fatal("the failed replacement changed a file")
+	}
+	if err := os.RemoveAll(filepath.Dir(other)); err != nil {
+		t.Fatal(err)
+	}
+
+	// A stop before publication leaves the original available even to read-only brief.
+	const previous = dir + ".previous-ios-release"
+	if err := os.Rename(g.path(dir+"ios-release"), g.path(previous)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(g.m.ok("", "brief"), "Pending skill draft ios-release.") || g.ok("", "show", "ios-release") != original || !g.exists(previous) {
+		t.Fatal("reading an interrupted replacement lost or moved the original")
+	}
+	g.now = g.now.Add(time.Hour)
+	g.ok("", "draft", "--file", file, "--workload", w)
+	if g.exists(previous) || g.read(dir+"testflight/draft.json") != record {
+		t.Fatal("replacing the recovered draft left a copy or reset its deadline")
+	}
+
+	// A stop after publication must not let the earlier version reappear after an answer.
+	g.write(previous+"/SKILL.md", text)
+	g.write(previous+"/draft.json", record)
+	g.refused("no draft waits as ios-release", "approve", "ios-release", "--version", growID(text)[:16], "--author", "bella")
+	g.ok("", "reject", "testflight", "--author", "bella")
+	if g.exists(previous) || strings.Contains(g.ok("", "list"), "draft:") {
+		t.Fatal("the answered draft returned")
+	}
+}
+
 // Agents that draft at the same moment leave one draft: the others are told it waits, as if
 // they had come after it, and two that draft the same skill both save it.
 func TestSkillsDraftTogether(t *testing.T) {

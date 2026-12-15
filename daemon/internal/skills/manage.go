@@ -10,7 +10,7 @@ import (
 )
 
 // list is om skills list: one line a skill, with its state, version, source and approval.
-// It takes no lock and changes nothing.
+// It changes nothing.
 func (c *command) list() error {
 	l, err := c.current()
 	if err != nil {
@@ -41,7 +41,9 @@ func (c *command) list() error {
 		}
 	}
 	slices.SortFunc(rows, func(a, b []string) int { return strings.Compare(a[0], b[0]) })
-	if d := c.pending(); d != nil {
+	if d, err := c.pending(); err != nil {
+		return err
+	} else if d != nil {
 		rows = append(rows, []string{d.name, "draft: waits for your answer", "version " + short(identify([]file{{path: skillFile, data: d.text}}), 7), "from " + source{Type: "promoted"}.label(), "saved " + strings.Split(d.At, "T")[0]})
 	}
 	if len(rows) == 0 {
@@ -171,8 +173,12 @@ func (c *command) show(which, name string) error {
 		return err
 	}
 	skill, prefix, versioned := strings.Cut(which, "@")
-	if d := c.saved(skill); d != nil && !versioned && name == "" {
-		return c.showDraft(d, l)
+	if !versioned && name == "" {
+		if d, err := c.pending(); err != nil {
+			return err
+		} else if d != nil && d.name == skill {
+			return c.showDraft(d, l)
+		}
 	}
 	if err := c.known(l, skill); err != nil {
 		return err
@@ -356,7 +362,10 @@ func (c *command) turned(name string, e *entry) []rejection {
 // left records that a skill left this machine: the rejections turned, and the draft of its
 // new version, if one waits, deleted.
 func (c *command) left(name string, turned []rejection) error {
-	gone := c.pending()
+	gone, err := c.pending()
+	if err != nil {
+		return err
+	}
 	if gone != nil && (gone.Update == nil || *gone.Update != name) {
 		gone = nil
 	}
