@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"html"
@@ -91,52 +92,85 @@ func (l *Local) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "om: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	// The cookie is the page's at this port: a port given to another page asks again.
-	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte(page + "@" + served))
-	cookie, confirmed := base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), "om_open_"+served
-	if confirming(r) {
-		own(w.Header())
-		if r.Header.Get("Origin") != origin {
-			http.Error(w, "Forbidden.", http.StatusForbidden)
-			return
-		}
-		w.Header().Set("Set-Cookie", confirmed+"="+cookie+"; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax")
-		http.Redirect(w, r, origin+r.URL.RequestURI(), http.StatusSeeOther)
-		return
-	}
 	lease, err := l.o.Lease()
-	// The machine as the view names it, with what this person gets there.
-	name, row := alias, (*access.ViewDevice)(nil)
 	var h *access.Host
 	if err == nil {
 		h = hostOf(lease, alias)
 	}
-	if i := slices.IndexFunc(devices, func(v access.ViewDevice) bool {
-		return v.Alias != nil && *v.Alias == alias || h != nil && v.DeviceID == h.DeviceID
-	}); i >= 0 {
+	// The machine as the view names it, with what this person gets there.
+	name, row := alias, (*access.ViewDevice)(nil)
+	i := slices.IndexFunc(devices, func(v access.ViewDevice) bool { return h != nil && v.DeviceID == h.DeviceID })
+	if h != nil {
+		// The view may still name a previous device by this alias.
+		name = h.Aliases[0]
+	} else {
+		i = slices.IndexFunc(devices, func(v access.ViewDevice) bool { return v.Alias != nil && *v.Alias == alias })
+	}
+	if i >= 0 {
 		name, row = devices[i].Name, &devices[i]
 	}
 	name = html.EscapeString(name)
 	notReady := func() {
 		show(w, http.StatusServiceUnavailable, "Open Machine isn’t ready", "Check that Open Machine is on and signed in on this computer, then try again.", again)
 	}
-	if !slices.ContainsFunc(r.Cookies(), func(c *http.Cookie) bool { return c.Name == confirmed && hmac.Equal([]byte(c.Value), []byte(cookie)) }) {
-		// The first visit: nothing is sent to the machine before the person agrees.
-		switch {
-		case r.Method != "GET" && r.Method != "HEAD":
-			own(w.Header())
-			http.Error(w, "Forbidden.", http.StatusForbidden)
-		case err != nil:
-			notReady()
-		default:
-			show(w, http.StatusOK, "Open port "+port+"?", "It runs on "+name+".", `<form method="post"><input type="hidden" name="om_open" value="1"><button class="primary" autofocus>Open port `+port+
-				`</button></form><p class="why">We ask once per page, so no other website can open it without you.</p>`)
+	unreachable := func() {
+		text := "This computer can’t connect to it."
+		if reason := access.ReasonFor(l.o.Approval(), alias); h == nil && reason != "" {
+			text = html.EscapeString(reason)
 		}
+		show(w, http.StatusBadGateway, "Can’t reach "+name, text, "")
+	}
+	tag := confirming(r)
+	switch {
+	case tag != "" && r.Header.Get("Origin") != origin:
+		own(w.Header())
+		http.Error(w, "Forbidden.", http.StatusForbidden)
+		return
+	case err != nil:
+		notReady()
+		return
+	case h == nil:
+		// No machine is behind the alias: nothing is asked or confirmed for it.
+		unreachable()
 		return
 	}
-	if err != nil {
-		notReady()
+	// The person agrees to a page at this port on the machine its alias names:
+	// a port given to another page, or another machine behind the alias, asks
+	// again and gets none of the first one's cookies.
+	device := h.DeviceID
+	sum := func(of string) []byte {
+		mac := hmac.New(sha256.New, key)
+		mac.Write([]byte(of + " " + page + "@" + served + " " + device))
+		return mac.Sum(nil)
+	}
+	// Ask's button carries a tag of the machine Ask named: the person agrees to
+	// that one only.
+	cookie, confirmed := base64.RawURLEncoding.EncodeToString(sum("open")), "om_open_"+served
+	asked := base64.RawURLEncoding.EncodeToString(sum("ask"))
+	ask := func() {
+		show(w, http.StatusOK, "Open port "+port+"?", "It runs on "+name+".", `<form method="post"><input type="hidden" name="om_open" value="`+asked+`"><button class="primary" autofocus>Open port `+port+
+			`</button></form><p class="why">We ask once per page, so no other website can open it without you.</p>`)
+	}
+	if tag == asked {
+		own(w.Header())
+		// A machine's storage at this address does not stay for the next one.
+		w.Header().Set("Clear-Site-Data", `"cache", "storage"`)
+		w.Header().Set("Set-Cookie", confirmed+"="+cookie+"; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax")
+		http.Redirect(w, r, origin+r.URL.RequestURI(), http.StatusSeeOther)
+		return
+	} else if tag != "" {
+		// Ask named another machine than the alias names now.
+		ask()
+		return
+	}
+	if !slices.ContainsFunc(r.Cookies(), func(c *http.Cookie) bool { return c.Name == confirmed && hmac.Equal([]byte(c.Value), []byte(cookie)) }) {
+		// The first visit: nothing is sent to the machine before the person agrees.
+		if r.Method != "GET" && r.Method != "HEAD" {
+			own(w.Header())
+			http.Error(w, "Forbidden.", http.StatusForbidden)
+		} else {
+			ask()
+		}
 		return
 	}
 	// Another page the person opened cannot post here or open a WebSocket.
@@ -146,12 +180,10 @@ func (l *Local) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The page keeps its HttpOnly cookies as om<port>_<mark>_<name>, its mark
-	// made from the page and its port, so another page given the port later
-	// gets none of them.
-	mark := hmac.New(sha256.New, key)
-	mark.Write([]byte("cookies " + page + "@" + served))
-	there, mine := "http://localhost:"+port, "om"+served+"_"+fmt.Sprintf("%x", mark.Sum(nil)[:4])+"_"
-	// A connection opened under another node key, key or user of the host
+	// made from the page, its port and its machine, so another page given the
+	// port later, or another machine behind the alias, gets none of them.
+	there, mine := "http://localhost:"+port, "om"+served+"_"+hex.EncodeToString(sum("cookies")[:16])+"_"
+	// A connection opened under another device, node key, key or user of the host
 	// closes before this request, not up to a second after the change.
 	l.mu.Lock()
 	held := l.pages[page]
@@ -165,13 +197,13 @@ func (l *Local) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Transport: l.transport,
 		// The request as the machine's own browser would send it.
 		Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.Out.URL.Scheme, pr.Out.URL.Host, pr.Out.URL.RawQuery = "http", page, pr.In.URL.RawQuery
+			pr.Out.URL.Scheme, pr.Out.URL.Host, pr.Out.URL.RawQuery = "http", hex.EncodeToString([]byte(device))+"."+page, pr.In.URL.RawQuery
 			pr.Out.Host = "localhost:" + port
 			// The browser keeps one set of cookies for 127.0.0.1, whatever the
 			// port: the page gets its own, and a cookie for its script only with
 			// the value it set, so no other page's or program's.
 			l.mu.Lock()
-			set := maps.Clone(l.set[page])
+			set := maps.Clone(l.set[onMachine{page, device}])
 			l.mu.Unlock()
 			var cookies []string
 			for _, c := range strings.Split(strings.Join(pr.In.Header.Values("Cookie"), ";"), ";") {
@@ -216,10 +248,10 @@ func (l *Local) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				}
 				value, _, _ := strings.Cut(strings.TrimPrefix(c[strings.Index(c, "=")+1:], " "), ";")
 				l.mu.Lock()
-				set := l.set[page]
+				set := l.set[onMachine{page, device}]
 				if set == nil {
 					set = map[string]string{}
-					l.set[page] = set
+					l.set[onMachine{page, device}] = set
 				}
 				switch {
 				case removes(c, time.Now()):
@@ -265,29 +297,30 @@ func (l *Local) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			case refused == nil && got != nil && !got.Reused: // a new stream's first answer is not HTTP
 				show(w, http.StatusBadGateway, "This isn’t a web page", "Port "+port+" on "+name+" doesn’t answer as a web page. Use it as a program instead.", "")
 			default:
-				text := "This computer can’t connect to it."
-				if reason := access.ReasonFor(l.o.Approval(), alias); h == nil && reason != "" {
-					text = html.EscapeString(reason)
-				}
-				show(w, http.StatusBadGateway, "Can’t reach "+name, text, "")
+				unreachable()
 			}
 		},
 	}).ServeHTTP(w, r)
 }
 
-// confirming reports whether r is Ask's POST, byte for byte; the body of any
-// other request stays whole.
-func confirming(r *http.Request) bool {
-	if r.Method != "POST" || r.Header.Get("Content-Type") != "application/x-www-form-urlencoded" || r.ContentLength != 9 {
-		return false
+// confirming returns what Ask's POST, byte for byte, says Ask named, or
+// nothing for another request; its body stays whole.
+func confirming(r *http.Request) string {
+	size := len("om_open=") + base64.RawURLEncoding.EncodedLen(sha256.Size)
+	if r.Method != "POST" || r.Header.Get("Content-Type") != "application/x-www-form-urlencoded" || r.ContentLength != int64(size) {
+		return ""
 	}
-	b := make([]byte, 9)
+	b := make([]byte, size)
 	n, _ := io.ReadFull(r.Body, b)
 	r.Body = struct {
 		io.Reader
 		io.Closer
 	}{io.MultiReader(bytes.NewReader(b[:n]), r.Body), r.Body}
-	return string(b[:n]) == "om_open=1"
+	tag, ok := strings.CutPrefix(string(b[:n]), "om_open=")
+	if !ok || n != size {
+		return ""
+	}
+	return tag
 }
 
 const again = `<a class="button" href="" autofocus>Try again</a>`

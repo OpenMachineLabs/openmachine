@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -154,12 +155,17 @@ type computer struct {
 	streams []net.Conn
 	pages   []daemon.Page // as the state file keeps them
 	approve *daemon.Approval
+	next    func() // changes the lease once it was read next
 }
 
 func (c *computer) Lease() (*daemon.Lease, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	l := c.lease
+	if next := c.next; next != nil {
+		c.next = nil
+		next()
+	}
 	return &l, c.offline
 }
 func (c *computer) Devices() []daemon.ViewDevice { return c.devices }
@@ -180,9 +186,13 @@ func (c *computer) SavePages(p []daemon.Page) error {
 	c.pages = slices.Clone(p)
 	return nil
 }
-func (c *computer) Dial(string) (net.Conn, error) {
+func (c *computer) Dial(alias string) (net.Conn, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// A display alias can change again between reading the lease and dialing.
+	if !slices.ContainsFunc(c.lease.Hosts, func(h daemon.Host) bool { return h.Aliases[0] == alias }) {
+		return nil, fmt.Errorf("dialed a movable alias %s", alias)
+	}
 	if c.dial != nil {
 		return nil, c.dial
 	}
@@ -272,11 +282,12 @@ func newEntry(t *testing.T) *entry {
 	return e
 }
 
-// mark is the mark om keeps a page's HttpOnly cookies under, for page@port, under the computer's key.
+// mark is the mark om keeps a page's HttpOnly cookies under, for page@port and the device behind it, under the
+// computer's key.
 func mark(page string) string {
 	m := hmac.New(sha256.New, []byte(strings.Repeat("k", 32)))
 	m.Write([]byte("cookies " + page))
-	return fmt.Sprintf("%x", m.Sum(nil)[:4])
+	return fmt.Sprintf("%x", m.Sum(nil)[:16])
 }
 
 // open follows the entry's link to the page alias:port and returns the page's host.
@@ -307,16 +318,28 @@ func (e *entry) do(method, host, path, body string, header ...string) (*http.Res
 	return res, string(b)
 }
 
-// confirm presses Ask's button for host and returns the cookie it sets.
+// confirm presses the button of host's Ask and returns the cookie it sets.
 func (e *entry) confirm(host string) string {
 	e.t.Helper()
-	res, _ := e.do("POST", host, "/lab?x=1", "om_open=1", "Content-Type", "application/x-www-form-urlencoded", "Origin", "http://"+host)
+	res, _ := e.do("POST", host, "/lab?x=1", "om_open="+e.tag(host), "Content-Type", "application/x-www-form-urlencoded", "Origin", "http://"+host)
 	cookie := res.Header.Get("Set-Cookie")
 	if res.StatusCode != http.StatusSeeOther || res.Header.Get("Location") != "http://"+host+"/lab?x=1" || !strings.HasPrefix(cookie, "om_open_"+strings.TrimPrefix(host, "127.0.0.1:")+"=") ||
-		!strings.HasSuffix(cookie, "; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax") {
-		e.t.Fatalf("confirming %s = %d, Location %q, Set-Cookie %q", host, res.StatusCode, res.Header.Get("Location"), cookie)
+		!strings.HasSuffix(cookie, "; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax") || res.Header.Get("Clear-Site-Data") != `"cache", "storage"` {
+		e.t.Fatalf("confirming %s = %d, Location %q, Set-Cookie %q, Clear-Site-Data %q", host, res.StatusCode, res.Header.Get("Location"), cookie, res.Header.Get("Clear-Site-Data"))
 	}
 	return strings.TrimSuffix(cookie, "; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax")
+}
+
+// tag returns what the button of host's Ask posts, which names the machine Ask names.
+func (e *entry) tag(host string) string {
+	e.t.Helper()
+	_, body := e.do("GET", host, "/", "")
+	_, tag, _ := strings.Cut(body, `<input type="hidden" name="om_open" value="`)
+	tag, _, ok := strings.Cut(tag, `">`)
+	if !ok || tag == "" {
+		e.t.Fatalf("Ask of %s has no tag:\n%s", host, body)
+	}
+	return tag
 }
 
 // got is what the machine's page was asked, as it answers.
@@ -477,7 +500,7 @@ func TestLocalFirstVisit(t *testing.T) {
 	res, body := e.do("GET", gpu, "/lab", "")
 	own(res)
 	for _, want := range []string{"<title>Open port 8080? · Open Machine</title>", "<h1>Open port 8080?</h1>", "<p>It runs on GPU &lt;01&gt;.</p>",
-		`<form method="post"><input type="hidden" name="om_open" value="1"><button class="primary" autofocus>Open port 8080</button></form>`,
+		`<form method="post"><input type="hidden" name="om_open" value="` + e.tag(gpu) + `"><button class="primary" autofocus>Open port 8080</button></form>`,
 		"We ask once per page, so no other website can open it without you.", `<img src="data:image/svg+xml;base64,`} {
 		if res.StatusCode != 200 || !strings.Contains(body, want) {
 			t.Errorf("Ask = %d without %q:\n%s", res.StatusCode, want, body)
@@ -486,14 +509,14 @@ func TestLocalFirstVisit(t *testing.T) {
 	if strings.Contains(body, "<script") || strings.Contains(body, "http://") || strings.Contains(body, "https://") {
 		t.Error("Ask loads something")
 	}
-	// A machine the view does not name is its alias.
-	if _, body := e.do("GET", e.open("dev-9", "8080"), "/", ""); !strings.Contains(body, "<p>It runs on dev-9.</p>") {
-		t.Errorf("Ask for an unknown machine:\n%s", body)
+	// A machine the view does not name is its alias; with no host behind it, nothing is asked.
+	if res, body := e.do("GET", e.open("dev-9", "8080"), "/", ""); res.StatusCode != 502 || !strings.Contains(body, "<h1>Can’t reach dev-9</h1>") {
+		t.Errorf("Ask for an unknown machine = %d:\n%s", res.StatusCode, body)
 	}
 	if res, body := e.do("HEAD", gpu, "/", ""); res.StatusCode != 200 || body != "" {
 		t.Errorf("HEAD = %d %q", res.StatusCode, body)
 	}
-	form := []string{"Content-Type", "application/x-www-form-urlencoded"}
+	form, tag := []string{"Content-Type", "application/x-www-form-urlencoded"}, e.tag(gpu)
 	for name, c := range map[string]struct {
 		method, body string
 		header       []string
@@ -501,14 +524,14 @@ func TestLocalFirstVisit(t *testing.T) {
 		"another method":         {"PUT", "", nil},
 		"a post":                 {"POST", "a=1", form},
 		"another value":          {"POST", "om_open=2", append([]string{"Origin", "http://" + gpu}, form...)},
-		"another type":           {"POST", "om_open=1", []string{"Content-Type", "application/x-www-form-urlencoded; charset=UTF-8", "Origin", "http://" + gpu}},
-		"a longer body":          {"POST", "om_open=1&", append([]string{"Origin", "http://" + gpu}, form...)},
-		"no Origin":              {"POST", "om_open=1", form},
-		"Origin: null":           {"POST", "om_open=1", append([]string{"Origin", "null"}, form...)},
-		"another page":           {"POST", "om_open=1", append([]string{"Origin", "http://" + gpu2}, form...)},
-		"this page's other name": {"POST", "om_open=1", append([]string{"Origin", "http://localhost:11401"}, form...)},
-		"another site":           {"POST", "om_open=1", append([]string{"Origin", "https://example.com"}, form...)},
-		"the Origin and more":    {"POST", "om_open=1", append([]string{"Origin", "http://" + gpu + "/"}, form...)},
+		"another type":           {"POST", "om_open=" + tag, []string{"Content-Type", "application/x-www-form-urlencoded; charset=UTF-8", "Origin", "http://" + gpu}},
+		"a longer body":          {"POST", "om_open=" + tag + "&", append([]string{"Origin", "http://" + gpu}, form...)},
+		"no Origin":              {"POST", "om_open=" + tag, form},
+		"Origin: null":           {"POST", "om_open=" + tag, append([]string{"Origin", "null"}, form...)},
+		"another page":           {"POST", "om_open=" + tag, append([]string{"Origin", "http://" + gpu2}, form...)},
+		"this page's other name": {"POST", "om_open=" + tag, append([]string{"Origin", "http://localhost:11401"}, form...)},
+		"another site":           {"POST", "om_open=" + tag, append([]string{"Origin", "https://example.com"}, form...)},
+		"the Origin and more":    {"POST", "om_open=" + tag, append([]string{"Origin", "http://" + gpu + "/"}, form...)},
 		"another page's cookie":  {"GET", "", []string{"Cookie", e.confirm(gpu2)}},
 	} {
 		res, _ := e.do(c.method, gpu, "/", c.body, c.header...)
@@ -549,7 +572,7 @@ func TestLocalForward(t *testing.T) {
 	}
 	// The browser keeps one set of cookies for 127.0.0.1: the page gets the ones it set, no other page's, program's or om's,
 	// and keeps the HttpOnly ones it sets under its mark.
-	mine := "om11401_" + mark("gpu-01.acme:8080@11401") + "_"
+	mine := "om11401_" + mark("gpu-01.acme:8080@11401 dev-gpu") + "_"
 	res, _ := e.do("GET", gpu, "/?set=sid%3D1%3B+Path%3D%2F%3B+HttpOnly&set=_xsrf%3D2%3B+Path%3D%2F&set=a%3D3%3B+httponly%3B+SameSite%3DLax"+
 		"&set=om_open_11401%3Dx&set=om11402_y_sid%3Dx%3B+HttpOnly&set=b%3D4%3B+Path%3D%2FHttpOnly&set=%3Dnameless", "", "Cookie", cookie)
 	if set := res.Header.Values("Set-Cookie"); fmt.Sprint(set) != fmt.Sprint([]string{mine + "sid=1; Path=/; HttpOnly", "_xsrf=2; Path=/",
@@ -624,7 +647,7 @@ func TestLocalForward(t *testing.T) {
 	}
 	// With a cookie too, Ask's POST is om's to answer.
 	e.confirm(gpu)
-	if res, _ := e.do("POST", gpu, "/", "om_open=1", "Cookie", cookie, "Content-Type", "application/x-www-form-urlencoded", "Origin", "https://example.com"); res.StatusCode != 403 {
+	if res, _ := e.do("POST", gpu, "/", "om_open="+e.tag(gpu), "Cookie", cookie, "Content-Type", "application/x-www-form-urlencoded", "Origin", "https://example.com"); res.StatusCode != 403 {
 		t.Errorf("a foreign confirming POST with a cookie = %d", res.StatusCode)
 	}
 	if e.asked.Load() != asked {
@@ -665,6 +688,127 @@ func TestLocalForward(t *testing.T) {
 	}
 }
 
+// A page is confirmed on the machine its alias names: when the alias names another one, om asks again, and
+// neither machine gets the other's cookies.
+func TestLocalAliasMoves(t *testing.T) {
+	e := newEntry(t)
+	moved := func(to int) func() {
+		return func() {
+			e.computer.lease.Hosts = slices.Clone(e.computer.lease.Hosts)
+			e.computer.lease.Hosts[0].Aliases = []string{"dev-1"}
+			e.computer.lease.Hosts[1].Aliases = []string{"dev-2", "studio"}
+			if to >= 0 {
+				e.computer.lease.Hosts[to].Aliases = append(slices.Clone(e.computer.lease.Hosts[to].Aliases), "gpu-01.acme")
+			}
+		}
+	}
+	move := func(to int) { e.computer.set(moved(to)) }
+	// The browser's cookies for 127.0.0.1: one value for each name.
+	jar := map[string]string{}
+	keep := func(res *http.Response) {
+		for _, line := range res.Header.Values("Set-Cookie") {
+			if c, err := http.ParseSetCookie(line); err == nil {
+				jar[c.Name] = c.Value
+			}
+		}
+	}
+	cookies := func() string {
+		var s []string
+		for _, name := range slices.Sorted(maps.Keys(jar)) {
+			s = append(s, name+"="+jar[name])
+		}
+		return strings.Join(s, "; ")
+	}
+	confirm := func() {
+		t.Helper()
+		name, value, _ := strings.Cut(e.confirm(gpu), "=")
+		jar[name] = value
+	}
+	confirm()
+	// The alias names another machine after om read it for a request: its stream goes nowhere.
+	e.computer.set(func() { e.computer.next = moved(1) })
+	if res, body := e.do("GET", gpu, "/", "", "Cookie", cookies()); res.StatusCode != 502 || !strings.Contains(body, "<h1>Can’t reach GPU &lt;01&gt;</h1>") ||
+		e.asked.Load() != 0 || e.machine.connections(false) != 0 {
+		t.Errorf("a request for the first machine once the alias names another = %d over %d connections:\n%s", res.StatusCode, e.machine.connections(false), body)
+	}
+	move(0)
+	mine := "om11401_" + mark("gpu-01.acme:8080@11401 dev-gpu") + "_"
+	res, _ := e.do("GET", gpu, "/?set=sid%3D1%3B+HttpOnly&set=theme%3Ddark", "", "Cookie", cookies())
+	keep(res)
+	if g := e.page("GET", gpu, "/", "", "Cookie", cookies()); fmt.Sprint(g.Cookie) != "[sid=1; theme=dark]" {
+		t.Fatalf("the first machine got the cookies %q", g.Cookie)
+	}
+	// The alias names another machine: Ask names it, and nothing reaches it before the person agrees again,
+	// nor when they press the button of an Ask that named the first one.
+	tag := e.tag(gpu)
+	move(1)
+	// A delayed view still lists the old device under this alias, but lacks the new one.
+	view := e.computer.devices
+	e.computer.devices = view[2:]
+	if _, body := e.do("GET", gpu, "/", ""); !strings.Contains(body, "It runs on dev-2.") {
+		t.Error("Ask used the previous machine's display name")
+	}
+	e.computer.devices = view
+	asked := e.asked.Load()
+	if res, body := e.do("GET", gpu, "/", "", "Cookie", cookies()); res.StatusCode != 200 || !strings.Contains(body, "<h1>Open port 8080?</h1><p>It runs on Studio &lt;1&gt;.</p>") {
+		t.Errorf("the first machine's cookie on another = %d:\n%s", res.StatusCode, body)
+	}
+	if res, _ := e.do("POST", gpu, "/", "x", "Cookie", cookies(), "Origin", "http://"+gpu); res.StatusCode != 403 {
+		t.Errorf("a POST with the first machine's cookie = %d", res.StatusCode)
+	}
+	res, body := e.do("POST", gpu, "/", "om_open="+tag, "Content-Type", "application/x-www-form-urlencoded", "Origin", "http://"+gpu)
+	if res.StatusCode != 200 || res.Header.Get("Set-Cookie") != "" || !strings.Contains(body, "<p>It runs on Studio &lt;1&gt;.</p>") {
+		t.Errorf("the button of an Ask that named the first machine = %d, Set-Cookie %q:\n%s", res.StatusCode, res.Header.Get("Set-Cookie"), body)
+	}
+	if e.asked.Load() != asked {
+		t.Error("a request reached a machine it was not confirmed for")
+	}
+	// Once agreed, the other machine gets none of the first one's cookies, and keeps its own apart.
+	confirm()
+	mine2 := "om11401_" + mark("gpu-01.acme:8080@11401 dev-own") + "_"
+	if g := e.page("GET", gpu, "/", "", "Cookie", cookies()); len(g.Cookie) != 0 {
+		t.Errorf("the other machine got the first one's cookies %q", g.Cookie)
+	}
+	res, _ = e.do("GET", gpu, "/?set=sid%3D2%3B+HttpOnly&set=theme%3Dlight", "", "Cookie", cookies())
+	if set := res.Header.Values("Set-Cookie"); fmt.Sprint(set) != fmt.Sprint([]string{mine2 + "sid=2; HttpOnly", "theme=light"}) {
+		t.Errorf("the other machine set the cookies %q", set)
+	}
+	keep(res)
+	if g := e.page("GET", gpu, "/", "", "Cookie", cookies()); fmt.Sprint(g.Cookie) != "[sid=2; theme=light]" {
+		t.Errorf("the other machine got the cookies %q", g.Cookie)
+	}
+	// Back on the first machine, om asks again; once agreed, its HttpOnly cookies stand, and the cookie its
+	// script set, which the other's replaced in the browser, does not go.
+	move(0)
+	if res, body := e.do("GET", gpu, "/", "", "Cookie", cookies()); res.StatusCode != 200 || !strings.Contains(body, "<p>It runs on GPU &lt;01&gt;.</p>") {
+		t.Errorf("the other machine's cookie on the first = %d:\n%s", res.StatusCode, body)
+	}
+	confirm()
+	if g := e.page("GET", gpu, "/", "", "Cookie", cookies()); fmt.Sprint(g.Cookie) != "[sid=1]" || jar[mine+"sid"] != "1" {
+		t.Errorf("back on the first machine, it got %q", g.Cookie)
+	}
+	// With no machine behind the alias, or no lease, nothing is asked or confirmed.
+	move(-1)
+	asked = e.asked.Load()
+	if res, body := e.do("GET", gpu, "/", "", "Cookie", cookies()); res.StatusCode != 502 || !strings.Contains(body, "<h1>Can’t reach GPU &lt;01&gt;</h1>") {
+		t.Errorf("a machine's cookie with no machine = %d:\n%s", res.StatusCode, body)
+	}
+	for _, offline := range []error{nil, daemon.ErrOffline} {
+		e.computer.set(func() { e.computer.offline = offline })
+		res, _ = e.do("POST", gpu, "/", "om_open="+tag, "Content-Type", "application/x-www-form-urlencoded", "Origin", "http://"+gpu)
+		if res.StatusCode != map[error]int{nil: 502, daemon.ErrOffline: 503}[offline] || res.Header.Get("Set-Cookie") != "" {
+			t.Errorf("confirming with no machine (%v) = %d, Set-Cookie %q", offline, res.StatusCode, res.Header.Get("Set-Cookie"))
+		}
+	}
+	if e.asked.Load() != asked {
+		t.Error("a request reached a machine it was not confirmed for")
+	}
+	// Each machine had a connection of its own, and the first one's twice.
+	if n := e.machine.connections(false); n != 3 {
+		t.Errorf("the machines took %d connections, want 3", n)
+	}
+}
+
 // What cannot be forwarded gets om's page for it.
 func TestLocalRefusals(t *testing.T) {
 	e := newEntry(t)
@@ -688,10 +832,14 @@ func TestLocalRefusals(t *testing.T) {
 		{on("9007", "gpu-01.acme"), nil, 502, "This isn’t a web page", "Port 9007 on GPU &lt;01&gt; doesn’t answer as a web page. Use it as a program instead.", false},
 		{on("9008", "gpu-01.acme"), fmt.Errorf("gpu-01.acme.om is %w", daemon.ErrUnreachable), 502, "Can’t reach GPU &lt;01&gt;", "It’s offline. Try again when it’s back.", true},
 		{on("9009", "gpu-01.acme"), errors.New("gpu-01.acme.om answered with another network identity"), 502, "Can’t reach GPU &lt;01&gt;", "This computer can’t connect to it.", false},
-		{on("8080", "dev-9"), nil, 502, "Can’t reach dev-9", "This computer can’t connect to it.", false},
+		{on("8080", "dev-9"), nil, 502, "Can’t reach dev-9", "This computer can’t connect to it.", false}, // no host: nothing to confirm
 	} {
 		e.computer.set(func() { e.computer.dial = c.dial })
-		res, body := e.do("GET", c.host, "/", "", "Cookie", e.confirm(c.host))
+		cookie := ""
+		if !strings.HasSuffix(c.title, "dev-9") {
+			cookie = e.confirm(c.host)
+		}
+		res, body := e.do("GET", c.host, "/", "", "Cookie", cookie)
 		want := "<h1>" + c.title + "</h1><p>" + c.text + "</p>"
 		if c.button {
 			want += `<a class="button" href="" autofocus>Try again</a>`
@@ -700,9 +848,10 @@ func TestLocalRefusals(t *testing.T) {
 			t.Errorf("%s = %d, want %d with %q:\n%s", c.host, res.StatusCode, c.status, want, body)
 		}
 	}
+	cookie := e.confirm(gpu)
 	e.computer.set(func() { e.computer.offline = daemon.ErrOffline })
-	if res, body := e.do("GET", gpu, "/", "", "Cookie", e.confirm(gpu)); res.StatusCode != 503 || !strings.Contains(body, "<h1>Open Machine isn’t ready</h1>") {
-		t.Errorf("Not ready with a cookie = %d", res.StatusCode)
+	if res, body := e.do("GET", gpu, "/", "", "Cookie", cookie); res.StatusCode != 503 || !strings.Contains(body, "<h1>Open Machine isn’t ready</h1>") {
+		t.Errorf("Not ready on a confirmed page while offline = %d", res.StatusCode)
 	}
 	if e.asked.Load() != 0 {
 		t.Error("a refused request reached the page")
@@ -738,8 +887,11 @@ func TestLocalApproval(t *testing.T) {
 			{"dev-9", "8080", "dev-9", unreachable},
 			{"gpu-02.other", "8080", "gpu-02.other", unreachable},
 		} {
-			host := e.open(p.alias, p.port)
-			res, body := e.do("GET", host, "/", "", "Cookie", e.confirm(host))
+			host, cookie := e.open(p.alias, p.port), ""
+			if p.alias == "gpu-01.acme" {
+				cookie = e.confirm(host)
+			}
+			res, body := e.do("GET", host, "/", "", "Cookie", cookie)
 			if want := "<h1>Can’t reach " + p.name + "</h1><p>" + p.text + "</p></main>"; res.StatusCode != 502 || !strings.Contains(body, want) {
 				t.Errorf("with %s, %s = %d, want %q:\n%s", c.approval, p.alias, res.StatusCode, want, body)
 			}
