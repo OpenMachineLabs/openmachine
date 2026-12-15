@@ -262,7 +262,7 @@ func (c *command) candidates(g Grown) []Candidate {
 // none while a draft waits, in a temporary place or when what om skills holds cannot be
 // read. It also returns the skills installed, or the draft that waits.
 func (c *command) briefed() (here []Candidate, skills []Skill, draft string) {
-	if c.place.key != "" {
+	if c.place.key != "" || c.grown == nil {
 		return nil, nil, ""
 	}
 	g := c.grown()
@@ -277,13 +277,36 @@ func (c *command) briefed() (here []Candidate, skills []Skill, draft string) {
 	return here, g.Skills, ""
 }
 
-// grownLines are brief's lines on skills, written to w: the candidates it lists, or the
-// draft that waits, which a run nobody watched may have left unasked, then the place's
-// newest workloads. A temporary place gets none.
-func (c *command) grownLines(w io.Writer) {
-	if c.place.key != "" || c.grown == nil {
-		return
+// skillHint gives all candidates one instruction. If even their names do not fit,
+// brief --skills prints the details without competing with the person's decisions.
+func (c *command) skillHint(room int) string {
+	here, _, draft := c.briefed()
+	if draft != "" {
+		return "Pending skill draft " + draft + ". If relevant and the user is here, read " + c.self + " memory guide skill and ask once."
 	}
+	if len(here) == 0 {
+		return ""
+	}
+	var ideas []string
+	for _, n := range here {
+		switch n.Kind {
+		case New:
+			ideas = append(ideas, n.Workload+" (new skill)")
+		case Failures:
+			ideas = append(ideas, "use of "+n.Skill+" (fix)")
+		case More:
+			ideas = append(ideas, n.Workload+" (update "+n.Skill+")")
+		}
+	}
+	hint := "For " + strings.Join(ideas, " or ") + ", run " + c.self + " memory guide skill before replying if the user is present."
+	if len(hint) >= room {
+		return plural(len(here), "skill suggestion") + ". If the user is present, check " + c.self + " memory brief --skills before replying."
+	}
+	return hint
+}
+
+// grownLines is the detailed output of brief --skills.
+func (c *command) grownLines(w io.Writer) {
 	guide := c.self + " memory guide skill"
 	here, _, draft := c.briefed()
 	if draft != "" {
@@ -299,15 +322,22 @@ func (c *command) grownLines(w io.Writer) {
 			fmt.Fprintf(w, "The skill %s has %d more records of %s since %s: when you finish a task of that kind with the person answering you, read %s before your final message to propose an update.\n", n.Skill, n.Count, n.Workload, day(n.Since), guide)
 		}
 	}
+	if workloads := c.workloads(); workloads != "" {
+		fmt.Fprintf(w, "workloads noted here: %s (reuse one when you note a task of that kind)\n", workloads)
+	}
+}
+
+func (c *command) workloads() string {
+	if c.place.key != "" || c.grown == nil {
+		return ""
+	}
 	var workloads []string
 	for _, r := range slices.Backward(c.counts()) {
 		if r.workload != "" && c.holds(r.d) && !slices.Contains(workloads, r.workload) && len(workloads) < briefWorkloads {
 			workloads = append(workloads, r.workload)
 		}
 	}
-	if len(workloads) > 0 {
-		fmt.Fprintf(w, "workloads noted here: %s (reuse one when you note a task of that kind)\n", strings.Join(workloads, ", "))
-	}
+	return strings.Join(workloads, ", ")
 }
 
 // candidate says, once the record d is written, the first candidate brief lists here that d

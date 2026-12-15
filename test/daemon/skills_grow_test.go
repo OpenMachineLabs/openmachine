@@ -69,20 +69,13 @@ func (g *grow) three(workload string, day int) []string {
 	return []string{g.note(growAt(day, 9), workload, "failed"), g.note(growAt(day, 15), workload, "corrected"), g.note(growAt(day+1, 10), workload, "verified")}
 }
 
-// brief is what om memory brief prints of skills in the folder dir: its lines but the
-// header, the records and the last line.
+// brief reads the full skill suggestions in dir.
 func (g *grow) brief(dir string) string {
 	g.t.Helper()
 	was := g.m.dir
 	g.m.dir = dir
 	defer func() { g.m.dir = was }()
-	var kept []string
-	for _, line := range strings.Split(strings.TrimSuffix(g.m.ok("", "brief"), "\n"), "\n") {
-		if strings.Contains(line, "skill") || strings.HasPrefix(line, "workloads noted here") {
-			kept = append(kept, line)
-		}
-	}
-	return strings.Join(kept, "\n")
+	return strings.TrimSuffix(g.m.ok("", "brief", "--skills"), "\n")
 }
 
 // growMD is a draft's SKILL.md for name, with pitfalls under Known pitfalls.
@@ -111,6 +104,38 @@ func growVersion(t *testing.T, out string) string {
 }
 
 const growGuide = "/x/bin/om memory guide skill"
+
+// A new skill suggestion must not displace even the last decision or cut off its own
+// instructions. Long names still lead to the full suggestions.
+func TestSkillsBriefRoom(t *testing.T) {
+	t.Parallel()
+	g := growHome(t)
+	memPut(t, g.m.store, "app", "knowledge", "K-20261130T000000.000000Z-00000000",
+		"created: \"2026-11-30T00:00:00Z\"\nproject: \"app\"\ntopic: \"fact\"\nbasis: \"experiment\"\nclaim: \"A result.\"\n")
+	for i := range 120 {
+		memPut(t, g.m.store, "app", "knowledge", fmt.Sprintf("K-20261201T000000.%06dZ-00000000", i),
+			fmt.Sprintf("created: \"2026-12-01T00:00:00Z\"\nproject: \"app\"\ntopic: \"t-%02d\"\nbasis: \"user_stated\"\nclaim: \"Use tabs.\"\n", i))
+	}
+	before, _, _ := strings.Cut(g.m.ok("", "brief"), " basis=user_stated topic=NAME)\n")
+	check := func(want string) {
+		t.Helper()
+		out := g.m.ok("", "brief")
+		if len(out) > 8192 || !strings.HasPrefix(out, before+" basis=user_stated topic=NAME)\n") || !strings.Contains(out, want+"\n") {
+			t.Fatalf("decisions changed or missing %q in %d bytes", want, len(out))
+		}
+	}
+	g.three("windows", 5)
+	g.three("memory-share", 7)
+	check("For memory-share (new skill) or windows (new skill), run " + growGuide + " before replying if the user is present.")
+	for i, ch := range []string{"a", "b", "c"} {
+		g.three(strings.Repeat(ch, 64), 10+2*i)
+	}
+	check("3 skill suggestions. If the user is present, check /x/bin/om memory brief --skills before replying.")
+	details := g.m.ok("", "brief", "--skills")
+	if strings.Count(details, growGuide+" before your final message.\n") != 3 || strings.Contains(details, "K-") {
+		t.Fatalf("skill details printed %q", details)
+	}
+}
 
 // brief names a place's workloads, and a candidate only once its records are enough and
 // where one of them is in the reading set; a temporary place gets neither.
@@ -427,6 +452,9 @@ func TestSkillsDraft(t *testing.T) {
 	// saved is asked about.
 	workloads := "workloads noted here: " + also + ", " + w + " (reuse one when you note a task of that kind)"
 	waits := "The draft of the skill ios-release waits for the person's answer: when you finish a task of its kind with the person answering you, read " + growGuide + " before your final message and ask them once.\n"
+	if got := g.m.ok("", "brief"); !strings.Contains(got, "Pending skill draft ios-release. If relevant and the user is here, read "+growGuide+" and ask once.\n") {
+		t.Errorf("missing pending draft in %q", got)
+	}
 	if got := g.brief(g.m.dir); got != waits+workloads {
 		t.Errorf("brief printed\n%s\nwant\n%s", got, waits+workloads)
 	}
@@ -842,6 +870,9 @@ func TestSkillsGrowUpdate(t *testing.T) {
 		t.Errorf("brief printed\n%s\nwant\n%s", got, workloads)
 	}
 	g.experiment(growAt(21, 10), "another run", "fail", `skill: "ios-release"`)
+	if got := g.m.ok("", "brief"); !strings.Contains(got, "For use of ios-release (fix), run "+growGuide) {
+		t.Errorf("missing fix in %q", got)
+	}
 	if got := g.brief(g.m.dir); got != fix+"\n"+workloads {
 		t.Errorf("brief printed\n%s\nwant\n%s", got, fix+"\n"+workloads)
 	}
@@ -893,6 +924,9 @@ func TestSkillsGrowUpdate(t *testing.T) {
 	g.note(growAt(24, 9), w, "verified")
 	more := func(n int) string {
 		return fmt.Sprintf("The skill ios-release has %d more records of %s since %s: when you finish a task of that kind with the person answering you, read %s before your final message to propose an update.", n, w, approved, growGuide)
+	}
+	if got := g.m.ok("", "brief"); !strings.Contains(got, "For "+w+" (update ios-release), run "+growGuide) {
+		t.Errorf("missing update in %q", got)
 	}
 	if got := g.brief(g.m.dir); got != more(3)+"\n"+workloads {
 		t.Errorf("brief printed\n%s\nwant\n%s", got, more(3)+"\n"+workloads)

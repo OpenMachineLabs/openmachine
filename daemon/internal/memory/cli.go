@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-const usage = `usage: om memory brief                                    what holds here, at the start of a task
+const usage = `usage: om memory brief [--skills]                         what holds here, or just skill suggestions
        om memory guide [experiment|skill]                 how to keep what a task learned
        om memory record [--global | --english NAME] [--new-name NAME]... [--file FILE]
        om memory propose [--global | --english NAME] [--new-name NAME]... [--file FILE] [--supersede ID --reason TEXT | --dispute]
@@ -162,6 +162,7 @@ func (c *command) run(args []string) error {
 	to := flags.String("to", "om-memory.zip", "")
 	dispute, history, also := flags.Bool("dispute", false, ""), flags.Bool("history", false, ""), flags.Bool("also", false, "")
 	remove, status := flags.Bool("remove", false, ""), flags.Bool("status", false, "")
+	skills := flags.Bool("skills", false, "")
 	var o options
 	flags.String("domain", "", "") // an older om's, ignored
 	flags.BoolVar(&o.global, "global", false, "")
@@ -227,8 +228,8 @@ func (c *command) run(args []string) error {
 		return c.get(words[0])
 	case command == "view" && has(0, nil):
 		return c.view()
-	case command == "brief" && has(0, nil):
-		return c.brief()
+	case command == "brief" && has(0, nil, "skills"):
+		return c.brief(*skills)
 	case command == "guide" && has(0, nil):
 		return c.guide("")
 	case command == "guide" && has(1, nil) && oneOf("experiment|skill", words[0]):
