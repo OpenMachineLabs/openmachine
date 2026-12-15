@@ -178,10 +178,7 @@ func (d *daemon) hold(device string) (<-chan struct{}, func()) {
 func (d *daemon) Changed() {
 	d.holds.Changed()
 	d.readRequests(false)
-	d.githubMu.Lock()
-	hf := d.hf
-	d.githubMu.Unlock()
-	if hf != nil {
+	if hf := d.routes.snapshot().hf; hf != nil {
 		hf.Changed()
 	}
 }

@@ -631,8 +631,10 @@ func (s *session) launch(kind, command string) (err error) {
 			v.Write(end)
 		}
 	}()
+	<-d.routes.ready
+	routes := d.routes.snapshot()
 	req := coreRequest{Protocol: 4, Connection: s.c.address, User: d.user, Policy: adm.policy.Mode, Folders: adm.policy.Folders,
-		Home: adm.source.Home, Team: d.teamHomes(), Kind: kind, Environment: s.env}
+		Home: adm.source.Home, Team: routes.team && !d.authority.Person(), Kind: kind, Environment: s.env}
 	if kind == "exec" {
 		req.Command = &command
 	}
@@ -641,51 +643,7 @@ func (s *session) launch(kind, command string) (err error) {
 		return err
 	}
 	req.Lifetime = lt.ID
-	var gh *githubRouting // SFTP runs no git; the routing follows whether Cloud allows the source GitHub
-	if kind != "sftp" {
-		gh = d.githubRouting()
-	}
-	// Full Access runs the daemon's own om; a restricted sandbox may run only Core's copy,
-	// which a Core without restricted policies does not name, and then nothing is routed.
-	run := ""
-	if gh != nil {
-		run = gh.client
-		if adm.policy.Mode != "full_access" {
-			run = gh.restricted
-		}
-	}
-	if run != "" {
-		b, c := adm.binding, s.c
-		capability, end := gh.broker.Open(GitSession{Source: b.Source, SourceGrantRevision: b.SourceGrantRevision,
-			TargetGrant: b.TargetGrant, TargetGrantRevision: b.TargetGrantRevision, PolicyRevision: b.PolicyRevision,
-			Mode: adm.policy.Mode, Visit: v.ID(), Client: run, Done: c.done, Live: func() error {
-				d.mu.Lock()
-				err := d.admissible(c)
-				d.mu.Unlock()
-				if err == nil && d.id.Admission() != nil {
-					err = disconnected("the target")
-				}
-				return err
-			}, GitHub: func() bool {
-				d.mu.Lock()
-				defer d.mu.Unlock()
-				if d.applied == nil {
-					return false
-				}
-				i := slices.IndexFunc(d.applied.Sources, func(s Source) bool { return s.DeviceID == b.Source })
-				return i >= 0 && slices.Contains(d.applied.Sources[i].Allow, "github")
-			}})
-		if s.endGitHub != nil {
-			s.endGitHub() // an earlier request of this channel that did not start its command
-		}
-		s.endGitHub = end
-		req.GitHub = &coreGitHub{Environment: gh.broker.Environment(capability), Client: gh.client}
-	}
-	if hf := d.huggingFace(); hf != nil && kind != "sftp" && slices.Contains(adm.source.Allow, "huggingface") {
-		if env := hf.Environment(lt.ID, adm.policy.Mode == "full_access"); env != nil {
-			req.HuggingFace = &coreHuggingFace{env}
-		}
-	}
+	routes.configure(s, adm, &req)
 	var stdio [3]*os.File
 	if s.tty != nil {
 		req.Terminal = &coreTerminal{s.term}

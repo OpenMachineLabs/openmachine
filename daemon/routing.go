@@ -5,17 +5,56 @@ import (
 	"errors"
 	"log"
 	"runtime"
+	"slices"
+	"sync"
 	"time"
 )
 
 // GitHubRouting is the folder of sessions' Git routing in the state.
 const GitHubRouting = "github-routing"
 
-// githubRouting is this daemon's GitHub broker and the om its sessions run: its own file
-// under Full Access, and Core's copy of it in restricted sessions.
-type githubRouting struct {
-	broker             *Broker
-	client, restricted string
+// routing owns both loopback brokers. Sessions wait for the first probe;
+// lease enforcement can read the current routes immediately.
+type routing struct {
+	ready       chan struct{}
+	workers     sync.WaitGroup // the Core reader and, on Windows, the Hub probe
+	mu          sync.Mutex
+	current     sessionRoutes
+	startingHub bool
+}
+
+// sessionRoutes is one snapshot of the session options Core accepts.
+type sessionRoutes struct {
+	github             *Broker
+	client, restricted string // the daemon's om and Core's copy for restricted sessions
+	hf                 *HuggingFace
+	team               bool
+}
+
+func (r *routing) snapshot() sessionRoutes {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.current
+}
+
+// close runs after cancellation. Wait for starts before releasing the device
+// lock so the next daemon can use the same port and files.
+func (r *routing) close() {
+	r.workers.Wait()
+	r.mu.Lock()
+	routes := r.current
+	r.current = sessionRoutes{}
+	r.mu.Unlock()
+	if routes.github != nil {
+		if err := routes.github.Close(); err != nil {
+			log.Printf("native: closing GitHub broker: %v", err)
+		}
+	}
+	if routes.hf != nil {
+		if err := routes.hf.Close(); err != nil {
+			log.Printf("native: closing Hugging Face broker: %v", err)
+		}
+	}
 }
 
 // CoreRead is how often a Core that answered is asked again; tests shorten it.
@@ -27,27 +66,32 @@ var CoreRead = 10 * time.Minute
 // modes it can enforce: none for a Core of another access protocol. An answer
 // that takes Git routing starts the broker.
 func (d *daemon) readCore(ctx context.Context) {
-	for first := true; ; first = false {
-		caps, err := d.core.capabilities()
-		wait := CoreRead
-		if err != nil {
-			log.Printf("native: Core's capabilities: %v", err)
-			wait = time.Minute
-			if errors.Is(err, errCoreProtocol) { // it runs no session of this protocol, whatever answered before
-				d.authority.Core(caps.Version, map[string]string{"read_only": "core_protocol", "workspace": "core_protocol", "full_access": "core_protocol"})
-			}
-		} else {
-			d.authority.Core(caps.Version, caps.Policies)
-			d.route(ctx, caps)
-		}
-		if first {
-			// Sessions waited for the routing the first answer starts, not for a Core that gives none.
-			close(d.coreRead)
-		}
-		if sleep(ctx, wait); ctx.Err() != nil {
+	wait := d.probeCore(ctx)
+	close(d.routes.ready)
+	for {
+		sleep(ctx, wait)
+		if ctx.Err() != nil {
 			return
 		}
+		wait = d.probeCore(ctx)
 	}
+}
+
+func (d *daemon) probeCore(ctx context.Context) time.Duration {
+	caps, err := d.core.capabilities(ctx)
+	if ctx.Err() != nil {
+		return 0
+	}
+	if err != nil {
+		log.Printf("native: Core's capabilities: %v", err)
+		if errors.Is(err, errCoreProtocol) { // it runs no session of this protocol, whatever answered before
+			d.authority.Core(caps.Version, map[string]string{"read_only": "core_protocol", "workspace": "core_protocol", "full_access": "core_protocol"})
+		}
+		return time.Minute
+	}
+	d.authority.Core(caps.Version, caps.Policies)
+	d.route(ctx, caps)
+	return CoreRead
 }
 
 // route starts the GitHub broker once, for a Core that takes Git routing, and
@@ -55,27 +99,34 @@ func (d *daemon) readCore(ctx context.Context) {
 // Hugging Face broker once, for a Core that takes its environment, and follows
 // whether Core takes a team's machine.
 func (d *daemon) route(ctx context.Context, caps coreCapabilities) {
-	d.githubMu.Lock()
-	start := caps.HuggingFace == "include" && d.hf == nil && !d.hfStarts
-	d.hfStarts = d.hfStarts || start
-	d.githubMu.Unlock()
-	if start && runtime.GOOS == "windows" {
-		go d.startHuggingFace(ctx) // it asks the Hub first, for up to 30 s, which sessions do not wait for
-	} else if start {
-		d.startHuggingFace(ctx)
+	r := &d.routes
+	r.mu.Lock()
+	start := caps.HuggingFace == "include" && r.current.hf == nil && !r.startingHub
+	if start {
+		r.startingHub = true
 	}
-	d.githubMu.Lock()
-	defer d.githubMu.Unlock()
-	d.team = caps.Team == "include"
-	if gh := d.github; gh != nil {
-		d.github = &githubRouting{gh.broker, gh.client, caps.Client}
+	r.mu.Unlock()
+	if start {
+		if runtime.GOOS == "windows" {
+			// The Hub probe can take 30 seconds. Sessions need not wait for it.
+			r.workers.Go(func() { d.startHuggingFace(ctx) })
+		} else {
+			d.startHuggingFace(ctx)
+		}
+	}
+
+	r.mu.Lock()
+	r.current.team = caps.Team == "include"
+	r.current.restricted = caps.Client
+	startGitHub := caps.GitHub == "include" && r.current.github == nil
+	r.mu.Unlock()
+	// Only the Core reader starts GitHub. Keep filesystem work off the lock.
+	if !startGitHub {
 		return
 	}
 	client, err := omClient()
-	if caps.GitHub != "include" || err != nil {
-		if err != nil {
-			log.Printf("native: GitHub broker: %v", err)
-		}
+	if err != nil {
+		log.Printf("native: GitHub broker: %v", err)
 		return
 	}
 	b, err := NewBroker(d.id.Origin, d.id.DeviceID, d.id.Key, CloudClient, d.state.path("github-proofs"), d.state.path(GitHubRouting))
@@ -83,7 +134,9 @@ func (d *daemon) route(ctx context.Context, caps coreCapabilities) {
 		log.Printf("native: GitHub broker: %v", err)
 		return
 	}
-	d.github = &githubRouting{b, client, caps.Client}
+	r.mu.Lock()
+	r.current.github, r.current.client = b, client
+	r.mu.Unlock()
 }
 
 // HubRetry is how often om on Windows tries again to start the Hugging Face broker, which asks the Hub
@@ -95,7 +148,7 @@ var HubRetry = time.Minute
 // while the Hub does not answer it on Windows, the next HubRetry.
 func (d *daemon) startHuggingFace(ctx context.Context) {
 	for {
-		hf, err := NewHuggingFace(d.id.Origin, d.id.DeviceID, d.id.Key, CloudClient, d.device.Dir, d.state.path("huggingface-routing"),
+		hf, err := newHuggingFace(ctx, d.id.api(), d.device.Dir, d.state.path("huggingface-routing"),
 			d.state.path("huggingface-proofs"), d.passBinding)
 		if err != nil {
 			log.Printf("native: Hugging Face broker: %v", err)
@@ -105,39 +158,41 @@ func (d *daemon) startHuggingFace(ctx context.Context) {
 				}
 			}
 		}
-		d.githubMu.Lock()
-		d.hf, d.hfStarts = hf, false
-		d.githubMu.Unlock()
+		d.routes.mu.Lock()
+		d.routes.current.hf, d.routes.startingHub = hf, false
+		d.routes.mu.Unlock()
 		return
 	}
 }
 
-// githubRouting returns the broker for shell and exec sessions once Core said it takes their Git
-// routing; it is nil while Core gives no answer or has no such support. A session started while
-// Core is first asked waits for its answer.
-func (d *daemon) githubRouting() *githubRouting {
-	<-d.coreRead
-	d.githubMu.Lock()
-	defer d.githubMu.Unlock()
-	return d.github
-}
-
-// huggingFace returns the Hugging Face broker once Core said it takes its environment; nil while
-// Core gives no answer, has no such support or, on Windows, the broker is starting. A session started
-// while Core is first asked waits for its answer.
-func (d *daemon) huggingFace() *HuggingFace {
-	<-d.coreRead
-	d.githubMu.Lock()
-	defer d.githubMu.Unlock()
-	return d.hf
-}
-
-// teamHomes reports whether a session's request tells Core this is a team's machine: on one,
-// once Core said it takes that. A session started while Core is first asked waits for its answer.
-func (d *daemon) teamHomes() bool {
-	<-d.coreRead
-	d.githubMu.Lock()
-	team := d.team
-	d.githubMu.Unlock()
-	return team && !d.authority.Person()
+// configure installs only the routes this session can use. A GitHub capability
+// ends with the channel. A Hub pass belongs to its lifetime, including detached jobs.
+func (r sessionRoutes) configure(s *session, adm *admission, req *coreRequest) {
+	if req.Kind == "sftp" {
+		return
+	}
+	client := r.client
+	if req.Policy != "full_access" {
+		client = r.restricted // a restricted sandbox may run only Core's copy
+	}
+	if r.github != nil && client != "" {
+		b, c := adm.binding, s.c
+		capability, end := r.github.Open(GitSession{Source: b.Source, SourceGrantRevision: b.SourceGrantRevision,
+			TargetGrant: b.TargetGrant, TargetGrantRevision: b.TargetGrantRevision, PolicyRevision: b.PolicyRevision,
+			Mode: req.Policy, Visit: c.visit.ID(), Client: client, Done: c.done, Live: c.live, GitHub: func() bool {
+				c.d.mu.Lock()
+				defer c.d.mu.Unlock()
+				return c.d.applied.allows(b.Source, "github")
+			}})
+		if s.endGitHub != nil {
+			s.endGitHub() // an earlier request of this channel that did not start its command
+		}
+		s.endGitHub = end
+		req.GitHub = &coreGitHub{Environment: r.github.Environment(capability), Client: r.client}
+	}
+	if r.hf != nil && slices.Contains(adm.source.Allow, "huggingface") {
+		if env := r.hf.Environment(req.Lifetime, req.Policy == "full_access"); env != nil {
+			req.HuggingFace = &coreHuggingFace{env}
+		}
+	}
 }

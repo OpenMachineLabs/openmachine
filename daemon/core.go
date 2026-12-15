@@ -100,10 +100,12 @@ var errCoreProtocol = errors.New("native: Core speaks another access protocol; u
 // capabilities asks Core's access launcher what it supports; an error means it
 // runs no session for this daemon. A Core of another access protocol is one:
 // its answer comes back with errCoreProtocol.
-func (c Core) capabilities() (coreCapabilities, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (c Core) capabilities(ctx context.Context) (coreCapabilities, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	out, err := c.command(ctx, "capabilities").Output()
+	cmd := c.command(ctx, "capabilities")
+	cmd.WaitDelay = time.Second // a child holding the output pipe cannot stall shutdown
+	out, err := cmd.Output()
 	var caps coreCapabilities
 	if err == nil {
 		err = json.Unmarshal(out, &caps)

@@ -41,15 +41,10 @@ type daemon struct {
 	netlog    *netLog                         // the network node's, over every start
 	allowed   atomic.Pointer[map[string]bool] // node keys of the sources and hosts applied last
 	configMu  sync.Mutex
-	coreRead  chan struct{} // closed once Core's capabilities were first asked
-	githubMu  sync.Mutex
-	github    *githubRouting // the broker, or nil until Core answers and without its support
-	hf        *HuggingFace   // the Hugging Face broker, or nil until Core answers and without its support
-	hfStarts  bool           // the broker is starting
-	team      bool           // Core takes whether this is a team's machine
-	foldersMu sync.Mutex     // folder checks run one at a time
-	keyMu     sync.Mutex     // open_key is made once
-	holds     *Holds         // the person's holds on the machines dialed
+	routes    routing
+	foldersMu sync.Mutex // folder checks run one at a time
+	keyMu     sync.Mutex // open_key is made once
+	holds     *Holds     // the person's holds on the machines dialed
 	requests  approvals
 
 	mu        sync.Mutex
@@ -122,8 +117,6 @@ func Run(ctx context.Context, core Core) error {
 var ErrDeviceChanged = errors.New("native: this computer moved to another device")
 
 func run(ctx context.Context, core Core, id *Identity, st *state) error {
-	ctx, cancel := context.WithCancel(ctx) // ends what run starts when it returns
-	defer cancel()
 	u, err := user.Current()
 	if err != nil {
 		return err
@@ -153,8 +146,14 @@ func run(ctx context.Context, core Core, id *Identity, st *state) error {
 		return err
 	}
 	d := &daemon{id: id, state: st, device: own, core: core, user: name, signer: signer, log: OpenLog(own.path("log"), id.DeviceID, id.Key),
-		netlog: newNetLog(core.Home), coreRead: make(chan struct{}), conns: map[*conn]struct{}{}, streams: map[*connector.Conn]struct{}{}, lifetimes: map[binding]*lifetime{}}
+		netlog: newNetLog(core.Home), conns: map[*conn]struct{}{}, streams: map[*connector.Conn]struct{}{}, lifetimes: map[binding]*lifetime{}}
 	defer d.log.Stop()
+	ctx, cancel := context.WithCancel(ctx)
+	defer func() {
+		cancel()
+		d.routes.close()
+	}()
+	d.routes.ready = make(chan struct{})
 	d.allowed.Store(&map[string]bool{})
 	d.holds = NewHolds(func(target string, open bool) (bool, error) {
 		var r struct {
@@ -188,7 +187,7 @@ func run(ctx context.Context, core Core, id *Identity, st *state) error {
 	go NewLocal(d, id.DeviceID, port).Serve(ctx, port)
 	go d.watch(ctx)
 	go d.authority.Run(ctx)
-	go d.readCore(ctx)
+	d.routes.workers.Go(func() { d.readCore(ctx) })
 	go d.discover(ctx)
 	go watchBlocks(ctx)
 	go AutoUpdate(ctx, st.Dir, d.authority.Refused(), d.connected, func() { StartUpdate() }, rand.N(24*time.Hour), 24*time.Hour, 10*time.Minute)

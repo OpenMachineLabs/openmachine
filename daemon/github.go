@@ -5,15 +5,9 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/ecdsa"
 	"crypto/ed25519"
-	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
-	"crypto/tls"
-	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -21,7 +15,6 @@ import (
 	"io"
 	"log"
 	"maps"
-	"math/big"
 	"net"
 	"net/http"
 	"os"
@@ -204,7 +197,7 @@ type Broker struct {
 	URL            string // https://127.0.0.1:PORT
 	Pin            string // sha256//BASE64 of its key, Git's http.pinnedPubkey form
 	api            deviceapi.Client
-	srv            *http.Server
+	stop           func() error
 	proofs, routes string
 
 	routing  sync.Mutex // one routing file is written or removed at a time
@@ -253,63 +246,12 @@ func NewBroker(origin, deviceID string, key ed25519.PrivateKey, client *http.Cli
 	b := &Broker{URL: "https://" + ln.Addr().String(), Pin: pin, api: deviceapi.New(origin, deviceID, key, client), proofs: proofs,
 		routes: routes, sessions: map[string]*gitSession{}, ops: map[string]*operation{}, tickets: map[ticketKey]*sharedTicket{},
 		waits: map[string]*waiting{}, asked: map[string]time.Time{}, freed: make(chan struct{})}
-	b.srv = &http.Server{Handler: b, ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: 64 << 10, ErrorLog: log.New(io.Discard, "", 0),
-		TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12},
-		// HTTP/1.1 only: a refusal may answer before git has sent its whole request, then drain the rest.
-		TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){}}
-	go b.srv.ServeTLS(ln, "", "")
+	b.stop = serveBroker(ln, cert, b)
 	return b, nil
 }
 
-// brokerCertificate returns a self-signed certificate for a new P-256 key and the key's pin. Only
-// the key is checked: clients pin it.
-func brokerCertificate() (tls.Certificate, string, error) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return tls.Certificate{}, "", err
-	}
-	now := time.Now()
-	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Open Machine Code broker"},
-		NotBefore: now.Add(-time.Hour), NotAfter: now.AddDate(10, 0, 0), IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)},
-		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
-	if err != nil {
-		return tls.Certificate{}, "", err
-	}
-	spki, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
-	if err != nil {
-		return tls.Certificate{}, "", err
-	}
-	sum := sha256.Sum256(spki)
-	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, "sha256//" + base64.StdEncoding.EncodeToString(sum[:]), nil
-}
-
-// PinnedClient returns a client that completes a TLS handshake only with a server holding the key
-// pin names, and checks nothing else of its certificate, as Git does with the routing's pinnedPubkey
-// and sslVerify false. It never sends a request in plain text.
-func PinnedClient(pin string, timeout time.Duration) *http.Client {
-	want, _ := base64.StdEncoding.DecodeString(strings.TrimPrefix(pin, "sha256//"))
-	check := func(cs tls.ConnectionState) error {
-		if len(cs.PeerCertificates) > 0 && strings.HasPrefix(pin, "sha256//") && len(want) == sha256.Size {
-			if sum := sha256.Sum256(cs.PeerCertificates[0].RawSubjectPublicKeyInfo); subtle.ConstantTimeCompare(sum[:], want) == 1 {
-				return nil
-			}
-		}
-		return errors.New("this is not the session's Open Machine Code service: its key is not the one the session's routing pins")
-	}
-	config := &tls.Config{InsecureSkipVerify: true, VerifyConnection: check, MinVersion: tls.VersionTLS12}
-	return &http.Client{Timeout: timeout, Transport: &http.Transport{
-		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return (&tls.Dialer{Config: config}).DialContext(ctx, network, addr)
-		},
-		DialContext: func(context.Context, string, string) (net.Conn, error) { // plain routing, from an earlier version
-			return nil, errors.New("the Open Machine Code service is reached only over TLS; start a new SSH session")
-		},
-	}}
-}
-
 // Close stops the broker.
-func (b *Broker) Close() error { return b.srv.Close() }
+func (b *Broker) Close() error { return b.stop() }
 
 // Open registers an admitted session, writing its routing if its source's allow has github, and
 // returns its capability, and a function that ends the session's GitHub access, called when the

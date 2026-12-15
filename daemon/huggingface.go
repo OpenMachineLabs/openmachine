@@ -95,10 +95,11 @@ type PassBinding struct {
 type HuggingFace struct {
 	URL             string           // https://127.0.0.1:PORT
 	api             deviceapi.Client // never follows a redirect
+	ctx             context.Context  // bounds background pass calls to this daemon run
 	device, routing string           // where its files are, and the bundle's folder
 	proofs          string
 	lifetime        func(id string) (PassBinding, bool) // a lifetime's binding while it exists, and whether its source's allow has huggingface
-	srv             *http.Server
+	stop            func() error
 	done            chan struct{}
 
 	mu      sync.Mutex
@@ -154,7 +155,12 @@ type passesFile struct {
 // routing, and lifetime telling a lifetime's binding. Without a system certificate bundle there is none.
 func NewHuggingFace(origin, deviceID string, key ed25519.PrivateKey, client *http.Client, device, routing, proofs string,
 	lifetime func(string) (PassBinding, bool)) (*HuggingFace, error) {
-	roots, err := systemRoots(client)
+	return newHuggingFace(context.Background(), deviceapi.New(origin, deviceID, key, client), device, routing, proofs, lifetime)
+}
+
+func newHuggingFace(ctx context.Context, api deviceapi.Client, device, routing, proofs string,
+	lifetime func(string) (PassBinding, bool)) (*HuggingFace, error) {
+	roots, err := systemRoots(ctx, api.HTTP)
 	if err != nil {
 		return nil, err
 	}
@@ -170,18 +176,15 @@ func NewHuggingFace(origin, deviceID string, key ed25519.PrivateKey, client *htt
 	if err != nil {
 		return nil, err
 	}
-	direct := &http.Client{Transport: client.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	h := &HuggingFace{URL: "https://" + ln.Addr().String(), api: deviceapi.New(origin, deviceID, key, direct), device: device,
+	api.HTTP = &http.Client{Transport: api.HTTP.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	h := &HuggingFace{URL: "https://" + ln.Addr().String(), api: api, ctx: ctx, device: device,
 		routing: routing, proofs: proofs, lifetime: lifetime, done: make(chan struct{})}
 	if err := h.start(passes.Passes, fresh, append(append(bytes.TrimRight(roots, "\n"), '\n'),
 		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]})...)); err != nil {
 		ln.Close()
 		return nil, err
 	}
-	h.srv = &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: 64 << 10, ErrorLog: log.New(io.Discard, "", 0),
-		TLSConfig:    &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12},
-		TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){}} // HTTP/1.1 only
-	go h.srv.ServeTLS(ln, "", "")
+	h.stop = serveBroker(ln, cert, h)
 	go h.retry(time.NewTicker(EndEvery))
 	return h, nil
 }
@@ -299,7 +302,7 @@ func (h *HuggingFace) proof(e *passEntry) error {
 // Close stops the broker and waits for its Cloud calls in flight.
 func (h *HuggingFace) Close() error {
 	close(h.done)
-	err := h.srv.Close()
+	err := h.stop()
 	h.mu.Lock()
 	h.closed = true
 	h.mu.Unlock()
@@ -387,7 +390,7 @@ func (h *HuggingFace) post(action string, body, out any) error {
 	if out == nil {
 		out = &json.RawMessage{}
 	}
-	return h.api.PostJSON(context.Background(), action, body, out)
+	return h.api.PostJSON(h.ctx, action, body, out)
 }
 
 // live returns the lifetime's live entry, or nil; it needs h.mu.
