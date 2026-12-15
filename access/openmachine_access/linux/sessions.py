@@ -138,22 +138,17 @@ def _identity(parent: int, name: str) -> list[int]:
     return [info.st_dev, info.st_ino, info.st_uid, info.st_mode]
 
 
-def _prepare_home(directories: list[Path], files: list[Path], created: dict) -> None:
-    """Only directories we actually made are candidates for removal. A host writer may already be using
-    a file, even when it is still empty, so keep files."""
+def _prepare_home(directories: list[Path], created: dict) -> None:
+    """Only directories we actually made are candidates for removal."""
     readonly = set()
-    for path in (*directories, *files):
+    for path in directories:
         if path.parent in readonly:
             readonly.add(path)
             continue
         try:
             with _home_parent(path) as parent:
-                if path in files:
-                    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-                    os.close(os.open(path.name, flags, 0o600, dir_fd=parent))
-                else:
-                    os.mkdir(path.name, 0o700, dir_fd=parent)
-                    created[str(path)] = _identity(parent, path.name)
+                os.mkdir(path.name, 0o700, dir_fd=parent)
+                created[str(path)] = _identity(parent, path.name)
         except FileExistsError:
             pass  # Made by the host meanwhile. Hide it, but never clean it up.
         except OSError as error:
@@ -189,7 +184,8 @@ def _remove(known: dict) -> None:
 def _start_instance(bubblewrap: Path, scope: "rules.Scope | None", state: Path, home: Path, others: list[Path],
                     private: Path) -> tuple[dict, socket.socket]:
     """Start one instance, which serves once its release is sent a byte. Mounts can only protect existing
-    entries, so first reserve the missing Workspace names and prepare the denied areas of the account home.
+    entries, so first reserve the missing Workspace names and prepare the denied directories of the account
+    home.
 
     Instances of other lifetimes mount over the same directories, and removing one from under a mount
     frees its name there. So one record for this user holds every live instance and every placeholder.
@@ -222,7 +218,7 @@ def _start_instance(bubblewrap: Path, scope: "rules.Scope | None", state: Path, 
         release = None
         try:
             account = rules.account_home()
-            directories, files = sandbox.absent_denials(account)
+            directories = sandbox.absent_denials(account)
             known["placeholders"] = list(dict.fromkeys([*known["placeholders"], *map(str, placeholders)]))
             save_json(record, known)  # Record the Workspace placeholders before creating them.
             for path in placeholders:
@@ -233,13 +229,13 @@ def _start_instance(bubblewrap: Path, scope: "rules.Scope | None", state: Path, 
                 except OSError as error:  # The folder's owner can restore its mode, and so can restricted work.
                     raise Fault("scope_unsupported", f"{path} cannot be created to protect it. Make the folder "
                                 "writable, or change it in the Console.", effect="known_no_effect") from error
-            _prepare_home(directories, files, known["home_placeholders"])
+            _prepare_home(directories, known["home_placeholders"])
             hidden = [*sandbox.read_denials(account), *rules.control_paths(state), state, *others]
             # A routing folder is mounted only if it is there when the instance starts.
             routes = {name: Path(os.path.realpath(path)) for name, path in sessions.ROUTES.items()}
             routes = {name: path for name, path in routes.items() if path.is_dir()}
-            arguments = sandbox.arguments(home=home, roots=roots, hidden=hidden, private=private, client=client,
-                                          routing=list(routes.values()))
+            arguments = sandbox.arguments(account=account, home=home, roots=roots, hidden=hidden, private=private,
+                                          client=client, routing=list(routes.values()))
             instance, release = _start_spawner(
                 [str(bubblewrap), *arguments, "--", sys.executable, "-I", "-c", SPAWNER], private)
             instance["routes"] = sorted(routes)
