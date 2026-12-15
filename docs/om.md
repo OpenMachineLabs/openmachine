@@ -912,6 +912,11 @@ SmartScreen and Windows Security, nor on a window whose program it cannot read.
 | `om screen key ID KEY…` | Presses keys such as `enter`, `esc`, `f5`, `ctrl+s`, `alt+f4` | Refused |
 | `om screen type ID TEXT` | Types the text | Refused |
 
+When an app has exclusive use of a display, Windows can give a window
+capture an old frame. `om screen shot ID` refuses that foreground window.
+Use `om screen shot` without an ID to capture the whole desktop, including
+all monitors. A window shot never switches to a desktop shot.
+
 Reuse the ID for consecutive actions on the same window. Windows can
 reassign an ID after a window closes. If the target may have changed, run
 `om screen windows` again and confirm the program, PID and title before
@@ -994,3 +999,8 @@ OM_DESKTOP=1 go test -count=1 -v ./test/daemon -run '^TestScreen(Prompt)?$'
 
 When the lock test asks for an unlock, unlock the screen within five
 minutes. When the prompt test asks, dismiss its administrator prompt with No.
+
+For the exclusive full-screen check, keep a continuously changing app in
+exclusive full-screen mode in front. Run
+`OM_DESKTOP=1 go test -count=1 -v ./test/daemon -run '^TestScreenExclusive$'`
+from another session on the same desktop. This check sends no input.
