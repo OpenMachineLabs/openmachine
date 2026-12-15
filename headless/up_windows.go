@@ -49,7 +49,8 @@ func (m *machine) notRunning() string {
 }
 
 // addSettings makes local controls available before the daemon has a device.
-func (m *machine) addSettings(reply map[string]any) {
+func (m *machine) addSettings(reply map[string]any, pending string) {
+	reply["pending_sign_in"] = pending
 	daemon.WindowsSettings(m.state, reply)
 	if server, err := url.Parse(m.rec.Release.Server); err == nil && server.Scheme == "https" && server.User == nil && server.Host != "" {
 		reply["origin"] = "https://" + server.Host
@@ -106,13 +107,14 @@ func sacLine(state int) string {
 
 // signIn opens the sign-in link in the account's browser when om is not
 // elevated, and prints it.
-func (m *machine) signIn(link string) {
+func (m *machine) signIn(link string) error {
+	fmt.Fprintf(m.out, "Open this link in a browser to connect this machine:\n  %s\n", link)
 	if !elevated() {
 		verb, _ := windows.UTF16PtrFromString("open")
 		target, err := windows.UTF16PtrFromString(link)
-		if err == nil {
-			windows.ShellExecute(0, verb, target, nil, nil, windows.SW_SHOWNORMAL)
+		if err != nil || windows.ShellExecute(0, verb, target, nil, nil, windows.SW_SHOWNORMAL) != nil {
+			return fail("Windows couldn’t open the browser. Check your default browser and try again.")
 		}
 	}
-	fmt.Fprintf(m.out, "Open this link in a browser to connect this machine:\n  %s\n", link)
+	return nil
 }

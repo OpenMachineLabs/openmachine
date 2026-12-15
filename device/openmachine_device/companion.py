@@ -353,6 +353,9 @@ class Companion:
                 result = await self.settle_move(record)
             elif action in {"cancel-login", "sign-out"}:
                 observed = await self.native("status", original=record["session"])
+                if action == "cancel-login" and observed["status"] == "pending":
+                    # Cloud still has this exact request open after an interrupted cancellation.
+                    observed = await self.native("cancel", original=record["session"])
                 if observed["status"] == "sign_out_pending":
                     # Cloud never saw it. Repeating a sign-out is harmless, and a lasting
                     # sign-in would otherwise never end. A cancel an approval won also stops, as perform does.
@@ -583,6 +586,10 @@ class Companion:
             return result
         if action in {"cancel-login", "sign-out"}:
             session = self.store.read("native-session.json")
+            if action == "cancel-login" and "expected_session" in value and (
+                    session["session_id"] != value["expected_session"] or session.get("registration")
+                    or session.get("ended") or session.get("signed_out_locally")):
+                raise ConnectorError("account_binding_changed", "This sign-in is no longer pending.")
             record["session"] = dict(session)
             self.admit(record)
             if action == "sign-out":

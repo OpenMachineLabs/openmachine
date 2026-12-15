@@ -415,7 +415,7 @@ func (w *world) connector(home, self string, args []string, value record) (any, 
 		if fault == "unreachable" {
 			snapshot["errors"] = record{"account": "cloud_unavailable"}
 		} else if c.Session != "" {
-			snapshot["account"] = record{"status": c.Session}
+			snapshot["account"] = record{"status": c.Session, "session_id": "session"}
 		}
 		return snapshot, 0
 	case "operation":
@@ -468,7 +468,7 @@ func (w *world) perform(action string, value map[string]any) record {
 		return record{"status": w.connection()["remote_access"].(record)["state"]}
 	case "login":
 		if c.Session == "pending" { // the Connector returns a pending sign-in and ignores a key given then
-			return record{"status": "pending", "verification_uri": c.Server + "/native-login?id=session"}
+			return record{"status": "pending", "session_id": "session", "verification_uri": c.Server + "/native-login?id=session"}
 		}
 		c.Name, _ = value["device_name"].(string)
 		if key, ok := value["key"].(string); ok {
@@ -477,7 +477,7 @@ func (w *world) perform(action string, value map[string]any) record {
 			return record{"status": "active"}
 		}
 		c.Session = "pending"
-		return record{"status": "pending", "verification_uri": c.Server + "/native-login?id=session"}
+		return record{"status": "pending", "session_id": "session", "verification_uri": c.Server + "/native-login?id=session"}
 	case "move": // the machine registers again in the account it was moved to
 		c.Key, _ = value["key"].(string)
 		c.Device++
@@ -487,7 +487,7 @@ func (w *world) perform(action string, value map[string]any) record {
 	case "sign-out":
 		c.Session = "signed_out"
 	}
-	return record{"status": c.Session}
+	return record{"status": c.Session, "session_id": "session"}
 }
 
 // holder is the process that holds the daemon's lock, 0 when none does.

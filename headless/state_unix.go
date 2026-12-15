@@ -58,7 +58,7 @@ func (m *machine) take() error {
 	if err == nil {
 		if err = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 			f.Close()
-			return fail("another om command is running. Run this one again when it ends.")
+			return errBusy
 		}
 	}
 	if err != nil {

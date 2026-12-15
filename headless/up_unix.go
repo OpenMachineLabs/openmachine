@@ -33,8 +33,9 @@ func (m *machine) notRunning() string { return "Not running. Run: om up" }
 func (m *machine) notes() []string { return nil }
 
 // signIn prints the sign-in link.
-func (m *machine) signIn(link string) {
+func (m *machine) signIn(link string) error {
 	fmt.Fprintf(m.out, "Open this link in a browser to connect this machine:\n  %s\n", link)
+	return nil
 }
 
-func (m *machine) addSettings(map[string]any) {}
+func (m *machine) addSettings(map[string]any, string) {}
