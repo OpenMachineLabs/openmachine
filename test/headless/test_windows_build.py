@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 BUILD = Path(os.environ.get("OM_WINDOWS_BUILD", "."))
 
@@ -52,6 +53,26 @@ class WindowsBuild(unittest.TestCase):
         self.assertTrue(bytecode)
         # The flags of unchecked hash-based bytecode; Python writes timestamp-based (0) bytecode itself.
         self.assertEqual({path for path in bytecode if path.read_bytes()[4:8] != b"\1\0\0\0"}, set())
+
+    def test_core_loads_dependencies_from_the_archive_and_native_code_from_disk(self):
+        root = BUILD / "core/python"
+        with zipfile.ZipFile(root / "python313.zip") as archive:
+            for entry in archive.infolist():
+                self.assertEqual(entry.compress_type, zipfile.ZIP_STORED, entry.filename)
+                if entry.filename.endswith(".pyc"):
+                    self.assertEqual(archive.read(entry)[4:8], b"\1\0\0\0", entry.filename)
+        probe = """\
+import argparse, openmachine_access, pydantic, typing_extensions, zipimport
+from importlib.resources import files
+from pydantic_core import _pydantic_core
+files(pydantic).joinpath("py.typed").read_bytes()
+for module in (argparse, pydantic, typing_extensions, openmachine_access, _pydantic_core):
+    if isinstance(module.__spec__.loader, zipimport.zipimporter):
+        print(module.__name__)
+"""
+        result = subprocess.run([str(root / "python.exe"), "-I", "-X", "utf8", "-c", probe],
+                                check=True, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.stdout.splitlines(), ["argparse", "pydantic", "typing_extensions"])
 
     def test_bash_keeps_licenses_and_drops_what_agents_do_not_use(self):
         self.assertTrue((self.bash / "LICENSE.txt").is_file())
