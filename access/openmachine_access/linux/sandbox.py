@@ -78,27 +78,29 @@ def snapshots(account: Path, exposed: list[Path]) -> tuple[list[str], list[Path]
 
     A mount holds a dentry, and the host's rename over its name, as an atomic save does, or its removal
     detaches every mount on it in every namespace. So each directory that holds such a name is a read-only
-    tmpfs that shows its other entries as they are when the instance starts, each bound live or made again
-    as the same link: neither a denied file's name nor any entry whose name begins with it, such as a
-    save's copy or lock, is there, and a denied directory's name is an empty directory, whatever the host
-    does. Each directory between the account home and one, outside it each above one up to the first that
-    this user cannot rename or that is in the root, and each that holds a link on the way to one, is made
-    the same way, so that none is mounted on a name the host can replace; a missing one, or one that is not
-    a directory, is hidden by its name in the nearest that exists, as the area's own would be. Within them,
-    an entry the host replaces or adds later shows as it was at the start until the lifetime's next
-    instance, and so does a save under way at the start whose copy has another name, with what it saves; a
-    session's HOME is its sandbox home, bound live.
+    tmpfs. Omit a denied file and names beginning with it, including locks and backups. Show a denied
+    directory as empty. Hide a missing parent by its exact name in the nearest existing directory.
+    Snapshot the ancestors within the home and any outside it where this user can replace a directory.
+    Links on the way to a denied area keep their initial physical destination.
+
+    Bind other entries live or recreate their links. A replacement or addition appears only in a new
+    instance. A save in progress under an unrelated temporary name at start can still be visible under
+    that name. A session's HOME is its sandbox home, bound live.
 
     Where this user cannot write the root or a system directory, a denied area there is left to a mount;
     where it can, a Fault, as for a directory that cannot be listed and for an exposed path in what is
     hidden."""
     home, system = Path(os.path.realpath(account)), system_directories()
-    directories, covered = set(), []
+    directories, covered, pinned = set(), [], {}
     files, empty, missing = [], set(), set()
     for item in HOME_DENIED:
         path = account / item
         links = {Path(os.path.realpath(part.parent)) / part.name for part in path.parents
                  if part.is_relative_to(account) and part != account and os.path.islink(part)}
+        for link in links:
+            # A second link in a live directory can change after the snapshot.
+            dest = os.path.realpath(link)
+            pinned[str(link)] = dest if os.path.isabs(os.readlink(link)) else os.path.relpath(dest, link.parent)
         for target in dict.fromkeys((Path(os.path.realpath(path.parent)) / path.name, Path(os.path.realpath(path)),
                                      *sorted(links))):
             if any(target.is_relative_to(own) for own in OWN):
@@ -132,11 +134,14 @@ def snapshots(account: Path, exposed: list[Path]) -> tuple[list[str], list[Path]
         if hidden(path):
             raise Fault("scope_unsupported", f"A restricted session hides {path}. Move it.", effect="known_no_effect")
     for directory in list(directories):
-        directories.update(parent for parent in directory.parents if parent.is_relative_to(home) and parent != Path("/"))
-        while (not directory.is_relative_to(home) and directory.parent != Path("/")
-               and os.access(directory.parent, os.W_OK | os.X_OK, effective_ids=True)):
-            directory = directory.parent  # This user can rename what it holds.
-            directories.add(directory)
+        if directory.is_relative_to(home):
+            directories.update(parent for parent in directory.parents if parent.is_relative_to(home) and parent != Path("/"))
+        else:
+            # The owner can restore write permission. A read-only parent can itself be replaced higher up.
+            for parent in directory.parents:
+                if parent != Path("/") and (os.access(parent, os.W_OK | os.X_OK, effective_ids=True)
+                                            or parent.stat().st_uid == os.getuid()):
+                    directories.add(parent)
     # A link may lead into a hidden entry. Never mount a snapshot back inside it.
     directories = {path for path in directories if not hidden(path)}
     found = []
@@ -156,8 +161,10 @@ def snapshots(account: Path, exposed: list[Path]) -> tuple[list[str], list[Path]
                         "what it holds. Make it readable.", effect="known_no_effect") from error
         for entry in sorted(entries, key=lambda entry: entry.name):
             # An entry the host removes meanwhile is just not there.
-            found += (["--symlink", os.readlink(entry.path), entry.path] if entry.is_symlink()
-                      else ["--ro-bind-try", entry.path, entry.path])
+            if entry.path in pinned or entry.is_symlink():
+                found += ["--symlink", pinned.get(entry.path) or os.readlink(entry.path), entry.path]
+            else:
+                found += ["--ro-bind-try", entry.path, entry.path]
         for path in sorted(empty):
             if path.parent == directory and not str(path).startswith(prefixes):
                 found += ["--dir", str(path)]

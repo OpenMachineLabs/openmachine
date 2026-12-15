@@ -87,7 +87,9 @@ class SandboxArgumentTests(unittest.TestCase):
         """sandbox.snapshots of a fixture in /tmp, which an instance otherwise has as its own and is a system
         directory, and above which this user can rename nothing."""
         access = os.access
-        with patch.multiple(sandbox, **{"OWN": ("/dev",), "SYSTEM": (), **patches}), patch.object(
+        # Model directories this user can write but does not own, including when running as root.
+        with patch.object(sandbox.os, "getuid", return_value=-1), patch.multiple(
+                sandbox, **{"OWN": ("/dev",), "SYSTEM": (), **patches}), patch.object(
                 sandbox.os, "access", lambda path, mode, **kwargs: Path(path).is_relative_to(self.root) and access(path, mode, **kwargs)):
             return sandbox.snapshots(home, list(exposed))
 

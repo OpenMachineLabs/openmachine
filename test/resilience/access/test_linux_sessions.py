@@ -339,6 +339,32 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
             self.assertNotIn("SECRET", out)
             self.assertIn("kept\nkept\nssh= gnupg= config=app ", out)  # Empty, and what is beside them stays.
 
+    def test_links_keep_their_initial_view_through_indirection_and_permission_changes(self):
+        config, links = self.account / "dotfiles/config", self.account / "links"
+        outside = self.root / "storage/current"
+        for path in (config / "gh", links, outside / "docker"):
+            path.mkdir(parents=True)
+        (config / "visible").write_text("initial\n")
+        (links / "current").symlink_to("../dotfiles/config")
+        (self.account / ".config").symlink_to("links/current")
+        (self.account / ".docker").symlink_to(outside / "docker")
+        lifetime = self.lifetime()
+        outside.parent.chmod(0o555)
+        try:
+            self.assertEqual(self.session(lifetime)[1], 0)
+        finally:
+            outside.parent.chmod(0o755)  # The owner can restore writes and replace the target's parent.
+        (links / "current").unlink()
+        (links / "current/gh").mkdir(parents=True)
+        shutil.rmtree(outside)
+        (outside / "docker").mkdir(parents=True)
+        for path in (links / "current/gh", outside / "docker"):
+            (path / "new").write_text("replacement\n")
+        reply, code, out, err = self.session(lifetime, command=(
+            f"cat {self.account}/.config/visible; ls -A {self.account}/.config/gh; ls -A {outside}/docker"))
+        self.assertEqual((reply["status"], code, out, err), ("admitted", 0, "initial\n", ""), reply)
+        self.assertEqual(len(self.instances(lifetime)), 1)
+
     def test_a_denied_area_that_cannot_be_hidden_refuses_restricted_sessions(self):
         (self.account / ".aws").symlink_to(f"/var/tmp/{self.root.name}/aws")  # A system directory anyone writes.
         process, reply = self.start(self.request(self.lifetime(), "read_only", "exec", "echo ran"))
