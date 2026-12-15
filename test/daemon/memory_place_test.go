@@ -215,9 +215,11 @@ func TestMemoryNoRemote(t *testing.T) {
 func TestMemoryNoProject(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
-	scratch := filepath.Join(m.home, "Library", "Application Support", "Claude", "scratch-workspaces", "a", "b", "scratch-2026-12-04-befd2a")
-	none := []string{m.home, filepath.Join(m.home, "Desktop"), filepath.Join(m.home, "Documents"), filepath.Join(m.home, "Downloads"), scratch, memRoot(m.home)}
-	for _, dir := range none[1:5] {
+	claude := filepath.Join(m.home, "Library", "Application Support", "Claude")
+	scratch := filepath.Join(claude, "scratch-workspaces", "a", "b", "scratch-2026-12-04-befd2a")
+	notes := filepath.Join(claude, "side-session-notes", "local_e6918aa1", "stage2")
+	none := []string{m.home, filepath.Join(m.home, "Desktop"), filepath.Join(m.home, "Documents"), filepath.Join(m.home, "Downloads"), scratch, notes, memRoot(m.home)}
+	for _, dir := range none[1:6] {
 		os.MkdirAll(dir, 0o700)
 	}
 	p1 := `this folder belongs to no project. Add "project": "NAME" for the project this work was for%s, or "project": "no-project" for work of no project, or run again with --global for a fact about a machine or one that holds in every project`

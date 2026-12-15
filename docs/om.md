@@ -273,8 +273,9 @@ while `om memory sync` is on ([Sync](#sync)).
   moved folder is another project. The name an older `om` gave a repository's
   folder is read too. A folder whose name has no letter a-z or digit is named
   once, in English, by the first write's `--english`. The home, its Desktop,
-  Documents and Downloads, `/` and the Claude app's scratch workspaces, one for
-  each session without a folder, belong to no project: a write there names
+  Documents and Downloads, `/` and the Claude app's own folders, such as the
+  scratch workspace of a session without a folder or the notes its sessions
+  keep, belong to no project: a write there names
   its project, or keeps a fact for every project with `--global`. Work of no
   project, such as a personal errand, names `no-project` from any folder: one
   project that no brief lists and a query searches.

@@ -25,7 +25,7 @@ type place struct {
 	legacy string // what an older om called the project here: the folder holding the nearest .git
 	code   string // CODE: of top's path
 	coded  string // in a place whose name has no letter a-z or digit, the code of its English name
-	none   bool   // a place of no project: the home, its Desktop, Documents or Downloads, a root as / or C:\, a Claude app scratch workspace
+	none   bool   // a place of no project: the home, its Desktop, Documents or Downloads, a root as / or C:\, a folder of the Claude app's own
 	temp   string // the temporary root the place is in, or ""
 	key    string // the place's own store, in a temporary root: its path, device and inode
 	dev    uint64
@@ -64,9 +64,10 @@ func locate(dir, home string) *place {
 			break
 		}
 	}
-	// The Claude app gives each session without a folder a scratch workspace of its own there.
+	// The Claude app makes folders of its own there, such as the scratch workspace of a session
+	// without a folder and the notes its sessions keep.
 	p.none = common == "" && (filepath.Dir(dir) == dir || dir == home || filepath.Dir(dir) == home && oneOf("Desktop|Documents|Downloads", filepath.Base(dir)) ||
-		within(dir, filepath.Join(home, "Library", "Application Support", "Claude", "scratch-workspaces")))
+		within(dir, filepath.Join(home, "Library", "Application Support", "Claude")))
 	p.name = printed(filepath.Base(p.top))
 	if common != "" {
 		if name := remoteName(origin(filepath.Join(common, "config"))); name != "" {
