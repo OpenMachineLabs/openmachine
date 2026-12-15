@@ -102,7 +102,8 @@ jobs:
           python -m pip install --only-binary=:all: huggingface_hub==2.7.0 hf_xet==1.8.2 transformers==5.27.1 datasets==5.2.0
           # Fail if a required case was skipped or renamed.
           tests=(Sessions HuggingFaceWithRealClients SkillsDraftTogether SkillsSyncOnlyOnAChange
-                 SkillsHoldersAnswer SkillsCrossingACommand SkillsSyncFromMemory MemorySyncAccountDuringCopy)
+                 SkillsHoldersAnswer SkillsCrossingACommand SkillsSyncFromMemory MemorySyncAccountDuringCopy
+                 MemorySyncPartialChange)
           pattern=$(IFS='|'; echo "${tests[*]}")
           go test -race -count=1 -timeout 6m -v -run "^Test($pattern)$" ./test/daemon | tee "$RUNNER_TEMP/integration.log"
           for test in "${tests[@]}"; do
