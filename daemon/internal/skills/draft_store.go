@@ -77,8 +77,8 @@ func moveDraft(from, to string) error {
 // Retire the previous pair before deleting either file. An interrupted cleanup
 // must never leave half a draft for the next reader.
 func retireDraft(path string) error {
-	trash := path + "." + random() + ".tmp"
-	if err := fsys.Rename(path, trash); err != nil {
+	trash := filepath.Join(filepath.Dir(path), "."+random()+".tmp")
+	if err := moveDraft(path, trash); err != nil {
 		return errDrafts
 	}
 	return os.RemoveAll(trash)
@@ -139,13 +139,22 @@ func (s *store) waitingDraft(repair bool) (*draft, error) {
 // or changing the drafts directory in a read-only session.
 func (s *store) pending() (*draft, error) {
 	unread := &refusal{text: "cannot read the waiting draft in ~/.openmachine/drafts"}
-	f, err := os.Open(filepath.Join(s.drafts(), ".lck"))
-	if err == nil {
-		defer f.Close()
-		if lockFile(f) != nil {
-			return nil, unread
+	path := filepath.Join(s.drafts(), ".lck")
+	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		// The first writer creates the lock. If it arrived while we read,
+		// discard that snapshot and read again under its lock.
+		d, readErr := s.waitingDraft(false)
+		f, err = os.Open(path)
+		if errors.Is(err, fs.ErrNotExist) && readErr == nil {
+			return d, nil
 		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	}
+	if err != nil {
+		return nil, unread
+	}
+	defer f.Close()
+	if lockFile(f) != nil {
 		return nil, unread
 	}
 	d, err := s.waitingDraft(false)
@@ -215,7 +224,7 @@ func (s *store) turnDown(gone *draft, rejected ...rejection) error {
 		if err := writeWhole(filepath.Join(s.drafts(), "rejected.json"), append(data, '\n')); err != nil {
 			return errDrafts
 		}
-		if gone != nil && os.RemoveAll(filepath.Join(s.drafts(), gone.name)) != nil {
+		if gone != nil && retireDraft(filepath.Join(s.drafts(), gone.name)) != nil {
 			return errDrafts
 		}
 		return nil
@@ -266,7 +275,7 @@ func (s *store) clearDraft(d *draft) error {
 	return s.drafting(func(now *draft) error {
 		if !reflect.DeepEqual(now, d) {
 			return nil
-		} else if os.RemoveAll(filepath.Join(s.drafts(), d.name)) != nil {
+		} else if retireDraft(filepath.Join(s.drafts(), d.name)) != nil {
 			return errDrafts
 		}
 		return nil
