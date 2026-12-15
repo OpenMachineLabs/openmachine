@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"io"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -380,7 +379,7 @@ type Records struct {
 // Read reads the store in home for a command run in dir, against what om skills holds.
 func Read(home, dir string, g Grown) *Records {
 	home = realHome(home)
-	c := &command{home: home, place: locate(dir, home), root: filepath.Join(home, ".openmachine", "memory")}
+	c := &command{home: home, place: locate(dir, home), root: storeRoot(home)}
 	c.load(nil, io.Discard)
 	return &Records{c, g}
 }

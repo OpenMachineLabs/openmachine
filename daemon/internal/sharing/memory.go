@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"io"
 	"log"
 	"net/http"
 	"os"
@@ -324,27 +323,27 @@ func (s *MemorySync) apply() bool {
 		return false
 	}
 	want := reply.Want
-	run := func(args ...string) {
-		var stderr bytes.Buffer
-		if memory.Main(s.self, s.home, "", "", "", args, strings.NewReader(""), io.Discard, &stderr, nil, nil) != 0 {
-			log.Printf("native: memory: om memory %s: %s", strings.Join(args, " "), strings.TrimSpace(stderr.String()))
+	// Keep the command names in diagnostics, including one line per failed file.
+	logFailure := func(name string, remove bool, reasons ...string) {
+		if remove {
+			name += " --remove"
+		}
+		log.Printf("native: memory: om memory %s: om: %s", name, strings.Join(reasons, "\nom: "))
+	}
+	if want.Memory != nil {
+		var failures []string
+		memory.Setup(s.self, s.home, !*want.Memory, false, nil, func(err error) {
+			failures = append(failures, err.Error())
+		})
+		if len(failures) > 0 {
+			logFailure("setup", !*want.Memory, failures...)
 		}
 	}
-	switch {
-	case want.Memory == nil:
-	case *want.Memory:
-		run("setup")
-	default:
-		run("setup", "--remove")
-	}
-	switch {
-	case want.Sync == nil:
-	case *want.Sync:
-		run("sync", "on")
-	case want.Remove:
-		run("sync", "off", "--remove")
-	default:
-		run("sync", "off")
+	if want.Sync != nil {
+		on := *want.Sync
+		if _, err := memory.SetSync(s.home, on, want.Remove); err != nil {
+			logFailure(map[bool]string{true: "sync on", false: "sync off"}[on], !on && want.Remove, err.Error())
+		}
 	}
 	id := want.ID
 	s.applied = &id

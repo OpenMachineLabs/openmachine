@@ -1084,6 +1084,104 @@ func TestMemorySyncWant(t *testing.T) {
 	}
 }
 
+// Applied acknowledges an attempt. The report must describe what actually changed.
+func TestMemorySyncPartialChange(t *testing.T) {
+	if runtime.GOOS != "linux" || os.Geteuid() == 0 {
+		t.Skip("Console changes require Linux and permission failures require an unprivileged user")
+	}
+	apply := func(m *skMachine, change map[string]any) scMemReport {
+		m.n.cloud.want(m.id, change)
+		var first *scMemReport
+		m.n.converge("change acknowledged", func() bool {
+			for _, r := range m.n.cloud.memReports(m.id) {
+				if r.Applied != nil && *r.Applied == change["id"] {
+					first = r
+					return true
+				}
+			}
+			return false
+		})
+		return *first
+	}
+	t.Run("setup", func(t *testing.T) {
+		logs := logged(t)
+		const claude, copilot = ".claude/CLAUDE.md", ".copilot/copilot-instructions.md"
+		prepare := func(m *mem) string {
+			m.put(copilot, "keep me\n")
+			m.all("on", nil)
+			m.ok("", "sync", "on")
+			if err := os.Chmod(filepath.Join(m.home, claude), 0o400); err != nil {
+				t.Fatal(err)
+			}
+			return "om: cannot write " + filepath.Join(m.home, claude) + ": permission denied"
+		}
+		cli := memSetup(t, "Claude Code")
+		want := prepare(cli)
+		code, rows, errs := cli.setup("--remove")
+		if code != 1 || errs != want+"\n" || rows["Claude Code"] != "on "+claude || rows["GitHub Copilot"] != "off "+copilot {
+			t.Fatalf("setup --remove: %d %q %v", code, errs, rows)
+		}
+		if got := cli.ok("", "sync", "off"); got != "off\n" {
+			t.Fatalf("sync off: %q", got)
+		}
+
+		n := &skNet{t: t, cloud: newStubCloud(t)}
+		b := n.idle("dev_1")
+		b.times = memTimes
+		m := b.mem()
+		want = "native: memory: om memory setup --remove: " + prepare(m)
+		b.startMemory()
+		n.converge("initial report", func() bool { r := n.cloud.memLast(b.id); return r.Sync && r.Memory == "on" })
+		n.cloud.set(func() { n.cloud.machine(b.id).memory.keep = true })
+		r := apply(b, map[string]any{"id": "w1", "memory": false, "sync": false})
+		if r.Memory != "on" || r.Sync || b.switched()["on"] != false || !strings.Contains(logs.String(), want) {
+			t.Fatalf("partial setup: %+v, %s", r, logs.String())
+		}
+		for _, home := range []*mem{cli, m} {
+			if home.get(claude) != memLine+"\n" || home.mode(claude) != 0o400 ||
+				home.get(copilot) != "keep me\n" || home.mode(copilot) != 0o644 || home.ok("", "sync") != "off\n" {
+				t.Fatalf("unexpected files or switch in %s: %q %q", home.home, home.get(claude), home.get(copilot))
+			}
+		}
+		m.ok("", "sync", "on")
+		n.converge("manual change", func() bool { return n.cloud.memLast(b.id).Sync })
+		n.cloud.set(n.cloud.memChanged)
+		n.settle()
+		if b.switched()["on"] != true || strings.Count(logs.String(), b.path(claude)) != 1 {
+			t.Fatalf("repeated w1: %v, %s", b.switched(), logs.String())
+		}
+		if r := apply(b, map[string]any{"id": "w2", "sync": false}); r.Sync || r.Memory != "on" {
+			t.Fatalf("new change: %+v", r)
+		}
+	})
+	t.Run("cleanup", func(t *testing.T) {
+		logs := logged(t)
+		n := memNet(t, "dev_1", "dev_2")
+		b := n.machines[1]
+		b.mem().new(memDoc(memNote, `title: "local"`), "record")
+		own := b.stored()
+		id := n.a.mem().new(memDoc(memNote, `title: "peer"`), "record")
+		n.converge("received", func() bool { return len(b.stored()) == 2 && n.alike(n.a, b) })
+		dir := b.path(".openmachine/memory/app/records")
+		if err := os.Chmod(dir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		r := apply(b, map[string]any{"id": "w1", "sync": false, "remove": true})
+		if err := os.Chmod(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		want := "native: memory: om memory sync off --remove: om: cannot write " + filepath.Join(dir, id+".md") + ": permission denied"
+		if r.Sync || r.Removed || b.switched()["on"] != false || !strings.Contains(logs.String(), want) ||
+			b.read(".openmachine/memory-received") != id+"\n" || !maps.Equal(b.stored(), n.a.stored()) {
+			t.Fatalf("interrupted removal: %+v, %s", r, logs.String())
+		}
+		r = apply(b, map[string]any{"id": "w2", "sync": false, "remove": true})
+		if r.Sync || !r.Removed || b.read(".openmachine/memory-received") != "" || !maps.Equal(b.stored(), own) {
+			t.Fatalf("retried removal: %+v, %v", r, b.stored())
+		}
+	})
+}
+
 // A peer whose rule blocks the export is blocked, asked again after a day or once sync turns
 // on; one whose om has no export is old.
 func TestMemorySyncBlocked(t *testing.T) {

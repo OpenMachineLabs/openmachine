@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -28,6 +29,7 @@ import (
 	"github.com/OpenMachineLabs/openmachine/daemon"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+	"golang.org/x/crypto/ssh"
 )
 
 // om holds the om commands this test binary answers, as om would, for the daemons it runs: they start their
@@ -56,7 +58,7 @@ func proxy(args []string) int {
 }
 
 // sessions is a target and a client machine, each a daemon in this process with a HOME of its own, joined to
-// a real Headscale and DERP through a stub Cloud that leases the target Full access from the client.
+// a real Headscale and DERP through a stub Cloud.
 type sessions struct {
 	target, client string      // their HOMEs
 	core           daemon.Core // the target's
@@ -66,9 +68,12 @@ type sessions struct {
 // startSessions starts the stub Cloud on n and the target's daemon with target's Core in a new HOME, then the
 // client's in client, and returns once ssh target.om runs a command. The client runs no Core.
 func startSessions(t *testing.T, n *network, target daemon.Core, client string) *sessions {
+	return startCloud(t, n, false).start(t, target, client)
+}
+
+func (cloud *sessionCloud) start(t *testing.T, target daemon.Core, client string) *sessions {
 	h := &sessions{target: newHome(t), client: client, core: target}
 	h.core.Home = h.target
-	cloud := startCloud(t, n)
 	onHardware(t, "hardware-A", nil)
 	signIn(t, h.target, cloud.URL, "dev_target", make([]byte, ed25519.SeedSize))
 	signIn(t, h.client, cloud.URL, "dev_client", make([]byte, ed25519.SeedSize))
@@ -107,6 +112,58 @@ func (h *sessions) command(name string, args ...string) *exec.Cmd {
 		return exec.Command(filepath.Join(os.Getenv("SystemRoot"), `System32\OpenSSH`, name+".exe"), args...)
 	}
 	return exec.Command(name, append([]string{"-F", filepath.Join(h.client, ".ssh", "config")}, args...)...)
+}
+
+// dial connects to target.om as the client's ssh does, through the client's daemon.
+func (h *sessions) dial(t *testing.T) *ssh.Client {
+	login := h.core.Login
+	if runtime.GOOS != "windows" {
+		u, err := user.Current()
+		if err != nil {
+			t.Fatal(err)
+		}
+		login = u.Username
+	}
+	ours, theirs := net.Pipe()
+	go func() {
+		daemon.Proxy(daemon.StateDir(h.client), "target.om", theirs, theirs)
+		theirs.Close()
+	}()
+	c, chans, reqs, err := ssh.NewClientConn(ours, "target.om", &ssh.ClientConfig{User: login, HostKeyCallback: ssh.InsecureIgnoreHostKey()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := ssh.NewClient(c, chans, reqs)
+	t.Cleanup(func() { client.Close() })
+	return client
+}
+
+// channel opens a session channel, and returns it and what its command exits with, -1 for no exit status.
+func channel(t *testing.T, c *ssh.Client) (ssh.Channel, <-chan int) {
+	ch, reqs, err := c.OpenChannel("session", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := make(chan int, 1)
+	go func() {
+		code := -1
+		for r := range reqs {
+			var p struct{ Status uint32 }
+			if r.Type == "exit-status" && ssh.Unmarshal(r.Payload, &p) == nil {
+				code = int(p.Status)
+			}
+		}
+		status <- code
+	}()
+	return ch, status
+}
+
+// send sends the channel request name with payload, which the target must accept.
+func send(t *testing.T, ch ssh.Channel, name string, payload []byte) {
+	t.Helper()
+	if ok, err := ch.SendRequest(name, true, payload); !ok || err != nil {
+		t.Fatalf("%s answered %v, %v", name, ok, err)
+	}
 }
 
 // output runs cmd with stdin and returns its output, its error output and its exit code.
@@ -163,7 +220,7 @@ func runFor(t *testing.T, core daemon.Core) (stop func()) {
 }
 
 // sessionCloud answers every call the two daemons make to Cloud: it enrolls each into Headscale, records its node
-// key and SSH host, and over each Code presence leases the target Full access from the client.
+// key and SSH host, and over each Code presence leases the target to the client.
 type sessionCloud struct {
 	*httptest.Server
 	mu        sync.Mutex
@@ -171,7 +228,7 @@ type sessionCloud struct {
 	presences []*websocket.Conn      // told of each registration, so they renew
 }
 
-func startCloud(t *testing.T, n *network) *sessionCloud {
+func startCloud(t *testing.T, n *network, teamWorkspace bool) *sessionCloud {
 	c := &sessionCloud{hosts: map[string]daemon.Host{}}
 	key := n.key()
 	route := regexp.MustCompile(`^/api/devices/(dev_target|dev_client)/(challenge|network/enroll|network/bind|code/host|code)$`)
@@ -214,7 +271,7 @@ func startCloud(t *testing.T, n *network) *sessionCloud {
 			c.mu.Lock()
 			c.presences = append(c.presences, conn)
 			c.mu.Unlock()
-			c.lease(conn, m[1])
+			c.lease(conn, m[1], teamWorkspace)
 		}
 	}))
 	t.Cleanup(c.Close)
@@ -222,7 +279,13 @@ func startCloud(t *testing.T, n *network) *sessionCloud {
 }
 
 // lease answers each renewal of device's presence with its lease, until the presence ends.
-func (c *sessionCloud) lease(conn *websocket.Conn, device string) {
+func (c *sessionCloud) lease(conn *websocket.Conn, device string, teamWorkspace bool) {
+	provider, home := "github", ""
+	policy := json.RawMessage(`{"revision":1,"mode":"full_access","folders":[]}`)
+	if teamWorkspace && device == "dev_target" {
+		provider, home = "team", "0123456789abcdef0123456789abcdef"
+		policy = json.RawMessage(`{"revision":1,"mode":"workspace","folders":["/workspace/project"]}`)
+	}
 	for {
 		var m map[string]any
 		if wsjson.Read(context.Background(), conn, &m) != nil {
@@ -231,7 +294,7 @@ func (c *sessionCloud) lease(conn *websocket.Conn, device string) {
 		if m["type"] != "renew" {
 			continue
 		}
-		l := daemon.Lease{Target: &daemon.Target{GrantID: "g", GrantRevision: 1, Policy: json.RawMessage(`{"revision":1,"mode":"full_access","folders":[]}`)},
+		l := daemon.Lease{Target: &daemon.Target{GrantID: "g", GrantRevision: 1, Policy: policy},
 			Machine: &daemon.Machine{Name: strings.TrimPrefix(device, "dev_")}}
 		c.mu.Lock()
 		client, target := c.hosts["dev_client"], c.hosts["dev_target"]
@@ -240,14 +303,14 @@ func (c *sessionCloud) lease(conn *websocket.Conn, device string) {
 			l.Target.Rules = &daemon.Rules{Head: "Blocked", Commands: []daemon.CommandRule{
 				{Title: "Test rule", Match: []daemon.Pattern{{W: [][]string{{"echo"}, {"blocked"}}}}},
 			}}
-			l.Sources = []daemon.Source{{DeviceID: "dev_client", NodeKey: client.NodeKey, GrantRevision: 1}}
+			l.Sources = []daemon.Source{{DeviceID: "dev_client", NodeKey: client.NodeKey, GrantRevision: 1, Home: home}}
 		}
 		if device == "dev_client" && target.Key != "" {
 			target.DeviceID, target.Aliases = "dev_target", []string{"target"}
 			l.Hosts = []daemon.Host{target}
 		}
 		f := frame(int64(m["seq"].(float64)), fmt.Sprintf("r%d%d", len(l.Sources), len(l.Hosts)), 60000, l)
-		f["account"] = json.RawMessage(`{"login":"tester","principal_id":"acct_one"}`)
+		f["account"] = map[string]string{"login": "tester", "principal_id": "acct_one", "provider": provider}
 		f["devices"] = json.RawMessage(`[` +
 			`{"device_id":"dev_target","name":"target","mode":"full_access","alias":"target","state":"online","last_seen_at":null,"core_version":null},` +
 			`{"device_id":"dev_client","name":"client","mode":"full_access","alias":"client","state":"online","last_seen_at":null,"core_version":null}]`)

@@ -1,0 +1,57 @@
+{
+  "exec": {
+    "protocol": 4,
+    "connection": "100.64.0.2 52144 100.64.0.1 22",
+    "user": "dev",
+    "lifetime": "c0123456789abcdef01234567",
+    "policy": "full_access",
+    "kind": "exec",
+    "command": "echo hi",
+    "environment": {}
+  },
+  "workspace_shell": {
+    "protocol": 4,
+    "connection": "100.64.0.2 52144 100.64.0.1 22",
+    "user": "dev",
+    "lifetime": "c0123456789abcdef01234567",
+    "policy": "workspace",
+    "folders": ["/workspace/project"],
+    "home": "0123456789abcdef0123456789abcdef",
+    "team": true,
+    "kind": "shell",
+    "terminal": {"term": "xterm-256color"},
+    "environment": {"LANG": "en_US.UTF-8"}
+  },
+  "invalid": {
+    "missing_command": {
+      "protocol": 4,
+      "connection": "100.64.0.2 52144 100.64.0.1 22",
+      "user": "dev",
+      "lifetime": "c0123456789abcdef01234567",
+      "policy": "full_access",
+      "kind": "exec",
+      "environment": {}
+    },
+    "folders_on_full_access": {
+      "protocol": 4,
+      "connection": "100.64.0.2 52144 100.64.0.1 22",
+      "user": "dev",
+      "lifetime": "c0123456789abcdef01234567",
+      "policy": "full_access",
+      "folders": ["/workspace/project"],
+      "kind": "exec",
+      "command": "echo hi",
+      "environment": {}
+    },
+    "wrong_protocol": {
+      "protocol": 3,
+      "connection": "100.64.0.2 52144 100.64.0.1 22",
+      "user": "dev",
+      "lifetime": "c0123456789abcdef01234567",
+      "policy": "full_access",
+      "kind": "exec",
+      "command": "echo hi",
+      "environment": {}
+    }
+  }
+}
