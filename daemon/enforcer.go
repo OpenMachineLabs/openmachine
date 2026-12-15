@@ -11,75 +11,18 @@ import (
 	"runtime"
 	"slices"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/access"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
+
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 )
-
-// binding is the authority one piece of Code work was admitted under: its
-// source's grant revision and limit, and this target's grant and policy
-// revisions. The Code epoch is not
-// part of it, since every Cloud reconnect takes a new one.
-type binding struct {
-	Source              string `json:"source"`
-	SourceGrantRevision int64  `json:"source_grant_revision"`
-	Limit               string `json:"limit,omitempty"` // the source's
-	TargetGrant         string `json:"target_grant_id"`
-	TargetGrantRevision int64  `json:"target_grant_revision"`
-	PolicyRevision      int64  `json:"policy_revision"`
-}
-
-// policy is this target's Cloud device policy.
-type policy struct {
-	Revision int64    `json:"revision"`
-	Mode     string   `json:"mode"`
-	Folders  []string `json:"folders"`
-}
-
-// parsePolicy reads a policy whose folders are 1-32 for workspace and none otherwise;
-// Core checks the folders themselves.
-func parsePolicy(raw json.RawMessage) (*policy, error) {
-	var p policy
-	if json.Unmarshal(raw, &p) != nil || p.Revision < 1 ||
-		(p.Mode != "read_only" && p.Mode != "workspace" && p.Mode != "full_access") ||
-		(p.Mode == "workspace") != (len(p.Folders) > 0) || len(p.Folders) > 32 {
-		return nil, errors.New("Cloud's policy for the target is unavailable")
-	}
-	return &p, nil
-}
-
-// bindingOf returns the binding that a current lease l gives new work from
-// source s, and the policy its sessions run under: the target's, or Read only
-// for a source limited to it.
-func bindingOf(l *Lease, s Source) (binding, *policy, error) {
-	p, err := parsePolicy(l.Target.Policy)
-	if err != nil {
-		return binding{}, nil, err
-	}
-	b := binding{s.DeviceID, s.GrantRevision, s.Limit, l.Target.GrantID, l.Target.GrantRevision, p.Revision}
-	if s.Limit == "read_only" {
-		p = &policy{Revision: p.Revision, Mode: "read_only"}
-	}
-	return b, p, nil
-}
-
-// permits reports whether l still permits work bound to b.
-func permits(l *Lease, b binding) bool {
-	if l.Target == nil || l.Target.GrantID != b.TargetGrant || l.Target.GrantRevision != b.TargetGrantRevision {
-		return false
-	}
-	// A policy Cloud could not read admits nothing new but closes nothing: existing sessions only.
-	if p, err := parsePolicy(l.Target.Policy); err == nil && p.Revision != b.PolicyRevision {
-		return false
-	}
-	i := slices.IndexFunc(l.Sources, func(s Source) bool { return s.DeviceID == b.Source })
-	return i >= 0 && l.Sources[i].GrantRevision == b.SourceGrantRevision && l.Sources[i].Limit == b.Limit
-}
 
 // lifetime is one Core lifetime: all the Code work of one source under one
 // binding, so later SSH sessions see earlier detached jobs. Only its ID and
 // binding are kept, never commands or output.
 type lifetime struct {
-	ID      string  `json:"id"`
-	Binding binding `json:"binding"`
+	ID      string         `json:"id"`
+	Binding access.Binding `json:"binding"`
 }
 
 type lifetimesFile struct {
@@ -108,14 +51,14 @@ func (d *daemon) Apply(l Lease) {
 	var closing []*conn
 	for c := range d.conns {
 		// A connection from before the log started has no place in it: it closes, and the next is recorded.
-		if !permits(&l, c.binding) || c.visit == nil && l.Target.Record != nil {
+		if !access.Permits(&l, c.binding) || c.visit == nil && l.Target.Record != nil {
 			closing = append(closing, c)
 			delete(d.conns, c)
 		}
 	}
 	var dropped []string
 	for b, lt := range d.lifetimes {
-		if !permits(&l, b) {
+		if !access.Permits(&l, b) {
 			delete(d.lifetimes, b)
 			dropped = append(dropped, lt.ID)
 		}
@@ -183,14 +126,6 @@ func (d *daemon) retire(lt *lifetime) {
 	}
 }
 
-func (l *Lease) allows(source, plugin string) bool {
-	if l == nil {
-		return false
-	}
-	i := slices.IndexFunc(l.Sources, func(s Source) bool { return s.DeviceID == source })
-	return i >= 0 && slices.Contains(l.Sources[i].Allow, plugin)
-}
-
 // live checks that an existing channel can still use its broker.
 func (c *conn) live() error {
 	d := c.d
@@ -212,7 +147,7 @@ func (d *daemon) passBinding(id string) (PassBinding, bool) {
 		if lt.ID != id {
 			continue
 		}
-		allowed := d.applied == nil || d.applied.allows(b.Source, "huggingface")
+		allowed := d.applied == nil || access.Allows(d.applied, b.Source, "huggingface")
 		return PassBinding{b.Source, b.SourceGrantRevision, b.TargetGrant, b.TargetGrantRevision, b.PolicyRevision}, allowed
 	}
 	return PassBinding{}, false
@@ -225,10 +160,10 @@ func (d *daemon) admissible(c *conn) error {
 	if _, open := d.conns[c]; !open {
 		return refused{errors.New("this connection has ended"), "changed"}
 	}
-	if d.applied == nil || !permits(d.applied, c.binding) {
+	if d.applied == nil || !access.Permits(d.applied, c.binding) {
 		return refused{errors.New("Code authority changed; reconnect"), "changed"}
 	}
-	if _, err := parsePolicy(d.applied.Target.Policy); err != nil {
+	if _, err := access.ParsePolicy(d.applied.Target.Policy); err != nil {
 		return refused{err, "unavailable"}
 	}
 	return nil
@@ -272,7 +207,7 @@ func (d *daemon) Folders(l Lease) *Refusal {
 	if runtime.GOOS != "linux" || l.Target == nil {
 		return nil
 	}
-	p, err := parsePolicy(l.Target.Policy)
+	p, err := access.ParsePolicy(l.Target.Policy)
 	if err != nil || p.Mode != "workspace" {
 		return nil
 	}
@@ -291,15 +226,15 @@ func (d *daemon) Folders(l Lease) *Refusal {
 		err = json.Unmarshal(out, &reply)
 	}
 	switch e := reply.Error; {
-	case err == nil && e != nil && policyState.MatchString(e.Code) && e.Index != nil && *e.Index >= 0 && *e.Index < len(p.Folders):
-		return &Refusal{e.Code, *e.Index}
+	case err == nil && e != nil && deviceapi.ValidCode(e.Code) && e.Index != nil && *e.Index >= 0 && *e.Index < len(p.Folders):
+		return &Refusal{Code: e.Code, Index: *e.Index}
 	case err == nil && e == nil && len(reply.Folders) == len(p.Folders):
 		for i, folder := range p.Folders {
 			if reply.Folders[i] != folder {
-				return &Refusal{"folder_changed", i}
+				return &Refusal{Code: "folder_changed", Index: i}
 			}
 		}
 		return nil
 	}
-	return &Refusal{"folders_unavailable", 0}
+	return &Refusal{Code: "folders_unavailable"}
 }

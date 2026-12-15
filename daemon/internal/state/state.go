@@ -175,3 +175,18 @@ func RandomID() string {
 	rand.Read(b)
 	return hex.EncodeToString(b)
 }
+
+// Version is this om's release, which the bundle it runs from names.
+func Version() string {
+	m := struct {
+		Version string `json:"version"`
+	}{"unknown"}
+	if exe, err := os.Executable(); err == nil {
+		if exe, err = filepath.EvalSymlinks(exe); err == nil {
+			if b, err := os.ReadFile(filepath.Join(filepath.Dir(exe), "manifest.json")); err == nil {
+				json.Unmarshal(b, &m)
+			}
+		}
+	}
+	return m.Version
+}

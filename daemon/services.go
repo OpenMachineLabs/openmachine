@@ -7,6 +7,8 @@ import (
 	"net/netip"
 	"time"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
+
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/host"
 )
 
@@ -57,7 +59,7 @@ func (d *daemon) discover(ctx context.Context) {
 		if failed = ""; err != nil {
 			failed = err.Error()
 		}
-		if sleep(ctx, 10*time.Second); ctx.Err() != nil {
+		if deviceapi.Sleep(ctx, 10*time.Second); ctx.Err() != nil {
 			return
 		}
 	}

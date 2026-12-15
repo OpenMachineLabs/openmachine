@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
 )
 
 const (
@@ -190,7 +192,7 @@ func (b *Broker) callWait(request string, q *waiting, c *waitCall) {
 	failed := q.failed
 	b.mu.Unlock()
 	if !failed.IsZero() {
-		sleep(b.waitCtx, time.Until(failed.Add(waitRetry)))
+		deviceapi.Sleep(b.waitCtx, time.Until(failed.Add(waitRetry)))
 	}
 	b.slot(q)
 	began := time.Now()

@@ -1,4 +1,4 @@
-package daemon
+package access
 
 import (
 	"bytes"
@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
+
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
@@ -21,8 +23,7 @@ import (
 const (
 	maxLease = 60 * time.Second // Cloud may shorten a lease, never lengthen it
 	renewal  = 20 * time.Second // also how long a renewal may go unanswered
-	retry    = 5 * time.Second
-	maxFrame = 1 << 20 // a lease lists every device its view, sources and hosts name
+	maxFrame = 1 << 20          // a lease lists every device its view, sources and hosts name
 )
 
 var (
@@ -36,14 +37,7 @@ func (a *Authority) Run(ctx context.Context) {
 		if err := a.session(ctx); ctx.Err() == nil {
 			log.Printf("native: Code session ended: %v", err)
 		}
-		sleep(ctx, retry)
-	}
-}
-
-func sleep(ctx context.Context, d time.Duration) {
-	select {
-	case <-ctx.Done():
-	case <-time.After(d):
+		deviceapi.Sleep(ctx, deviceapi.Retry)
 	}
 }
 
@@ -325,4 +319,28 @@ func (a *Authority) dial(ctx context.Context) (*websocket.Conn, error) {
 		err = errUpdateRequired
 	}
 	return conn, err
+}
+
+// SkillsFrame is what one of Cloud's frames says of the account's skills and memory: a lease
+// or a renewal with the account's tags, each nil from a team's presence or a Cloud without
+// them; a change that asks this machine to read a version's files for the Console, or that
+// gives it an import to check; or another machine's presence.
+type SkillsFrame struct {
+	Lease    bool            // a lease or a renewal, with Tag and Memory
+	Tag      *string         // the account's skills tag
+	Memory   *string         // the account's memory tag
+	First    bool            // the first lease of a Code connection
+	Read     *SkillsRead     // the Console asks this machine to read a version's files
+	Import   json.RawMessage // an import to check, as the account's reply gives one, unread
+	Presence string          // the device a presence frame is of
+}
+
+// SkillsRead is a read the Console asks of this machine: the files of the version Version of
+// the skill Key, File first, and what each was in the version Base, "" for none.
+type SkillsRead struct {
+	ID      string `json:"id"`
+	Key     string `json:"key"`
+	Version string `json:"version"`
+	File    string `json:"file"`
+	Base    string `json:"base"`
 }

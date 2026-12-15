@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/access"
+
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/host"
 
 	"github.com/OpenMachineLabs/openmachine/connector"
@@ -128,7 +130,7 @@ func (d *daemon) host(host string) (Host, error) {
 	}
 	i := slices.IndexFunc(l.Hosts, func(h Host) bool { return slices.Contains(h.Aliases, name) })
 	if i < 0 {
-		if reason := d.authority.Approval().of(name); reason != "" {
+		if reason := access.ReasonFor(d.authority.Approval(), name); reason != "" {
 			return Host{}, fmt.Errorf("%s is not a machine this computer can use: %s", host, reason)
 		}
 		return Host{}, fmt.Errorf("%s is not a machine this computer can use", host)

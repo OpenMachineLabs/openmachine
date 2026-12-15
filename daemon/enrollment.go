@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
+
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 
 	"github.com/OpenMachineLabs/openmachine/connector"
@@ -43,12 +45,12 @@ func (d *daemon) serveNetwork(ctx context.Context, e *enrollment) error {
 			return err
 		}
 		failed("joining the private network", err)
-		sleep(ctx, JoinRetry)
+		deviceapi.Sleep(ctx, JoinRetry)
 	}
 	defer node.Close()
 	d.node.Store(node)
 	d.authority.Joining("")
-	for wait := retry; !e.Host; wait = min(2*wait, 5*time.Minute) {
+	for wait := deviceapi.Retry; !e.Host; wait = min(2*wait, 5*time.Minute) {
 		err := d.registerHost(ctx, e)
 		if ctx.Err() != nil {
 			return nil
@@ -58,7 +60,7 @@ func (d *daemon) serveNetwork(ctx context.Context, e *enrollment) error {
 		}
 		if err != nil {
 			failed("registering the SSH host", err)
-			sleep(ctx, wait)
+			deviceapi.Sleep(ctx, wait)
 		}
 	}
 	ln, err := node.Listen(codePort)
@@ -76,7 +78,7 @@ func (d *daemon) serveNetwork(ctx context.Context, e *enrollment) error {
 var JoinTimeout = time.Minute
 
 // JoinRetry is the wait before a failed join is tried again; tests shorten it.
-var JoinRetry = retry
+var JoinRetry = deviceapi.Retry
 
 // errUnreachable is a node that did not reach the private network's control in time.
 var errUnreachable = errors.New("native: the private network's control cannot be reached")
@@ -92,7 +94,7 @@ func joinReason(err error) string {
 	switch {
 	case errors.As(err, &ce) && (ce.Code == "network_enrollment_wait" || ce.Code == "network_enrollment_changed"):
 		return "joining" // the next attempt proceeds
-	case errors.As(err, &ce) && policyState.MatchString(ce.Code):
+	case errors.As(err, &ce) && deviceapi.ValidCode(ce.Code):
 		return ce.Code
 	case errors.As(err, &ce):
 		return "cloud_unavailable"
@@ -176,7 +178,7 @@ func (d *daemon) join(ctx context.Context, e *enrollment) (*connector.Node, erro
 	}
 	if err := d.id.api().PostJSON(ctx, "network/enroll", struct{}{}, &r); err != nil {
 		if ce := (*cloudError)(nil); errors.As(err, &ce) && ce.Code == "network_enrollment_wait" {
-			sleep(ctx, time.Minute)
+			deviceapi.Sleep(ctx, time.Minute)
 		}
 		return nil, err
 	}

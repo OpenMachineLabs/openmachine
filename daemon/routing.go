@@ -9,6 +9,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/access"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
+
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/launch"
 )
 
@@ -71,7 +74,7 @@ func (d *daemon) readCore(ctx context.Context) {
 	wait := d.probeCore(ctx)
 	close(d.routes.ready)
 	for {
-		sleep(ctx, wait)
+		deviceapi.Sleep(ctx, wait)
 		if ctx.Err() != nil {
 			return
 		}
@@ -155,7 +158,7 @@ func (d *daemon) startHuggingFace(ctx context.Context) {
 		if err != nil {
 			log.Printf("native: Hugging Face broker: %v", err)
 			if errors.Is(err, errNoHub) {
-				if sleep(ctx, HubRetry); ctx.Err() == nil {
+				if deviceapi.Sleep(ctx, HubRetry); ctx.Err() == nil {
 					continue
 				}
 			}
@@ -184,7 +187,7 @@ func (r sessionRoutes) configure(s *session, adm *admission, req *launch.Request
 			Mode: req.Policy, Visit: c.visit.ID(), Client: client, Done: c.done, Live: c.live, GitHub: func() bool {
 				c.d.mu.Lock()
 				defer c.d.mu.Unlock()
-				return c.d.applied.allows(b.Source, "github")
+				return access.Allows(c.d.applied, b.Source, "github")
 			}})
 		if s.endGitHub != nil {
 			s.endGitHub() // an earlier request of this channel that did not start its command

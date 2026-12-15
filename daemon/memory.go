@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
+
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/skills"
 	"golang.org/x/term"
@@ -32,7 +34,7 @@ func Memory(self, home, dir string, args []string, now func() time.Time, stdin i
 // MemoryBy names, in each file om memory writes, the agent tool that runs om and om's release.
 // Tests replace it.
 var MemoryBy = func() (tool, release string) {
-	return Tool(os.Getppid(), os.Getenv, Process), version()
+	return Tool(os.Getppid(), os.Getenv, Process), state.Version()
 }
 
 // memoryTerminal is the terminal om memory view draws on, or nil when standard input or

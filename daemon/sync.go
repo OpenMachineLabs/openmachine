@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -16,30 +15,6 @@ import (
 
 	"golang.org/x/crypto/ssh"
 )
-
-// SkillsFrame is what one of Cloud's frames says of the account's skills and memory: a lease
-// or a renewal with the account's tags, each nil from a team's presence or a Cloud without
-// them; a change that asks this machine to read a version's files for the Console, or that
-// gives it an import to check; or another machine's presence.
-type SkillsFrame struct {
-	Lease    bool            // a lease or a renewal, with Tag and Memory
-	Tag      *string         // the account's skills tag
-	Memory   *string         // the account's memory tag
-	First    bool            // the first lease of a Code connection
-	Read     *SkillsRead     // the Console asks this machine to read a version's files
-	Import   json.RawMessage // an import to check, as the account's reply gives one, unread
-	Presence string          // the device a presence frame is of
-}
-
-// SkillsRead is a read the Console asks of this machine: the files of the version Version of
-// the skill Key, File first, and what each was in the version Base, "" for none.
-type SkillsRead struct {
-	ID      string `json:"id"`
-	Key     string `json:"key"`
-	Version string `json:"version"`
-	File    string `json:"file"`
-	Base    string `json:"base"`
-}
 
 // SkillsMachine is the daemon side of a SkillsSync and a MemorySync: this machine's lease,
 // the account it is of, Cloud's device routes and the OM SSH streams out of it.

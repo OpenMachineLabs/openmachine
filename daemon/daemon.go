@@ -14,6 +14,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/access"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
+
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/launch"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
@@ -58,7 +61,7 @@ type daemon struct {
 	applied   *Lease
 	conns     map[*conn]struct{}           // admitted SSH connections into this computer
 	streams   map[*connector.Conn]struct{} // SSH streams out of it, for local clients
-	lifetimes map[binding]*lifetime        // one per binding; persisted
+	lifetimes map[access.Binding]*lifetime // one per binding; persisted
 }
 
 // Run runs the daemon of the user whose HOME is core.Home until ctx ends. It
@@ -90,7 +93,7 @@ func Run(ctx context.Context, core Core) error {
 		log.Printf("%v; waiting", err)
 	}
 	for err != nil {
-		sleep(ctx, retry)
+		deviceapi.Sleep(ctx, deviceapi.Retry)
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -103,7 +106,7 @@ func Run(ctx context.Context, core Core) error {
 			if id.changed() {
 				exit(ErrDeviceChanged)
 			}
-			sleep(ctx, time.Second)
+			deviceapi.Sleep(ctx, time.Second)
 		}
 	}()
 	err = run(ctx, core, id, st)
@@ -153,7 +156,7 @@ func run(ctx context.Context, core Core, id *Identity, st *state.Store) error {
 		return err
 	}
 	d := &daemon{id: id, state: st, device: own, core: core, user: name, signer: signer, log: OpenLog(own.Path("log"), id.DeviceID, id.Key),
-		netlog: newNetLog(core.Home), conns: map[*conn]struct{}{}, streams: map[*connector.Conn]struct{}{}, lifetimes: map[binding]*lifetime{}}
+		netlog: newNetLog(core.Home), conns: map[*conn]struct{}{}, streams: map[*connector.Conn]struct{}{}, lifetimes: map[access.Binding]*lifetime{}}
 	defer d.log.Stop()
 	ctx, cancel := context.WithCancel(ctx)
 	defer func() {

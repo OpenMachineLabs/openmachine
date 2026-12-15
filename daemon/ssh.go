@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/access"
+
 	"github.com/OpenMachineLabs/openmachine/connector"
 	"golang.org/x/crypto/ssh"
 )
@@ -31,8 +33,8 @@ const (
 type admission struct {
 	lease   *Lease
 	source  Source
-	binding binding
-	policy  *policy // of its sessions
+	binding access.Binding
+	policy  *access.Policy // of its sessions
 }
 
 // refused is an error with the reason the log gives its refusal: user,
@@ -59,7 +61,7 @@ func (d *daemon) admit(nodeKey string) (*admission, error) {
 	}
 	for _, s := range l.Sources {
 		if s.NodeKey == nodeKey {
-			b, p, err := bindingOf(l, s)
+			b, p, err := access.BindingOf(l, s)
 			if err != nil {
 				return nil, refused{err, "unavailable"}
 			}
@@ -75,7 +77,7 @@ type conn struct {
 	net     *connector.Conn
 	ssh     *ssh.ServerConn
 	address string // SSH_CONNECTION for its sessions
-	binding binding
+	binding access.Binding
 	visit   *Visit // its connection in the log; nil when it is not recorded
 	slots   chan struct{}
 	done    chan struct{} // closed when the connection ends

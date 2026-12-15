@@ -17,6 +17,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
 )
 
 // What om itself answers a Hugging Face client with, in one or two plain sentences that every client prints.
@@ -393,7 +395,7 @@ func (h *HuggingFace) ticket(ctx context.Context, e *passEntry, row hubRow) (str
 // ended ends e.
 func (h *HuggingFace) refuseCloud(w http.ResponseWriter, r *http.Request, e *passEntry, read bool, err error) {
 	var ce *cloudError
-	if !errors.As(err, &ce) || ce.Message == "" || !policyState.MatchString(ce.Code) {
+	if !errors.As(err, &ce) || ce.Message == "" || !deviceapi.ValidCode(ce.Code) {
 		if r.Context().Err() == nil {
 			refuseHub(w, r, http.StatusBadGateway, read, topic("cloud_unavailable"), hfUnreachable)
 		}

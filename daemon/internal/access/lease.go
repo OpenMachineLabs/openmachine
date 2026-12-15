@@ -1,4 +1,4 @@
-package daemon
+package access
 
 import (
 	"bytes"
@@ -38,15 +38,15 @@ type Target struct {
 	GrantID       string          `json:"grant_id"`
 	GrantRevision int64           `json:"grant_revision"`
 	Policy        json.RawMessage `json:"policy"` // Cloud's device policy, or null when unreadable
-	Rules         *Rules          `json:"rules"`  // what the account blocks here; nil from a Cloud without rules
+	Rules         *rules.Set      `json:"rules"`  // what the account blocks here; nil from a Cloud without rules
 	// Record is null, or {"notice": …} where the account records the commands
 	// run here; a Cloud without logs sends none.
 	Record json.RawMessage `json:"record,omitempty"`
 }
 
-// notice returns what a session is told where the account records commands,
+// Notice returns what a session is told where the account records commands,
 // "" where it records none, or an error for a record om cannot read.
-func (t *Target) notice() (string, error) {
+func Notice(t *Target) (string, error) {
 	var r *struct {
 		Notice string `json:"notice"`
 	}
@@ -122,8 +122,8 @@ func (p *Approval) reason() string {
 	return ""
 }
 
-// of returns reason when alias names one of the team's machines, else "".
-func (p *Approval) of(alias string) string {
+// ReasonFor returns the refusal reason when alias names one of the team's machines, else "".
+func ReasonFor(p *Approval, alias string) string {
 	if p == nil || !strings.HasSuffix(alias, "."+p.Team.Slug) {
 		return ""
 	}
@@ -145,7 +145,7 @@ func (m message) lease() (Lease, error) {
 	if len(m.Target) > 0 {
 		unreadable := strict(m.Target, &l.Target) != nil
 		if l.Target != nil && !unreadable {
-			_, err := l.Target.notice()
+			_, err := Notice(l.Target)
 			unreadable = err != nil || !rules.Readable(l.Target.Rules)
 		}
 		if unreadable {
