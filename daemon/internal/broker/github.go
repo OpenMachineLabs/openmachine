@@ -163,9 +163,9 @@ type sharedTicket struct {
 // follows the source's allow while the session lasts: the file exists only while that allow has github.
 // Restricted work may read the routing folder, never write it; a file holds no secret.
 type Broker struct {
-	stillEvery     time.Duration
 	URL            string // https://127.0.0.1:PORT
 	Pin            string // sha256//BASE64 of its key, Git's http.pinnedPubkey form
+	stillEvery     time.Duration
 	api            deviceapi.Client
 	stop           func() error
 	proofs, routes string

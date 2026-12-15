@@ -107,12 +107,9 @@ func (s *SkillsSync) Frame(f access.SkillsFrame) string {
 			s.want(false)
 		}
 	case f.Lease:
-		s.mu.Lock()
-		news := tagOf(f.Tag) != s.seen || f.First
-		s.seen = tagOf(f.Tag)
-		s.mu.Unlock()
+		news := s.observe(f.Tag, f.First)
 		// A renewal with nothing new starts no pass, so a frame every 20 seconds sends nothing more.
-		if news || s.ready(false) {
+		if news || s.ready() {
 			s.want(news)
 		}
 	}
@@ -138,7 +135,7 @@ func (s *SkillsSync) Run(ctx context.Context) {
 		case <-s.wake:
 		case <-poll.C:
 			switch changed := s.sync.Changed(); {
-			case changed || s.ready(false):
+			case changed || s.ready():
 				s.want(changed)
 			case !s.fetchAt.IsZero() && !time.Now().Before(s.fetchAt):
 				s.want(false)
@@ -226,21 +223,15 @@ func (s *SkillsSync) pass(ctx context.Context, news bool) {
 			return
 		}
 		s.reported = time.Now()
-		rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		status, _, body, err := s.m.Post(rctx, "skills", "application/json", report.Body, skillsReply)
-		cancel()
+		status, body, ok := s.postReport(ctx, "skills", report.Body, skillsReply)
+		if !ok {
+			return
+		}
 		// Findings are sent only with a 200: a cut report answered otherwise waits for news.
 		answered := func(tag string, cut bool) {
 			s.answered(report.Sum, seen, tag, cut, report.Cut && status == http.StatusOK, daily)
 		}
-		switch {
-		case err != nil || status == http.StatusConflict || status == http.StatusTooManyRequests || status >= 500:
-			s.later() // no answer
-			s.mu.Lock()
-			s.news = false // news that came before the answer goes with the retry, not sooner
-			s.mu.Unlock()
-			return
-		case status != http.StatusOK:
+		if status != http.StatusOK {
 			// Any other status counts as answered, a Cloud without skills yet included.
 			answered(seen, false)
 			return

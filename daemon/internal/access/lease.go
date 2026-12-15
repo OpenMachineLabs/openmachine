@@ -106,10 +106,9 @@ type Approval struct {
 	State string `json:"state"`
 }
 
-// reason says why the team's machines refuse this computer: "" without an
-// approval or in a state om does not know.
-func (p *Approval) reason() string {
-	if p == nil {
+// ReasonFor returns the refusal reason when alias names one of the team's machines, else "".
+func ReasonFor(p *Approval, alias string) string {
+	if p == nil || !strings.HasSuffix(alias, "."+p.Team.Slug) {
 		return ""
 	}
 	switch p.State {
@@ -119,14 +118,6 @@ func (p *Approval) reason() string {
 		return p.Team.Name + " blocked this computer. Ask a team admin."
 	}
 	return ""
-}
-
-// ReasonFor returns the refusal reason when alias names one of the team's machines, else "".
-func ReasonFor(p *Approval, alias string) string {
-	if p == nil || !strings.HasSuffix(alias, "."+p.Team.Slug) {
-		return ""
-	}
-	return p.reason()
 }
 
 // lease reads m's lease, taking nothing it does not understand as permission:

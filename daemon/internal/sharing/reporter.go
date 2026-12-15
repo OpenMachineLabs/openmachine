@@ -123,6 +123,19 @@ func tagOf(tag *string) string {
 	return "=" + *tag
 }
 
+// observe records a lease's tag. The first lease after reconnect always warrants a pass.
+func (s *reporter) observe(tag *string, first bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := tagOf(tag)
+	changed := s.seen != next
+	s.seen = next
+	if first {
+		s.refused = ""
+	}
+	return first || changed
+}
+
 // behind reports, under mu, whether the account and this machine have not heard each
 // other's latest: a tag no report was answered with, a report other than the last one
 // answered, or the day's report.
@@ -137,7 +150,7 @@ func (s *reporter) open(now time.Time, news bool, lease *access.Lease, who strin
 }
 
 // ready reports whether a report is due and may go now. The lease is read only then.
-func (s *reporter) ready(news bool) bool {
+func (s *reporter) ready() bool {
 	now := time.Now()
 	s.mu.Lock()
 	behind := s.behind(now)
@@ -148,7 +161,7 @@ func (s *reporter) ready(news bool) bool {
 	lease, who := s.m.Lease(), s.device+" "+s.m.Account()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.open(now, news, lease, who)
+	return s.open(now, false, lease, who)
 }
 
 // minute is the minute of the day, UTC, the device's daily pass runs at.
@@ -187,6 +200,22 @@ func (s *reporter) later() {
 	s.mu.Lock()
 	s.retryAt = time.Now().Add(s.backoff)
 	s.mu.Unlock()
+}
+
+// postReport bounds the signed request and schedules a retry when Cloud gave
+// no usable answer. Each sync handles its own refusals and successful replies.
+func (s *reporter) postReport(ctx context.Context, route string, body []byte, limit int64) (int, []byte, bool) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	status, _, reply, err := s.m.Post(ctx, route, "application/json", body, limit)
+	cancel()
+	if err != nil || status == http.StatusConflict || status == http.StatusTooManyRequests || status >= 500 {
+		s.later()
+		s.mu.Lock()
+		s.news = false // earlier news goes with the retry
+		s.mu.Unlock()
+		return status, nil, false
+	}
+	return status, reply, true
 }
 
 // answered keeps what the account answered the report of sum with, sent when its tag was seen:

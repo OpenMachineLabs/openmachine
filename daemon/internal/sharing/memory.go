@@ -116,13 +116,7 @@ func (s *MemorySync) Frame(f access.SkillsFrame) {
 			s.want(false)
 		}
 	case f.Lease:
-		s.mu.Lock()
-		news := tagOf(f.Memory) != s.seen || f.First
-		s.seen = tagOf(f.Memory)
-		if f.First {
-			s.refused = "" // a Cloud without memory is asked again at a connection's first lease
-		}
-		s.mu.Unlock()
+		news := s.observe(f.Memory, f.First)
 		if news || s.reportable() {
 			s.want(news)
 		}
@@ -158,7 +152,7 @@ func (s *MemorySync) reportable() bool {
 	s.mu.Lock()
 	denied := s.denied == who
 	s.mu.Unlock()
-	return s.m.Person() && !denied && s.ready(false)
+	return s.m.Person() && !denied && s.ready()
 }
 
 // Idle reports whether no pass runs and none is asked for.
@@ -264,23 +258,18 @@ func (s *MemorySync) report(ctx context.Context, news bool) bool {
 	if !s.spend(ctx, memorySigned, s.reported.Add(s.t.Between)) {
 		return false
 	}
-	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	status, _, answer, err := s.m.Post(rctx, "memory", "application/json", body, memoryAnswer)
-	cancel()
+	status, answer, ok := s.postReport(ctx, "memory", body, memoryAnswer)
 	s.reported = time.Now() // from its end, so Cloud never sees two closer
+	if !ok {
+		s.unanswered = sum
+		return true
+	}
 	var refusal struct {
 		Code string `json:"error"`
 	}
 	json.Unmarshal(answer, &refusal)
 	var reply memoryReply
 	switch {
-	case err != nil || status == http.StatusConflict || status == http.StatusTooManyRequests || status >= 500:
-		s.later() // no answer
-		s.unanswered = sum
-		s.mu.Lock()
-		s.news = false // news that came before the answer goes with the retry, not sooner
-		s.mu.Unlock()
-		return true
 	case status == http.StatusForbidden && refusal.Code == "memory_person_required":
 		s.mu.Lock()
 		s.denied, s.reply = who, nil // until the lease's account changes

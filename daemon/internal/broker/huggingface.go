@@ -53,8 +53,8 @@ type PassBinding struct {
 // a file under proofs, which Core denies to restricted work: a restricted sandbox on macOS can read other
 // processes' environments.
 type HuggingFace struct {
+	URL             string // https://127.0.0.1:PORT
 	hub             Hub
-	URL             string           // https://127.0.0.1:PORT
 	api             deviceapi.Client // never follows a redirect
 	ctx             context.Context  // bounds background pass calls to this daemon run
 	device, routing string           // where its files are, and the bundle's folder
