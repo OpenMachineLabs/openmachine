@@ -82,6 +82,40 @@ class SandboxArgumentTests(unittest.TestCase):
                      ".local/share/keyrings"):
             self.assertIn(home / name, denied)
 
+    def test_absent_denials_are_what_to_create_parents_first(self):
+        home = self.root / "home"
+        (home / ".gnupg").mkdir(parents=True)
+        (home / "dotfiles").mkdir()
+        (home / ".netrc").write_text("x\n")
+        (home / ".aws").symlink_to(home / "dotfiles/aws")  # Dangling: hidden, and so created, where it leads.
+        directories, files = sandbox.absent_denials(home)
+        expected = [item for item in sandbox.HOME_DENIED if item not in sandbox.HOME_FILES and item not in (".gnupg", ".aws")]
+        self.assertEqual(sorted(directories), sorted([*(home / item for item in expected), home / "dotfiles/aws", home / ".config",
+                                                      home / ".local", home / ".local/share", home / ".local/share/fish"]))
+        for chain in ((".config", ".config/gh"), (".local", ".local/share", ".local/share/fish"), (".local/share", ".local/share/keyrings")):
+            self.assertEqual([directories.index(home / item) for item in chain],
+                             sorted(directories.index(home / item) for item in chain), chain)
+        self.assertEqual(sorted(files), sorted(home / item for item in sandbox.HOME_FILES if item != ".netrc"))
+        # Through a link to the home, physical paths.
+        (self.root / "link").symlink_to(home)
+        self.assertEqual(sandbox.absent_denials(self.root / "link"), (directories, files))
+        # Nothing is created in a system directory, nor in another user's, while this user could create there.
+        (home / ".aws").unlink()
+        system = self.root / "system"
+        system.mkdir()
+        (home / ".aws").symlink_to(system / "aws")
+        with patch.object(sandbox, "SYSTEM", (str(system),)), self.assertRaises(Fault) as refused:
+            sandbox.absent_denials(home)
+        self.assertEqual((refused.exception.code, refused.exception.effect), ("scope_unsupported", "known_no_effect"))
+        self.assertIn(str(system), str(refused.exception))
+        (home / ".aws").unlink()
+        with patch.object(sandbox.os, "getuid", return_value=os.getuid() + 4242), self.assertRaises(Fault):
+            sandbox.absent_denials(home)
+        # Where this user can create nothing, nothing can appear: nothing is needed.
+        with patch.object(sandbox.os, "getuid", return_value=os.getuid() + 4242), \
+                patch.object(sandbox.os, "access", return_value=False):
+            self.assertEqual(sandbox.absent_denials(home), ([], []))
+
     def test_what_is_hidden_is_an_empty_read_only_directory_or_an_empty_file(self):
         state, secret, missing = self.root / "state", self.root / "secret", self.root / "missing"
         runtime = state / "service/python"

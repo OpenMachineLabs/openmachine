@@ -8,6 +8,7 @@ import shlex
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -164,12 +165,14 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
     def test_the_unreadable_areas_and_the_control_paths_are_empty(self):
         for item in sandbox.HOME_DENIED:
             path = self.account / item
-            if "history" in item or item in (".netrc", ".git-credentials", ".npmrc", ".pypirc"):
+            if item in sandbox.HOME_FILES:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(f"SECRET {item}\n")
             else:
                 path.mkdir(parents=True)
                 (path / "secret").write_text(f"SECRET {item}\n")
+        existing = self.account / ".netrc"
+        existing.chmod(0o640)
         # A denied area that is a link is hidden where it leads.
         elsewhere = self.root / "elsewhere"
         elsewhere.mkdir()
@@ -187,15 +190,68 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
         self.prelude += f"_r.DEFAULT_STATE = _P({str(default)!r})\n"
         lifetime = self.lifetime()
         self.assertEqual(self.session(lifetime, command="true")[1], 0)  # The lifetime's record exists.
-        command = (f"cat {self.account}/.[a-z]* {self.account}/.*/* {self.account}/.*/*/* {self.account}/.*/*/*/* {elsewhere}/* "
+        dot = f"{self.account}/.[!.]*"  # In some shells .* also matches the fixture's parent.
+        command = (f"cat {dot} {dot}/* {dot}/*/* {dot}/*/*/* {elsewhere}/* "
                    f"{self.state}/* {self.state}/*/* {self.state}/*/*/* {' '.join(f'{path}/*' for path in hosts)}; "
                    f"ls -A {self.account}/.ssh {self.state} {hosts[0]} {elsewhere}; cat {project}/.env")
         reply, _, out, _ = self.session(lifetime, command=command)
         self.assertEqual(reply["status"], "admitted", reply)
         self.assertNotIn("SECRET", out)
         self.assertNotIn("instances", out)
+        self.assertEqual((existing.read_text(), stat.S_IMODE(existing.stat().st_mode)), ("SECRET .netrc\n", 0o640))
         # Each is an empty directory, and files are not hidden by name: only the listed areas are.
         self.assertEqual([line for line in out.splitlines() if line and not line.endswith(":")], ["ENV-PROJECT"])
+
+    def test_denied_areas_created_after_an_instance_starts_stay_hidden(self):
+        lifetime = self.lifetime()
+        self.assertEqual(self.session(lifetime, command="true")[1], 0)
+        placeholders = self.placeholders()
+        for item in sandbox.HOME_DENIED:
+            path = self.account / item
+            info = path.lstat()
+            if item in sandbox.HOME_FILES:
+                self.assertEqual((stat.S_ISREG(info.st_mode), stat.S_IMODE(info.st_mode), info.st_size), (True, 0o600, 0), item)
+                self.assertNotIn(str(path), placeholders)  # Kept: none is removed.
+            else:
+                self.assertEqual((stat.S_ISDIR(info.st_mode), stat.S_IMODE(info.st_mode)), (True, 0o700), item)
+                self.assertIn(str(path), placeholders)
+        self.assertIn(str(self.account / ".local/share/fish"), placeholders)
+        # The host writes them while the instance lives, in place as a tool that appends does.
+        for item in sandbox.HOME_DENIED:
+            path = self.account / item
+            with open(path if item in sandbox.HOME_FILES else path / "secret", "a") as stream:
+                stream.write(f"SECRET {item}\n")
+        command = (f"cat {' '.join(str(self.account / item) for item in sandbox.HOME_FILES)} "
+                   f"{' '.join(str(self.account / item / 'secret') for item in sandbox.HOME_DENIED if item not in sandbox.HOME_FILES)}; "
+                   f"ls -A {' '.join(str(self.account / item) for item in sandbox.HOME_DENIED if item not in sandbox.HOME_FILES)}")
+        reply, code, out, err = self.session(lifetime, command=command)
+        self.assertEqual((reply["status"], code), ("admitted", 0), (reply, err))
+        self.assertEqual(len(self.instances(lifetime)), 1)  # The same instance.
+        self.assertNotIn("SECRET", out)
+        self.assertEqual([line for line in out.splitlines() if line and not line.endswith(":")], [])
+
+    def test_a_denied_area_that_cannot_be_created_refuses_restricted_sessions(self):
+        (self.account / ".aws").symlink_to(f"/dev/shm/{self.root.name}/aws")  # A system directory anyone writes.
+        process, reply = self.start(self.request(self.lifetime(), "read_only", "exec", "echo ran"))
+        out, _ = process.communicate(timeout=60)
+        self.assertEqual((reply["status"], reply["error"]["code"], reply["error"]["effect"], out),
+                         ("denied", "scope_unsupported", "known_no_effect", b""), reply)
+        self.assertIn(f"/dev/shm/{self.root.name}/aws", reply["error"]["message"])
+        self.assertFalse(os.path.lexists(f"/dev/shm/{self.root.name}"))
+        self.assertEqual(sorted(os.listdir(self.account)), [".aws", ".local"])  # Nothing but the sandbox's home.
+        self.assertEqual(sorted(os.listdir(self.account / ".local/share")), ["openmachine-sandbox", "openmachine-sandbox-homes"])
+
+    def test_a_read_only_parent_needs_no_placeholders_below_it(self):
+        config = self.account / ".config"
+        prelude = ("import os, errno\n_mkdir = os.mkdir\n"
+                   "def _readonly(path, *args, **kwargs):\n"
+                   "    if _P(path).name == '.config': raise OSError(errno.EROFS, 'Read-only file system')\n"
+                   "    _mkdir(path, *args, **kwargs)\nos.mkdir = _readonly\n")
+        process, reply = self.start(self.request(self.lifetime(), "read_only", "exec", "true"), prelude)
+        process.communicate(timeout=60)
+        self.assertEqual((reply["status"], process.returncode), ("admitted", 0), reply)
+        self.assertFalse(config.exists())
+        self.assertFalse(any(Path(path).is_relative_to(config) for path in self.placeholders()))
 
     def test_tmp_and_run_are_the_instances_own(self):
         """The default places of the sockets through which a process of this user acts outside a sandbox."""
@@ -705,31 +761,45 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
         self.assertFalse((reserved / ".claude/settings.json").exists())
 
     def placeholders(self):
-        return sorted(json.loads((self.state / "code/sandbox.json").read_text())["placeholders"])
+        record = json.loads((self.state / "code/sandbox.json").read_text())
+        return sorted([*record["placeholders"], *record["home_placeholders"]])
 
     def test_placeholders_exist_while_an_instance_lives_and_only_inert_ones_are_removed(self):
         folder = self.root / "folder"
         folder.mkdir()
         (folder / ".idea").mkdir()  # The owner's own, and empty.
         made = sorted(str(folder / name) for name in sandbox.PROTECTED if name != ".idea")
+        home = sorted({str(self.account / item) for item in sandbox.HOME_DENIED if item not in sandbox.HOME_FILES}
+                      | {str(self.account / item) for item in (".config", ".local/share/fish")})
         first, second, third = self.lifetime(), self.lifetime(), self.lifetime()
         self.assertEqual(self.session(first, "workspace", "true", folders=[str(folder)])[1], 0)
-        self.assertEqual(self.placeholders(), made)
+        self.assertEqual(self.placeholders(), sorted([*made, *home]))
         self.assertTrue(all(os.listdir(path) == [] for path in made))
         # Another lifetime's instance mounts over the same directories, so none goes while it lives.
         self.assertEqual(self.session(second, "workspace", "true", folders=[str(folder)])[1], 0)
         self.kill(first)
         self.assertEqual(self.session(third, command="true")[1], 0)
-        self.assertEqual(self.placeholders(), made)
+        self.assertEqual(self.placeholders(), sorted([*made, *home]))
         self.assertTrue(all(os.path.isdir(path) for path in made))
         self.refused(second, [f"mkdir {folder}/.vscode/x", f"rmdir {folder}/.husky"], [str(folder)])
         # Once no instance lives, the next one to start removes those still empty.
         (folder / ".vscode/settings.json").write_text("{}\n")
+        (self.account / ".config/gh/hosts.yml").write_text("SECRET\n")  # Keeps it and its parent, children first.
+        # The owner replaced one placeholder with an empty directory of their own.
+        replaced = self.account / ".aws"
+        replaced.rename(self.account / "old")
+        replaced.mkdir()
+        replaced.chmod(0o750)
         self.kill(second)
         self.kill(third)
         self.assertEqual(self.session(self.lifetime(), command="true")[1], 0)
-        self.assertEqual(self.placeholders(), [])
+        # The start removed every empty placeholder, children first, then made those of the home again: what
+        # is not empty stays, unrecorded, as .config/gh and so .config, and .local/share/fish with its history.
+        self.assertEqual(stat.S_IMODE(replaced.stat().st_mode), 0o750)
+        kept = {str(self.account / item) for item in (".aws", ".config", ".config/gh", ".local/share/fish")}
+        self.assertEqual(self.placeholders(), sorted(set(home) - kept))
         self.assertEqual(sorted(os.listdir(folder)), [".idea", ".vscode"])
+        self.assertEqual((self.account / ".config/gh/hosts.yml").read_text(), "SECRET\n")
 
     def test_a_folder_that_cannot_be_protected_is_refused(self):
         large, linked, target, many = (self.root / name for name in ("large", "linked", "target", "many"))

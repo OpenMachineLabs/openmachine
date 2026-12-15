@@ -18,9 +18,11 @@ from openmachine_access.foundation.sanitize import Fault
 
 SYSTEM_BWRAP = Path("/usr/bin/bwrap")  # Tried first: Ubuntu's AppArmor rules attach to this path.
 # Unreadable in restricted sessions, relative to the account home: credentials, histories, keyrings, browsers.
-HOME_DENIED = (".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".config/gh", ".config/gcloud", ".netrc",
-               ".git-credentials", ".npmrc", ".pypirc", ".bash_history", ".zsh_history", ".sh_history", ".python_history",
-               ".local/share/fish/fish_history", ".local/share/keyrings", ".password-store", ".mozilla", ".config/google-chrome", ".config/chromium")
+# Files among them; the others are directories.
+HOME_FILES = (".netrc", ".git-credentials", ".npmrc", ".pypirc", ".bash_history", ".zsh_history", ".sh_history",
+              ".python_history", ".local/share/fish/fish_history")
+HOME_DENIED = (".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".config/gh", ".config/gcloud", ".local/share/keyrings",
+               ".password-store", ".mozilla", ".config/google-chrome", ".config/chromium", *HOME_FILES)
 # The system secrets a root session could read.
 SYSTEM_DENIED = ("/etc/shadow", "/etc/gshadow", "/etc/sudoers", "/etc/sudoers.d", "/etc/ssh/ssh_host_*_key")
 # No Workspace folder lies in or holds one of these.
@@ -54,6 +56,41 @@ def read_denials(home: Path) -> list[Path]:
     """The unreadable areas, as physical paths."""
     system = [path for pattern in SYSTEM_DENIED for path in glob.glob(pattern)]
     return list(dict.fromkeys(Path(os.path.realpath(path)) for path in [*(home / item for item in HOME_DENIED), *system]))
+
+
+def absent_denials(account: Path) -> tuple[list[Path], list[Path]]:
+    """What an instance's start creates so that a mount hides each denied area of the account home that does
+    not exist yet, which the host may create while the instance lives: the missing directories, parents
+    first, and the missing files. Nothing is needed where this user cannot create anything. A Fault where it
+    can but the area would be created in another user's directory, or in a system directory outside the
+    account home."""
+    directories, files = set(), []
+    home, system = Path(os.path.realpath(account)), system_directories()
+    for item in HOME_DENIED:
+        path = Path(os.path.realpath(account / item))
+        if os.path.lexists(path):
+            continue
+        parents = []
+        for anchor in path.parents:
+            if os.path.lexists(anchor):
+                break
+            parents.append(anchor)
+        info = anchor.lstat()
+        if not stat.S_ISDIR(info.st_mode):
+            continue  # Nothing can be created below it.
+        if info.st_uid != os.getuid() or not anchor.is_relative_to(home) and (
+                anchor == Path("/") or any(anchor.is_relative_to(item) for item in system)):
+            if not os.access(anchor, os.W_OK | os.X_OK, effective_ids=True):
+                continue  # Nor can this user's processes create anything there.
+            raise Fault("scope_unsupported", f"{path} does not exist, and a restricted session cannot hide it while "
+                        f"{anchor} is a system directory or another user's. Create it, or remove the link that leads "
+                        "there.", effect="known_no_effect")
+        directories.update(parents)
+        if item in HOME_FILES:
+            files.append(path)
+        else:
+            directories.add(path)
+    return sorted(directories), files
 
 
 def system_directories() -> list[Path]:
