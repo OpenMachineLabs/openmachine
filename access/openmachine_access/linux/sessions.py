@@ -1,5 +1,6 @@
 """The restricted backend: one bubblewrap instance per lifetime, entered through its spawner."""
 
+import errno
 import json
 import os
 from pathlib import Path
@@ -120,8 +121,9 @@ def _end(instance: dict) -> None:
 
 
 def _remove(known: dict) -> None:
-    """Remove the recorded placeholders that are still empty. Only while no instance lives."""
-    for path in known["placeholders"]:
+    """Remove the recorded placeholders that are still empty, each before its parent. Only while no instance
+    lives."""
+    for path in sorted(known["placeholders"], reverse=True):
         try:
             os.rmdir(path)
         except OSError:
@@ -133,7 +135,9 @@ def _start_instance(bubblewrap: Path, scope: "rules.Scope | None", state: Path, 
                     private: Path) -> tuple[dict, socket.socket]:
     """Start one instance, which serves once its release is sent a byte. Its placeholders, the empty
     directories under the protected names that do not exist, so that none can be created later, are created
-    first and removed once no instance lives.
+    first and removed once no instance lives. So are the denied directories of the account home that do not
+    exist, which a mount can hide only once they do; its denied files that do not exist are created empty
+    and kept, since none can be removed safely while the host may write it.
 
     Instances of other lifetimes mount over the same directories, and removing one from under a mount
     frees its name there. So one record for this user holds every live instance and every placeholder.
@@ -162,9 +166,10 @@ def _start_instance(bubblewrap: Path, scope: "rules.Scope | None", state: Path, 
         if not known["instances"]:
             _remove(known)
         placeholders = [root / name for root in roots for name in sandbox.PROTECTED if not os.path.lexists(root / name)]
-        known["placeholders"] = list(dict.fromkeys([*known["placeholders"], *map(str, placeholders)]))
         release = None
         try:
+            denied, files = sandbox.absent_denials(rules.account_home())
+            known["placeholders"] = list(dict.fromkeys([*known["placeholders"], *map(str, placeholders), *map(str, denied)]))
             save_json(record, known)  # Before any exists, so that none is left unrecorded.
             for path in placeholders:
                 try:
@@ -174,6 +179,20 @@ def _start_instance(bubblewrap: Path, scope: "rules.Scope | None", state: Path, 
                 except OSError as error:  # The folder's owner can restore its mode, and so can restricted work.
                     raise Fault("scope_unsupported", f"{path} cannot be created to protect it. Make the folder "
                                 "writable, or change it in the Console.", effect="known_no_effect") from error
+            for path in denied:  # Parents first, owner-only as ssh and gpg require.
+                try:
+                    path.mkdir(mode=0o700)
+                except FileExistsError:
+                    pass  # Made meanwhile: hidden as what it is.
+                except OSError as error:
+                    _uncreatable(path, error)
+            for path in files:
+                try:
+                    os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600))
+                except FileExistsError:
+                    pass
+                except OSError as error:
+                    _uncreatable(path, error)
             hidden = [*sandbox.read_denials(rules.account_home()), *rules.control_paths(state), state, *others]
             # A routing folder is mounted only if it is there when the instance starts.
             routes = {name: Path(os.path.realpath(path)) for name, path in sessions.ROUTES.items()}
@@ -199,6 +218,17 @@ def _start_instance(bubblewrap: Path, scope: "rules.Scope | None", state: Path, 
                             "launched.", effect="known_no_effect") from error
             raise
     return instance, release
+
+
+def _uncreatable(path: Path, error: OSError) -> None:
+    """Pass over a denied area that a read-only file system keeps from ever appearing; refuse one that this
+    user's processes could create later but this one may not now; raise anything else, such as a full disk."""
+    if error.errno == errno.EROFS:
+        return
+    if error.errno in (errno.EACCES, errno.EPERM):
+        raise Fault("scope_unsupported", f"{path} cannot be created to hide what appears there later. Create it, "
+                    "or make its directory writable.", effect="known_no_effect") from error
+    raise error
 
 
 def _start_spawner(command: list[str], private: Path) -> tuple[dict, socket.socket]:
