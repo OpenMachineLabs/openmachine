@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/rules"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
@@ -572,7 +573,7 @@ func (m message) lease() (Lease, error) {
 		unreadable := strict(m.Target, &l.Target) != nil
 		if l.Target != nil && !unreadable {
 			_, err := l.Target.notice()
-			unreadable = err != nil || !l.Target.Rules.readable()
+			unreadable = err != nil || !rules.Readable(l.Target.Rules)
 		}
 		if unreadable {
 			if err := json.Unmarshal(m.Target, &l.Target); err != nil {

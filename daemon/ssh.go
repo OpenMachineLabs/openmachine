@@ -18,6 +18,7 @@ import (
 
 	"github.com/OpenMachineLabs/openmachine/connector"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/rules"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/skills"
 	"golang.org/x/crypto/ssh"
 )
@@ -518,16 +519,13 @@ func (s *session) start(r *ssh.Request, kind, command string) {
 // checked as its line; input that does not end is a conversation, which only a
 // lock stops.
 func (s *session) check(adm *admission, kind, line string) (script []byte, err error) {
-	d, rules := s.c.d, adm.lease.Target.Rules
-	stop := rules.Check(kind, line, d.core.Home)
-	if stop == nil && s.tty != nil { // a terminal is a conversation, which only a lock stops
-		stop = rules.Check("shell", "", d.core.Home)
-	}
-	if stop == nil && rules != nil && (kind == "shell" && s.tty == nil || kind == "exec" && SendsScript(line, d.core.Home)) {
+	home, set := s.c.d.core.Home, adm.lease.Target.Rules
+	stop, hold := rules.Session(set, kind, line, home, s.tty != nil)
+	if hold {
 		if script = s.hold(); script != nil {
-			stop = rules.Check("exec", string(script), d.core.Home)
+			stop = set.Check("exec", string(script), home)
 		} else {
-			stop = rules.Check("shell", "", d.core.Home)
+			stop = set.Check("shell", "", home)
 		}
 	}
 	if stop != nil {

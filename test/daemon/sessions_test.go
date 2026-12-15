@@ -237,6 +237,9 @@ func (c *sessionCloud) lease(conn *websocket.Conn, device string) {
 		client, target := c.hosts["dev_client"], c.hosts["dev_target"]
 		c.mu.Unlock()
 		if device == "dev_target" && client.NodeKey != "" {
+			l.Target.Rules = &daemon.Rules{Head: "Blocked", Commands: []daemon.CommandRule{
+				{Title: "Test rule", Match: []daemon.Pattern{{W: [][]string{{"echo"}, {"blocked"}}}}},
+			}}
 			l.Sources = []daemon.Source{{DeviceID: "dev_client", NodeKey: client.NodeKey, GrantRevision: 1}}
 		}
 		if device == "dev_client" && target.Key != "" {
