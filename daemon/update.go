@@ -94,3 +94,18 @@ func startOM(command, input string) bool {
 	go cmd.Wait()
 	return true
 }
+
+// Update starts om update for the machine's owner, as typed on the machine:
+// whatever auto_update says and whoever is connected.
+// Only a headless installation has one, so a Mac starts nothing.
+func (d *daemon) Update() bool {
+	_, err := readPrivate(d.state.Dir, "headless.json", maxState)
+	return err == nil && StartUpdate()
+}
+
+// Move starts om move for the person who moved this machine in the Console.
+// As an update, only a headless installation has one.
+func (d *daemon) Move(secret string) bool {
+	_, err := readPrivate(d.state.Dir, "headless.json", maxState)
+	return err == nil && StartMove(secret)
+}

@@ -22,7 +22,7 @@ The app uses six local interfaces, all defined here:
 
 | Interface | Defined in | The app uses it to |
 | --- | --- | --- |
-| `om`'s owner-only socket, `~/.local/state/openmachine-om/daemon.sock`: `status`, `watch`, `folders` | [`daemon/daemon.go`](../daemon/daemon.go) | show whether this Mac is connected, the machines list, this Mac's permission and your account; check Workspace folders; see whether an SSH connection or stream is open before an automatic update |
+| `om`'s owner-only socket, `~/.local/state/openmachine-om/daemon.sock`: `status`, `watch`, `folders` | [`daemon/socket.go`](../daemon/socket.go) | show whether this Mac is connected, the machines list, this Mac's permission and your account; check Workspace folders; see whether an SSH connection or stream is open before an automatic update |
 | Device identity's commands `setup`, `companion` (sign-in, sign-out, `policy`, `remote-access` and reads), `inspect`, `upgrade` | [`device/openmachine_device/cli.py`](../device/openmachine_device/cli.py) | set up, sign in and out, set this Mac's permission, pass on your On or Off, switch bundles |
 | Core's `manage --contract 1`: from the payload the app carries to install and update Core, and while no binding is saved; otherwise from the `manage.py` Core installs | [`access/openmachine_access/cli.py`](../access/openmachine_access/cli.py), [`service/`](../access/openmachine_access/service) | install and update Core, read its status and follow its operations |
 | `remote-access.json` | [`remote_access.py`](../device/openmachine_device/remote_access.py) | pass on your On or Off |

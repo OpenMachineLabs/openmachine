@@ -1,0 +1,143 @@
+package daemon
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"strings"
+	"time"
+)
+
+// proxyGrace bounds a ProxyCommand's stream once its side has ended, as when
+// ssh is killed: SSH needs no half-close, and a vanished target answers none.
+const proxyGrace = 5 * time.Second
+
+// SocketDeadline bounds a request on the daemon's socket until its answer, or
+// its folder check, starts; tests shorten it before a daemon starts.
+var SocketDeadline = 30 * time.Second
+
+// serveProxy answers "dial HOST" with "ok" and the SSH stream, or "error
+// REASON", "status" with one JSON line, "folders" followed by a JSON object up
+// to EOF with Core's folder check, "watch" with the account view as one
+// JSON line now and one after every change, until the client closes, and
+// "decide" with Cloud's answer to the person's decision, and on Windows
+// "update" with "ok" once om update starts, for processes of this user only.
+func (d *daemon) serveProxy(ln net.Listener, deadline time.Duration) {
+	for {
+		uc, err := ln.Accept()
+		if errors.Is(err, net.ErrClosed) {
+			return
+		} else if err != nil {
+			time.Sleep(100 * time.Millisecond) // such as too many open files: keep serving
+			continue
+		}
+		go d.serveRequest(uc, deadline)
+	}
+}
+
+func (d *daemon) serveRequest(uc net.Conn, deadline time.Duration) {
+	defer uc.Close()
+	if !sameUser(uc) {
+		return
+	}
+	uc.SetDeadline(time.Now().Add(deadline))
+	r := bufio.NewReaderSize(uc, 512)
+	b, err := r.ReadSlice('\n') // at most 512 bytes
+	if err != nil {
+		return
+	}
+	line := string(b[:len(b)-1])
+	switch line {
+	case "folders":
+		uc.Write(d.folders(uc, r))
+	case "status":
+		reply := map[string]any{"connected": true, "in_use": d.connected()}
+		if reason := d.authority.Status(); reason != "" {
+			reply["connected"], reply["reason"] = false, reason
+		}
+		d.addStatus(reply)
+		json.NewEncoder(uc).Encode(reply)
+	case "watch":
+		d.watchView(uc, r)
+	default:
+		if name, ok := strings.CutPrefix(line, "dial "); ok {
+			d.proxy(uc, name)
+		} else if decision, ok := strings.CutPrefix(line, "decide "); ok {
+			uc.Write(d.decide(uc, decision))
+		} else if reply := d.answer(line); reply != nil {
+			uc.Write(reply)
+		}
+	}
+}
+
+func (d *daemon) watchView(uc net.Conn, r io.Reader) {
+	uc.SetDeadline(time.Time{})
+	gone := make(chan struct{})
+	go func() { io.Copy(io.Discard, r); close(gone) }()
+	defer d.watching()()
+	var last []byte
+	for {
+		view, changed := d.authority.View()
+		if !bytes.Equal(view, last) {
+			if _, err := uc.Write(view); err != nil {
+				return
+			}
+			last = view
+		}
+		select {
+		case <-changed:
+		case <-gone:
+			return
+		}
+	}
+}
+
+func (d *daemon) proxy(uc net.Conn, name string) {
+	host, err := d.host(name)
+	if err != nil {
+		fmt.Fprintf(uc, "error %s\n", err)
+		return
+	}
+	held, end := d.hold(host.DeviceID)
+	defer end()
+	target, err := d.dial(name, host)
+	if err != nil {
+		fmt.Fprintf(uc, "error %s\n", err)
+		return
+	}
+	defer target.release() // splice owns the underlying connection
+	select {               // its hold's post, briefly
+	case <-held:
+	case <-time.After(HoldWait):
+	}
+	uc.SetDeadline(time.Time{})
+	if _, err := io.WriteString(uc, "ok\n"); err != nil {
+		target.Conn.Close()
+		return
+	}
+	splice(uc, target.Conn, proxyGrace)
+}
+
+// folders runs Core's folder check on the JSON object r holds up to EOF,
+// after any other check has ended. From then on uc has Core's time and one
+// second to answer, so a check that waited still gets its answer. It needs no
+// lease: it is local and reads only metadata. Any failure answers
+// folders_unavailable.
+func (d *daemon) folders(uc net.Conn, r io.Reader) []byte {
+	request, err := io.ReadAll(io.LimitReader(r, maxFolders+1))
+	if err == nil && len(request) <= maxFolders {
+		d.foldersMu.Lock()
+		uc.SetDeadline(time.Now().Add(foldersTimeout + time.Second))
+		var out json.RawMessage
+		out, err = d.core.Folders(request)
+		d.foldersMu.Unlock()
+		if err == nil {
+			return append(out, '\n')
+		}
+	}
+	return []byte(`{"error":{"code":"folders_unavailable"}}` + "\n")
+}
