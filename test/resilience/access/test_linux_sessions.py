@@ -14,7 +14,7 @@ import sys
 import time
 import unittest
 
-from openmachine_access.linux import sandbox, sessions as linux_sessions
+from openmachine_access.linux import sandbox
 from openmachine_access import sessions
 from test.support.access_sessions import CLIENT_NAME, SessionFixture, huggingface
 
@@ -23,6 +23,7 @@ if sys.platform != "win32":
 
     from openmachine_access import restricted
 
+EMPTY_MCP = b'{"mcpServers": {}}\n'
 READ_ONLY = "Read-only file system"
 MISSING = "No such file or directory"
 GIT = ["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false",
@@ -806,7 +807,7 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
         self.assertEqual((code / ".claude/settings.json").read_text(), "{}\n")
         self.assertEqual((notes / ".mcp.json").read_text(), "{}\n")
         for root in (code, linked):  # Where none was, a placeholder holds the name.
-            self.assertEqual((root / ".mcp.json").read_bytes(), linux_sessions.MCP_PLACEHOLDER)
+            self.assertEqual((root / ".mcp.json").read_bytes(), EMPTY_MCP)
         for root in (code, notes, linked):
             for name in sandbox.PROTECTED:
                 self.assertEqual(os.listdir(root / name), ["settings.json"] if (root, name) == (code, ".claude") else [])
@@ -901,12 +902,14 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
 
     def test_placeholders_exist_while_an_instance_lives_and_only_inert_ones_are_removed(self):
         folder, other, linked = self.root / "folder", self.root / "other", self.root / "linked"
-        for root in (folder, other, linked):
+        replaced, untouched = self.root / "replaced", self.root / "untouched"
+        roots = folder, other, linked, replaced, untouched
+        for root in roots:
             root.mkdir()
         (folder / ".idea").mkdir()  # The owner's own, and empty.
-        made = sorted(str(root / name) for root in (folder, other, linked) for name in (*sandbox.PROTECTED, sandbox.MCP)
+        made = sorted(str(root / name) for root in roots for name in (*sandbox.PROTECTED, sandbox.MCP)
                       if (root, name) != (folder, ".idea"))
-        folders = [str(folder), str(other), str(linked)]
+        folders = list(map(str, roots))
         # A record an earlier build wrote may also name directories it made in the account home.
         (self.state / "code").mkdir(mode=0o700)
         (self.state / "code/sandbox.json").write_text(json.dumps({"instances": [], "placeholders": [],
@@ -915,7 +918,7 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
         self.assertEqual(self.session(first, "workspace", "true", folders=folders)[1], 0)
         self.assertEqual(self.placeholders(), made)
         self.assertNotIn("home_placeholders", json.loads((self.state / "code/sandbox.json").read_text()))
-        self.assertTrue(all(Path(path).read_bytes() == linux_sessions.MCP_PLACEHOLDER if path.endswith(sandbox.MCP)
+        self.assertTrue(all(Path(path).read_bytes() == EMPTY_MCP if path.endswith(sandbox.MCP)
                             else os.listdir(path) == [] for path in made))
         # Another lifetime's instance mounts over the same directories, so none goes while it lives.
         self.assertEqual(self.session(second, "workspace", "true", folders=folders)[1], 0)
@@ -932,7 +935,10 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
         self.kill(third)
         # Nor is what replaced a placeholder read through: a FIFO, which would block, or a link.
         target = self.root / "target.json"
-        target.write_bytes(linux_sessions.MCP_PLACEHOLDER)
+        target.write_bytes(EMPTY_MCP)
+        # A host save can replace the placeholder with a real config with exactly the same bytes.
+        (replaced / "save").write_bytes(EMPTY_MCP)
+        (replaced / "save").replace(replaced / ".mcp.json")
         (other / ".mcp.json").unlink()
         os.mkfifo(other / ".mcp.json")
         (linked / ".mcp.json").unlink()
@@ -942,7 +948,9 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
         self.assertEqual(sorted(os.listdir(folder)), [".idea", ".mcp.json", ".vscode"])
         self.assertEqual((os.listdir(other), os.listdir(linked)), ([".mcp.json"], [".mcp.json"]))
         self.assertTrue(stat.S_ISFIFO((other / ".mcp.json").lstat().st_mode) and (linked / ".mcp.json").is_symlink())
-        self.assertEqual(target.read_bytes(), linux_sessions.MCP_PLACEHOLDER)
+        self.assertEqual(target.read_bytes(), EMPTY_MCP)
+        self.assertEqual((replaced / ".mcp.json").read_bytes(), EMPTY_MCP)
+        self.assertEqual(os.listdir(untouched), [])
 
     def test_a_folder_that_cannot_be_protected_is_refused(self):
         large, linked, target, many = (self.root / name for name in ("large", "linked", "target", "many"))

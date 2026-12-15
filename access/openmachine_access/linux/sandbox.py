@@ -253,12 +253,13 @@ def git_entries(root: Path) -> list[Path]:
 
 
 def _fixed(path: Path) -> bool:
-    """Whether a protected path exists, as something a mount can hold in place."""
+    """Whether to mount a protected path. Refuse links even at names reserved at startup."""
     try:
         if not stat.S_ISLNK(path.lstat().st_mode):
             return True
     except FileNotFoundError:
-        return False
+        # Count the placeholder even during folder selection. If it disappears before the bind, fail closed.
+        return path.name == MCP
     except OSError:
         pass  # Its directory cannot be searched now; its owner can restore that mode.
     # A mount lands on a link's target and leaves the name free to be replaced.

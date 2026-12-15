@@ -372,6 +372,8 @@ class SandboxArgumentTests(unittest.TestCase):
         folder, target = self.root / "folder", self.root / "target"
         for path in (folder, target):
             path.mkdir()
+        # Even before the placeholder exists the mount must be counted and required.
+        self.assertIn(str(folder / ".mcp.json"), pairs(self.instance({folder: []}), "--ro-bind"))
         for name in (".vscode", ".mcp.json", ".git"):
             with self.subTest(name=name):
                 (folder / name).symlink_to(target)

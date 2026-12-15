@@ -831,6 +831,11 @@ On Linux `om` is the product, as the app is on a Mac. Its commands are
 `configure`, `inspect`, `setup`, `companion`, `upgrade` and `remove`, and the
 daemon's socket; only `om uninstall` deletes their files.
 
+- **Workspace.** In each folder and worktree that lacks a top-level
+  `.mcp.json`, Core creates one with no servers so it can mount it read-only.
+  Git may show it as untracked. Leave it in place and out of commits.
+  Core cleans up unchanged placeholders when it next starts a sandbox with
+  no other instance running.
 - **PATH.** When the folder of `om`'s link is not on `PATH`, `om install` adds
   one marked line that puts it there to the shell start file; `om uninstall`
   removes it.
