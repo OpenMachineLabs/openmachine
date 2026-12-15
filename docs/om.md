@@ -659,7 +659,8 @@ their other machines.
 | `om skills reject (NAME \| --workload W) --author PERSON [--reason R]` | After the person's no: deletes the draft and records the answer |
 
 A command exits 0; 1 after `om: <sentence>`; or 2 with the usage. `export`
-exits 3, printing nothing, for a version this machine does not hold.
+exits 3, printing nothing, for a version this machine does not hold or may
+not give.
 
 - **Sources:** a `SKILL.md`, a folder, an archive (`.zip`, `.skill`, `.tar`,
   `.tar.gz`, `.tgz`), `owner/repo` on GitHub, a page of a Git host (GitHub, GitLab,
@@ -815,8 +816,10 @@ stands.
   not from another machine, as a person's machine does for its copy of a team
   skill; either sends the space a version it holds when Cloud asks. Skills a
   machine had before joining its team stay on it only, out of its report: of
-  one the team also has, the report names only the conflict, and Cloud gets
-  none of their files. A command that changes one makes it the team's.
+  one the team also has, the report names only the conflict, and neither
+  Cloud nor another machine gets their files. A command that changes one
+  makes it the team's, but not its versions from before, which stay on the
+  machine for `rollback` until one is put in use again.
 - **Not synced:** a signed-out machine; a deactivated one, whose skills stay
   as they are. `list` says which. Past 100 skills on a machine, or in the
   account, the rest stay on that machine only.

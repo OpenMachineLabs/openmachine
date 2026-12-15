@@ -315,6 +315,7 @@ type skSkill struct {
 			Digest string  `json:"digest"`
 		} `json:"newer"`
 	} `json:"upstream"`
+	Before []string `json:"before"`
 }
 
 type skReview struct {

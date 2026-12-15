@@ -292,6 +292,15 @@ func (s *Sync) plan(c *command, r *Report, st *step, out *Outcome) {
 		return
 	}
 	want := *sk.Version
+	// A team's machine takes the account's version from its own store only as holds lets it
+	// give Cloud: one from before it joined the team, or the person's account left it, is the
+	// team's only as its holders or space send it, since once in use this machine gives Cloud
+	// it too. Nor is an edited copy adopted as one of those.
+	files, held := c.held(st.name, want)
+	local := r.lock.Team == "" || !held && (e == nil || !e.before(want))
+	if r.lock.Team != "" && held {
+		files, local = c.holds(r.lock)(st.name, want)
+	}
 	var v *version
 	var refused *refusal
 	if e != nil && e.Digest != nil && c.altered(st.name, *e.Digest) {
@@ -299,11 +308,11 @@ func (s *Sync) plan(c *command, r *Report, st *step, out *Outcome) {
 		files, err := readTree(c.work(st.name))
 		if err != nil {
 			return
-		} else if v, refused = check(st.name, files); refused != nil || v.digest != want {
+		} else if v, refused = check(st.name, files); refused != nil || v.digest != want || !local {
 			return
 		}
 		st.adopt = true
-	} else if files, held := c.held(st.name, want); held {
+	} else if held && local {
 		v, refused = check(st.name, files)
 	} else if sk.Holders == nil {
 		// The reply left this key's holders for a later one.
@@ -483,9 +492,12 @@ func (s *Sync) leave(c *command, l *lock, k string, e *entry, keep []string, our
 		e.Cloud = &cloud{Removed: true}
 		return
 	}
+	// A version from before this machine joined its team neither moves to .staged nor stays
+	// there: with the entry gone, nothing would tell it from the team's.
+	keep = slices.DeleteFunc(slices.Clone(keep), e.before)
 	for _, k := range e.Versions {
 		if slices.Contains(keep, k.Digest) {
-			if files, ok := load(c.kept(name, k.Digest), k.Digest); ok && c.stage(name, k.Digest, files) == nil && ours && !joined(e) && !slices.Contains(l.Staged, k.Digest) {
+			if files, ok := load(c.kept(name, k.Digest), k.Digest); ok && c.stage(name, k.Digest, files) == nil && ours && slices.Contains(teamVersions(e), k.Digest) && !slices.Contains(l.Staged, k.Digest) {
 				l.Staged = append(l.Staged, k.Digest)
 			}
 		}

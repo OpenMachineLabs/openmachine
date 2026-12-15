@@ -65,8 +65,8 @@ type command struct {
 // Main runs om skills on the store in home, and returns its exit status: 0; 1 with one line
 // on stderr and nothing written, or after a skill is installed whose link could not be made;
 // 2 with the usage for a command line it does not have; 3, with nothing printed, for an
-// export of a version this machine does not hold. self is the name om was started by,
-// which the commands it prints start with, and dir the folder it runs in.
+// export of a version this machine does not hold or may not give. self is the name om was
+// started by, which the commands it prints start with, and dir the folder it runs in.
 func Main(self, home, dir string, args []string, sys System, stdin io.Reader, stdout, stderr io.Writer) int {
 	if real, err := filepath.EvalSymlinks(home); err == nil {
 		home = real
