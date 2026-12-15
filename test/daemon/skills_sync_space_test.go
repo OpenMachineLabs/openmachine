@@ -334,23 +334,64 @@ func TestSkillsJoiningATeam(t *testing.T) {
 	// Keep a background pass from rewriting the lock between preview and confirmation.
 	a.halt()
 	a.write("src/held/SKILL.md", skMD("held", skFinding1))
-	a.ok("", "add", a.path("src/held"), "--yes", "--version", a.version(a.ok("", "add", a.path("src/held"))))
+	held := a.version(a.ok("", "add", a.path("src/held")))
+	a.ok("", "add", a.path("src/held"), "--yes", "--version", held)
 	a.write("src/pdf/SKILL.md", skMD("pdf", skFinding1))
-	a.ok("", "add", a.path("src/pdf"), "--yes", "--version", a.version(a.ok("", "add", a.path("src/pdf"))))
+	pdf2 := a.version(a.ok("", "add", a.path("src/pdf")))
+	a.ok("", "add", a.path("src/pdf"), "--yes", "--version", pdf2)
 	a.start()
 	n.settle()
 	a.says("held", "waiting for review in the Console")
 	a.says("pdf", "active", "waiting for review in the Console")
-	// Moved into a team: the same home, a device of the team's account.
+	// Moved into a team: the same home, a device of the team's account. What the person's
+	// account had staged here, an import say, goes unreported.
 	a.halt()
+	orphan := strings.Repeat("a", 64)
+	previous := ".openmachine/skills/personal/.staged/" + orphan + "/orphan/SKILL.md"
+	a.write(previous, skMD("orphan", "# Orphan\n"))
 	n.cloud = newStubCloud(t)
 	b := n.teamed(n.registered(a, "dev_9"))
 	b.times.Day = 300 * time.Millisecond
+	b.set(func() { b.account = "" })
 	b.start()
+	b.frame(true)
+	n.until("the pass without an account", b.idle)
+	if n.cloud.requests() != 0 {
+		t.Fatal("reported before the team was known")
+	}
+	b.set(func() { b.account = "lab" })
+	b.frame(true)
 	n.until("two of B's daily passes", func() bool { return n.cloud.answered("dev_9") >= 3 })
 	if n.cloud.offers("dev_9", "pdf", 0) != 0 || b.lock().Team != "lab" || !b.has("pdf", pdf) {
 		t.Fatalf("B after joining:\n%s", b.tree())
 	}
+	// Reporting must not depend on deleting personal files. A leftover can also become
+	// visible after the first report, including on a machine upgraded after joining.
+	if !b.exists(previous) {
+		t.Error("joining deleted a fresh staged version")
+	}
+	b.write(previous, skMD("orphan", "# Orphan\n"))
+	// An upload of a skill of the same name is not shown against the one here before.
+	upload, result := b.imported(map[string]any{"kind": "upload"}, []byte("pdf.zip"), skZip(t, skEntry{name: "pdf/SKILL.md", text: skMD("pdf", "# Another PDF\n")}))
+	found := n.cloud.found("dev_9", upload, "pdf")
+	if result["state"] != "ready" || found == nil || found.Changes != nil {
+		t.Fatalf("B's upload of pdf: %v", result)
+	}
+	// None of their names or versions reaches the team, from the first report on.
+	private := []string{"personal/pdf", "personal/held", pdf[len("sha256:"):], held, pdf2, orphan}
+	n.cloud.set(func() {
+		reports := n.cloud.machine("dev_9").reports
+		if !slices.ContainsFunc(reports, func(r *scReport) bool { return slices.Contains(r.Staged, found.Digest) }) {
+			t.Error("the team's own import was not reported staged")
+		}
+		for _, sent := range n.cloud.machine("dev_9").sent {
+			for _, word := range private {
+				if strings.Contains(string(sent), word) {
+					t.Errorf("B reported %s to the team:\n%s", word, sent)
+				}
+			}
+		}
+	})
 	b.says("pdf", "active", "not synced: here before this machine joined the team")
 	// Nobody reviews what the team is never offered.
 	if line := b.line("held"); !strings.Contains(line, "  not synced: here before this machine joined the team  ") || strings.Contains(line, "review") {
@@ -384,9 +425,17 @@ func TestSkillsJoiningATeam(t *testing.T) {
 	n.settle()
 	n.cloud.target("pdf", "*")
 	n.settle()
-	if e := n.cloud.last("dev_9", "pdf"); e == nil || e.State != "conflict" || !b.has("pdf", pdf) {
+	if e := n.cloud.last("dev_9", "pdf"); e == nil || e.State != "conflict" || e.Digest != nil || e.Own || e.Off || !scNull(e.Detail) || len(e.Held) != 0 ||
+		e.Review != nil || e.Found != nil || e.Newer != nil || e.Offer != nil || !b.has("pdf", pdf) {
 		t.Fatalf("B reported pdf as %+v:\n%s", e, b.tree())
 	}
+	n.cloud.set(func() {
+		m := n.cloud.machine("dev_9")
+		if last := string(m.sent[len(m.sent)-1]); strings.Contains(last, "personal/held") || strings.Contains(last, pdf[len("sha256:"):]) ||
+			strings.Contains(last, held) || strings.Contains(last, pdf2) {
+			t.Errorf("B's report with the conflict:\n%s", last)
+		}
+	})
 	n.cloud.remove("pdf")
 	n.settle()
 	b.says("pdf", "not synced: here before this machine joined the team")

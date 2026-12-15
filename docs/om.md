@@ -814,7 +814,8 @@ stands.
 - **Teams:** a team's machine gets a version's files from Cloud's team space,
   not from another machine, as a person's machine does for its copy of a team
   skill; either sends the space a version it holds when Cloud asks. Skills a
-  machine had before joining its team stay on it only.
+  machine had before joining its team stay on it only, out of its report: of
+  one the team also has, the report names only the conflict.
 - **Not synced:** a signed-out machine; a deactivated one, whose skills stay
   as they are. `list` says which. Past 100 skills on a machine, or in the
   account, the rest stay on that machine only.

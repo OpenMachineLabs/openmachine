@@ -414,10 +414,19 @@ func (l *lock) withdraw(kind, key string) {
 // reportLimit is how many skills one report carries.
 const reportLimit = 100
 
+// joined reports whether e was here before this machine joined its team.
+func joined(e *entry) bool {
+	return e != nil && e.Cloud != nil && e.Cloud.Refused == "joined_team"
+}
+
 // order is the lock's keys as a report takes them: the skills this machine's account has
-// confirmed first, then the rest, each by name.
+// confirmed first, then the rest, each by name. A team's machine leaves out those here before
+// it joined the team, but for one the team has a skill of the same name.
 func (l *lock) order() []string {
 	keys := slices.Sorted(maps.Keys(l.Skills))
+	if l.Team != "" {
+		keys = slices.DeleteFunc(keys, func(k string) bool { return joined(l.Skills[k]) && l.Skills[k].Cloud.Status == "" })
+	}
 	slices.SortStableFunc(keys, func(a, b string) int {
 		switch x, y := l.confirmed(l.Skills[a]), l.confirmed(l.Skills[b]); {
 		case x && !y:

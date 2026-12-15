@@ -64,7 +64,8 @@ func (s *SkillsSync) team() (string, bool) {
 	} else if s.m.Person() {
 		return "", true
 	}
-	return s.m.Account(), true
+	account := s.m.Account()
+	return account, account != ""
 }
 
 // Frame is told what one of Cloud's frames says of the account's skills, and returns the ID
@@ -179,9 +180,10 @@ func (s *SkillsSync) pass(ctx context.Context, news bool) {
 		}
 		lease, who := s.m.Lease(), s.device+" "+s.m.Account()
 		s.mu.Lock()
-		s.ahead = report.Sum != s.lastSum || report.Cut
+		// A lease that arrived during reconciliation needs a fresh report for that account.
+		s.ahead = report == nil || report.Sum != s.lastSum || report.Cut
 		behind := s.behind(now)
-		send := behind && s.open(now, news, lease, who)
+		send := report != nil && behind && s.open(now, news, lease, who)
 		seen := s.seen
 		s.mu.Unlock()
 		if lease != nil && lease.Target == nil {
