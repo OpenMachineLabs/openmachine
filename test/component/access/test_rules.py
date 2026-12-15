@@ -236,7 +236,10 @@ class LinuxFolderRuleTests(unittest.TestCase):
     def test_the_folder_check_counts_what_one_instance_protects_over_all_folders(self):
         for folder in (self.code, self.notes):
             (folder / ".git").mkdir()
-        with patch.object(rules.sandbox, "MAX_PROTECTION", 5):  # One read-only mount takes three arguments.
+        # Three arguments each for .git and the required .mcp.json, even before its creation.
+        with patch.object(rules.sandbox, "MAX_PROTECTION", 5):
+            self.refused("folder_too_large", 0, self.code)
+        with patch.object(rules.sandbox, "MAX_PROTECTION", 6):
             self.assertEqual(self.check(self.code), [self.code])
             self.refused("folder_too_large", 1, self.code, self.notes)
 
