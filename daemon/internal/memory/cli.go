@@ -67,6 +67,13 @@ var (
 	release  = regexp.MustCompile(`^[0-9A-Za-z.+-]{1,32}$`)
 )
 
+func realHome(home string) string {
+	if real, err := filepath.EvalSymlinks(home); err == nil {
+		return real
+	}
+	return home
+}
+
 // Main runs om memory in the folder dir on the store in home, and returns its exit status: 0;
 // 1 with one line on stderr and nothing written; 2 with the usage for a command line it does
 // not have. self is the name om was started by, which the commands it prints start with, as
@@ -120,9 +127,7 @@ func Main(self, home, dir, tool, version string, args []string, stdin io.Reader,
 		}
 		return 0
 	}
-	if real, err := filepath.EvalSymlinks(home); err == nil {
-		home = real
-	}
+	home = realHome(home)
 	if !toolName.MatchString(tool) {
 		tool = "unknown"
 	}
