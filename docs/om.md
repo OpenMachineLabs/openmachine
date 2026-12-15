@@ -905,6 +905,11 @@ SmartScreen and Windows Security, nor on a window whose program it cannot read.
 | `om screen key ID KEY…` | Presses keys such as `enter`, `esc`, `f5`, `ctrl+s`, `alt+f4` | Refused |
 | `om screen type ID TEXT` | Types the text | Refused |
 
+Reuse the ID for consecutive actions on the same window. Windows can
+reassign an ID after a window closes. If the target may have changed, run
+`om screen windows` again and confirm the program, PID and title before
+sending input.
+
 Coordinates are the screen's own pixels. A click holds the button for 80 ms
 so an app that polls for input can see it. Check the result before repeating
 an action. `click`, `key` and `type` first bring

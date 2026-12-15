@@ -37,6 +37,23 @@ Then turn memory on as above. To share it with the person's other machines,
 select **Sync with my other machines** in the Mac app, or run
 `om memory sync on`.
 
+## Working on another machine
+
+Each `ssh <name>.om <command>` starts a new session even when SSH reuses
+the connection.
+
+- Group related steps in one remote command or script, for example
+  `ssh gpu-01.om bash -s < script.sh`. Return to the local driver when the
+  next step needs local input or judgment.
+- Send a request once and poll on the remote machine with a deadline.
+  Avoid a new `ssh` call per poll. Return only the complete result for that
+  request. Report errors immediately and distinguish them from a timeout.
+- On Windows, reuse the ID from `om screen windows` for consecutive actions
+  on the same window. If the target may have changed, list windows again
+  and verify the program, PID and title. Stop if the target is unclear.
+
+Before retrying an action, check its effect and fix any command errors.
+
 ## Docs
 
 https://openmachine.app/docs
