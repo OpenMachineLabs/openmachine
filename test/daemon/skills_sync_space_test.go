@@ -911,9 +911,12 @@ func TestSkillsAPreTeamSkillHeldForReviewOnTheTeam(t *testing.T) {
 	t.Parallel()
 	n := skNetwork(t)
 	b, secret, own := n.preTeam()
+	// Finish the local update before a background pass can change the entry being confirmed.
+	b.halt()
 	b.write("src/pdf/SKILL.md", skMD("pdf", skFinding1))
 	held := b.version(b.ok("", "update", "pdf"))
 	b.ok("", "update", "pdf", "--yes", "--version", held)
+	b.start()
 	n.settle()
 	e := n.cloud.last("dev_9", "pdf")
 	if e == nil || e.Digest != nil || len(e.Held) != 0 || e.Review == nil || !strings.HasPrefix(e.Review.Digest, "sha256:"+held) || !b.has("pdf", own) {
