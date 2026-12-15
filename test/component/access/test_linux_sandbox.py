@@ -83,44 +83,15 @@ class SandboxArgumentTests(unittest.TestCase):
                      ".local/share/keyrings"):
             self.assertIn(home / name, denied)
 
-    def test_absent_denials_are_the_directories_to_create_parents_first(self):
-        home = self.root / "home"
-        (home / ".gnupg").mkdir(parents=True)
-        (home / "dotfiles").mkdir()
-        (home / ".aws").symlink_to(home / "dotfiles/aws")  # Dangling: hidden, and so created, where it leads.
-        directories = sandbox.absent_denials(home)
-        expected = [item for item in sandbox.HOME_DENIED if item not in sandbox.HOME_FILES and item not in (".gnupg", ".aws")]
-        # No file, nor a directory only to hold one: snapshots hide those by name.
-        self.assertEqual(sorted(directories), sorted([*(home / item for item in expected), home / "dotfiles/aws", home / ".config",
-                                                      home / ".local", home / ".local/share"]))
-        for chain in ((".config", ".config/gh"), (".local", ".local/share", ".local/share/keyrings")):
-            self.assertEqual([directories.index(home / item) for item in chain],
-                             sorted(directories.index(home / item) for item in chain), chain)
-        # Through a link to the home, physical paths.
-        (self.root / "link").symlink_to(home)
-        self.assertEqual(sandbox.absent_denials(self.root / "link"), directories)
-        # Nothing is created in a system directory, nor in another user's, while this user could create there.
-        (home / ".aws").unlink()
-        system = self.root / "system"
-        system.mkdir()
-        (home / ".aws").symlink_to(system / "aws")
-        with patch.object(sandbox, "SYSTEM", (str(system),)), self.assertRaises(Fault) as refused:
-            sandbox.absent_denials(home)
-        self.assertEqual((refused.exception.code, refused.exception.effect), ("scope_unsupported", "known_no_effect"))
-        self.assertIn(str(system), str(refused.exception))
-        (home / ".aws").unlink()
-        with patch.object(sandbox.os, "getuid", return_value=os.getuid() + 4242), self.assertRaises(Fault):
-            sandbox.absent_denials(home)
-        # Where this user can create nothing, nothing can appear: nothing is needed.
-        with patch.object(sandbox.os, "getuid", return_value=os.getuid() + 4242), \
-                patch.object(sandbox.os, "access", return_value=False):
-            self.assertEqual(sandbox.absent_denials(home), [])
-
-    def snapshots(self, home, **patches):
-        """sandbox.snapshots of a fixture that may lie in /tmp, which an instance otherwise has as its own and
-        which is a system directory."""
-        with patch.multiple(sandbox, **{"OWN": ("/dev",), "SYSTEM": (), **patches}):
-            return sandbox.snapshots(home)
+    def snapshots(self, home, exposed=(), **patches):
+        """sandbox.snapshots of a fixture in /tmp, which an instance otherwise has as its own and is a system
+        directory, and above which this user can rename nothing."""
+        access = os.access
+        # Model directories this user can write but does not own, including when running as root.
+        with patch.object(sandbox.os, "getuid", return_value=-1), patch.multiple(
+                sandbox, **{"OWN": ("/dev",), "SYSTEM": (), **patches}), patch.object(
+                sandbox.os, "access", lambda path, mode, **kwargs: Path(path).is_relative_to(self.root) and access(path, mode, **kwargs)):
+            return sandbox.snapshots(home, list(exposed))
 
     def test_a_snapshot_hides_each_denied_file_by_name_down_from_the_home(self):
         home = self.root / "home"
@@ -135,23 +106,24 @@ class SandboxArgumentTests(unittest.TestCase):
         found, covered = self.snapshots(home)
         # Each directory from the home down to one that holds a denied file, parents first: a tmpfs made
         # inside its parent's, where no host rename reaches it.
-        self.assertEqual(pairs(found, "--tmpfs"), [str(home / path) for path in ("", ".local", ".local/share", ".local/share/fish")])
+        self.assertEqual(pairs(found, "--tmpfs"), [str(home / path) for path in (
+            "", ".config", ".local", ".local/share", ".local/share/fish")])
         # Every other entry as it is, bound onto itself so that the instance's mounts verify, or the same link.
         # An entry the host removes meanwhile is just not there.
         self.assertNotIn("--ro-bind", found)
         self.assertEqual(pairs(found, "--ro-bind-try"), [str(home / name) for name in (
-            ".bashrc", ".config", "fifo", ".local/share/app", ".local/share/fish/fish_variables")])
+            ".bashrc", "fifo", ".local/share/app", ".local/share/fish/fish_variables")])
         binds = [found[index + 1:index + 3] for index, item in enumerate(found) if item == "--ro-bind-try"]
         self.assertTrue(all(source == destination for source, destination in binds))
         self.assertEqual(found[found.index("--symlink"):][:3], ["--symlink", ".bashrc", str(home / "link")])
         # Read-only once every mount point in them is made.
-        last = found[-8:]
+        last = found[-10:]
         self.assertEqual((set(last[::2]), sorted(last[1::2])), ({"--remount-ro"}, sorted(pairs(found, "--tmpfs"))))
-        self.assertEqual(sorted(covered), sorted(home / item for item in sandbox.HOME_FILES))
+        self.assertEqual(sorted(covered), sorted(home / item for item in sandbox.HOME_DENIED))
         # A missing directory is hidden by its name in the nearest that exists: one made later never shows.
         shutil.rmtree(share / "fish")
         found, covered = self.snapshots(home)
-        self.assertEqual(pairs(found, "--tmpfs"), [str(home / path) for path in ("", ".local", ".local/share")])
+        self.assertEqual(pairs(found, "--tmpfs"), [str(home / path) for path in ("", ".config", ".local", ".local/share")])
         self.assertEqual(pairs(found, "--ro-bind-try")[-1], str(share / "app"))
         self.assertIn(share / "fish/fish_history", covered)
         # So is one that is something else, which the host can replace with a directory.
@@ -167,7 +139,7 @@ class SandboxArgumentTests(unittest.TestCase):
         (share / "fish").symlink_to("../../dotfiles/fish")
         found, covered = self.snapshots(home)
         self.assertEqual(pairs(found, "--tmpfs"), [str(home / path) for path in (
-            "", ".local", ".local/share", "dotfiles", "dotfiles/fish")])
+            "", ".config", ".local", ".local/share", "dotfiles", "dotfiles/fish")])
         self.assertIn(["--symlink", "../../dotfiles/fish", str(share / "fish")], [found[index:index + 3] for index in range(len(found))])
         self.assertIn(home / "dotfiles/fish/fish_history", covered)
         shutil.rmtree(home / "dotfiles")
@@ -177,6 +149,75 @@ class SandboxArgumentTests(unittest.TestCase):
             self.snapshots(home)
         self.assertEqual((refused.exception.code, refused.exception.effect), ("scope_unsupported", "known_no_effect"))
         self.assertIn(str(home), str(refused.exception))
+
+    def test_a_snapshot_shows_each_denied_directory_as_an_empty_one_by_its_exact_name(self):
+        home = self.root / "home"
+        directories = [item for item in sandbox.HOME_DENIED if item not in sandbox.HOME_FILES]
+        for item in [*directories, ".docker-compose", ".config/app", ".config/ghost", ".local/share/app"]:
+            (home / item).mkdir(parents=True)
+            (home / item / "file").write_text("x\n")
+        (home / ".sshrc").write_text("x\n")
+        found, covered = self.snapshots(home)
+        # The home and each directory down to one that holds a denied directory, parents first.
+        self.assertEqual(pairs(found, "--tmpfs"), [str(home / path) for path in ("", ".config", ".local", ".local/share")])
+        # At each name an empty directory made in the snapshot, whatever the host has there, and nothing of
+        # it; no name that only begins with one is hidden.
+        self.assertEqual(sorted(pairs(found, "--dir")), sorted(str(home / item) for item in directories))
+        self.assertEqual(pairs(found, "--ro-bind-try"), [str(home / name) for name in (
+            ".docker-compose", ".sshrc", ".config/app", ".config/ghost", ".local/share/app")])
+        self.assertLess(max(index for index, item in enumerate(found) if item == "--dir"), found.index("--remount-ro"))
+        self.assertEqual(sorted(covered), sorted(home / item for item in sandbox.HOME_DENIED))
+        # A missing one, or a missing directory that would hold one, is made empty all the same.
+        for item in directories:
+            shutil.rmtree(home / item)
+        shutil.rmtree(home / ".config")
+        found, _ = self.snapshots(home)
+        self.assertEqual(pairs(found, "--tmpfs"), [str(home / path) for path in ("", ".local", ".local/share")])
+        self.assertEqual(sorted(pairs(found, "--dir")), sorted([*(str(home / item) for item in directories if "/" not in item),
+                                                                str(home / ".config"), str(home / ".local/share/keyrings")]))
+        # A denied directory that is a link: its name, and where it leads, are empty; links on the way stay links.
+        (home / "dotfiles/kube").mkdir(parents=True)
+        (home / "dotfiles/vimrc").write_text("x\n")
+        (home / "dotfiles/config/gh").mkdir(parents=True)
+        (home / ".kube").symlink_to("dotfiles/kube")
+        (home / ".config").symlink_to("dotfiles/config")
+        found, covered = self.snapshots(home)
+        self.assertEqual(pairs(found, "--tmpfs"), [str(home / path) for path in (
+            "", ".local", ".local/share", "dotfiles", "dotfiles/config")])
+        self.assertTrue({str(home / path) for path in (".kube", "dotfiles/kube", "dotfiles/config/gh")} <= set(pairs(found, "--dir")))
+        self.assertIn(["--symlink", "dotfiles/config", str(home / ".config")], [found[index:index + 3] for index in range(len(found))])
+        self.assertIn(str(home / "dotfiles/vimrc"), pairs(found, "--ro-bind-try"))
+        self.assertTrue({home / "dotfiles/kube", home / "dotfiles/config/gh"} <= set(covered))
+        # Nothing in an empty one is shown, though a denied file's link leads there.
+        (home / ".ssh").mkdir()
+        (home / ".ssh/netrc").write_text("x\n")
+        (home / ".ssh/id").write_text("x\n")
+        (home / ".netrc").symlink_to(".ssh/netrc")
+        found, _ = self.snapshots(home)
+        self.assertNotIn(str(home / ".ssh"), pairs(found, "--tmpfs"))
+        self.assertFalse(any(item.startswith(f"{home}/.ssh/") for item in found))
+        # What an instance needs cannot be in what is hidden.
+        self.snapshots(home, [home / ".sshrc", home / "dotfiles"])
+        with self.assertRaises(Fault) as refused:
+            self.snapshots(home, [home / ".ssh/python"])
+        self.assertEqual((refused.exception.code, refused.exception.effect), ("scope_unsupported", "known_no_effect"))
+        self.assertIn(str(home / ".ssh/python"), str(refused.exception))
+        with self.assertRaises(Fault) as refused:
+            self.snapshots(home, [home / ".ssh"])
+        self.assertEqual(str(refused.exception), f"A restricted session hides {home / '.ssh'}. Move it.")
+        # Where one leads into a system directory this user can write, a restricted session cannot hide it;
+        # one it cannot write is left to a mount over what is there.
+        system = self.root / "system"
+        system.mkdir()
+        (home / ".aws").symlink_to(system / "aws")
+        with self.assertRaises(Fault) as refused:
+            self.snapshots(home, SYSTEM=(str(system),))
+        self.assertIn(str(system / "aws"), str(refused.exception))
+        with patch.object(sandbox.os, "access", return_value=False):
+            found, covered = self.snapshots(home, SYSTEM=(str(system),))
+        self.assertNotIn(str(system / "aws"), found)
+        self.assertNotIn(system / "aws", covered)
+        self.assertIn(home / ".aws", covered)
 
     def test_a_denied_file_that_is_a_link_is_hidden_by_its_name_and_where_it_leads(self):
         home, dotfiles, outside = self.root / "home", self.root / "home/dotfiles/git", self.root / "outside"
@@ -189,12 +230,16 @@ class SandboxArgumentTests(unittest.TestCase):
         (home / ".pypirc").symlink_to(outside / "missing/pypirc")  # Dangling: hidden where it would be made.
         (home / ".bash_history").symlink_to("/dev/null")  # The instance's own /dev: nothing to hide there.
         found, covered = self.snapshots(home)
-        # Inside the home, the chain down to the target's directory; outside it, that directory alone.
-        self.assertEqual(pairs(found, "--tmpfs"), [str(path) for path in (home, home / "dotfiles", dotfiles, outside)])
+        # Inside the home, the chain down to the target's directory; outside it, each above that directory up
+        # to the first that this user cannot rename, which the host could otherwise replace with what it holds.
+        self.assertEqual(pairs(found, "--tmpfs"), [str(path) for path in (self.root, home, home / "dotfiles", dotfiles, outside)])
         self.assertEqual(pairs(found, "--ro-bind-try"), [str(dotfiles / "vimrc"), str(outside / "keep")])
         self.assertNotIn("--symlink", found)
         self.assertTrue({dotfiles / "netrc", outside / "npmrc", outside / "missing/pypirc", home / ".netrc"} <= set(covered))
         self.assertNotIn(Path("/dev/null"), covered)
+        with patch.object(sandbox.os, "access", lambda path, mode, **kwargs: Path(path) != self.root):
+            found, _ = self.snapshots(home)
+        self.assertEqual(pairs(found, "--tmpfs"), [str(path) for path in (home, home / "dotfiles", dotfiles, outside)])
         # Where it leads into a system directory this user can write, a restricted session cannot hide it.
         system = self.root / "system"
         system.mkdir()
@@ -222,10 +267,10 @@ class SandboxArgumentTests(unittest.TestCase):
     def test_a_home_at_the_root_is_never_a_snapshot(self):
         # It would bring back the machine's /dev, /proc, /tmp and /run over the instance's own.
         with patch.object(sandbox.os, "access", return_value=True), self.assertRaises(Fault) as refused:
-            sandbox.snapshots(Path("/"))
+            sandbox.snapshots(Path("/"), [])
         self.assertEqual((refused.exception.code, refused.exception.effect), ("scope_unsupported", "known_no_effect"))
         with patch.object(sandbox.os, "access", return_value=False):
-            self.assertNotIn("/", pairs(sandbox.snapshots(Path("/"))[0], "--tmpfs"))
+            self.assertNotIn("/", pairs(sandbox.snapshots(Path("/"), [])[0], "--tmpfs"))
 
     def test_what_is_hidden_is_an_empty_read_only_directory_or_an_empty_file(self):
         state, secret, missing = self.root / "state", self.root / "secret", self.root / "missing"
@@ -315,10 +360,13 @@ class SandboxArgumentTests(unittest.TestCase):
         readonly = arguments.index("--remount-ro")
         self.assertEqual(arguments[readonly + 1:readonly + 6:2], [str(account / path) for path in ("", ".local", ".local/share")])
         # Every other mount there lands inside an entry bound live, once the snapshot is read-only.
-        for path in (state, account / ".ssh", home, folder):
+        for path in (state, home, folder):
             self.assertLess(snapshot, arguments.index(str(path)))
             self.assertIn(str(path), arguments[readonly + 6:])
-        self.assertNotIn(str(account / ".netrc"), arguments)  # Not there to mount over.
+        # Not there to mount over: an empty directory in the snapshot, and no name at all.
+        self.assertEqual(arguments[arguments.index(str(account / ".ssh")) - 1], "--dir")
+        self.assertNotIn(str(account / ".ssh"), arguments[readonly:])
+        self.assertNotIn(str(account / ".netrc"), arguments)
 
     def test_a_protected_name_that_is_a_link_cannot_be_held_in_place(self):
         folder, target = self.root / "folder", self.root / "target"
