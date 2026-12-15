@@ -35,6 +35,10 @@ type lock struct {
 	// Keep are the versions the account last said to keep, staged past their day or kept
 	// past the ten last used; the daemon writes it, so that a command's prune keeps them too.
 	Keep []string `json:"keep"`
+	// Staged are the daemon's too: the versions it staged for the team it synced with then,
+	// for the team's imports or kept of a skill the team left out, which that team's machine
+	// may give Cloud while they are staged. Keep alone never lets it: the account names it.
+	Staged []string `json:"staged,omitempty"`
 	// Account is the daemon's: the device and time of its last answered report, whether the
 	// device is active, and a code. It is absent until this machine syncs skills.
 	Account *account `json:"account,omitempty"`

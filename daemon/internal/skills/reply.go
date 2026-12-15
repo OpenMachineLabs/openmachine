@@ -137,6 +137,9 @@ func (s *Sync) Apply(r *Report, body []byte, fresh, daily bool) (*Outcome, error
 	R, err := readReply(body)
 	if err != nil {
 		return nil, err
+	} else if !fresh && r.lock.Team != s.replied {
+		// A reply kept from before this machine's team changed is another account's word.
+		return &Outcome{Tag: R.Tag}, nil
 	}
 	c, read := s.command(), s.seen
 	out := &Outcome{Tag: R.Tag}
@@ -162,7 +165,7 @@ func (s *Sync) Apply(r *Report, body []byte, fresh, daily bool) (*Outcome, error
 	leaving := func(key string) bool {
 		return slices.ContainsFunc(r.lock.Proposals, func(p pending) bool { return p.Key == key && p.Kind == "remove" && !answered[p.ID] })
 	}
-	s.send(R)
+	s.send(r, R)
 	var steps []*step
 	bySkill := map[string]*replySkill{}
 	for i := range R.Skills {
@@ -237,13 +240,17 @@ func (s *Sync) Apply(r *Report, body []byte, fresh, daily bool) (*Outcome, error
 				// A deactivated machine deletes nothing: the skill only comes off.
 				e.Cloud.Status = "disabled"
 			case bytes.Equal(decided(e), decided(r.lock.Skills[k])):
-				s.leave(c, l, k, e, R.Keep)
+				team, known := s.m.Team()
+				s.leave(c, l, k, e, R.Keep, known && team != "" && team == r.lock.Team && team == l.Team)
 			}
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
+	}
+	if fresh {
+		s.replied = r.lock.Team
 	}
 	if _, _, err := s.read(); err != nil {
 		return nil, err
@@ -464,10 +471,11 @@ func (s *Sync) settle(c *command, l *lock, e *entry, st *step, active bool, now 
 
 // leave removes from this machine a skill the account confirmed for it and now leaves out:
 // its links, working copy and versions, but a version the account says to keep moves to
-// .staged, where this machine still serves it; a skill from memory records a rejection of
-// its workloads. A copy edited here is kept, off, and is
-// neither offered nor linked again until a command changes it or the account has its key again.
-func (s *Sync) leave(c *command, l *lock, k string, e *entry, keep []string) {
+// .staged, where this machine still serves it, recorded as staged for the team when ours
+// says the team is leaving it out; a skill from memory records a rejection of its workloads.
+// A copy edited here is kept, off, and is neither offered nor linked again until a command
+// changes it or the account has its key again.
+func (s *Sync) leave(c *command, l *lock, k string, e *entry, keep []string, ours bool) {
 	name, _ := keyed(k)
 	l.withdraw("", k)
 	if e.Digest != nil && c.altered(name, *e.Digest) {
@@ -477,8 +485,8 @@ func (s *Sync) leave(c *command, l *lock, k string, e *entry, keep []string) {
 	}
 	for _, k := range e.Versions {
 		if slices.Contains(keep, k.Digest) {
-			if files, ok := load(c.kept(name, k.Digest), k.Digest); ok {
-				c.stage(name, k.Digest, files)
+			if files, ok := load(c.kept(name, k.Digest), k.Digest); ok && c.stage(name, k.Digest, files) == nil && ours && !joined(e) && !slices.Contains(l.Staged, k.Digest) {
+				l.Staged = append(l.Staged, k.Digest)
 			}
 		}
 	}

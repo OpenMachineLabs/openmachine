@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
-	"path/filepath"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -82,30 +81,76 @@ func exported(name, digest string, data []byte) ([]file, *refusal) {
 // wrongVersion is a holder that sent other than the version asked for.
 var wrongVersion = &refusal{code: "wrong_version", text: "It sent something else."}
 
+// Files answers the Console's read as files does from this machine's store. A machine
+// whose lease is not a person's reads only what holds lets it give Cloud, under a lock its
+// team's pass has marked: nothing of a skill it had before joining the team, as the version
+// asked for or as what a file was before.
+func (s *Sync) Files(id, key, digest, name, base string) []byte {
+	held := func(string, string) ([]file, bool) { return nil, false }
+	if team, known := s.m.Team(); known && team == "" {
+		held = s.store.held
+	} else if l, state := readLock(s.store.lockFile()); known && state == lockFine && l.Team == team {
+		held = s.holds(l)
+	}
+	return files(held, id, key, digest, name, base)
+}
+
+// holds reads, as store.held does, only what a team's machine may give Cloud of l: a version
+// the entry of its name names, unless the machine had that skill before joining the team; or
+// one waiting in .staged that teamStaged allows. Never another the store holds.
+func (s *Sync) holds(l *lock) func(name, digest string) ([]file, bool) {
+	allowed := teamStaged(l)
+	return func(name, digest string) ([]file, bool) {
+		e := l.Skills[key(name)]
+		switch {
+		case e != nil && !joined(e) && slices.Contains(versionsOf(e), digest):
+			return s.store.held(name, digest)
+		case !digestForm.MatchString(digest) || !allowed[digest]:
+			return nil, false
+		}
+		return load(s.store.staged(name, digest), digest)
+	}
+}
+
+// teamStaged are the versions in .staged a team's machine may give Cloud and list as staged:
+// those its entries name but for the skills it had before joining the team, and those it
+// staged for the team. Not what the person's account left, nor a version a skill here
+// before the team no longer names, even when the reply's keep names it.
+func teamStaged(l *lock) map[string]bool {
+	allowed := map[string]bool{}
+	for _, e := range l.Skills {
+		if !joined(e) {
+			for _, digest := range versionsOf(e) {
+				allowed[digest] = true
+			}
+		}
+	}
+	for _, digest := range l.Staged {
+		allowed[digest] = true
+	}
+	return allowed
+}
+
 // maxAnswer is the most a read's answer may hold, as encoded.
 const maxAnswer = 3 << 20
 
-// Files is the answer to the Console's read id of the file name in the version digest of the
-// skill key, from the machine of home: the version's files, name first, then the others by
+// files is the answer to the Console's read id of the file name in the version digest of the
+// skill key, as held reads the versions: the version's files, name first, then the others by
 // path, each while the answer stays within 3 MiB, one that does not fit left out. A file is
 // its text, with what it was before where the version base is held and the file changed
 // there, in bytes or mode; or binary when either is not UTF-8. It reads only the versions'
 // own copies in .versions or .staged, by ID, never the working copy, following no link. Its
 // code is not_held or not_file when it cannot.
-func Files(home, id, key, digest, name, base string) []byte {
-	if real, err := filepath.EvalSymlinks(home); err == nil {
-		home = real
-	}
-	s := newStore(home)
+func files(held func(name, digest string) ([]file, bool), id, key, digest, name, base string) []byte {
 	answer := map[string]any{"v": 1, "id": id}
 	skill, ok := keyed(key)
-	files, held := []file(nil), false
-	if ok && digestForm.MatchString(digest) {
-		files, held = s.held(skill, digest)
+	got, ok := []file(nil), ok && digestForm.MatchString(digest)
+	if ok {
+		got, ok = held(skill, digest)
 	}
-	at := slices.IndexFunc(files, func(f file) bool { return f.path == name })
+	at := slices.IndexFunc(got, func(f file) bool { return f.path == name })
 	switch {
-	case !held:
+	case !ok:
 		answer["code"] = "not_held"
 	case at < 0:
 		answer["code"] = "not_file"
@@ -116,7 +161,7 @@ func Files(home, id, key, digest, name, base string) []byte {
 	}
 	before := map[string]file{}
 	if digestForm.MatchString(base) {
-		if old, held := s.held(skill, base); held {
+		if old, ok := held(skill, base); ok {
 			for _, f := range old {
 				before[f.path] = f
 			}
@@ -126,7 +171,7 @@ func Files(home, id, key, digest, name, base string) []byte {
 	answer["files"] = entries
 	raw, _ := json.Marshal(answer)
 	size := len(raw)
-	for _, f := range slices.Concat(files[at:at+1], files[:at], files[at+1:]) {
+	for _, f := range slices.Concat(got[at:at+1], got[:at], got[at+1:]) {
 		entry := map[string]any{"path": f.path}
 		was, changed := before[f.path]
 		changed = changed && (was.exec != f.exec || !bytes.Equal(was.data, f.data))

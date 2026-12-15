@@ -502,6 +502,7 @@ type scMachine struct {
 	keep                       []string
 	memory                     scMemory
 	space                      []scPost // its requests to the team space's routes
+	stale                      []string // a key and version it is asked to send whatever it reports, as by a Cloud that learned them before
 }
 
 // An scPost is one request a machine made to the team space.
@@ -966,6 +967,10 @@ func (c *stubCloud) report(device string, m *scMachine, r *scReport) map[string]
 		if version := c.shares[key]; active && !m.team && m.holds(key, version) && c.space[key+" "+version] == nil {
 			send, keep = append(send, map[string]any{"key": key, "version": version}), append(keep, version)
 		}
+	}
+	for _, stale := range m.stale {
+		key, version, _ := strings.Cut(stale, " ")
+		send = append(send, map[string]any{"key": key, "version": version})
 	}
 	for _, key := range slices.Sorted(mapKeys(c.skills)) {
 		s := c.skills[key]
