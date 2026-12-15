@@ -28,8 +28,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-
 	"time"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
 )
 
 // HubOrigin is Hugging Face, where the allow-list's rows without a token go; tests replace it.
@@ -92,15 +93,13 @@ type PassBinding struct {
 // a file under proofs, which Core denies to restricted work: a restricted sandbox on macOS can read other
 // processes' environments.
 type HuggingFace struct {
-	URL              string // https://127.0.0.1:PORT
-	origin, deviceID string
-	key              ed25519.PrivateKey
-	client           *http.Client // never follows a redirect
-	device, routing  string       // where its files are, and the bundle's folder
-	proofs           string
-	lifetime         func(id string) (PassBinding, bool) // a lifetime's binding while it exists, and whether its source's allow has huggingface
-	srv              *http.Server
-	done             chan struct{}
+	URL             string           // https://127.0.0.1:PORT
+	api             deviceapi.Client // never follows a redirect
+	device, routing string           // where its files are, and the bundle's folder
+	proofs          string
+	lifetime        func(id string) (PassBinding, bool) // a lifetime's binding while it exists, and whether its source's allow has huggingface
+	srv             *http.Server
+	done            chan struct{}
 
 	mu      sync.Mutex
 	entries []*passEntry
@@ -171,9 +170,9 @@ func NewHuggingFace(origin, deviceID string, key ed25519.PrivateKey, client *htt
 	if err != nil {
 		return nil, err
 	}
-	h := &HuggingFace{URL: "https://" + ln.Addr().String(), origin: origin, deviceID: deviceID, key: key, device: device,
-		routing: routing, proofs: proofs, lifetime: lifetime, done: make(chan struct{}),
-		client: &http.Client{Transport: client.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	direct := &http.Client{Transport: client.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	h := &HuggingFace{URL: "https://" + ln.Addr().String(), api: deviceapi.New(origin, deviceID, key, direct), device: device,
+		routing: routing, proofs: proofs, lifetime: lifetime, done: make(chan struct{})}
 	if err := h.start(passes.Passes, fresh, append(append(bytes.TrimRight(roots, "\n"), '\n'),
 		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]})...)); err != nil {
 		ln.Close()
@@ -388,7 +387,7 @@ func (h *HuggingFace) post(action string, body, out any) error {
 	if out == nil {
 		out = &json.RawMessage{}
 	}
-	return signedPost(context.Background(), h.client, h.origin, h.deviceID, h.key, action, body, out)
+	return h.api.PostJSON(context.Background(), action, body, out)
 }
 
 // live returns the lifetime's live entry, or nil; it needs h.mu.
@@ -752,7 +751,7 @@ func (h *HuggingFace) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.refuseCloud(w, r, e, read, err)
 		return
 	}
-	target := h.origin + "/api/devices/" + h.deviceID + "/code/huggingface/hub" + r.RequestURI
+	target := h.api.URL("code/huggingface/hub") + r.RequestURI
 	for again := true; ; again = false {
 		ticket, err := h.ticket(r.Context(), e, row)
 		if err != nil {
@@ -816,7 +815,7 @@ func (h *HuggingFace) why(ctx context.Context, e *passEntry) string {
 		return "lifetime"
 	}
 	var ce *cloudError
-	err := signedPost(ctx, h.client, h.origin, h.deviceID, h.key, "code/huggingface/ticket",
+	err := h.api.PostJSON(ctx, "code/huggingface/ticket",
 		map[string]any{"v": 1, "pass": *pass, "action": "account"}, &json.RawMessage{})
 	if !errors.As(err, &ce) || ce.Code != "huggingface_pass_ended" || ce.Ended == "" {
 		return "lifetime"
@@ -852,7 +851,7 @@ func (h *HuggingFace) ticket(ctx context.Context, e *passEntry, row hubRow) (str
 		TTL    int64  `json:"ttl_ms"`
 	}
 	minted := time.Now()
-	err := signedPost(ctx, h.client, h.origin, h.deviceID, h.key, "code/huggingface/ticket", body, &r)
+	err := h.api.PostJSON(ctx, "code/huggingface/ticket", body, &r)
 	if err == nil && (r.Ticket == "" || r.TTL < 1) {
 		err = errors.New("native: Cloud answered a ticket without one")
 	}
@@ -922,7 +921,7 @@ func (h *HuggingFace) forward(w http.ResponseWriter, r *http.Request, e *passEnt
 	if ticket != "" {
 		req.Header.Set("Authorization", "Bearer "+ticket)
 	}
-	res, err := h.client.Do(req)
+	res, err := h.api.HTTP.Do(req)
 	if err != nil {
 		if r.Context().Err() == nil {
 			code, text := "cloud_unavailable", hfUnreachable

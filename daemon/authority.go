@@ -5,13 +5,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"maps"
 	"net/http"
@@ -22,18 +18,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/rules"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
-
-// Sign returns the om-device-v1 proof Cloud verifies: the device key over the
-// origin, method, path, challenge and SHA-256 of the exact body bytes.
-func Sign(key ed25519.PrivateKey, origin, method, path, challengeID, challenge string, body []byte) string {
-	sum := sha256.Sum256(body)
-	msg := strings.Join([]string{"om-device-v1", origin, method, path, challengeID, challenge, hex.EncodeToString(sum[:])}, "\n")
-	return base64.RawURLEncoding.EncodeToString(ed25519.Sign(key, []byte(msg)))
-}
 
 // Lease is this device's Code authority from Cloud.
 type Lease struct {
@@ -190,15 +179,13 @@ var (
 // the modes Core can enforce and the machine's listening programs. Leases also
 // carry the account view, which is held in memory only.
 type Authority struct {
-	origin, deviceID string
-	key              ed25519.PrivateKey
-	device           Device
-	log              *Log
-	client           *http.Client
-	renew            chan struct{} // asks the session to renew now
-	waiting          chan struct{} // an admission waits: renew unless a renewal is unanswered
-	refused          chan struct{} // Cloud refused a connection attempt as too old
-	checking         sync.Mutex    // one applied lease's folders are checked at a time
+	api      deviceapi.Client
+	device   Device
+	log      *Log
+	renew    chan struct{} // asks the session to renew now
+	waiting  chan struct{} // an admission waits: renew unless a renewal is unanswered
+	refused  chan struct{} // Cloud refused a connection attempt as too old
+	checking sync.Mutex    // one applied lease's folders are checked at a time
 
 	mu        sync.Mutex
 	live      bool              // a Cloud session is open
@@ -228,7 +215,7 @@ type Authority struct {
 // deviceID with key, at the Cloud origin, served by d. It starts log at the
 // first lease of a Cloud that takes it, and sends it over every presence.
 func NewAuthority(origin, deviceID string, key ed25519.PrivateKey, d Device, log *Log, client *http.Client) *Authority {
-	return &Authority{origin: origin, deviceID: deviceID, key: key, device: d, log: log, client: client,
+	return &Authority{api: deviceapi.New(origin, deviceID, key, client), device: d, log: log,
 		renew: make(chan struct{}, 1), waiting: make(chan struct{}, 1), refused: make(chan struct{}, 1), changed: make(chan struct{}),
 		devices: []ViewDevice{}, viewed: make(chan struct{})}
 }
@@ -408,7 +395,7 @@ func (a *Authority) View() ([]byte, <-chan struct{}) {
 			devices[i].State = "unknown"
 		}
 	}
-	b, _ := json.Marshal(map[string]any{"live": a.leased, "device_id": a.deviceID, "account": a.account, "policy": a.policy, "devices": devices,
+	b, _ := json.Marshal(map[string]any{"live": a.leased, "device_id": a.api.DeviceID, "account": a.account, "policy": a.policy, "devices": devices,
 		"requests": a.requests})
 	return append(b, '\n'), a.viewed
 }
@@ -872,44 +859,15 @@ func (a *Authority) apply(l Lease, m message, start time.Time, ttl time.Duration
 func (a *Authority) dial(ctx context.Context) (*websocket.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, renewal)
 	defer cancel()
-	path := "/api/devices/" + a.deviceID + "/code"
-	h, err := proof(ctx, a.client, a.origin, a.deviceID, a.key, "GET", path, nil)
+	path := a.api.Path("code")
+	h, err := a.api.Proof(ctx, "GET", path, nil)
 	if err != nil {
 		return nil, err
 	}
 	h.Set("X-OM-Protocol", "4") // Cloud refuses any other Code protocol
-	conn, res, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(a.origin, "http")+path, &websocket.DialOptions{HTTPClient: a.client, HTTPHeader: h})
+	conn, res, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(a.api.Origin, "http")+path, &websocket.DialOptions{HTTPClient: a.api.HTTP, HTTPHeader: h})
 	if err != nil && res != nil && res.StatusCode == http.StatusUpgradeRequired {
 		err = errUpdateRequired
 	}
 	return conn, err
-}
-
-// proof returns the headers of a fresh om-device-v1 proof by the device's key
-// for method, path and the exact body bytes.
-func proof(ctx context.Context, client *http.Client, origin, deviceID string, key ed25519.PrivateKey, method, path string, body []byte) (http.Header, error) {
-	req, err := http.NewRequestWithContext(ctx, "POST", origin+"/api/devices/"+deviceID+"/challenge", strings.NewReader("{}"))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	res, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	var ch struct {
-		ID             string `json:"challenge_id"`
-		Challenge      string `json:"challenge"`
-		Error, Message string // a refusal, such as the per-address limit
-	}
-	err = json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&ch)
-	res.Body.Close()
-	if res.StatusCode != http.StatusOK && ch.Error != "" {
-		return nil, &cloudError{Status: res.StatusCode, Code: ch.Error, Message: ch.Message}
-	}
-	if res.StatusCode != http.StatusOK || err != nil {
-		return nil, fmt.Errorf("native: challenge: %s: %v", res.Status, err)
-	}
-	return http.Header{"X-Om-Challenge-Id": {ch.ID}, "X-Om-Challenge": {ch.Challenge},
-		"X-Om-Signature": {Sign(key, origin, method, path, ch.ID, ch.Challenge, body)}}, nil
 }

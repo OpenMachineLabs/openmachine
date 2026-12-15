@@ -1,10 +1,8 @@
 package daemon
 
 import (
-	"bytes"
 	"cmp"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
@@ -343,34 +341,6 @@ func (l *limited) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// DevicePost returns a SkillsMachine's Post for the device registered under deviceID at
-// origin: one signed om-device-v1 request under a fresh challenge.
-func DevicePost(client *http.Client, origin, deviceID string, key ed25519.PrivateKey) func(ctx context.Context, route, contentType string, body []byte, limit int64) (int, http.Header, []byte, error) {
-	return func(ctx context.Context, route, contentType string, body []byte, limit int64) (int, http.Header, []byte, error) {
-		path := "/api/devices/" + deviceID + "/" + route
-		h, err := proof(ctx, client, origin, deviceID, key, "POST", path, body)
-		if err != nil {
-			return 0, nil, nil, err
-		}
-		req, err := http.NewRequestWithContext(ctx, "POST", origin+path, bytes.NewReader(body))
-		if err != nil {
-			return 0, nil, nil, err
-		}
-		req.Header = h
-		req.Header.Set("Content-Type", contentType)
-		res, err := client.Do(req)
-		if err != nil {
-			return 0, nil, nil, err
-		}
-		defer res.Body.Close()
-		answer, err := io.ReadAll(io.LimitReader(res.Body, limit))
-		if err != nil {
-			return 0, nil, nil, err
-		}
-		return res.StatusCode, res.Header, answer, nil
-	}
-}
-
 // syncMachine is the device as both syncs see it.
 type syncMachine struct{ d *daemon }
 
@@ -399,7 +369,7 @@ func (m syncMachine) Name(deviceID string) string {
 }
 
 func (m syncMachine) Post(ctx context.Context, route, contentType string, body []byte, limit int64) (int, http.Header, []byte, error) {
-	return DevicePost(CloudClient, m.d.id.Origin, m.d.id.DeviceID, m.d.id.Key)(ctx, route, contentType, body, limit)
+	return m.d.id.api().Post(ctx, route, contentType, body, limit)
 }
 
 func (m syncMachine) Dial(alias, app string) (net.Conn, error) { return m.d.dialAs(alias, app) }

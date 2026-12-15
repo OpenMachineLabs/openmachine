@@ -34,6 +34,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
 )
 
@@ -200,13 +201,11 @@ type sharedTicket struct {
 // follows the source's allow while the session lasts: the file exists only while that allow has github.
 // Restricted work may read the routing folder, never write it; a file holds no secret.
 type Broker struct {
-	URL              string // https://127.0.0.1:PORT
-	Pin              string // sha256//BASE64 of its key, Git's http.pinnedPubkey form
-	origin, deviceID string
-	key              ed25519.PrivateKey
-	client           *http.Client
-	srv              *http.Server
-	proofs, routes   string
+	URL            string // https://127.0.0.1:PORT
+	Pin            string // sha256//BASE64 of its key, Git's http.pinnedPubkey form
+	api            deviceapi.Client
+	srv            *http.Server
+	proofs, routes string
 
 	routing  sync.Mutex // one routing file is written or removed at a time
 	mu       sync.Mutex
@@ -251,7 +250,7 @@ func NewBroker(origin, deviceID string, key ed25519.PrivateKey, client *http.Cli
 	if err != nil {
 		return nil, err
 	}
-	b := &Broker{URL: "https://" + ln.Addr().String(), Pin: pin, origin: origin, deviceID: deviceID, key: key, client: client, proofs: proofs,
+	b := &Broker{URL: "https://" + ln.Addr().String(), Pin: pin, api: deviceapi.New(origin, deviceID, key, client), proofs: proofs,
 		routes: routes, sessions: map[string]*gitSession{}, ops: map[string]*operation{}, tickets: map[ticketKey]*sharedTicket{},
 		waits: map[string]*waiting{}, asked: map[string]time.Time{}, freed: make(chan struct{})}
 	b.srv = &http.Server{Handler: b, ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: 64 << 10, ErrorLog: log.New(io.Discard, "", 0),
@@ -628,7 +627,7 @@ func (b *Broker) ticket(ctx context.Context, op *operation) (string, error) {
 		Team    bool       `json:"team"`
 	}
 	minted := time.Now()
-	err := signedPost(ctx, b.client, b.origin, b.deviceID, b.key, "code/github/ticket", map[string]any{"v": 1,
+	err := b.api.PostJSON(ctx, "code/github/ticket", map[string]any{"v": 1,
 		"repository": op.repository, "actions": op.actions, "account": op.account,
 		"binding": map[string]any{"source": s.Source, "source_grant_revision": s.SourceGrantRevision, "target_grant_id": s.TargetGrant,
 			"target_grant_revision": s.TargetGrantRevision, "policy_revision": s.PolicyRevision}}, &r)
@@ -781,7 +780,7 @@ func (b *Broker) git(w http.ResponseWriter, r *http.Request) {
 			resent = &counted{r: io.NewSectionReader(held, 0, length)}
 			body = resent
 		}
-		target := b.origin + "/api/devices/" + b.deviceID + "/code/github/git/" + m[1] + "/" + m[2] + "/" + endpoint
+		target := b.api.URL("code/github/git/") + m[1] + "/" + m[2] + "/" + endpoint
 		if endpoint == "info/refs" {
 			target += "?service=" + service
 		}
@@ -800,7 +799,7 @@ func (b *Broker) git(w http.ResponseWriter, r *http.Request) {
 		}
 		req.Header.Set("Authorization", "Bearer "+ticket)
 		req.Header.Set("X-OM-Visit", op.session.Visit)
-		res, err := b.client.Do(req)
+		res, err := b.api.HTTP.Do(req)
 		if err != nil {
 			switch over, read, _ := sent.state(); {
 			case resent != nil && resent.n.Load() == 0: // a held push Cloud never read changed nothing
@@ -1045,7 +1044,7 @@ func (b *Broker) callWait(request string, q *waiting, c *waitCall) {
 	var r struct {
 		State string `json:"state"`
 	}
-	err := signedPost(context.Background(), b.client, b.origin, b.deviceID, b.key, "code/github/wait", map[string]any{"v": 1, "request": request}, &r)
+	err := b.api.PostJSON(context.Background(), "code/github/wait", map[string]any{"v": 1, "request": request}, &r)
 	if err == nil && r.State != "waiting" && r.State != "approved" {
 		err = fmt.Errorf("native: Cloud answered a request's wait with %q", r.State)
 	}
@@ -1263,7 +1262,7 @@ func (b *Broker) github(w http.ResponseWriter, r *http.Request) {
 		cloudFailure(w, err)
 		return
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.origin+"/api/devices/"+b.deviceID+"/code/github/call", bytes.NewReader(in.Call))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.api.URL("code/github/call"), bytes.NewReader(in.Call))
 	if err != nil {
 		fail(w, http.StatusBadRequest, "invalid_fields", "unsupported call")
 		return
@@ -1275,7 +1274,7 @@ func (b *Broker) github(w http.ResponseWriter, r *http.Request) {
 	if need == "pull_request" {
 		effect = "effect_unknown"
 	}
-	res, err := b.client.Do(req)
+	res, err := b.api.HTTP.Do(req)
 	var reply []byte
 	if err == nil {
 		defer res.Body.Close()

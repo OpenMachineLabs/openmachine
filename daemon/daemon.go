@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	crand "crypto/rand"
 	"crypto/tls"
 	"encoding/json"
@@ -14,7 +13,6 @@ import (
 	"log"
 	"math/rand/v2"
 	"net"
-	"net/http"
 	"net/netip"
 	"os"
 	"os/user"
@@ -186,7 +184,7 @@ func run(ctx context.Context, core Core, id *Identity, st *state) error {
 		var r struct {
 			Held bool `json:"held"`
 		}
-		err := d.post(context.Background(), "code/session", map[string]any{"v": 1, "target": target, "open": open}, &r)
+		err := d.id.api().PostJSON(context.Background(), "code/session", map[string]any{"v": 1, "target": target, "open": open}, &r)
 		return r.Held, err
 	})
 	go d.holds.Run(ctx)
@@ -635,7 +633,7 @@ func (d *daemon) join(ctx context.Context, e *enrollment) (*connector.Node, erro
 		BootstrapKey string `json:"bootstrap_key"`
 		ControlURL   string `json:"control_url"`
 	}
-	if err := d.post(ctx, "network/enroll", struct{}{}, &r); err != nil {
+	if err := d.id.api().PostJSON(ctx, "network/enroll", struct{}{}, &r); err != nil {
 		if ce := (*cloudError)(nil); errors.As(err, &ce) && ce.Code == "network_enrollment_wait" {
 			sleep(ctx, time.Minute)
 		}
@@ -669,7 +667,7 @@ func (d *daemon) bind(ctx context.Context, e *enrollment, node *connector.Node) 
 	}
 	if err == nil && e.NodeKey == "" {
 		var r struct{ State string }
-		if err = d.post(ctx, "network/bind", map[string]string{"node_key": st.Self.NodeKey}, &r); err == nil {
+		if err = d.id.api().PostJSON(ctx, "network/bind", map[string]string{"node_key": st.Self.NodeKey}, &r); err == nil {
 			e.NodeKey = st.Self.NodeKey
 			err = d.device.writeJSON("enrollment.json", e)
 		} else if ce := (*cloudError)(nil); errors.As(err, &ce) && ce.Code == "network_rebind_required" {
@@ -687,7 +685,7 @@ func (d *daemon) bind(ctx context.Context, e *enrollment, node *connector.Node) 
 func (d *daemon) registerHost(ctx context.Context, e *enrollment) error {
 	key := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(d.signer.PublicKey())))
 	var r struct{ State string }
-	err := d.post(ctx, "code/host", map[string]string{"host_key": key, "os_user": d.user}, &r)
+	err := d.id.api().PostJSON(ctx, "code/host", map[string]string{"host_key": key, "os_user": d.user}, &r)
 	if ce := (*cloudError)(nil); errors.As(err, &ce) && slices.Contains([]string{"code_host_changed", "invalid_host_key", "invalid_os_user", "invalid_fields"}, ce.Code) {
 		return fmt.Errorf("%w: %s", errRecovery, ce.Code) // retrying never helps
 	}
@@ -1004,62 +1002,4 @@ func (d *daemon) dial(host string, target Host) (*connector.Conn, error) {
 		return nil, fmt.Errorf("%s answered with another network identity", host)
 	}
 	return c, nil
-}
-
-// cloudError is a request Cloud refused; one that waits for its person's approval names the
-// request and the seconds left, and an ended pass why it ended.
-type cloudError struct {
-	Status    int    `json:"-"`
-	Code      string `json:"error"`
-	Message   string `json:"message"`
-	Request   string `json:"request,omitempty"`
-	ExpiresIn int64  `json:"expires_in,omitempty"`
-	Ended     string `json:"ended,omitempty"`
-}
-
-func (e *cloudError) Error() string {
-	return fmt.Sprintf("Cloud: %s (%d): %s", e.Code, e.Status, e.Message)
-}
-
-// post makes one signed om-device-v1 request under a fresh challenge.
-func (d *daemon) post(ctx context.Context, action string, body, out any) error {
-	return signedPost(ctx, CloudClient, d.id.Origin, d.id.DeviceID, d.id.Key, action, body, out)
-}
-
-// signedPost makes one signed om-device-v1 POST of the device's under a fresh
-// challenge, within 30 seconds, and decodes its reply or Cloud's refusal.
-func signedPost(ctx context.Context, client *http.Client, origin, deviceID string, key ed25519.PrivateKey, action string, body, out any) error {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	raw, err := json.Marshal(body)
-	if err != nil {
-		return err
-	}
-	path := "/api/devices/" + deviceID + "/" + action
-	h, err := proof(ctx, client, origin, deviceID, key, "POST", path, raw)
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequestWithContext(ctx, "POST", origin+path, bytes.NewReader(raw))
-	if err != nil {
-		return err
-	}
-	req.Header = h
-	req.Header.Set("Content-Type", "application/json")
-	res, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(res.Body, maxState))
-	if err != nil {
-		return err
-	}
-	if res.StatusCode != http.StatusOK {
-		e := &cloudError{}
-		json.Unmarshal(b, e)
-		e.Status = res.StatusCode
-		return e
-	}
-	return json.Unmarshal(b, out)
 }
