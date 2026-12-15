@@ -1,4 +1,4 @@
-package daemon
+package deviceapi
 
 import (
 	"errors"
@@ -27,10 +27,6 @@ var (
 	globalFree              = windows.NewLazySystemDLL("kernel32.dll").NewProc("GlobalFree")
 )
 
-// ProxyRetry is how long om goes direct after a proxy refused a connection before it tries the proxy
-// again; tests shorten it.
-var ProxyRetry = time.Minute
-
 // proxyRefusals holds when each proxy last refused a connection, and the proxy om's latest request went around.
 var proxyRefusals = struct {
 	sync.Mutex
@@ -41,7 +37,7 @@ var proxyRefusals = struct {
 // OwnProxy chooses the proxy for a request of om's own: om's environment's https_proxy with its no_proxy
 // (Windows' environment ignores case), else the account's PAC script, else its fixed proxy with its bypass
 // list. While that proxy does not accept connections, om goes direct.
-func OwnProxy(req *http.Request) (*url.URL, error) {
+func OwnProxy(req *http.Request, retry time.Duration) (*url.URL, error) {
 	c := httpproxy.Config{HTTPSProxy: os.Getenv("https_proxy"), NoProxy: os.Getenv("no_proxy")}
 	if c.HTTPSProxy == "" {
 		pac, list, bypass, err := accountProxy()
@@ -60,7 +56,7 @@ func OwnProxy(req *http.Request) (*url.URL, error) {
 		return nil, err
 	}
 	around := ""
-	if u != nil && proxyRefuses(proxyAddr(u)) {
+	if u != nil && proxyRefuses(proxyAddr(u), retry) {
 		around, u = proxyAddr(u), nil
 	}
 	proxyRefusals.Lock()
@@ -71,11 +67,11 @@ func OwnProxy(req *http.Request) (*url.URL, error) {
 
 // RefusingProxy is the proxy, as host:port, that om's latest request went around while it still refuses
 // connections, or "".
-func RefusingProxy() string {
+func RefusingProxy(retry time.Duration) string {
 	proxyRefusals.Lock()
 	addr := proxyRefusals.around
 	proxyRefusals.Unlock()
-	if addr == "" || !proxyRefuses(addr) {
+	if addr == "" || !proxyRefuses(addr, retry) {
 		return ""
 	}
 	return addr
@@ -83,7 +79,7 @@ func RefusingProxy() string {
 
 // SessionProxy returns the proxy variables to add to a session's base environment env, from the account's
 // settings, and a notice for the session's stderr, or "". It adds none when env holds the account's own.
-func SessionProxy(env []string) (add []string, notice string) {
+func SessionProxy(env []string, retry time.Duration) (add []string, notice string) {
 	for _, e := range env {
 		name, _, _ := strings.Cut(e, "=")
 		switch strings.ToLower(name) {
@@ -121,7 +117,7 @@ func SessionProxy(env []string) (add []string, notice string) {
 			continue
 		}
 		add = append(add, v[0]+"="+u.String())
-		if addr := proxyAddr(u); notice == "" && proxyRefuses(addr) {
+		if addr := proxyAddr(u); notice == "" && proxyRefuses(addr, retry) {
 			notice = "Open Machine: your proxy " + addr + " refuses connections. Start your proxy app, or commands that use it will fail.\r\n"
 		}
 	}
@@ -131,11 +127,11 @@ func SessionProxy(env []string) (add []string, notice string) {
 	return add, notice
 }
 
-// proxyRefuses reports whether the proxy at addr refuses TCP connections: for ProxyRetry after it refused one,
+// proxyRefuses reports whether the proxy at addr refuses TCP connections: for retry after it refused one,
 // and otherwise when a new connection is refused or not answered in 5 s.
-func proxyRefuses(addr string) bool {
+func proxyRefuses(addr string, retry time.Duration) bool {
 	proxyRefusals.Lock()
-	recent := time.Since(proxyRefusals.at[addr]) < ProxyRetry
+	recent := time.Since(proxyRefusals.at[addr]) < retry
 	proxyRefusals.Unlock()
 	if recent {
 		return true
