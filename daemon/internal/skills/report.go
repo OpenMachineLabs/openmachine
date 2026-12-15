@@ -74,6 +74,7 @@ type Sync struct {
 	stored  map[string]string        // versions the team space took or no longer wants, by key and version: the reply's tag then
 	tag     string                   // the tag of the reply Apply acts on
 	heads   map[string]string        // within one check: a repository and ref's head
+	replied string                   // the team, "" for a person, of the lock the last reply acted on answered
 }
 
 // A holderFailure is a holder's answer that is not asked again for a day.
@@ -283,6 +284,7 @@ type wireReport struct {
 func (s *Sync) Prepare(daily bool) (*Report, error) {
 	c := s.command()
 	team, known := s.m.Team()
+	moved := false // the lease's team is not the lock's
 	links, err := c.commit(func(l *lock) error {
 		s.tidy(l)
 		if known && team != l.Team {
@@ -293,10 +295,14 @@ func (s *Sync) Prepare(daily bool) (*Report, error) {
 					}
 				}
 			}
-			l.Team, l.Keep = team, []string{}
+			l.Team, l.Keep, l.Staged, moved = team, []string{}, nil, true
 		}
 		return nil
 	})
+	if moved {
+		// Imports the last team or person asked, and their results, are not the new one's.
+		s.queued, s.results = nil, nil
+	}
 	if err != nil {
 		s.read()
 		return nil, err
@@ -311,21 +317,11 @@ func (s *Sync) Prepare(daily bool) (*Report, error) {
 	}
 	s.queued = nil
 	r := &Report{lock: l, offered: map[string]*string{}}
-	// A team's report names only versions of its entries, its pending imports and
-	// versions it asked to keep. Old personal imports follow normal local pruning.
+	// A team's report names only the staged versions teamStaged allows, and its pending
+	// imports'. Old personal imports follow normal local pruning.
 	var allowed map[string]bool
 	if team != "" {
-		allowed = map[string]bool{}
-		for _, digest := range l.Keep {
-			allowed[digest] = true
-		}
-		for _, e := range l.Skills {
-			if !joined(e) {
-				for _, digest := range versionsOf(e) {
-					allowed[digest] = true
-				}
-			}
-		}
+		allowed = teamStaged(l)
 		for _, result := range s.results {
 			for _, digest := range result.staged {
 				allowed[digest] = true

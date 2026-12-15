@@ -235,6 +235,7 @@ type skLock struct {
 	Skills    map[string]*skSkill `json:"skills"`
 	Proposals []skProposal        `json:"proposals"`
 	Keep      []string            `json:"keep"`
+	Staged    []string            `json:"staged"`
 	Account   *skAccount          `json:"account"`
 	Team      string              `json:"team"`
 	Recovered *string             `json:"recovered"`

@@ -6,6 +6,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -349,14 +350,30 @@ func TestSkillsJoiningATeam(t *testing.T) {
 	orphan := strings.Repeat("a", 64)
 	previous := ".openmachine/skills/personal/.staged/" + orphan + "/orphan/SKILL.md"
 	a.write(previous, skMD("orphan", "# Orphan\n"))
+	pdf2Digest, heldDigest := a.lock().Skills["personal/pdf"].Review.Digest, a.lock().Skills["personal/held"].Review.Digest
 	n.cloud = newStubCloud(t)
 	b := n.teamed(n.registered(a, "dev_9"))
+	// Before the team's first pass marks them, the Console reads none of them either.
+	times := b.times
+	b.times.Poll, b.times.Local = time.Hour, time.Hour
+	b.start()
+	for _, read := range [][2]string{{"pdf", pdf}, {"pdf", pdf2Digest}, {"held", heldDigest}} {
+		if answer := b.asked(read[0], read[1], "SKILL.md", ""); answer["code"] != "not_held" || answer["files"] != nil {
+			t.Fatalf("B's answer to a read of %s before its first pass: %v", read, answer)
+		}
+	}
+	if b.lock().Team != "" {
+		t.Fatalf("B passed before the reads:\n%s", b.tree())
+	}
+	b.halt()
+	b.times = times
 	b.times.Day = 300 * time.Millisecond
 	b.set(func() { b.account = "" })
+	read := n.cloud.requests() // the answers to those reads
 	b.start()
 	b.frame(true)
 	n.until("the pass without an account", b.idle)
-	if n.cloud.requests() != 0 {
+	if n.cloud.requests() != read {
 		t.Fatal("reported before the team was known")
 	}
 	b.set(func() { b.account = "lab" })
@@ -377,6 +394,10 @@ func TestSkillsJoiningATeam(t *testing.T) {
 	if result["state"] != "ready" || found == nil || found.Changes != nil {
 		t.Fatalf("B's upload of pdf: %v", result)
 	}
+	// The Console reads what the team imported, but not against the version here before.
+	if answer := b.asked("pdf", found.Digest, "SKILL.md", pdf); first(t, answer) != skMD("pdf", "# Another PDF\n") || answer["files"].([]any)[0].(map[string]any)["before"] != nil {
+		t.Fatalf("B's answer to a read of the upload: %v", answer)
+	}
 	// None of their names or versions reaches the team, from the first report on.
 	private := []string{"personal/pdf", "personal/held", pdf[len("sha256:"):], held, pdf2, orphan}
 	n.cloud.set(func() {
@@ -391,6 +412,18 @@ func TestSkillsJoiningATeam(t *testing.T) {
 				}
 			}
 		}
+	})
+	// Nor their files, to the Console's read or to the team space, though a Cloud that learned
+	// their versions before asks for them; nor a kept version no entry names.
+	stray := "sha256:" + skID("644", "SKILL.md", skMD("stray", "# Stray\n"))
+	b.write(".openmachine/skills/personal/.versions/stray/"+stray[len("sha256:"):]+"/SKILL.md", skMD("stray", "# Stray\n"))
+	for _, read := range [][2]string{{"pdf", pdf}, {"pdf", pdf2Digest}, {"held", heldDigest}, {"stray", stray}} {
+		if answer := b.asked(read[0], read[1], "SKILL.md", ""); answer["code"] != "not_held" || answer["files"] != nil {
+			t.Fatalf("B's answer to a read of %s: %v", read, answer)
+		}
+	}
+	n.cloud.set(func() {
+		n.cloud.machine("dev_9").stale = []string{"personal/pdf " + pdf, "personal/pdf " + pdf2Digest, "personal/held " + heldDigest, "personal/stray " + stray}
 	})
 	b.says("pdf", "active", "not synced: here before this machine joined the team")
 	// Nobody reviews what the team is never offered.
@@ -418,6 +451,81 @@ func TestSkillsJoiningATeam(t *testing.T) {
 		t.Fatalf("the team was not offered what B added:\n%s", b.read(".openmachine/skills.lock"))
 	}
 	b.says("risky", "waiting for review in the Console")
+	for _, p := range n.cloud.posts("dev_9", "skills/store") {
+		if name, digest, _ := scExport(p.body); name == "pdf" || name == "held" || name == "stray" {
+			t.Fatalf("B sent the team space %s@%s", name, digest)
+		}
+	}
+	if n.cloud.stored("notes", notes) == nil {
+		t.Fatalf("B did not send the team space notes:\n%s", b.tree())
+	}
+	n.cloud.set(func() { n.cloud.machine("dev_9").stale = nil })
+	// A read of the team's own skill is answered, but for what a version only here before was.
+	if answer := b.asked("notes", notes, "SKILL.md", ""); first(t, answer) != skMD("notes", "# Notes\n") {
+		t.Fatalf("B's answer to a read of notes: %v", answer)
+	}
+	if answer := b.asked("notes", notes, "SKILL.md", pdf); first(t, answer) != skMD("notes", "# Notes\n") || answer["files"].([]any)[0].(map[string]any)["before"] != nil {
+		t.Fatalf("B's answer to a read of notes against pdf: %v", answer)
+	}
+	// With its lock gone, B answers no read, not even of the team's skill.
+	if err := os.Rename(b.path(".openmachine/skills.lock"), b.path(".openmachine/skills.lock.aside")); err != nil {
+		t.Fatal(err)
+	}
+	answer := b.asked("notes", notes, "SKILL.md", "")
+	if err := os.Rename(b.path(".openmachine/skills.lock.aside"), b.path(".openmachine/skills.lock")); err != nil {
+		t.Fatal(err)
+	}
+	if answer["code"] != "not_held" || answer["files"] != nil {
+		t.Fatalf("B's answer to a read with no lock: %v", answer)
+	}
+	// What .staged holds is the team's only when the team's entries name it or B staged it for
+	// the team: not a version here before that its skill stopped naming, as a rollback to the
+	// version in use drops one waiting for review, nor one the person's account left, even
+	// when the reply says to keep them.
+	b.halt()
+	left := "sha256:" + skID("644", "SKILL.md", skMD("left", "# Left\n"))
+	b.write(".openmachine/skills/personal/.staged/"+left[len("sha256:"):]+"/left/SKILL.md", skMD("left", "# Left\n"))
+	b.ok("", "rollback", "pdf", "--yes", "--to", pdf[len("sha256:"):len("sha256:")+7])
+	if e := b.lock().Skills["personal/pdf"]; e.Review != nil || e.Cloud == nil || e.Cloud.Refused != "joined_team" || !b.exists(".openmachine/skills/personal/.staged/"+pdf2Digest[len("sha256:"):]+"/pdf/SKILL.md") {
+		t.Fatalf("B's pdf after the rollback:\n%s", b.tree())
+	}
+	n.cloud.set(func() {
+		m := n.cloud.machine("dev_9")
+		m.stale = []string{"personal/pdf " + pdf2Digest, "personal/left " + left, "personal/pdf " + found.Digest}
+		m.keep = []string{pdf2Digest, left}
+	})
+	b.start()
+	n.until("B's store of the upload", func() bool {
+		return slices.ContainsFunc(n.cloud.posts("dev_9", "skills/store"), func(p scPost) bool {
+			name, digest, _ := scExport(p.body)
+			return name == "pdf" && digest == found.Digest
+		})
+	})
+	n.settle()
+	n.cloud.set(func() { n.cloud.machine("dev_9").stale = nil })
+	if l := b.lock(); !slices.Contains(l.Keep, pdf2Digest) || !slices.Contains(l.Keep, left) {
+		t.Fatalf("B's keep after the reply: %v", l.Keep)
+	}
+	for _, read := range [][2]string{{"pdf", pdf2Digest}, {"left", left}} {
+		if answer := b.asked(read[0], read[1], "SKILL.md", ""); answer["code"] != "not_held" || answer["files"] != nil {
+			t.Fatalf("B's answer to a read of %s after the rollback: %v", read, answer)
+		}
+	}
+	// What B staged for the team's upload it still gives, from a daemon started since.
+	if answer := b.asked("pdf", found.Digest, "SKILL.md", ""); first(t, answer) != skMD("pdf", "# Another PDF\n") || !slices.Contains(b.lock().Staged, found.Digest) {
+		t.Fatalf("B's answer to a read of the upload after a restart: %v", answer)
+	}
+	n.cloud.set(func() {
+		if m := n.cloud.machine("dev_9"); slices.Contains(m.last.Staged, pdf2Digest) || slices.Contains(m.last.Staged, left) || !slices.Contains(m.last.Staged, found.Digest) {
+			t.Errorf("B's report after the rollback lists staged %v", m.last.Staged)
+		}
+	})
+	for _, p := range n.cloud.posts("dev_9", "skills/store") {
+		if name, digest, _ := scExport(p.body); name == "left" || name == "pdf" && digest != found.Digest {
+			t.Fatalf("B sent the team space %s@%s", name, digest)
+		}
+	}
+	n.cloud.set(func() { n.cloud.machine("dev_9").keep = nil })
 
 	// The team's own pdf: a conflict on B, until the team removes it.
 	c := n.addTeam("dev_8")
@@ -475,19 +583,27 @@ func TestSkillsJoiningATeam(t *testing.T) {
 	})
 
 	t.Run("a lock that lost its team keeps the team's skills", func(t *testing.T) {
-		// As an om that knows no team writes it.
+		// As an om that knows no team writes it, with a version staged for the team it synced with.
 		b.halt()
+		if !b.staged("pdf", found.Digest) {
+			t.Fatalf("B no longer stages the upload:\n%s", b.tree())
+		}
 		var l map[string]any
 		if err := json.Unmarshal([]byte(b.read(".openmachine/skills.lock")), &l); err != nil {
 			t.Fatal(err)
 		}
 		delete(l, "team")
+		l["staged"] = []string{found.Digest}
 		raw, _ := json.Marshal(l)
 		b.write(".openmachine/skills.lock", string(raw))
 		b.start()
 		n.settle()
 		if e := b.entry("pdf"); e.Cloud == nil || e.Cloud.Device != "dev_7" || e.Cloud.Refused != "" || b.lock().Team != "lab" {
 			t.Fatalf("B after its lock lost its team:\n%s", b.read(".openmachine/skills.lock"))
+		}
+		// What the lock says B staged for a team is not kept when the lease's team is not the lock's.
+		if l := b.lock(); len(l.Staged) != 0 {
+			t.Fatalf("B's staged for the team after the change: %v", l.Staged)
 		}
 	})
 

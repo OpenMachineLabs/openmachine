@@ -340,6 +340,7 @@ func (s *store) prune(l *lock, now time.Time) {
 			os.RemoveAll(filepath.Join(staged, version.Name()))
 		}
 	}
+	l.Staged = slices.DeleteFunc(l.Staged, func(digest string) bool { return !isDir(filepath.Join(staged, id(digest))) })
 	left, _ := os.ReadDir(s.scoped())
 	for _, d := range left {
 		if name := d.Name(); strings.HasPrefix(name, ".") && (strings.HasSuffix(name, ".tmp") || strings.HasSuffix(name, ".new") || strings.HasSuffix(name, ".old")) && stale(filepath.Join(s.scoped(), name)) {

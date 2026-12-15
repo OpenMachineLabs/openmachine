@@ -110,21 +110,33 @@ func (s *Sync) fetch(name, digest string, holders []string, space bool) (*versio
 // that it holds whole, kept or staged and hashed first, never the working copy: the tar
 // export prints. One the space took or no longer wants is not sent again for that reply's
 // tag, one it refused not that day. Once one gets another answer or none, or the minute's
-// signed requests leave none, the rest wait with it for the daemon's retry.
-func (s *Sync) send(R *reply) {
+// signed requests leave none, the rest wait with it for the daemon's retry. A team's machine
+// sends only what holds lets it give Cloud, and only while its lease is the team r was made
+// for: nothing of a skill it had before joining the team.
+func (s *Sync) send(r *Report, R *reply) {
 	now := s.sys.Now()
 	maps.DeleteFunc(s.stored, func(_, tag string) bool { return tag != R.Tag })
+	team, known := s.m.Team()
+	if !known || team != r.lock.Team {
+		return
+	}
+	held := s.store.held
+	if team != "" {
+		held = s.holds(r.lock)
+	}
 	for _, asked := range R.Send {
-		name, _ := keyed(asked.Key)
+		name, valid := keyed(asked.Key)
 		mark := asked.Key + " " + asked.Version
-		if tag, took := s.stored[mark]; took && tag == R.Tag {
+		if !valid {
+			continue
+		} else if tag, took := s.stored[mark]; took && tag == R.Tag {
 			continue
 		} else if was, refused := s.asked["store "+mark]; refused && now.Sub(was.at) < 24*time.Hour {
 			continue
 		}
-		files, held := s.store.held(name, asked.Version)
+		files, ok := held(name, asked.Version)
 		var tar bytes.Buffer
-		if !held || writeExport(&tar, name, files) != nil {
+		if !ok || writeExport(&tar, name, files) != nil {
 			continue
 		}
 		switch s.m.Store(tar.Bytes()) {
@@ -213,7 +225,8 @@ func (s *Sync) Take(raw json.RawMessage) string {
 
 // run checks one import the account asks of this machine, once: a link or an uploaded file
 // with the skills it holds, or a skill's source for its newer version. What it finds is
-// staged, never installed, and its result waits for the next report.
+// staged, never installed, and its result waits for the next report. Asked of a team's
+// machine while its lease is still that team's, what it stages is the team's to give Cloud.
 func (s *Sync) run(c *command, l *lock, j job, skills map[string]*replySkill) {
 	if !importForm.MatchString(j.ID) || s.ran[j.ID] {
 		return
@@ -377,10 +390,18 @@ func (s *Sync) run(c *command, l *lock, j job, skills map[string]*replySkill) {
 		return
 	}
 	// Nothing staged is installed until the account names it.
-	if _, err := c.commit(func(*lock) error {
+	asked := l.Team
+	if _, err := c.commit(func(l *lock) error {
 		for _, v := range stage {
 			if c.stage(v.name, v.digest, v.files) != nil {
 				return errUnwritable
+			}
+		}
+		if team, known := s.m.Team(); known && team != "" && team == asked && team == l.Team {
+			for _, v := range stage {
+				if !slices.Contains(l.Staged, v.digest) {
+					l.Staged = append(l.Staged, v.digest)
+				}
 			}
 		}
 		return nil
