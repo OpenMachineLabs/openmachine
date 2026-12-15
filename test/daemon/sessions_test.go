@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -28,6 +29,7 @@ import (
 	"github.com/OpenMachineLabs/openmachine/daemon"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+	"golang.org/x/crypto/ssh"
 )
 
 // om holds the om commands this test binary answers, as om would, for the daemons it runs: they start their
@@ -107,6 +109,58 @@ func (h *sessions) command(name string, args ...string) *exec.Cmd {
 		return exec.Command(filepath.Join(os.Getenv("SystemRoot"), `System32\OpenSSH`, name+".exe"), args...)
 	}
 	return exec.Command(name, append([]string{"-F", filepath.Join(h.client, ".ssh", "config")}, args...)...)
+}
+
+// dial connects to target.om as the client's ssh does, through the client's daemon.
+func (h *sessions) dial(t *testing.T) *ssh.Client {
+	login := h.core.Login
+	if runtime.GOOS != "windows" {
+		u, err := user.Current()
+		if err != nil {
+			t.Fatal(err)
+		}
+		login = u.Username
+	}
+	ours, theirs := net.Pipe()
+	go func() {
+		daemon.Proxy(daemon.StateDir(h.client), "target.om", theirs, theirs)
+		theirs.Close()
+	}()
+	c, chans, reqs, err := ssh.NewClientConn(ours, "target.om", &ssh.ClientConfig{User: login, HostKeyCallback: ssh.InsecureIgnoreHostKey()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := ssh.NewClient(c, chans, reqs)
+	t.Cleanup(func() { client.Close() })
+	return client
+}
+
+// channel opens a session channel, and returns it and what its command exits with, -1 for no exit status.
+func channel(t *testing.T, c *ssh.Client) (ssh.Channel, <-chan int) {
+	ch, reqs, err := c.OpenChannel("session", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := make(chan int, 1)
+	go func() {
+		code := -1
+		for r := range reqs {
+			var p struct{ Status uint32 }
+			if r.Type == "exit-status" && ssh.Unmarshal(r.Payload, &p) == nil {
+				code = int(p.Status)
+			}
+		}
+		status <- code
+	}()
+	return ch, status
+}
+
+// send sends the channel request name with payload, which the target must accept.
+func send(t *testing.T, ch ssh.Channel, name string, payload []byte) {
+	t.Helper()
+	if ok, err := ch.SendRequest(name, true, payload); !ok || err != nil {
+		t.Fatalf("%s answered %v, %v", name, ok, err)
+	}
 }
 
 // output runs cmd with stdin and returns its output, its error output and its exit code.
