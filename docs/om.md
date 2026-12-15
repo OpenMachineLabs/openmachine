@@ -814,6 +814,13 @@ stands.
   as they are. `list` says which. Past 100 skills on a machine, or in the
   account, the rest stay on that machine only.
 
+## Browser sign-in on Windows and Linux
+
+If you close the approval page, run `om up` again. It returns the same link
+while the request is pending and starts a new sign-in after expiry. On Windows
+it also opens the browser from a non-elevated terminal. `om status` reports
+`signing_in` in JSON while waiting. `om logout` cancels a pending request.
+
 ## Linux
 
 On Linux `om` is the product, as the app is on a Mac. Its commands are

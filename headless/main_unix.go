@@ -74,7 +74,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
-		return change(func() error { return m.up(k, *name) })
+		return change(func() error { return m.up(k, *name, true) })
 	case "down":
 		return change(func() error {
 			if _, err := m.connect(false); err != nil {
@@ -84,7 +84,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 			return nil
 		})
 	case "logout":
-		return change(m.logout)
+		return change(func() error { return m.logout("") })
 	case "move": // what the daemon runs when this machine is moved in the Console: never typed
 		secret, _ := io.ReadAll(io.LimitReader(Input, 128))
 		return change(func() error { return m.move(strings.TrimSpace(string(secret))) })

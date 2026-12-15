@@ -781,6 +781,22 @@ class NativeEnrollment(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.read("native-session.json"), session)
         self.assertEqual(self.cloud.creates(), 1)
 
+    async def test_browser_cancel_cannot_end_another_or_already_connected_session(self):
+        await self.start_login()
+        first = self.store.read("native-session.json")["session_id"]
+        cancel = await self.open().act("cancel-login", self.request("b" * 32, expected_session=first))
+        self.assertEqual(cancel["result"]["status"], "cancelled")
+        await self.start_login("c" * 32)
+        second = self.store.read("native-session.json")["session_id"]
+        self.assertNotEqual(first, second)
+        for original, target, expected in [("d", first, "pending"), ("e", second, "active")]:
+            if expected == "active":
+                self.approve()
+                await self.companion.native("status")
+            stale = await self.open().act("cancel-login", self.request(original * 32, expected_session=target))
+            self.assertEqual(stale["status"], "rejected")
+            self.assertEqual((await self.open().native("status"))["status"], expected)
+
     async def test_cancellation_after_browser_approval_ends_that_session_and_takes_code_off(self):
         device = await self.sign_in()
         result = await self.companion.act("cancel-login", self.request("b" * 32))
@@ -910,6 +926,18 @@ class NativeEnrollment(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.companion.operation("e" * 32)["result"], {"status": "not_admitted"})
         self.assertIsNone(self.store.read(f"revocation-{device}.json", missing=True))
         self.assertTrue(self.store.read("config.json")["enabled"])
+
+    async def test_offline_cancel_recovers_the_same_pending_session_after_reconnect(self):
+        await self.start_login()
+        session = self.store.read("native-session.json")["session_id"]
+        self.cloud.offline_cancel = True
+        cancel = await self.companion.act("cancel-login", self.request("b" * 32, expected_session=session))
+        self.assertEqual(cancel["status"], "unknown")
+        self.cloud.offline_cancel = False
+        recovered = await self.open().recover("b" * 32)
+        self.assertEqual(recovered["status"], "verified")
+        self.assertEqual(self.cloud.sessions[session]["status"], "cancelled")
+        self.assertEqual((await self.start_login("c" * 32))["result"]["status"], "pending")
 
     async def test_an_offline_cancel_that_an_approval_won_takes_code_off_and_signs_out_on_read_back(self):
         await self.start_login()

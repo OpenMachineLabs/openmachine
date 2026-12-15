@@ -31,6 +31,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 }
 
 var errUsage = errors.New("usage")
+var errBusy = fail("another om command is running. Run this one again when it ends.")
 
 // readKey is the key given on the command line or in keyFile.
 func readKey(key, keyFile string) (string, error) {

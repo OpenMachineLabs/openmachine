@@ -96,7 +96,7 @@ func (m *machine) install(server, channel, downloads, key, name string, noUp boo
 	if err := m.settle(); err != nil {
 		return err
 	}
-	return m.up(key, name)
+	return m.up(key, name, true)
 }
 
 // installCore installs Core's payload, or updates Core to it, under a recorded

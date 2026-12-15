@@ -35,6 +35,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 	keyFile := flags.String("key-file", "", "")
 	name := flags.String("name", "", "")
 	asJSON := flags.Bool("json", false, "")
+	noWait := flags.Bool("no-wait", false, "")
+	pending := flags.String("pending", "", "")
 	check := flags.Bool("check", false, "")
 	server := flags.String("server", "", "")
 	channel := flags.String("channel", "", "")
@@ -45,10 +47,12 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return errUsage
 	}
 	// Each command takes only its own options.
-	allowed := map[string]string{"up": "key key-file name", "status": "json", "install": "check server channel downloads",
+	allowed := map[string]string{"up": "key key-file name no-wait", "logout": "pending", "status": "json", "install": "check server channel downloads",
 		"uninstall": "from-uninstaller result"}[args[0]]
 	known := true
-	flags.Visit(func(f *flag.Flag) { known = known && slices.Contains(strings.Fields(allowed), f.Name) })
+	flags.Visit(func(f *flag.Flag) {
+		known = known && slices.Contains(strings.Fields(allowed), f.Name) && (f.Name != "pending" || *pending != "")
+	})
 	rest := flags.Args()
 	if !known || len(rest) != map[string]int{"set": 2}[args[0]] || *key != "" && *keyFile != "" {
 		return errUsage
@@ -80,7 +84,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
-		return m.change(func() error { return m.up(k, *name) })
+		return m.change(func() error { return m.up(k, *name, !*noWait) })
 	case "down":
 		return m.change(func() error {
 			if _, err := m.connect(false); err != nil {
@@ -90,7 +94,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 			return nil
 		})
 	case "logout":
-		return m.change(m.logout)
+		return m.change(func() error { return m.logout(*pending) })
 	case "move": // what the daemon runs when this machine is moved in the Console: never typed
 		secret, _ := io.ReadAll(io.LimitReader(Input, 128))
 		return m.change(func() error { return m.move(strings.TrimSpace(string(secret))) })

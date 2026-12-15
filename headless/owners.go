@@ -31,18 +31,25 @@ func (m *machine) connector(dir string, request any, args ...string) (map[string
 	}
 	argv := append([]string{filepath.Join(dir, bundlePython)}, connectorFlags...)
 	argv = append(append(argv, filepath.Join(dir, "entry.py")), args...)
-	out, errOut, err := m.call(90*time.Second, stdin, argv...)
-	var reply map[string]any
-	if json.Unmarshal(out, &reply) == nil && reply != nil {
-		return reply, nil // remove also prints its result when it is incomplete
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(150 * time.Millisecond) {
+		out, errOut, err := m.call(90*time.Second, stdin, argv...)
+		var reply map[string]any
+		if json.Unmarshal(out, &reply) == nil && reply != nil {
+			return reply, nil // remove also prints its result when it is incomplete
+		}
+		var refusal struct {
+			Error struct{ Code, Message string }
+		}
+		if json.Unmarshal(errOut, &refusal) == nil && refusal.Error.Code != "" {
+			// The Connector refuses before admission while a browser poll
+			// holds its lock. Never retry an unknown outcome or another error.
+			if refusal.Error.Code == "connector_busy" && time.Now().Before(deadline) {
+				continue
+			}
+			return nil, &ownerError{code: refusal.Error.Code, message: refusal.Error.Message}
+		}
+		return nil, fmt.Errorf("the Connector gave no answer (%v)", err)
 	}
-	var refusal struct {
-		Error struct{ Code, Message string }
-	}
-	if json.Unmarshal(errOut, &refusal) == nil && refusal.Error.Code != "" {
-		return nil, &ownerError{code: refusal.Error.Code, message: refusal.Error.Message}
-	}
-	return nil, fmt.Errorf("the Connector gave no answer (%v)", err)
 }
 
 // companion performs one Connector account action under a recorded operation

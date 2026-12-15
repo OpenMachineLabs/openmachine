@@ -1,6 +1,7 @@
 package headless
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -59,7 +60,7 @@ func (m *machine) connect(on bool) (map[string]any, error) {
 }
 
 // up is om up: each step is skipped when already true.
-func (m *machine) up(key, name string) error {
+func (m *machine) up(key, name string, wait bool) error {
 	if err := m.serve(); err != nil {
 		return fail("the service could not be started (%v). Run: om up", err)
 	}
@@ -69,11 +70,9 @@ func (m *machine) up(key, name string) error {
 		return refused("turning the connection on", err)
 	}
 	if text(connection, "remote_access", "state") == "pairing_required" {
-		if err := m.login(connection, key, name); err != nil {
-			return err
-		}
+		return m.login(connection, key, name, wait)
 	}
-	return m.approved()
+	return m.approved("")
 }
 
 // MoveWait is how long om move reads back a move whose reply was lost, and
@@ -121,19 +120,47 @@ func (m *machine) move(secret string) error {
 	if status := text(result, "status"); read && status != "active" {
 		return fail("this machine was not moved (%s). Move it again in the Console.", status)
 	}
-	return m.approved()
+	return m.approved("")
 }
 
 // approved waits until an approved sign-in's device is in use and connected.
-func (m *machine) approved() error {
+func (m *machine) approved(session string) error {
 	// snapshot records an approved device on this machine; a link has the sign-in's five minutes.
 	for deadline := time.Now().Add(5 * time.Minute); ; time.Sleep(2 * time.Second) {
 		snapshot, err := m.snapshot()
-		// Another command, such as om status, holds the Connector only for a moment: the next read waits it out.
-		if err != nil && (code(err) != "connector_busy" || time.Now().After(deadline)) {
+		// Lock again before starting or waiting for a daemon. Confirm the
+		// same login under the lock in case another command replaced it.
+		if m.lock == nil && text(snapshot, "remote_access", "state") == "ready" {
+			if err := m.take(); err != nil {
+				if err == errBusy && time.Now().Before(deadline) {
+					continue
+				}
+				return err
+			}
+			if err := m.installed(); err != nil {
+				return err
+			}
+			snapshot, err = m.snapshot()
+		}
+		if err != nil {
+			if code(err) == "connector_busy" && time.Now().Before(deadline) {
+				continue
+			}
 			return refused("reading the sign-in", err)
 		}
+		// A cancelled session disappears on the next snapshot. Never follow a replacement.
+		if session != "" && text(snapshot, "account", "session_id") != session {
+			if reason := text(snapshot, "errors", "account"); reason != "" {
+				if m.lock == nil && time.Now().Before(deadline) {
+					continue
+				}
+				return refused("reading the sign-in", &ownerError{code: reason})
+			}
+			return fail("the sign-in ended. Run: om up")
+		}
 		switch text(snapshot, "remote_access", "state") {
+		case "off":
+			return fail("this machine was disconnected. Run: om up")
 		case "ready":
 			return m.connected()
 		case "error":
@@ -194,7 +221,7 @@ func (m *machine) disconnected() string {
 
 // login signs in: with a key Cloud approves the sign-in itself; without one it
 // prints the link to open in a browser.
-func (m *machine) login(connection map[string]any, key, name string) error {
+func (m *machine) login(connection map[string]any, key, name string, wait bool) error {
 	if key != "" {
 		// The Connector returns a sign-in that is already pending and ignores a key given then.
 		if snapshot, err := m.snapshot(); err != nil {
@@ -216,10 +243,22 @@ func (m *machine) login(connection map[string]any, key, name string) error {
 	if err != nil {
 		return refused("the sign-in", err)
 	}
-	if result["status"] == "pending" {
-		m.signIn(text(result, "verification_uri"))
+	if result["status"] != "pending" {
+		return m.approved("")
 	}
-	return nil
+	session, link := text(result, "session_id"), text(result, "verification_uri")
+	if session == "" || link == "" {
+		return fail("the sign-in link is unavailable. Run: om up")
+	}
+	// The login operation has settled. Only observation remains. Let another
+	// up reopen the same link or logout cancel it while the browser is open.
+	m.lock.Close()
+	m.lock = nil
+	err = m.signIn(link)
+	if !wait {
+		return err // the Windows tray observes approval through status
+	}
+	return m.approved(session)
 }
 
 // refused is the line for an owner's refusal of what om was doing: Cloud's
@@ -291,10 +330,23 @@ func (v view) permission(lead string) string {
 	return lead + label
 }
 
+// The tray can cancel exactly the request it displayed. Status reports
+// only a fingerprint, never the sign-in link or its session ID.
+func pendingSignIn(snapshot map[string]any) string {
+	if text(snapshot, "remote_access", "state") != "pairing_required" || text(snapshot, "account", "status") != "pending" {
+		return ""
+	}
+	if id := text(snapshot, "account", "session_id"); id != "" {
+		return fmt.Sprintf("%x", sha256.Sum256([]byte(id)))
+	}
+	return ""
+}
+
 // status is om status: one state line, then what is known of the machine.
 func (m *machine) status(asJSON bool) error {
 	// snapshot learns from Cloud that the machine was removed; without the Connector's lock or Cloud, connection still answers.
 	connection, err := m.snapshot()
+	unverified := err != nil || text(connection, "errors", "account") != ""
 	if err != nil {
 		if connection, err = m.connection(); err != nil {
 			return refused("reading the connection", err)
@@ -302,9 +354,14 @@ func (m *machine) status(asJSON bool) error {
 	}
 	state, line := "connecting", "Connecting"
 	v := view{}
+	pending := pendingSignIn(connection)
 	switch remote := text(connection, "remote_access", "state"); {
 	case remote == "off" || remote == "error": // an intent that cannot be read is off
 		state, line = "disconnected", "Disconnected. Run: om up"
+	case remote == "pairing_required" && unverified:
+		state, line = "sign_in_unavailable", "Could not check sign-in. Check the network and run om status again."
+	case pending != "":
+		state, line = "signing_in", "Waiting for browser approval. Run om up to reopen the link or om logout to cancel."
 	case remote == "pairing_required" && text(connection, "remote_access", "code") == "device_not_authorized":
 		state, line = "removed", "Removed from the account. Run: om up"
 	case remote == "pairing_required":
@@ -332,7 +389,7 @@ func (m *machine) status(asJSON bool) error {
 		}
 		reply := map[string]any{"state": state, "name": name, "alias": alias, "user": m.user, "account": account,
 			"permission": mode, "version": m.rec.Release.Version}
-		m.addSettings(reply)
+		m.addSettings(reply, pending)
 		b, _ := json.Marshal(reply)
 		fmt.Fprintf(m.out, "%s\n", b)
 	} else {
@@ -354,7 +411,7 @@ func (m *machine) status(asJSON bool) error {
 }
 
 // logout signs out; the device stays registered.
-func (m *machine) logout() error {
+func (m *machine) logout(pending string) error {
 	snapshot, err := m.snapshot()
 	if err != nil {
 		return refused("reading the sign-in", err)
@@ -363,8 +420,15 @@ func (m *machine) logout() error {
 		return refused("reading the sign-in", &ownerError{code: unread})
 	}
 	action := map[string]string{"active": "sign-out", "pending": "cancel-login"}[text(snapshot, "account", "status")]
+	input := map[string]any{"expected_binding": snapshot["binding"]}
+	if pending != "" {
+		if pendingSignIn(snapshot) != pending {
+			return fail("this sign-in is no longer pending. Check the current status.")
+		}
+		input["expected_session"] = text(snapshot, "account", "session_id")
+	}
 	if action != "" {
-		if _, err := m.companion(action, map[string]any{"expected_binding": snapshot["binding"]}); err != nil {
+		if _, err := m.companion(action, input); err != nil {
 			return refused("signing out", err)
 		}
 	}

@@ -487,6 +487,16 @@ func TestInstall(t *testing.T) {
 	})
 }
 
+// At the exact point the first om up hands off to the browser, run another command.
+type onLink func()
+
+func (f onLink) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte("/native-login")) {
+		f()
+	}
+	return len(p), nil
+}
+
 // TestUp signs in with a key or a printed link, turns the connection on and
 // waits for Connected; with nothing to do it only reports; interrupted, it is
 // resumed by its recorded operation ID.
@@ -553,13 +563,41 @@ func TestUp(t *testing.T) {
 			"Connected: gpu-01.om (user tester), Full access.\n")
 	})
 
+	t.Run("a closed browser can reopen the same sign-in and cancel it while up waits", func(t *testing.T) {
+		h := newHost(t, "1000", false)
+		h.installed("0.0.16")
+		edit(h.world, func(w *world) { w.Connector.Approve = 1 << 30; w.Faults["snapshot"] = "busy" })
+		headless.Executable = func() (string, error) { return h.link(), nil }
+		var errors bytes.Buffer
+		reopen := onLink(func() {
+			out, _, _ := h.om("status")
+			if !strings.HasPrefix(out, "Waiting for browser approval") {
+				t.Fatalf("pending status: %s", out)
+			}
+			edit(h.world, func(w *world) { w.Faults["snapshot"] = "unreachable" })
+			out, _, _ = h.om("status", "--json")
+			if !strings.Contains(out, `"state":"sign_in_unavailable"`) {
+				t.Fatalf("unknown approval: %s", out)
+			}
+			cancel := onLink(func() {
+				out, errOut, code := h.om("logout")
+				want(t, "cancel", fmt.Sprint(code, out, errOut), "0Signed out.\n")
+			})
+			code := headless.Main([]string{"up"}, cancel, &errors)
+			want(t, "second up", fmt.Sprint(code, errors.String()), "1om: the sign-in was cancelled. Run: om up\n")
+			errors.Reset()
+		})
+		code := headless.Main([]string{"up"}, reopen, &errors)
+		want(t, "first up", fmt.Sprint(code, errors.String()), "1om: the sign-in was cancelled. Run: om up\n")
+	})
+
 	t.Run("a command that holds the Connector during the wait does not end it", func(t *testing.T) {
 		h := newHost(t, "1000", false)
 		h.installed("0.0.16")
 		edit(h.world, func(w *world) { w.Faults["snapshot"] = "busy" })
 		out, errOut, code := h.om("up")
 		want(t, "om up", fmt.Sprint(code, out, errOut), "0Open this link in a browser to connect this machine:\n  https://mcp.example/native-login?id=session\n"+connected)
-		want(t, "account actions", actions(h.calls(3)), []string{"connection", "remote-access", "connection", "login", "snapshot", "snapshot"})
+		want(t, "account actions", actions(h.calls(3)), []string{"connection", "remote-access", "connection", "login", "snapshot", "snapshot", "snapshot"})
 	})
 
 	t.Run("a key ends a sign-in that is still pending first", func(t *testing.T) {
