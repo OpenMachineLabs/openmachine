@@ -1091,11 +1091,17 @@ func TestMemorySyncPartialChange(t *testing.T) {
 	}
 	apply := func(m *skMachine, change map[string]any) scMemReport {
 		m.n.cloud.want(m.id, change)
+		var first *scMemReport
 		m.n.converge("change acknowledged", func() bool {
-			r := m.n.cloud.memLast(m.id)
-			return r.Applied != nil && *r.Applied == change["id"]
+			for _, r := range m.n.cloud.memReports(m.id) {
+				if r.Applied != nil && *r.Applied == change["id"] {
+					first = r
+					return true
+				}
+			}
+			return false
 		})
-		return m.n.cloud.memLast(m.id)
+		return *first
 	}
 	t.Run("setup", func(t *testing.T) {
 		logs := logged(t)
