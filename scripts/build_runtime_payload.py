@@ -6,6 +6,7 @@ import argparse
 import contextlib
 from email.parser import BytesParser
 import hashlib
+from importlib.util import source_from_cache
 import json
 import os
 from pathlib import Path
@@ -74,6 +75,32 @@ def bubblewrap(item: dict, cache: Path, output: Path) -> None:
     run([str(output / "bwrap"), "--version"], env)
 
 
+def pack_windows_bytecode(root: Path) -> None:
+    """Windows Python searches python313.zip before Lib. Keep the session's pure Python dependencies
+    together so each new Core process opens fewer files. Core and packages with native code stay on disk."""
+    library = root / "Lib"
+    # A package imported from the ZIP can't see its siblings on disk. Select whole packages
+    # without file dependencies and include their typing resources. __pycache__ holds loose modules.
+    stdlib = ("collections", "encodings", "importlib", "json", "pathlib", "re", "sysconfig", "zipfile", "zoneinfo")
+    dependencies = ("annotated_types", "pydantic", "typing_inspection")
+    with zipfile.ZipFile(root / "python313.zip", "x") as archive:
+        for base, packages in ((library, stdlib), (library / "site-packages", dependencies)):
+            for package in ("__pycache__", *packages):
+                for path in sorted((base / package).rglob("*")):
+                    if path.is_dir() or path.suffix == ".py":
+                        continue
+                    if path.suffix == ".pyc":
+                        # zipimport expects module.pyc instead of __pycache__/module.cpython-313.pyc.
+                        entry = Path(source_from_cache(path)).with_suffix(".pyc")
+                    elif path.name == "py.typed" or path.suffix == ".pyi":
+                        entry = path
+                    else:
+                        raise ValueError(f"Unexpected file in a pure Python package: {path}")
+                    archive.writestr(zipfile.ZipInfo(entry.relative_to(base).as_posix()), path.read_bytes())
+                    if path.suffix == ".pyc":
+                        path.unlink()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wheel", type=Path, required=True)
@@ -132,6 +159,11 @@ def main() -> None:
         run([python, "-I", "-B", "-m", "pip", "install", "--no-index", "--find-links", str(wheels),
              "--no-deps", "--only-binary=:all:", "--no-compile", "-r", str(lock),
              "openmachine-access==" + version], env)
+        if windows:
+            # Precompile the entire runtime with its own Python. Keep the build path out of the bytecode.
+            run([python, "-I", "-B", "-m", "compileall", "-q", "-f", "--invalidation-mode", "unchecked-hash",
+                 "-s", str(output), str(output / "python/Lib")], env)
+            pack_windows_bytecode(output / "python")
         run([python, "-I", "-B", "-m", "pip", "check"], env)
         run([python, "-I", "-B", "-m", "openmachine_access", "capabilities"], env)
         # Generated entry-point scripts contain the build path. The relocatable
@@ -141,9 +173,6 @@ def main() -> None:
                 raise ValueError("Unexpected generated entry point")
             entry.unlink()
     if windows:
-        # Bytecode for every module that Python never checks against its source, so nothing writes it at run time.
-        run([python, "-I", "-B", "-m", "compileall", "-q", "-f", "--invalidation-mode", "unchecked-hash",
-             str(output / "python/Lib")], env)
         print(json.dumps({"payload": str(output), "signed": False}))
         return
     notices = ""
