@@ -558,9 +558,14 @@ func TestSkillsExecBit(t *testing.T) {
 		t.Fatalf("add read version %s; want %s", got, first[:16])
 	}
 	s.ok("", "add", "example/pdf", "--yes", "--version", first[:16]) // run.sh is a script: held for review
+	if code, out, errs := s.run("", "export", "pdf@sha256:"+first); code != 3 || out != "" || errs != "" {
+		t.Fatalf("export before sync: %d, %d bytes, %q", code, len(out), errs)
+	}
+	s.account(`{"device":"dev_1","active":true,"code":null}`)
 	if code, _, errs := s.run("", "export", "pdf@sha256:"+first); code != 0 {
 		t.Fatalf("export of the version held: exit %d, %q", code, errs)
 	}
+	s.account("")
 	// The Console's Install, as a later om writes it here.
 	store := ".openmachine/skills/personal/"
 	if err := os.MkdirAll(s.path(store+".versions/pdf"), 0o755); err != nil {

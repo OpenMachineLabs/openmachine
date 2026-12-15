@@ -41,6 +41,7 @@ func TestSkillsUnstorableVersionLoads(t *testing.T) {
 	id := skID("644", "SKILL.md", md, "644", "a:b.md", "x\n")
 	s.write(".openmachine/skills/personal/.versions/pdf/"+id+"/SKILL.md", md)
 	s.write(".openmachine/skills/personal/.versions/pdf/"+id+"/a:b.md", "x\n")
+	s.account(`{"device":"dev_1","active":true,"code":null}`)
 	code, out, errs := s.run("", "export", "pdf@sha256:"+id)
 	var names []string
 	for r := tar.NewReader(bytes.NewReader([]byte(out))); ; {

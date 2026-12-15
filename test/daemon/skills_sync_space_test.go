@@ -354,6 +354,9 @@ func TestSkillsJoiningATeam(t *testing.T) {
 	pdf2Digest, heldDigest := a.lock().Skills["personal/pdf"].Review.Digest, a.lock().Skills["personal/held"].Review.Digest
 	n.cloud = newStubCloud(t)
 	b := n.teamed(n.registered(a, "dev_9"))
+	if code, out, errs := b.run("", "export", "pdf@"+pdf); code != 3 || out != "" || errs != "" {
+		t.Errorf("export before the new device synced: %d, %d bytes, %q", code, len(out), errs)
+	}
 	// Before the team's first pass marks them, the Console reads none of them either.
 	times := b.times
 	b.times.Poll, b.times.Local = time.Hour, time.Hour
@@ -572,14 +575,25 @@ func TestSkillsJoiningATeam(t *testing.T) {
 		t.Fatalf("B after pdf changed:\n%s", b.read(".openmachine/skills.lock"))
 	}
 
-	t.Run("a lock recover wrote is not marked", func(t *testing.T) {
+	t.Run("a recovered team version rejoins without its private history", func(t *testing.T) {
 		b.halt()
+		earlier := b.entry("pdf").Versions[1].Digest
 		b.write(".openmachine/skills.lock", "{")
 		b.recovered()
+		n.cloud.script("skills/version", slices.Repeat([]int{503}, 100)...)
 		b.start()
+		n.settle()
+		if answer := b.asked("pdf", pdf, "SKILL.md", ""); answer["code"] != "not_held" {
+			t.Error("the team could read a recovered version it only named")
+		}
+		n.cloud.script("skills/version")
+		n.cloud.do(func() {})
 		n.settle()
 		if e := b.entry("pdf"); e.Cloud == nil || e.Cloud.Device != "dev_7" || b.lock().Team != "lab" {
 			t.Fatalf("B after recover:\n%s", b.read(".openmachine/skills.lock"))
+		}
+		if answer := b.asked("pdf", earlier, "SKILL.md", ""); answer["code"] != "not_held" || answer["files"] != nil {
+			t.Error("the team could read the recovered skill's private history")
 		}
 	})
 
@@ -1033,6 +1047,35 @@ func TestSkillsAPreTeamVersionIsNotExported(t *testing.T) {
 	}
 	if _, digest, err := scExport([]byte(b.ok("", "export", "pdf@"+pdf))); err != nil || digest != pdf {
 		t.Fatalf("B's export of the team's pdf: %s %v", digest, err)
+	}
+}
+
+// Losing the lock or recovering local files does not give the team their contents.
+func TestSkillsPreTeamRecovery(t *testing.T) {
+	t.Parallel()
+	n := skNetwork(t)
+	b, secret, own := n.preTeam()
+	b.halt()
+	if err := os.Remove(b.path(".openmachine/skills.lock")); err != nil {
+		t.Fatal(err)
+	}
+	check := func(when string) {
+		t.Helper()
+		if code, out, errs := b.run("", "export", "pdf@"+secret); code != 3 || out != "" || errs != "" {
+			t.Errorf("export %s: %d, %d bytes, %q", when, code, len(out), errs)
+		}
+	}
+	check("without a lock")
+	b.recovered()
+	check("after recovery")
+	b.start()
+	n.settle()
+	check("after team sync")
+	if !b.has("pdf", own) || n.cloud.last("dev_9", "pdf") != nil || n.cloud.stored("pdf", own) != nil {
+		t.Error("the recovered skill did not stay local")
+	}
+	if answer := b.asked("pdf", secret, "SKILL.md", ""); answer["code"] != "not_held" || answer["files"] != nil {
+		t.Error("the Console could read private history after recovery")
 	}
 }
 

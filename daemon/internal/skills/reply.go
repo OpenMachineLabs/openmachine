@@ -183,6 +183,12 @@ func (s *Sync) Apply(r *Report, body []byte, fresh, daily bool) (*Outcome, error
 			st.ours = true
 		case offers[sk.Key] != "":
 			st.ours, st.offer = true, offers[sk.Key]
+		case R.Active && r.lock.Recovered != nil && r.lock.Team != "" && joined(e) && sk.Space &&
+			sk.Version != nil && e.Digest != nil && *sk.Version == *e.Digest:
+			// After recovery, only rejoin a matching version the team space can supply.
+			// Naming its ID alone cannot give the team this machine's copy.
+			v, _, waiting := s.fetch(name, *sk.Version, nil, true)
+			st.ours, st.waiting = v != nil, waiting
 		}
 		steps = append(steps, st)
 		if st.ours && R.Active && !leaving(sk.Key) {
@@ -227,6 +233,10 @@ func (s *Sync) Apply(r *Report, body []byte, fresh, daily bool) (*Outcome, error
 			if !bytes.Equal(decided(e), st.was) {
 				// A command changed it since the report: the next pass reports it as it is now.
 				continue
+			}
+			if !st.ours && st.waiting != "" {
+				// Retry recovery when the space is reachable again.
+				l.Recovered = r.lock.Recovered
 			}
 			s.settle(c, l, e, st, R.Active, now)
 		}
@@ -410,6 +420,10 @@ func (s *Sync) settle(c *command, l *lock, e *entry, st *step, active bool, now 
 			e.Source = sk.Source.source()
 		}
 		l.Skills[st.key] = e
+	}
+	if joined(e) {
+		// Only the recovered version verified above belongs to the team, not its history.
+		e.unjoin(*sk.Version)
 	}
 	was := e.Cloud
 	e.Cloud = &cloud{Device: s.m.Device, Version: sk.Version, Change: sk.Change, Status: sk.Status}

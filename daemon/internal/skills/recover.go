@@ -104,6 +104,10 @@ func (c *command) recover() error {
 		if err != nil {
 			return err
 		}
+		if l.Team != "" {
+			// A folder outside the lock has no record of which versions belong to the team.
+			e.Cloud = &cloud{Refused: "joined_team"}
+		}
 		l.Skills[key(each.v.name)] = e
 		v := each.v
 		if e.Digest == nil {

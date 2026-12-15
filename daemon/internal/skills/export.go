@@ -19,17 +19,19 @@ var errNotHeld = &refusal{}
 // export is om skills export NAME@sha256:HEX: a tar of that version on stdout, for another
 // of the person's machines to install. It is read from .versions or .staged, never the
 // working copy, and hashed first, so what it prints is that ID's content or nothing. A team's
-// machine exports only what holds lets it give Cloud, and one whose lock it cannot read
-// nothing. It writes nothing, and so runs in Read only and Workspace sessions.
+// machine exports only what holds lets it give Cloud. Until this device has synced, the
+// lock may belong to another account. It writes nothing, even in a Read only session.
 func (c *command) export(spec string) error {
 	name, digest, ok := strings.Cut(spec, "@")
 	if !ok || !named(name) || !digestForm.MatchString(digest) {
 		return errUsage
 	}
 	held := c.held
-	if l, state := readLock(c.lockFile()); state != lockFine {
+	l, state := readLock(c.lockFile())
+	if state != lockFine || l.standing() == unsynced || c.sys.Device == "" || l.Account.Device != c.sys.Device {
 		return errNotHeld
-	} else if l.Team != "" {
+	}
+	if l.Team != "" {
 		held = c.holds(l)
 	}
 	files, ok := held(name, digest)

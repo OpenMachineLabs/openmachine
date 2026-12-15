@@ -660,7 +660,8 @@ their other machines.
 
 A command exits 0; 1 after `om: <sentence>`; or 2 with the usage. `export`
 exits 3, printing nothing, for a version this machine does not hold or may
-not give.
+not give. Export requires a successful sync on this device after registration,
+sign-in or rebuilding the lock.
 
 - **Sources:** a `SKILL.md`, a folder, an archive (`.zip`, `.skill`, `.tar`,
   `.tar.gz`, `.tgz`), `owner/repo` on GitHub, a page of a Git host (GitHub, GitLab,
@@ -819,7 +820,9 @@ stands.
   one the team also has, the report names only the conflict, and neither
   Cloud nor another machine gets their files. A command that changes one
   makes it the team's, but not its versions from before, which stay on the
-  machine for `rollback` until one is put in use again.
+  machine for `rollback` until one is put in use again. After `recover` rebuilds
+  the lock, a skill stays local unless the team space supplies its current
+  version. Earlier versions stay private.
 - **Not synced:** a signed-out machine; a deactivated one, whose skills stay
   as they are. `list` says which. Past 100 skills on a machine, or in the
   account, the rest stay on that machine only.
