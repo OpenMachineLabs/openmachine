@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"runtime"
 	"slices"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
@@ -260,4 +261,45 @@ func (d *daemon) loadLifetimes() error {
 		d.lifetimes[lt.Binding] = lt
 	}
 	return nil
+}
+
+// Folders is a Linux machine's own check of l's Workspace folders: nil, or the
+// first refusal. That is Core's, or folder_changed for a folder whose path is
+// not the kernel's, which admission refuses, or folders_unavailable when Core
+// gave no answer. A Mac runs no check here: its
+// folders are checked in the app before they are saved.
+func (d *daemon) Folders(l Lease) *Refusal {
+	if runtime.GOOS != "linux" || l.Target == nil {
+		return nil
+	}
+	p, err := parsePolicy(l.Target.Policy)
+	if err != nil || p.Mode != "workspace" {
+		return nil
+	}
+	request, _ := json.Marshal(map[string]any{"folders": p.Folders})
+	d.foldersMu.Lock()
+	out, err := d.core.Folders(request)
+	d.foldersMu.Unlock()
+	var reply struct {
+		Folders []string
+		Error   *struct {
+			Code  string
+			Index *int
+		}
+	}
+	if err == nil {
+		err = json.Unmarshal(out, &reply)
+	}
+	switch e := reply.Error; {
+	case err == nil && e != nil && policyState.MatchString(e.Code) && e.Index != nil && *e.Index >= 0 && *e.Index < len(p.Folders):
+		return &Refusal{e.Code, *e.Index}
+	case err == nil && e == nil && len(reply.Folders) == len(p.Folders):
+		for i, folder := range p.Folders {
+			if reply.Folders[i] != folder {
+				return &Refusal{"folder_changed", i}
+			}
+		}
+		return nil
+	}
+	return &Refusal{"folders_unavailable", 0}
 }

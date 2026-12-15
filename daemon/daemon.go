@@ -14,11 +14,16 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/launch"
+
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 
 	"github.com/OpenMachineLabs/openmachine/connector"
 	"golang.org/x/crypto/ssh"
 )
+
+// Core configures the access launcher for this machine.
+type Core = launch.Core
 
 // StateDir is the daemon's private state under home. Core denies it, and the
 // Connector's state beside it, to restricted sessions, but for GitHubRouting
@@ -191,7 +196,7 @@ func run(ctx context.Context, core Core, id *Identity, st *state.Store) error {
 	go d.authority.Run(ctx)
 	d.routes.workers.Go(func() { d.readCore(ctx) })
 	go d.discover(ctx)
-	go watchBlocks(ctx)
+	go launch.WatchBlocks(ctx)
 	go AutoUpdate(ctx, st.Dir, d.authority.Refused(), d.connected, func() { StartUpdate() }, rand.N(24*time.Hour), 24*time.Hour, 10*time.Minute)
 	go d.watchMachine(ctx)
 	return d.serveNetwork(ctx, &e)

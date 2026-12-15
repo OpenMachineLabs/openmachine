@@ -10,6 +10,8 @@ import (
 	"net"
 	"strings"
 	"time"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/launch"
 )
 
 // proxyGrace bounds a ProxyCommand's stream once its side has ended, as when
@@ -128,10 +130,10 @@ func (d *daemon) proxy(uc net.Conn, name string) {
 // lease: it is local and reads only metadata. Any failure answers
 // folders_unavailable.
 func (d *daemon) folders(uc net.Conn, r io.Reader) []byte {
-	request, err := io.ReadAll(io.LimitReader(r, maxFolders+1))
-	if err == nil && len(request) <= maxFolders {
+	request, err := io.ReadAll(io.LimitReader(r, launch.MaxFolders+1))
+	if err == nil && len(request) <= launch.MaxFolders {
 		d.foldersMu.Lock()
-		uc.SetDeadline(time.Now().Add(foldersTimeout + time.Second))
+		uc.SetDeadline(time.Now().Add(launch.FoldersTimeout + time.Second))
 		var out json.RawMessage
 		out, err = d.core.Folders(request)
 		d.foldersMu.Unlock()

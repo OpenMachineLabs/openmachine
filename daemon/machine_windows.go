@@ -13,6 +13,8 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/launch"
+
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 
 	"golang.org/x/sys/windows"
@@ -333,3 +335,36 @@ func watchPower(ctx context.Context, dir string) error {
 func WriteFile(path string, data []byte) error {
 	return state.Replace(filepath.Dir(path), filepath.Base(path), data, 0o600)
 }
+
+// RootOM is the om.exe on PATH, a link to the current version's, which every
+// file om writes for another program names.
+func RootOM() (string, error) {
+	dir, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0)
+	return filepath.Join(dir, "OpenMachine", "om.exe"), err
+}
+
+// hookOM is the om that memory setup writes into agents' hooks: the root om.exe, with /.
+func hookOM(string) string {
+	om, err := omClient()
+	if err != nil {
+		log.Printf("native: memory sync: %v", err)
+	}
+	return om
+}
+
+// omClient is the om other programs run: the root om.exe, with /.
+func omClient() (string, error) {
+	exe, err := RootOM()
+	return filepath.ToSlash(exe), err
+}
+
+var sessionProxy = SessionProxy
+
+// PtyHost runs the private console host used by om.
+func PtyHost(args []string) int { return launch.PtyHost(args) }
+
+// ReportBlock records a Windows Code Integrity event for the affected session.
+func ReportBlock(event []byte) { launch.ReportBlock(event) }
+
+// LastBlock returns the latest blocked-file line for status.
+func LastBlock() string { return launch.LastBlock() }

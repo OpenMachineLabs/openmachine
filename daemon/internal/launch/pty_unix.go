@@ -1,11 +1,13 @@
 //go:build !windows
 
-package daemon
+package launch
 
 import (
 	"encoding/binary"
 	"errors"
 	"os"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
 
 	"golang.org/x/sys/unix"
 )
@@ -27,12 +29,12 @@ var (
 		93: unix.PARODD}
 )
 
-// pty is a session's pseudo-terminal: the daemon's master and, until
+// PTY is a session's pseudo-terminal: the daemon's master and, until
 // the command starts, its slave.
-type pty struct{ master, slave *os.File }
+type PTY struct{ master, slave *os.File }
 
-// openTerminal returns a new terminal with a pty-req's encoded modes and size.
-func openTerminal(modes string, cols, rows uint32) (*pty, error) {
+// OpenTerminal returns a new terminal with a pty-req's encoded modes and size.
+func OpenTerminal(modes string, cols, rows uint32) (*PTY, error) {
 	master, slave, err := openPTY()
 	if err != nil {
 		return nil, err
@@ -43,23 +45,23 @@ func openTerminal(modes string, cols, rows uint32) (*pty, error) {
 		return nil, err
 	}
 	setSize(master, cols, rows)
-	return &pty{master, slave}, nil
+	return &PTY{master, slave}, nil
 }
 
-func (t *pty) Read(p []byte) (int, error)  { return t.master.Read(p) }
-func (t *pty) Write(p []byte) (int, error) { return t.master.Write(p) }
+func (t *PTY) Read(p []byte) (int, error)  { return t.master.Read(p) }
+func (t *PTY) Write(p []byte) (int, error) { return t.master.Write(p) }
 
 // Close hangs the terminal up, as sshd does when its client goes.
-func (t *pty) Close() error {
+func (t *PTY) Close() error {
 	t.slave.Close()
 	return t.master.Close()
 }
 
-func (t *pty) resize(cols, rows uint32) error { return setSize(t.master, cols, rows) }
+func (t *PTY) Resize(cols, rows uint32) error { return setSize(t.master, cols, rows) }
 
-// width is the terminal's width in columns, or 0 when unknown.
-func (t *pty) width() (cols int) {
-	control(t.master, func(fd uintptr) error {
+// Width is the terminal's width in columns, or 0 when unknown.
+func (t *PTY) Width() (cols int) {
+	fsys.Control(t.master, func(fd uintptr) error {
 		size, err := unix.IoctlGetWinsize(int(fd), unix.TIOCGWINSZ)
 		if err == nil {
 			cols = int(size.Col)

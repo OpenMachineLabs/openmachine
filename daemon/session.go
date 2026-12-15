@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/launch"
+
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/rules"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/skills"
@@ -38,10 +40,10 @@ type session struct {
 	stopped            bool      // it starts nothing more: a rule stopped it, or its terminal started once
 	env                map[string]string
 	term               string
-	tty                *pty     // its terminal, when requested
-	stdin, out, errout *os.File // its pipes otherwise
+	tty                *launch.PTY // its terminal, when requested
+	stdin, out, errout *os.File    // its pipes otherwise
 	mu                 sync.Mutex
-	cmd                *launched
+	cmd                *launch.Command
 	done               bool   // the command exited
 	endGitHub          func() // ends the session's GitHub access, when it has any
 }
@@ -86,14 +88,14 @@ func (s *session) request(r *ssh.Request) {
 			p.Term = "dumb" // a client without TERM
 		}
 		if err == nil && s.cmd == nil && s.tty == nil && termName.MatchString(p.Term) {
-			if s.tty, err = openTerminal(p.Modes, p.Cols, p.Rows); err == nil {
+			if s.tty, err = launch.OpenTerminal(p.Modes, p.Cols, p.Rows); err == nil {
 				s.term, ok = p.Term, true
 			}
 		}
 	case "window-change":
 		var p struct{ Cols, Rows, Width, Height uint32 }
 		if s.tty != nil && ssh.Unmarshal(r.Payload, &p) == nil {
-			ok = s.tty.resize(p.Cols, p.Rows) == nil
+			ok = s.tty.Resize(p.Cols, p.Rows) == nil
 		}
 	case "env":
 		var p struct{ Name, Value string }
@@ -122,7 +124,7 @@ func (s *session) request(r *ssh.Request) {
 		var p struct{ Signal string }
 		if ssh.Unmarshal(r.Payload, &p) == nil {
 			s.mu.Lock()
-			ok = s.cmd != nil && !s.done && s.signal(p.Signal)
+			ok = s.cmd != nil && !s.done && s.cmd.Signal(s.tty, s.id, p.Signal)
 			s.mu.Unlock()
 		}
 	}
@@ -145,7 +147,7 @@ func (s *session) start(r *ssh.Request, kind, command string) {
 		message, status := fmt.Sprintf("om: %v\r\n", err), uint32(255)
 		if stop := (*Stop)(nil); errors.As(err, &stop) {
 			message, status, s.stopped = stop.Message, 126, true
-		} else if denied := (*coreDenied)(nil); errors.As(err, &denied) && denied.Code == "command_too_long" {
+		} else if denied := (*launch.Denied)(nil); errors.As(err, &denied) && denied.Code == "command_too_long" {
 			message = fmt.Sprintf("This command is longer than Windows allows (32,767 characters); send it on stdin instead: ssh %s.om bash -s < script\r\n", s.c.d.alias())
 		}
 		io.WriteString(s.ch.Stderr(), message)
@@ -227,7 +229,7 @@ func (s *session) launch(kind, command string) error {
 	}
 	if err := s.startCore(adm, kind, command); err != nil {
 		end := Record{Type: "end", Session: s.id, Error: "launch"}
-		var denied *coreDenied
+		var denied *launch.Denied
 		if errors.As(err, &denied) {
 			if denied.Effect != "known_no_effect" {
 				return err
@@ -249,7 +251,7 @@ func (s *session) recordStart(adm *admission, kind, command string) error {
 	line := v.Notice(kind, notice) // also when the card replaces it, so that a later exec prints none
 	if kind == "shell" && s.tty != nil && adm.lease.Machine != nil {
 		system := map[string]string{"darwin": "macOS", "linux": "Linux", "windows": "Windows"}[runtime.GOOS]
-		if card := Card(adm.lease.Machine, adm.policy.Mode, adm.policy.Folders, notice != "", system, s.term, s.tty.width()); card != "" {
+		if card := Card(adm.lease.Machine, adm.policy.Mode, adm.policy.Folders, notice != "", system, s.term, s.tty.Width()); card != "" {
 			line = card
 		}
 	}
@@ -279,7 +281,7 @@ func (s *session) startCore(adm *admission, kind, command string) error {
 	d := s.c.d
 	<-d.routes.ready
 	routes := d.routes.snapshot()
-	req := coreRequest{Protocol: 4, Connection: s.c.address, User: d.user, Policy: adm.policy.Mode, Folders: adm.policy.Folders,
+	req := launch.Request{Protocol: 4, Connection: s.c.address, User: d.user, Policy: adm.policy.Mode, Folders: adm.policy.Folders,
 		Home: adm.source.Home, Team: routes.team && !d.authority.Person(), Kind: kind, Environment: s.env}
 	if kind == "exec" {
 		req.Command = &command
@@ -292,7 +294,7 @@ func (s *session) startCore(adm *admission, kind, command string) error {
 	routes.configure(s, adm, &req)
 	cmd, err := s.command(req)
 	if err != nil {
-		var denied *coreDenied
+		var denied *launch.Denied
 		if errors.As(err, &denied) && (denied.Code == "lifetime_terminated" || denied.Code == "lifetime_changed") {
 			d.retire(lt)
 		}
@@ -309,12 +311,12 @@ func (s *session) startCore(adm *admission, kind, command string) error {
 
 // command hands Core a terminal or three pipes. On failure, close both
 // ends of every pipe we managed to open.
-func (s *session) command(req coreRequest) (cmd *launched, err error) {
+func (s *session) command(req launch.Request) (cmd *launch.Command, err error) {
 	core := s.c.d.core
 	var stdio [3]*os.File
 	if s.tty != nil {
-		req.Terminal = &coreTerminal{s.term}
-		return core.session(req, s.tty, stdio)
+		req.Terminal = &launch.Terminal{Term: s.term}
+		return launch.Session(core, req, s.tty, stdio, sessionProxy)
 	}
 	var pipes [3]*os.File
 	for i := range stdio {
@@ -334,7 +336,7 @@ func (s *session) command(req coreRequest) (cmd *launched, err error) {
 			}
 		}()
 	}
-	cmd, err = core.session(req, nil, stdio)
+	cmd, err = launch.Session(core, req, nil, stdio, sessionProxy)
 	if err == nil {
 		s.stdin, s.out, s.errout = pipes[0], pipes[1], pipes[2]
 	}
@@ -354,7 +356,7 @@ func (s *session) run() {
 		output.Go(func() { io.Copy(s.ch, s.out); s.out.Close() })
 		output.Go(func() { io.Copy(s.ch.Stderr(), s.errout); s.errout.Close() })
 	}
-	status, signal, dumped := s.cmd.wait()
+	status, signal, dumped := s.cmd.Result()
 	s.mu.Lock()
 	s.done = true
 	s.mu.Unlock()

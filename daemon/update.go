@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/launch"
+
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 )
 
@@ -88,7 +90,7 @@ func startOM(command, input string) bool {
 		cmd.Stdin = strings.NewReader(input)
 	}
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
-	cmd.SysProcAttr = detached()
+	cmd.SysProcAttr = launch.Detached()
 	if err := cmd.Start(); err != nil {
 		log.Printf("native: %s: %v", command, err)
 		return false

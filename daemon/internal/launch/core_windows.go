@@ -1,9 +1,8 @@
-package daemon
+package launch
 
 import (
 	"fmt"
 	"io"
-	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 	"unsafe"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 
@@ -31,13 +32,13 @@ func (c Core) prepare(cmd *exec.Cmd) {
 		cmd.Err = err
 	}
 	cmd.Env, cmd.Dir = env, c.Home
-	cmd.SysProcAttr = detached()
+	cmd.SysProcAttr = Detached()
 }
 
-// detached is how the daemon starts every process: with a hidden console, and
+// Detached is how the daemon starts every process: with a hidden console, and
 // out of the supervisor's job, so that ending the supervisor or the daemon
 // ends none of them.
-func detached() *syscall.SysProcAttr {
+func Detached() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW | windows.CREATE_BREAKAWAY_FROM_JOB}
 }
 
@@ -85,13 +86,13 @@ func (c Core) environment() ([]string, error) {
 	return append(append(env, "PATH="+path), set...), nil
 }
 
-// session starts one channel's command and returns it once Core admitted it:
+// Session starts one channel's command and returns it once Core admitted it:
 // on tty through om pty-host, which holds its pseudo console, or else with
 // stdio as Core's standard handles and a hidden console of its own. Core runs
 // in a job of the session's own, which never kills on close, and the command
 // and what it starts inherit it. Nothing may leave it, as bash's runtime would
 // for each program it starts, so pty-host keeps the console while one runs.
-func (c Core) session(r coreRequest, tty *pty, stdio [3]*os.File) (*launched, error) {
+func Session(c Core, r Request, tty *PTY, stdio [3]*os.File, proxy func([]string) ([]string, string)) (*Command, error) {
 	job, err := windows.CreateJobObject(inheritable(), nil)
 	if err != nil {
 		return nil, err
@@ -101,7 +102,7 @@ func (c Core) session(r coreRequest, tty *pty, stdio [3]*os.File) (*launched, er
 	if err != nil {
 		return nil, err
 	}
-	add, notice := SessionProxy(env)
+	add, notice := proxy(env)
 	control, client, err := controlPipe()
 	if err != nil {
 		return nil, err
@@ -142,7 +143,7 @@ func (c Core) session(r coreRequest, tty *pty, stdio [3]*os.File) (*launched, er
 		inherit = append(inherit, syscall.Handle(job))
 	}
 	cmd.Env, cmd.Dir = append(env, add...), c.Home
-	cmd.SysProcAttr = detached()
+	cmd.SysProcAttr = Detached()
 	cmd.SysProcAttr.AdditionalInheritedHandles = inherit
 	err = cmd.Start()
 	windows.CloseHandle(client)
@@ -175,9 +176,9 @@ func (c Core) session(r coreRequest, tty *pty, stdio [3]*os.File) (*launched, er
 		}
 	}
 	if err != nil {
-		return nil, &coreDenied{"launch_unverified", fmt.Sprintf("the command Core started could not be opened (%v); it may be running in its lifetime", err), "effect_unknown"}
+		return nil, &Denied{"launch_unverified", fmt.Sprintf("the command Core started could not be opened (%v); it may be running in its lifetime", err), "effect_unknown"}
 	}
-	return &launched{process, unwatch}, nil
+	return &Command{process, unwatch}, nil
 }
 
 // controlPipe returns om's end of a new duplex pipe of one instance that
@@ -202,17 +203,8 @@ func controlPipe() (*os.File, windows.Handle, error) {
 	return os.NewFile(uintptr(server), "control"), client, nil
 }
 
-// accountSDDL is a DACL that grants only SYSTEM and this account.
-func accountSDDL() (string, error) {
-	u, err := windows.GetCurrentProcessToken().GetTokenUser()
-	if err != nil {
-		return "", err
-	}
-	return "D:P(A;;GA;;;SY)(A;;GA;;;" + u.User.Sid.String() + ")", nil
-}
-
 func accountOnly() (*windows.SecurityAttributes, error) {
-	sddl, err := accountSDDL()
+	sddl, err := fsys.AccountSDDL()
 	if err != nil {
 		return nil, err
 	}
@@ -238,26 +230,4 @@ func assign(job windows.Handle, pid int) error {
 	}
 	defer windows.CloseHandle(p)
 	return windows.AssignProcessToJobObject(job, p)
-}
-
-// RootOM is the om.exe on PATH, a link to the current version's, which every
-// file om writes for another program names.
-func RootOM() (string, error) {
-	dir, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0)
-	return filepath.Join(dir, "OpenMachine", "om.exe"), err
-}
-
-// hookOM is the om that memory setup writes into agents' hooks: the root om.exe, with /.
-func hookOM(string) string {
-	om, err := omClient()
-	if err != nil {
-		log.Printf("native: memory sync: %v", err)
-	}
-	return om
-}
-
-// omClient is the om other programs run: the root om.exe, with /.
-func omClient() (string, error) {
-	exe, err := RootOM()
-	return filepath.ToSlash(exe), err
 }

@@ -1,6 +1,6 @@
 //go:build !windows
 
-package daemon
+package launch
 
 import (
 	"context"
@@ -19,14 +19,14 @@ var (
 )
 
 // Only Windows reports Code Integrity events.
-func watchBlocks(context.Context) {}
+func WatchBlocks(context.Context) {}
 
-// launched is a session's command: Core's launcher, which becomes it.
-type launched struct{ *exec.Cmd }
+// Command is a session's command: Core's launcher, which becomes it.
+type Command struct{ *exec.Cmd }
 
-// wait waits for the command and returns its exit status, or the name of the
+// Result waits for the command and returns its exit status, or the name of the
 // signal that ended it and whether it dumped core.
-func (c *launched) wait() (status int, signal string, dumped bool) {
+func (c *Command) Result() (status int, signal string, dumped bool) {
 	c.Wait()
 	ws := c.ProcessState.Sys().(syscall.WaitStatus)
 	if name, named := exits[ws.Signal()]; ws.Signaled() && named {
@@ -38,8 +38,8 @@ func (c *launched) wait() (status int, signal string, dumped bool) {
 	return ws.ExitStatus(), "", false
 }
 
-// signal sends the named signal to Core's launcher, which forwards it to the command.
-func (s *session) signal(name string) bool {
+// Signal sends the named signal to Core's launcher, which forwards it to the command.
+func (c *Command) Signal(_ *PTY, _, name string) bool {
 	sig := signals[name]
-	return sig != 0 && s.cmd.Process.Signal(sig) == nil
+	return sig != 0 && c.Process.Signal(sig) == nil
 }

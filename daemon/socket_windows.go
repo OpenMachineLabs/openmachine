@@ -7,6 +7,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
+
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 
 	"github.com/tailscale/go-winio"
@@ -21,7 +23,7 @@ var pipeName = regexp.MustCompile(`^\\\\\.\\pipe\\openmachine-om-[0-9a-f]{32}$`)
 // and no remote client, and names it in the state. Administrators own it, as
 // clients check, also where UAC is off and the account would own it.
 func (d *daemon) listenProxy() (net.Listener, error) {
-	sddl, err := accountSDDL()
+	sddl, err := fsys.AccountSDDL()
 	if err != nil {
 		return nil, err
 	}

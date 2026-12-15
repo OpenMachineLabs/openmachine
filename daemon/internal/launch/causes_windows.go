@@ -1,4 +1,4 @@
-package daemon
+package launch
 
 import (
 	"context"
@@ -41,9 +41,9 @@ type blockTarget struct {
 	told   map[string]bool
 }
 
-// watchBlocks says which file Smart App Control or an App Control policy
+// WatchBlocks says which file Smart App Control or an App Control policy
 // blocks, from the Code Integrity log's events 3077, which need no elevation.
-func watchBlocks(ctx context.Context) {
+func WatchBlocks(ctx context.Context) {
 	signal, err := windows.CreateEvent(nil, 0, 0, nil)
 	if err != nil {
 		log.Printf("native: blocked files: %v", err)

@@ -8,6 +8,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/launch"
 )
 
 // GitHubRouting is the folder of sessions' Git routing in the state.
@@ -78,13 +80,13 @@ func (d *daemon) readCore(ctx context.Context) {
 }
 
 func (d *daemon) probeCore(ctx context.Context) time.Duration {
-	caps, err := d.core.capabilities(ctx)
+	caps, err := launch.CapabilitiesOf(ctx, d.core)
 	if ctx.Err() != nil {
 		return 0
 	}
 	if err != nil {
 		log.Printf("native: Core's capabilities: %v", err)
-		if errors.Is(err, errCoreProtocol) { // it runs no session of this protocol, whatever answered before
+		if errors.Is(err, launch.ErrProtocol) { // it runs no session of this protocol, whatever answered before
 			d.authority.Core(caps.Version, map[string]string{"read_only": "core_protocol", "workspace": "core_protocol", "full_access": "core_protocol"})
 		}
 		return time.Minute
@@ -98,7 +100,7 @@ func (d *daemon) probeCore(ctx context.Context) time.Duration {
 // then follows the om Core names for restricted sessions. It starts the
 // Hugging Face broker once, for a Core that takes its environment, and follows
 // whether Core takes a team's machine.
-func (d *daemon) route(ctx context.Context, caps coreCapabilities) {
+func (d *daemon) route(ctx context.Context, caps launch.Capabilities) {
 	r := &d.routes
 	r.mu.Lock()
 	start := caps.HuggingFace == "include" && r.current.hf == nil && !r.startingHub
@@ -167,7 +169,7 @@ func (d *daemon) startHuggingFace(ctx context.Context) {
 
 // configure installs only the routes this session can use. A GitHub capability
 // ends with the channel. A Hub pass belongs to its lifetime, including detached jobs.
-func (r sessionRoutes) configure(s *session, adm *admission, req *coreRequest) {
+func (r sessionRoutes) configure(s *session, adm *admission, req *launch.Request) {
 	if req.Kind == "sftp" {
 		return
 	}
@@ -188,11 +190,11 @@ func (r sessionRoutes) configure(s *session, adm *admission, req *coreRequest) {
 			s.endGitHub() // an earlier request of this channel that did not start its command
 		}
 		s.endGitHub = end
-		req.GitHub = &coreGitHub{Environment: r.github.Environment(capability), Client: r.client}
+		req.GitHub = &launch.GitHub{Environment: r.github.Environment(capability), Client: r.client}
 	}
 	if r.hf != nil && slices.Contains(adm.source.Allow, "huggingface") {
 		if env := r.hf.Environment(req.Lifetime, req.Policy == "full_access"); env != nil {
-			req.HuggingFace = &coreHuggingFace{env}
+			req.HuggingFace = &launch.HuggingFace{Environment: env}
 		}
 	}
 }
