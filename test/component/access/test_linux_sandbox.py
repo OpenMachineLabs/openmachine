@@ -1,5 +1,6 @@
 """The bubblewrap sandbox as arguments: which bubblewrap, what is hidden, and what is protected in a folder."""
 
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import shutil
@@ -83,15 +84,22 @@ class SandboxArgumentTests(unittest.TestCase):
                      ".local/share/keyrings"):
             self.assertIn(home / name, denied)
 
-    def snapshots(self, home, exposed=(), **patches):
-        """sandbox.snapshots of a fixture in /tmp, which an instance otherwise has as its own and is a system
-        directory, and above which this user can rename nothing."""
+    @contextmanager
+    def fixture(self, **patches):
+        """A fixture that may lie in /tmp, which an instance otherwise has as its own and is a system directory,
+        above which this user can rename nothing, and with no system areas but those patched in."""
         access = os.access
         # Model directories this user can write but does not own, including when running as root.
         with patch.object(sandbox.os, "getuid", return_value=-1), patch.multiple(
-                sandbox, **{"OWN": ("/dev",), "SYSTEM": (), **patches}), patch.object(
+                sandbox, **{"OWN": ("/dev",), "SYSTEM": (), "SYSTEM_DENIED": (), **patches}), patch.object(
                 sandbox.os, "access", lambda path, mode, **kwargs: Path(path).is_relative_to(self.root) and access(path, mode, **kwargs)):
-            return sandbox.snapshots(home, list(exposed))
+            yield
+
+    def snapshots(self, home, exposed=(), control=(), **patches):
+        """sandbox.snapshots of the fixture; exposed maps a path to its bind, or lists read-only ones."""
+        exposed = exposed if isinstance(exposed, dict) else dict.fromkeys(exposed, "--ro-bind")
+        with self.fixture(**patches):
+            return sandbox.snapshots(home, list(exposed), list(control), exposed)
 
     def test_a_snapshot_hides_each_denied_file_by_name_down_from_the_home(self):
         home = self.root / "home"
@@ -205,6 +213,9 @@ class SandboxArgumentTests(unittest.TestCase):
         with self.assertRaises(Fault) as refused:
             self.snapshots(home, [home / ".ssh"])
         self.assertEqual(str(refused.exception), f"A restricted session hides {home / '.ssh'}. Move it.")
+        # Even with a bind of its own: only what lies in a control path is bound there.
+        with self.assertRaises(Fault):
+            self.snapshots(home, {home / ".ssh/python": "--ro-bind"})
         # Where one leads into a system directory this user can write, a restricted session cannot hide it;
         # one it cannot write is left to a mount over what is there.
         system = self.root / "system"
@@ -264,13 +275,155 @@ class SandboxArgumentTests(unittest.TestCase):
         found, _ = self.snapshots(home)
         self.assertFalse(any(item.startswith(str(backup)) for item in found))
 
+    def test_a_snapshot_shows_each_control_path_as_an_empty_one_whether_or_not_it_exists(self):
+        home = self.root / "home"
+        state, config = home / ".local/state", home / ".config/openmachine"
+        python = state / "openmachine/service/payloads/x/python"
+        for path in (python / "lib", state / "openmachine-sandbox/lifetime", state / "app", config):
+            path.mkdir(parents=True)
+        (config / "config.toml").write_text("x\n")
+        control = [state / "openmachine", config, state / "openmachine-om", state / "openmachine-connector"]
+        exposed = {python: "--ro-bind", python / "lib": "--ro-bind", state / "openmachine-sandbox/lifetime": "--bind"}
+        found, covered = self.snapshots(home, exposed, control)
+        self.assertEqual(pairs(found, "--tmpfs"), [str(home / path) for path in ("", ".config", ".local", ".local/state")])
+        # Each by its exact name, existing or not, with what the instance needs inside it, as a mask binds it.
+        self.assertTrue(set(map(str, control)) <= set(pairs(found, "--dir")))
+        empty = found.index(str(state / "openmachine"))
+        self.assertEqual(found[empty - 1:empty + 7], ["--dir", str(state / "openmachine"), "--ro-bind", str(python), str(python),
+                                                      "--ro-bind", str(python / "lib"), str(python / "lib")])
+        self.assertLess(empty, found.index("--remount-ro"))
+        self.assertTrue(set(control) <= set(covered))
+        # The runtime tree's name only begins with one: it stays, bound live for its own mask.
+        self.assertEqual(pairs(found, "--ro-bind-try")[-2:], [str(state / "app"), str(state / "openmachine-sandbox")])
+        self.assertNotIn(str(state / "openmachine-sandbox/lifetime"), found)
+        self.assertNotIn(str(config / "config.toml"), found)
+        # Nothing the instance needs is at a control path's own name, and no folder lies in one.
+        for exposed in ([state / "openmachine"], {state / "openmachine": "--ro-bind"}):
+            with self.subTest(exposed=exposed), self.assertRaises(Fault) as refused:
+                self.snapshots(home, exposed, control)
+            self.assertEqual(str(refused.exception), f"A restricted session hides {state / 'openmachine'}. Move it.")
+        with self.fixture(), self.assertRaises(Fault):
+            sandbox.snapshots(home, [python], control, {})  # A folder there, which nothing binds.
+        # Outside the account home, the directory that holds one is a snapshot up to the first this user cannot
+        # rename; in a system directory it can write too, while one it cannot write is left to a mask.
+        custom = self.root / "custom/state"
+        custom.parent.mkdir()
+        found, _ = self.snapshots(home, {}, [custom], SYSTEM=(str(self.root / "custom"),))
+        self.assertTrue({str(self.root), str(self.root / "custom")} <= set(pairs(found, "--tmpfs")))
+        self.assertIn(str(custom), pairs(found, "--dir"))
+        with patch.object(sandbox.os, "access", lambda path, mode, **kwargs: Path(path).is_relative_to(home)):
+            found, covered = self.snapshots(home, {}, [custom], SYSTEM=(str(self.root / "custom"),))
+        self.assertNotIn(str(custom), found)
+        self.assertNotIn(custom, covered)
+        # One in the root is left to a mask: the root is never a snapshot.
+        with patch.object(sandbox.os, "access", return_value=True), patch.object(sandbox, "SYSTEM_DENIED", ()):
+            found, covered = sandbox.snapshots(home, [], [Path("/openmachine-state")], {})
+        self.assertNotIn("/", pairs(found, "--tmpfs"))
+        self.assertNotIn(Path("/openmachine-state"), covered)
+
+    def test_links_on_the_way_to_a_control_path_and_one_that_is_one_keep_their_initial_destination(self):
+        """Core resolves its paths afresh: a link the host retargets later must not lead an instance elsewhere."""
+        home, first = self.root / "home", self.root / "v1"
+        for path in (home / "a", first / "state/openmachine", first / "om"):
+            path.mkdir(parents=True)
+        (home / "a/b").symlink_to(first)
+        (home / ".local").mkdir()
+        (home / ".local/state").symlink_to("../a/b/state")  # Through a second link, in a directory bound live.
+        (first / "state/openmachine-om").symlink_to(first / "om")  # A control path that is itself a link.
+        found, covered = self.snapshots(home, {}, [home / ".local/state/openmachine", home / ".local/state/openmachine-om"])
+        links = {found[index + 2]: found[index + 1] for index in range(len(found)) if found[index] == "--symlink"}
+        self.assertEqual(links[str(home / ".local/state")], "../../v1/state")
+        self.assertEqual(links[str(first / "state/openmachine-om")], str(first / "om"))
+        self.assertTrue({str(first / "state/openmachine"), str(first / "om")} <= set(pairs(found, "--dir")))
+        self.assertTrue({first / "state/openmachine", first / "om"} <= set(covered))
+
+    def test_a_linked_secret_or_control_path_where_this_user_cannot_replace_it_is_left_to_a_mask(self):
+        etc, patches = self.system()
+        store, home = self.root / "store", self.root / "home"
+        for path in (etc, store / "state", home / ".local/state"):
+            path.mkdir(parents=True)
+        for name in range(3):
+            (store / f"entry-{name}").write_text("x\n")
+        (store / "sudoers").write_text("x\n")
+        (etc / "sudoers").symlink_to(store / "sudoers")
+        (home / ".local/state/openmachine").symlink_to(store / "state")
+        with patch.object(sandbox.os, "access", lambda path, mode, **kwargs: Path(path).is_relative_to(home)):
+            found, covered = self.snapshots(home, {}, [home / ".local/state/openmachine"], **patches)
+        self.assertFalse([path for path in pairs(found, "--tmpfs") if not Path(path).is_relative_to(home)])
+        self.assertFalse([path for path in covered if not path.is_relative_to(home)])
+        self.assertNotIn(str(store / "entry-0"), found)
+
+    def system(self):
+        """The system's denied areas, in a fixture's etc that is a system directory."""
+        etc = self.root / "etc"
+        files = tuple(str(etc / item) for item in ("shadow", "gshadow", ".pwd", "sudoers", "ssh/ssh_host_*_key", "security/opasswd"))
+        return etc, {"SYSTEM": (str(etc),), "SYSTEM_FILES": files, "SYSTEM_DENIED": (*files, str(etc / "sudoers.d"))}
+
+    def test_where_this_user_can_replace_them_the_systems_secrets_are_hidden_by_name(self):
+        etc, patches = self.system()
+        for path in (etc / "ssh", etc / "sudoers.d", etc / "security", self.root / "home"):
+            path.mkdir(parents=True)
+        (etc / "sudoers.d/admins").write_text("x\n")
+        for name in ("shadow", "shadow-", "shadow+", "shadow.lock", "gshadow", "gshadow-", "nshadow", ".#shadowAb12Cd", ".pwd.lock",
+                     ".pwdA1b2C3", "sudoers", "sudoers.tmp", "sudoers.dpkg-old", ".sudoers.tmp.swp", ".ansible_tmpAb12sudoers",
+                     "passwd", "hosts", "ssh/ssh_host_ed25519_key", "ssh/ssh_host_ed25519_key.pub",
+                     "ssh/ssh_host_rsa_key.Ab12Cd34Ef", "ssh/sshd_config", "ssh/moduli", "security/opasswd",
+                     "security/nopasswd", "security/limits.conf"):
+            (etc / name).write_text("x\n")
+        (etc / "resolv.conf").symlink_to("../run/systemd/resolve/stub-resolv.conf")
+        found, covered = self.snapshots(self.root / "home", **patches)
+        # Each directory that holds one, up to the first this user cannot rename, and every other entry as it is.
+        self.assertTrue({str(etc), str(etc / "security"), str(etc / "ssh")} <= set(pairs(found, "--tmpfs")))
+        self.assertEqual([path for path in pairs(found, "--ro-bind-try") if path.startswith(f"{etc}/")],
+                         [str(etc / name) for name in ("hosts", "passwd", "security/limits.conf", "ssh/moduli", "ssh/sshd_config")])
+        self.assertIn(["--symlink", "../run/systemd/resolve/stub-resolv.conf", str(etc / "resolv.conf")],
+                      [found[index:index + 3] for index in range(len(found))])
+        # sudoers.d an empty directory; no name that holds a file's, as a save, a backup or a swap file has.
+        self.assertIn(str(etc / "sudoers.d"), pairs(found, "--dir"))
+        self.assertFalse([item for item in found if item.startswith(f"{etc}/") and ("shadow" in item or ".pwd" in item
+                          or "sudoers" in item and item != str(etc / "sudoers.d") or "ssh_host" in item or "passwd" in item
+                          and item != str(etc / "passwd"))])
+        # No mask over what the snapshot hides, which bubblewrap could not make in it.
+        self.assertTrue({etc / "shadow", etc / "ssh/ssh_host_ed25519_key", etc / "security/opasswd"} <= set(covered))
+        # Where there is none yet, as before openssh-server is installed, the name of what would hold them.
+        shutil.rmtree(etc / "ssh")
+        found, _ = self.snapshots(self.root / "home", **patches)
+        self.assertNotIn(str(etc / "ssh"), found)
+        # Where this user cannot replace them, as when it is not root, they are left to masks.
+        with patch.object(sandbox.os, "access", lambda path, mode, **kwargs: not Path(path).is_relative_to(etc)):
+            found, covered = self.snapshots(self.root / "home", **patches)
+        self.assertNotIn(str(etc), found)
+        self.assertFalse([path for path in covered if path.is_relative_to(etc)])
+
+    def test_masks_hide_the_systems_secrets_that_no_snapshot_hides(self):
+        etc, patches = self.system()
+        (etc / "ssh").mkdir(parents=True)
+        for name in ("shadow", "ssh/ssh_host_rsa_key"):
+            (etc / name).write_text("x\n")
+        home, private = self.root / "sandbox-home", self.root / "runtime/lifetime"
+        for path in (home, private, private.parent / "client", self.root / "account"):
+            path.mkdir(parents=True, exist_ok=True)
+
+        def instance():
+            with self.fixture(**patches):
+                return sandbox.arguments(account=self.root / "account", home=home, roots={},
+                                         hidden=sandbox.read_denials(self.root / "account"), control=[], private=private,
+                                         client=private.parent / "client", routing=[])
+
+        self.assertFalse([path for path in pairs(instance(), "--ro-bind") if path.startswith(f"{etc}/")])
+        with patch.object(sandbox.os, "access", lambda path, mode, **kwargs: not Path(path).is_relative_to(etc)):
+            masked = instance()
+        self.assertEqual([path for path in pairs(masked, "--ro-bind") if path.startswith(f"{etc}/")],
+                         [str(etc / "shadow"), str(etc / "ssh/ssh_host_rsa_key")])
+        self.assertNotIn(str(etc), pairs(masked, "--tmpfs"))
+
     def test_a_home_at_the_root_is_never_a_snapshot(self):
         # It would bring back the machine's /dev, /proc, /tmp and /run over the instance's own.
         with patch.object(sandbox.os, "access", return_value=True), self.assertRaises(Fault) as refused:
-            sandbox.snapshots(Path("/"), [])
+            sandbox.snapshots(Path("/"), [], [], {})
         self.assertEqual((refused.exception.code, refused.exception.effect), ("scope_unsupported", "known_no_effect"))
         with patch.object(sandbox.os, "access", return_value=False):
-            self.assertNotIn("/", pairs(sandbox.snapshots(Path("/"), [])[0], "--tmpfs"))
+            self.assertNotIn("/", pairs(sandbox.snapshots(Path("/"), [], [], {})[0], "--tmpfs"))
 
     def test_what_is_hidden_is_an_empty_read_only_directory_or_an_empty_file(self):
         state, secret, missing = self.root / "state", self.root / "secret", self.root / "missing"
@@ -311,9 +464,10 @@ class SandboxArgumentTests(unittest.TestCase):
         home, private = self.root / "sandbox-home", self.root / "runtime/lifetime"
         for path in (home, private, private.parent / "client", self.root / "account"):
             path.mkdir(parents=True, exist_ok=True)
-        with patch.object(sandbox, "OWN", ("/dev",)):
-            return sandbox.arguments(account=self.root / "account", home=home, roots=roots, hidden=[self.root / "state"],
-                                     private=private, client=private.parent / "client", routing=[])
+        with self.fixture():
+            return sandbox.arguments(account=self.root / "account", home=home, roots=roots, hidden=[],
+                                     control=[self.root / "state"], private=private, client=private.parent / "client",
+                                     routing=[])
 
     def test_an_instance_writes_only_its_home_its_folders_and_its_lifetime_directory(self):
         folder, state = self.root / "folder", self.root / "state"
@@ -322,9 +476,12 @@ class SandboxArgumentTests(unittest.TestCase):
         (folder / ".mcp.json").write_text("{}\n")
         arguments = self.instance({folder: sandbox.git_entries(folder)})
         runtime = self.root / "runtime"
-        base = len(sandbox._base())
-        self.assertEqual(arguments[:base], sandbox._base())
-        self.assertEqual(pairs(arguments[base:], "--tmpfs"), [str(self.root / "account"), str(runtime), str(state)])
+        with self.fixture():
+            base = sandbox._base()
+        self.assertEqual(arguments[:len(base)], base)
+        # The control path is an empty directory in a snapshot of what holds it; the runtime tree, a tmpfs.
+        self.assertEqual(pairs(arguments[len(base):], "--tmpfs"), [str(self.root), str(self.root / "account"), str(runtime)])
+        self.assertIn(str(state), pairs(arguments, "--dir"))
         writable = list(dict.fromkeys(pairs(arguments, "--bind")))  # Bound again where the fixture is in /tmp.
         # The lifetime's directory inside the hidden runtime tree, then the home and the folder, then
         # every directory between a .git and its folder, parents first.
@@ -334,11 +491,12 @@ class SandboxArgumentTests(unittest.TestCase):
         self.assertIn(str(runtime / "client"), readonly)
         # Read-only last, over what exists: the protected names, .mcp.json and each .git.
         self.assertEqual(sorted(readonly[-4:]), sorted(str(folder / name) for name in (".claude", ".mcp.json", ".git", "vendor/lib/.git")))
-        self.assertGreater(arguments.index(str(folder)), max(index for index, item in enumerate(arguments) if item == "--remount-ro"))
+        bind = next(index for index in range(len(arguments)) if arguments[index:index + 3] == ["--bind", str(folder), str(folder)])
+        self.assertGreater(bind, max(index for index, item in enumerate(arguments) if item == "--remount-ro"))
         # More mounts than one bubblewrap takes are refused, not passed on for it to fail.
         with patch.object(sandbox, "MAX_PROTECTION", 3 * 6 - 1), self.assertRaises(sandbox.TooLarge):
             self.instance({folder: sandbox.git_entries(folder)})
-        # Those beside protection's, mostly the account home's snapshots, have the rest.
+        # Those beside protection's, mostly the snapshots, have the rest.
         rest = len(arguments) - len(sandbox.protection({folder: sandbox.git_entries(folder)}))
         with patch.object(sandbox, "MAX_ARGUMENTS", sandbox.MAX_PROTECTION + rest - 1), self.assertRaises(Fault) as refused:
             self.instance({folder: sandbox.git_entries(folder)})
@@ -347,25 +505,30 @@ class SandboxArgumentTests(unittest.TestCase):
 
     def test_the_account_homes_snapshots_come_before_every_other_mount_there(self):
         account = self.root / "account"
-        folder, home, state = account / "code", account / ".local/share/sandbox", account / ".local/state/om"
-        for path in (account / ".ssh", folder, home, state):
+        folder, home, runtime = account / "code", account / ".local/share/sandbox", sandbox.runtime(account)
+        state = account / ".local/state/openmachine"  # Missing, as before Core's first install.
+        for path in (account / ".ssh", folder, home, runtime / "lifetime", runtime / "client"):
             path.mkdir(parents=True)
         (account / ".netrc").write_text("x\n")
-        with patch.object(sandbox, "OWN", ("/dev",)):
-            arguments = sandbox.arguments(account=account, home=home, roots={folder: []}, private=state / "runtime/lifetime",
-                                          hidden=[state, *sandbox.read_denials(account)], client=state / "runtime/client",
+        with self.fixture():
+            arguments = sandbox.arguments(account=account, home=home, roots={folder: []}, private=runtime / "lifetime",
+                                          hidden=sandbox.read_denials(account), control=[state], client=runtime / "client",
                                           routing=[])
         snapshot = arguments.index(str(account))
         self.assertEqual(arguments[snapshot - 1], "--tmpfs")
         readonly = arguments.index("--remount-ro")
-        self.assertEqual(arguments[readonly + 1:readonly + 6:2], [str(account / path) for path in ("", ".local", ".local/share")])
-        # Every other mount there lands inside an entry bound live, once the snapshot is read-only.
-        for path in (state, home, folder):
+        self.assertEqual(arguments[readonly + 1:readonly + 8:2], [str(account / path) for path in (
+            "", ".local", ".local/share", ".local/state")])
+        # Every other mount there lands inside an entry bound live, once the snapshot is read-only: the runtime
+        # tree too, though its name begins with the control path's.
+        self.assertIn(str(runtime), pairs(arguments, "--ro-bind-try"))
+        for path in (runtime, home, folder):
             self.assertLess(snapshot, arguments.index(str(path)))
-            self.assertIn(str(path), arguments[readonly + 6:])
-        # Not there to mount over: an empty directory in the snapshot, and no name at all.
-        self.assertEqual(arguments[arguments.index(str(account / ".ssh")) - 1], "--dir")
-        self.assertNotIn(str(account / ".ssh"), arguments[readonly:])
+            self.assertIn(str(path), arguments[readonly + 8:])
+        # Not there to mount over: an empty directory in the snapshot, whether or not it exists, and no name at all.
+        for path in (account / ".ssh", state):
+            self.assertEqual(arguments[arguments.index(str(path)) - 1], "--dir")
+            self.assertNotIn(str(path), arguments[readonly:])
         self.assertNotIn(str(account / ".netrc"), arguments)
 
     def test_a_protected_name_that_is_a_link_cannot_be_held_in_place(self):

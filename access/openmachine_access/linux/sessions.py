@@ -175,12 +175,13 @@ def _start_instance(bubblewrap: Path, scope: "rules.Scope | None", state: Path, 
                     raise Fault("scope_unsupported", f"{path} cannot be created to protect it. Make the folder "
                                 "writable, or change it in the Console.", effect="known_no_effect") from error
             account = rules.account_home()
-            hidden = [*sandbox.read_denials(account), *rules.control_paths(state), state, *others]
+            hidden = [*sandbox.read_denials(account), *others]
             # A routing folder is mounted only if it is there when the instance starts.
             routes = {name: Path(os.path.realpath(path)) for name, path in sessions.ROUTES.items()}
             routes = {name: path for name, path in routes.items() if path.is_dir()}
-            arguments = sandbox.arguments(account=account, home=home, roots=roots, hidden=hidden, private=private,
-                                          client=client, routing=list(routes.values()))
+            arguments = sandbox.arguments(account=account, home=home, roots=roots, hidden=hidden,
+                                          control=list(rules.control_names(state)), private=private, client=client,
+                                          routing=list(routes.values()))
             instance, release = _start_spawner(
                 [str(bubblewrap), *arguments, "--", sys.executable, "-I", "-c", SPAWNER], private)
             instance["routes"] = sorted(routes)

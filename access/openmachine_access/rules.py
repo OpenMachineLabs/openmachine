@@ -63,12 +63,16 @@ class Scope:
         return found
 
 
+def control_names(state: Path) -> tuple[Path, ...]:
+    """Core, Connector and Code host configuration and state, as their paths are spelled, links and all."""
+    return (state, DEFAULT_CONFIG.parent, DEFAULT_STATE, DEFAULT_STATE.parent / "openmachine-connector",
+            DEFAULT_STATE.parent / "openmachine-om")
+
+
 def control_paths(state: Path) -> tuple[Path, ...]:
     """Core, Connector and Code host configuration and state; denied to restricted work even inside a folder."""
-    candidates = [state, DEFAULT_CONFIG.parent, DEFAULT_STATE, DEFAULT_STATE.parent / "openmachine-connector",
-                  DEFAULT_STATE.parent / "openmachine-om"]
     found = []
-    for path in candidates:
+    for path in control_names(state):
         resolved = Path(os.path.realpath(path))
         if resolved not in found:
             found.append(resolved)
