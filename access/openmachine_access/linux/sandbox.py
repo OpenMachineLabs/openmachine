@@ -355,7 +355,8 @@ def foreign(instance: list[tuple[str, str, str]], arguments: list[str], *machine
     against the arguments. Each bind that cannot be missing is there, its source at its destination; and
     nothing is there more often than the binds, the machine's mounts below their sources and the devices
     bubblewrap puts in /dev account for. machine is the machine's mounts before and after the instance
-    started, since they change.
+    started, since they change. Only devices the machine still has afterwards are counted: one it unmounted
+    meanwhile frees its number for a filesystem the instance makes, such as a tmpfs.
     """
     binds, tried = ([(arguments[index + 1], arguments[index + 2]) for index, item in enumerate(arguments)
                      if item in kinds] for kinds in (("--bind", "--ro-bind", "--dev-bind"), ("--ro-bind-try",)))
@@ -369,7 +370,7 @@ def foreign(instance: list[tuple[str, str, str]], arguments: list[str], *machine
             below = source.rstrip("/") + "/"
             most[-1].update((point.rstrip("/") + "/" + inner[len(below):], device, root)
                             for inner, device, root in mounts if inner.startswith(below))
-    devices = {mount[1] for mounts in machine for mount in mounts}
+    devices = {mount[1] for mount in machine[-1]}
     found = collections.Counter(mount for mount in instance if mount[1] in devices)
     return sorted({mount[0] for mount, count in found.items() if count > max(expected[mount] for expected in most)}
                   | {mount[0] for expected in asked for mount in expected

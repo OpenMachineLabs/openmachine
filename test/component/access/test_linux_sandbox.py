@@ -347,6 +347,10 @@ class SandboxArgumentTests(unittest.TestCase):
         usb = ("/media/usb", "8:9", "/")
         self.assertEqual(sandbox.foreign([*instance, usb], arguments, machine, [*machine, usb]), [])
         self.assertEqual(sandbox.foreign([*instance, usb], arguments, [*machine, usb], machine), [])
+        # A filesystem the instance made may reuse the number of one the machine unmounted meanwhile.
+        reused = [*arguments, "--tmpfs", "/home/dev/.ssh"]
+        self.assertEqual(sandbox.foreign([*instance, ("/home/dev/.ssh", "0:77", "/")], reused,
+                                         [*machine, ("/run/user/1000", "0:77", "/")], machine), [])
         # A directory swapped for a link while bubblewrap mounted. The mount holds the link's target at the
         # folder's path, or the folder at the target's, or, through a relative link, the target at its own
         # path, over what hid it: also when the target is one of the machine's mounts, there once already.
