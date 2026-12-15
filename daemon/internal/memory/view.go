@@ -260,12 +260,8 @@ func (l link) file(style string) []span {
 	return []span{{"● ", fg(hue(l.doc))}, {label(l.doc), style}}
 }
 
-var (
-	// kinds are the folders view shows under a project: experiments are records on disk, shown apart.
-	kinds = []string{"knowledge", "experiments", "records", "events"}
-	// backName says what a file is to one that names it under a key.
-	backName = map[string]string{"evidence": "evidence for", "replaces": "replaced by", "supersedes": "superseded by", "baseline": "baseline of", "target": "event", "by": "named by", "archives": "undone by"}
-)
+// kinds are the folders view shows under a project: experiments are records on disk, shown apart.
+var kinds = []string{"knowledge", "experiments", "records", "events"}
 
 // newShelf reads the store under root, and works out what view shows of it.
 func newShelf(root string) shelf {
@@ -295,9 +291,10 @@ func newShelf(root string) shelf {
 	}
 	// [since] is a property only when a file has it. Bare since: is always a filter.
 	v.isKey["since"] = true
-	v.table, v.many = s.table()
-	v.in, v.member = s.grouped(), map[string]*doc{}
-	for _, m := range s.memberships() {
+	in, current := s.grouped()
+	v.table, v.many = groupTable(s.projects(), in, current)
+	v.in, v.member = in, map[string]*doc{}
+	for _, m := range current {
 		v.member[m.domain] = m
 	}
 	slices.Sort(v.keyList)
