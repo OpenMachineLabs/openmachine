@@ -1,21 +1,15 @@
 package skills
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
-	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
 )
 
@@ -26,81 +20,8 @@ const (
 	sourcesKey  = "openmachine-sources"
 )
 
-// drafts is where a draft waits for the person's answer, and where what they turned down is
-// recorded. A draft is never in the store or in the lock.
-func (s *store) drafts() string { return filepath.Join(s.base, "drafts") }
-
-// errDrafts is a drafts folder this command cannot write, as in a Read only session.
-var errDrafts = &refusal{text: "cannot write ~/.openmachine/drafts here"}
-
-// errMoved is save finding that another command changed what waits since its draft was
-// checked: the command reads again and decides again.
-var errMoved = errors.New("the drafts changed")
-
 // noCandidate refuses a draft nothing proposes.
 func noCandidate(why string) *refusal { return &refusal{text: "no candidate yet: " + why} }
-
-// A waiting is a draft's draft.json: the skill it updates, whether the person asked for it
-// and from which records, why it changes that skill, and when its 14 days began.
-type waiting struct {
-	Update *string  `json:"update"`
-	Asked  bool     `json:"asked"`
-	From   []string `json:"from"`
-	Reason string   `json:"reason"`
-	At     string   `json:"at"`
-}
-
-// A draft is a skill written from memory that waits in drafts/<name>: its SKILL.md with the
-// keys om set, and its draft.json.
-type draft struct {
-	name string
-	text []byte
-	waiting
-	workloads []string // the workloads its SKILL.md names
-	broken    string   // why it cannot be read, or ""
-}
-
-// saved reads the draft saved as name, nil when there is none.
-func (s *store) saved(name string) *draft {
-	dir := filepath.Join(s.drafts(), name)
-	data, err := os.ReadFile(filepath.Join(dir, "draft.json"))
-	if !named(name) || !isDir(dir) || errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	d := &draft{name: name}
-	if err != nil || json.Unmarshal(data, &d.waiting) != nil {
-		d.broken = "its draft.json cannot be read"
-	} else if _, err := time.Parse(time.RFC3339, d.At); err != nil {
-		d.broken = "its draft.json says no time it was saved"
-	}
-	if d.text, err = readLimited(filepath.Join(dir, skillFile), maxFile); err != nil {
-		d.broken = "its SKILL.md cannot be read"
-	} else if f, wrong := frontMatter(d.text); wrong == "" {
-		d.workloads = listed(f.metadata[workloadKey])
-	}
-	return d
-}
-
-// pending is the draft that waits, nil when none does: one waits at a time.
-func (s *store) pending() *draft {
-	entries, _ := os.ReadDir(s.drafts())
-	for _, e := range entries {
-		if d := s.saved(e.Name()); d != nil {
-			return d
-		}
-	}
-	return nil
-}
-
-// moved reports whether what waits is no longer what a command read: seen, the draft that
-// waited then, or with nil none.
-func (s *store) moved(seen *draft) bool {
-	if seen == nil {
-		return s.pending() != nil
-	}
-	now := s.saved(seen.name)
-	return now == nil || now.broken != seen.broken || !bytes.Equal(now.text, seen.text) || !reflect.DeepEqual(now.waiting, seen.waiting)
-}
 
 // target is what d would make: a new version of a skill, else a skill for a workload, the
 // first it names.
@@ -128,69 +49,6 @@ func (d *draft) expired(now time.Time) (time.Time, bool) {
 		return at, false
 	}
 	return at.Add(memory.DraftWait), !now.Before(at.Add(memory.DraftWait))
-}
-
-// A rejection is one entry of drafts/rejected.json: a draft, a candidate or a skill from
-// memory the person turned down.
-type rejection struct {
-	Workload string `json:"workload,omitempty"`
-	Skill    string `json:"skill,omitempty"`
-	Name     string `json:"name"`
-	Reason   string `json:"reason"`
-	Author   string `json:"author"`
-	At       string `json:"at"`
-}
-
-// rejections reads drafts/rejected.json, and reports whether it could: a missing one is empty.
-func (s *store) rejections() ([]rejection, bool) {
-	data, err := os.ReadFile(filepath.Join(s.drafts(), "rejected.json"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, true
-	}
-	var all []rejection
-	if err != nil || json.Unmarshal(data, &all) != nil {
-		return nil, false
-	}
-	for _, r := range all {
-		if _, err := time.Parse(time.RFC3339, r.At); err != nil {
-			return nil, false
-		}
-	}
-	return all, true
-}
-
-// drafting runs change with the drafts folder made and its writers' lock held.
-func (s *store) drafting(change func() error) error {
-	if err := os.MkdirAll(s.drafts(), 0o700); err != nil {
-		return errDrafts
-	}
-	release, err := exclusive(filepath.Join(s.drafts(), ".lck"))
-	if err != nil {
-		return errDrafts
-	}
-	defer release()
-	return change()
-}
-
-// turnDown records rejections and deletes the draft gone, if any. It writes only drafts/.
-func (s *store) turnDown(gone *draft, rejected ...rejection) error {
-	return s.drafting(func() error {
-		if gone != nil && s.moved(gone) {
-			return &refusal{name: gone.name, text: "the draft " + gone.name + " changed meanwhile: ~/.openmachine/drafts is left as it was"}
-		}
-		all, ok := s.rejections()
-		if !ok {
-			return &refusal{text: "~/.openmachine/drafts/rejected.json cannot be read; nothing was changed"}
-		}
-		data, _ := json.MarshalIndent(append(all, rejected...), "", "  ")
-		if err := writeWhole(filepath.Join(s.drafts(), "rejected.json"), append(data, '\n')); err != nil {
-			return errDrafts
-		}
-		if gone != nil && os.RemoveAll(filepath.Join(s.drafts(), gone.name)) != nil {
-			return errDrafts
-		}
-		return nil
-	})
 }
 
 // listed are the values of a metadata key that holds a list with commas.
@@ -246,7 +104,9 @@ func (s *store) grown(l *lock, now time.Time) memory.Grown {
 		at, _ := time.Parse(time.RFC3339, r.At)
 		g.Rejected = append(g.Rejected, memory.Rejection{Workload: r.Workload, Skill: r.Skill, At: at})
 	}
-	if d := s.pending(); d != nil {
+	if d, err := s.pending(); err != nil {
+		g.Unread = true
+	} else if d != nil {
 		if end, over := d.expired(now); over {
 			workload, skill := d.target()
 			g.Rejected = append(g.Rejected, memory.Rejection{Workload: workload, Skill: skill, At: end})
@@ -260,8 +120,8 @@ func (s *store) grown(l *lock, now time.Time) memory.Grown {
 // expire records a draft unanswered for 14 days as rejected, and deletes it. Where it
 // cannot write, as in a restricted session, the draft stays and brief still counts it so.
 func (c *command) expire() {
-	d := c.pending()
-	if d == nil || d.broken != "" {
+	d, err := c.pending()
+	if err != nil || d == nil || d.broken != "" {
 		return
 	}
 	end, over := d.expired(c.sys.Now())
@@ -619,7 +479,10 @@ func (c *command) draft(path string, workloads []string, update, reason string, 
 	var d draft
 	var m *measured
 	for {
-		prior := c.pending()
+		prior, err := c.pending()
+		if err != nil {
+			return err
+		}
 		if prior != nil && !prior.same(workload, update, name) {
 			return &refusal{name: prior.name, text: "the draft " + prior.name + " waits: approve or reject it first"}
 		}
@@ -650,35 +513,6 @@ func (c *command) draft(path string, workloads []string, update, reason string, 
 		plural(m.lines, "line"), plural(m.steps, "step"), plural(m.pitfalls, "pitfall"))
 	c.question(&d, m)
 	return nil
-}
-
-// save writes d as drafts/<name>, whole, in place of the draft it replaces: the one that
-// waited when d was checked, nil for none. Where what waits has changed since, it writes
-// nothing and returns errMoved.
-func (c *command) save(d *draft, replaced *draft) error {
-	return c.drafting(func() error {
-		if c.moved(replaced) {
-			return errMoved
-		}
-		temporary := filepath.Join(c.drafts(), "."+d.name+"."+random()+".tmp")
-		if err := os.Mkdir(temporary, 0o700); err != nil {
-			return errDrafts
-		}
-		defer os.RemoveAll(temporary)
-		record, _ := json.MarshalIndent(d.waiting, "", "  ")
-		if os.WriteFile(filepath.Join(temporary, skillFile), d.text, 0o600) != nil || os.WriteFile(filepath.Join(temporary, "draft.json"), append(record, '\n'), 0o600) != nil {
-			return errDrafts
-		}
-		for _, old := range []*draft{replaced, d} {
-			if old != nil && os.RemoveAll(filepath.Join(c.drafts(), old.name)) != nil {
-				return errDrafts
-			}
-		}
-		if fsys.Rename(temporary, filepath.Join(c.drafts(), d.name)) != nil {
-			return errDrafts
-		}
-		return nil
-	})
 }
 
 // remarks prints what the person turned down before for what d would make, and what of d is
@@ -741,9 +575,11 @@ func (c *command) approve(name, version, author string) error {
 	if err := c.writable(); err != nil {
 		return err
 	}
-	d := c.saved(name)
+	d, err := c.pending()
 	switch {
-	case d == nil:
+	case err != nil:
+		return err
+	case d == nil || d.name != name:
 		return &refusal{name: name, text: "no draft waits as " + shown(name)}
 	case d.broken != "":
 		return &refusal{name: name, text: "the draft " + name + " cannot be used: " + d.broken + ". Save it again with draft, or reject it"}
@@ -769,15 +605,7 @@ func (c *command) approve(name, version, author string) error {
 	if err != nil {
 		return err
 	}
-	// A draft saved since approve read this one is a new question: it stays.
-	err = c.drafting(func() error {
-		if c.moved(d) {
-			return nil
-		} else if os.RemoveAll(filepath.Join(c.drafts(), name)) != nil {
-			return errDrafts
-		}
-		return nil
-	})
+	err = c.clearDraft(d)
 	c.outcome("installed", name, report)
 	failed := c.complain(report)
 	if err != nil {
@@ -796,15 +624,19 @@ func (c *command) reject(name, workload, author, reason string) error {
 		return err
 	}
 	turned := rejection{Workload: workload, Name: name, Reason: reason, Author: author, At: stamp(c.sys.Now())}
+	d, err := c.pending()
+	if err != nil {
+		return err
+	}
 	var gone *draft
 	if workload != "" {
 		if !memory.WorkloadName(workload) {
 			return &refusal{text: "workload " + shown(workload) + " must be 1 to 64 of a-z, 0-9, _ and -"}
 		}
-		if d := c.pending(); d != nil && d.same(workload, "", "") {
+		if d != nil && d.same(workload, "", "") {
 			gone, turned.Name = d, d.name
 		}
-	} else if d := c.saved(name); d != nil {
+	} else if d != nil && d.name == name {
 		gone = d
 		turned.Workload, turned.Skill = d.target()
 	} else if e := l.Skills[key(name)]; e != nil && e.Digest != nil && e.Source.Type == "promoted" {
