@@ -577,6 +577,15 @@ func (m *skMachine) added(name, body string) string {
 	return m.digest(name)
 }
 
+// A machine can be idle until the next poll notices a command's change.
+func (m *skMachine) waitForReport(name, version string) {
+	m.t.Helper()
+	m.n.until(m.id+" to report "+name+"@"+version, func() bool {
+		e := m.n.cloud.last(m.id, name)
+		return e != nil && e.Digest != nil && *e.Digest == version
+	})
+}
+
 // TestSkillsReachAnotherMachine is acceptance 1: a skill added on A is offered; once B is
 // wanted, B fetches it from A, checks and links it, and A's records hold the fetch.
 func TestSkillsReachAnotherMachine(t *testing.T) {
@@ -584,6 +593,7 @@ func TestSkillsReachAnotherMachine(t *testing.T) {
 	n := skNetwork(t)
 	a, b := n.a, n.add("dev_2")
 	version := a.added("pdf", "# PDF\n")
+	a.waitForReport("pdf", version)
 	n.settle()
 
 	s := n.cloud.skill("pdf")

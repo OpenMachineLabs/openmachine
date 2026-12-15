@@ -25,6 +25,7 @@ func TestSkillsSyncFromMemory(t *testing.T) {
 		g.draft(text, args...)
 		digest := "sha256:" + growID(g.read(".openmachine/drafts/ios-release/SKILL.md"))
 		g.ok("", "approve", "ios-release", "--version", short(digest), "--author", "bella")
+		a.waitForReport("ios-release", digest)
 		n.settle()
 		return digest
 	}

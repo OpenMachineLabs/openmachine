@@ -979,6 +979,11 @@ To run the Go tests in CI's parallel groups, use
 On Windows, run `bash scripts/test_om.sh om`, `bash scripts/test_om.sh memory`, and
 `bash scripts/test_om.sh skills` in Git Bash.
 
+The [Linux integration job](../.github/workflows/device.yml) also runs the
+SSH, real client and selected sync tests under `-race`. To include the real
+Hugging Face clients locally, set `OM_HUGGINGFACE_PYTHON` to a Python with
+the job's four packages installed. The clients use local test servers.
+
 The session tests run two daemons over the Headscale and DERP of the
 [network proof](../connector/README.md#test); without `OM_HEADSCALE` and
 `OM_DERPER` they are skipped. On Windows, run `go test` elevated in Git Bash

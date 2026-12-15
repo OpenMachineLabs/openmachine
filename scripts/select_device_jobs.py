@@ -38,7 +38,9 @@ def jobs_for(path: str) -> set[str]:
         return {"python", "identity"}
     if path in {"scripts/install.sh", "test/headless/test_install_script.py"}:
         return {"python"}
-    if path == "scripts/install.ps1" or path.startswith(".github/actions/tailnet/"):
+    if path.startswith(".github/actions/tailnet/"):
+        return {"go", "om"}
+    if path == "scripts/install.ps1":
         return {"om"}
     if path in {"test/headless/test_windows_build.py", "scripts/build_runtime_payload.py", "scripts/build_bash.py"}:
         return {"package"}
