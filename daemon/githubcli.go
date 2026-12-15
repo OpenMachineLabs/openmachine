@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
+
 	"golang.org/x/term"
 )
 
@@ -181,7 +183,7 @@ func readProof(dir, capability string) (string, bool) {
 	if !filepath.IsAbs(dir) || !proofValue.MatchString(capability) {
 		return "", false
 	}
-	f, err := openFile(filepath.Join(dir, capability), os.O_RDONLY, 0)
+	f, err := state.OpenFile(filepath.Join(dir, capability), os.O_RDONLY, 0)
 	if err != nil {
 		return "", false
 	}

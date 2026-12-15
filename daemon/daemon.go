@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
+
 	"github.com/OpenMachineLabs/openmachine/connector"
 	"golang.org/x/crypto/ssh"
 )
@@ -28,8 +30,8 @@ func StateDir(home string) string { return filepath.Join(home, ".local/state/ope
 // local ProxyCommands.
 type daemon struct {
 	id        *Identity
-	state     *state // shared by every device of this computer
-	device    *state // this device's own
+	state     *state.Store // shared by every device of this computer
+	device    *state.Store // this device's own
 	core      Core
 	user      string
 	signer    ssh.Signer
@@ -68,15 +70,15 @@ func Run(ctx context.Context, core Core) error {
 	}
 	// The state is taken before the wait for a sign-in: its lock says a daemon
 	// runs, and a second one never waits beside it.
-	st, err := openState(StateDir(core.Home))
-	if errors.Is(err, errRecovery) {
+	st, err := state.Open(StateDir(core.Home))
+	if errors.Is(err, state.ErrRecovery) {
 		log.Print(err)
 		<-ctx.Done()
 		return nil
 	} else if err != nil {
 		return err
 	}
-	defer st.lock.Close() // so the state can be taken again, or removed on Windows
+	defer st.Close() // so the state can be taken again, or removed on Windows
 	dir := filepath.Join(core.Home, ".local/state/openmachine-connector")
 	id, err := ReadIdentity(dir)
 	if err != nil {
@@ -100,14 +102,14 @@ func Run(ctx context.Context, core Core) error {
 		}
 	}()
 	err = run(ctx, core, id, st)
-	if errors.Is(err, errRecovery) {
+	if errors.Is(err, state.ErrRecovery) {
 		log.Print(err)
 		<-ctx.Done()
 	}
 	if errors.Is(context.Cause(ctx), ErrDeviceChanged) {
 		return ErrDeviceChanged
 	}
-	if errors.Is(err, errRecovery) {
+	if errors.Is(err, state.ErrRecovery) {
 		return nil
 	}
 	return err
@@ -116,7 +118,7 @@ func Run(ctx context.Context, core Core) error {
 // ErrDeviceChanged ends a daemon whose computer a sign-in moved to another device.
 var ErrDeviceChanged = errors.New("native: this computer moved to another device")
 
-func run(ctx context.Context, core Core, id *Identity, st *state) error {
+func run(ctx context.Context, core Core, id *Identity, st *state.Store) error {
 	u, err := user.Current()
 	if err != nil {
 		return err
@@ -129,23 +131,23 @@ func run(ctx context.Context, core Core, id *Identity, st *state) error {
 	if runtime.GOOS == "windows" {
 		name = core.Login // Windows names the account DOMAIN\name
 	}
-	own, err := st.device(id.DeviceID, id.stored)
+	own, err := st.Device(id.DeviceID, id.stored)
 	if err != nil {
 		return err
 	}
 	var e enrollment
-	if err := own.readJSON("enrollment.json", maxState, &e); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("%w: the enrollment record is unreadable: %v", errRecovery, err)
+	if err := own.ReadJSON("enrollment.json", state.MaxSize, &e); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%w: the enrollment record is unreadable: %v", state.ErrRecovery, err)
 	}
 	if e.DeviceID != "" && (e.DeviceID != id.DeviceID || e.Origin != id.Origin) {
-		return fmt.Errorf("%w: this Code state belongs to another registration", errRecovery)
+		return fmt.Errorf("%w: this Code state belongs to another registration", state.ErrRecovery)
 	}
 	e.DeviceID, e.Origin = id.DeviceID, id.Origin
-	signer, err := own.hostKey(e.Host)
+	signer, err := own.HostKey(e.Host)
 	if err != nil {
 		return err
 	}
-	d := &daemon{id: id, state: st, device: own, core: core, user: name, signer: signer, log: OpenLog(own.path("log"), id.DeviceID, id.Key),
+	d := &daemon{id: id, state: st, device: own, core: core, user: name, signer: signer, log: OpenLog(own.Path("log"), id.DeviceID, id.Key),
 		netlog: newNetLog(core.Home), conns: map[*conn]struct{}{}, streams: map[*connector.Conn]struct{}{}, lifetimes: map[binding]*lifetime{}}
 	defer d.log.Stop()
 	ctx, cancel := context.WithCancel(ctx)
@@ -194,5 +196,3 @@ func run(ctx context.Context, core Core, id *Identity, st *state) error {
 	go d.watchMachine(ctx)
 	return d.serveNetwork(ctx, &e)
 }
-
-var errRecovery = errors.New("native: recovery is required")

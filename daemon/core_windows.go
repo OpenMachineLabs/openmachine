@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"unsafe"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
+
 	"golang.org/x/sys/windows"
 )
 
@@ -186,7 +188,7 @@ func controlPipe() (*os.File, windows.Handle, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	name, _ := windows.UTF16PtrFromString(`\\.\pipe\openmachine-core-` + random())
+	name, _ := windows.UTF16PtrFromString(`\\.\pipe\openmachine-core-` + state.RandomID())
 	server, err := windows.CreateNamedPipe(name, windows.PIPE_ACCESS_DUPLEX|windows.FILE_FLAG_OVERLAPPED|windows.FILE_FLAG_FIRST_PIPE_INSTANCE,
 		windows.PIPE_TYPE_BYTE|windows.PIPE_REJECT_REMOTE_CLIENTS, 1, 4096, 4096, 0, sa)
 	if err != nil {

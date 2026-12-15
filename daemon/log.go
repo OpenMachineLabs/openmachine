@@ -4,9 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +19,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 
 	shapes "github.com/OpenMachineLabs/openmachine/daemon/internal/secret"
 )
@@ -203,14 +203,14 @@ func (l *Log) open() (err error) {
 			l.file, l.files, l.total = nil, nil, 0
 		}
 	}()
-	if err := logDir(l.dir); err != nil {
+	if err := state.LogDir(l.dir); err != nil {
 		return err
 	}
-	st := &state{Dir: l.dir}
+	st := &state.Store{Dir: l.dir}
 	var q struct {
 		Queue string `json:"queue"`
 	}
-	if err := st.readJSON("queue.json", maxState, &q); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := st.ReadJSON("queue.json", state.MaxSize, &q); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	entries, err := os.ReadDir(l.dir)
@@ -228,8 +228,8 @@ func (l *Log) open() (err error) {
 	// A queue with no file left no longer knows its next place, and Cloud
 	// skips a place it has taken: a new queue, which Cloud records.
 	if slices.Sort(l.files); q.Queue == "" || len(l.files) == 0 {
-		q.Queue, l.files = random(), []int64{1}
-		if err := st.writeJSON("queue.json", q); err != nil {
+		q.Queue, l.files = state.RandomID(), []int64{1}
+		if err := st.WriteJSON("queue.json", q); err != nil {
 			return err
 		}
 	}
@@ -241,14 +241,14 @@ func (l *Log) open() (err error) {
 		return err
 	}
 	l.size = int64(bytes.LastIndexByte(held, '\n') + 1)
-	if err := truncate(l.file, l.size); err != nil {
+	if err := state.Truncate(l.file, l.size); err != nil {
 		return err
 	}
 	l.total -= int64(len(held)) - l.size
 	l.queue, l.lines, l.confirmed = q.Queue, int64(bytes.Count(held, []byte("\n"))), l.files[0]-1
 	// One that cannot be read ends nothing, and stops nothing either.
 	var left []struct{ ID, Source string }
-	if err := st.readJSON("open.json", logQueue, &left); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := st.ReadJSON("open.json", logQueue, &left); err != nil && !errors.Is(err, os.ErrNotExist) {
 		log.Printf("native: log: open.json: %v", err)
 		left = nil
 	}
@@ -267,11 +267,11 @@ func (l *Log) open() (err error) {
 
 // create opens the queue's file whose first place is first, making it durably if it is new.
 func (l *Log) create(first int64) (*os.File, error) {
-	f, err := openFile(filepath.Join(l.dir, strconv.FormatInt(first, 10)), os.O_RDWR|os.O_APPEND|os.O_CREATE, 0o600)
+	f, err := state.OpenFile(filepath.Join(l.dir, strconv.FormatInt(first, 10)), os.O_RDWR|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	if err := syncDir(l.dir); err != nil {
+	if err := state.SyncDir(l.dir); err != nil {
 		f.Close()
 		return nil, err
 	}
@@ -291,13 +291,6 @@ func version() string {
 		}
 	}
 	return m.Version
-}
-
-// random returns 32 random hex digits: a queue's ID, or a connection's.
-func random() string {
-	b := make([]byte, 16)
-	rand.Read(b)
-	return hex.EncodeToString(b)
 }
 
 // append writes r to the queue, opening it first if an earlier try failed. It requires l.mu.
@@ -353,7 +346,7 @@ func (l *Log) put(r Record) (err error) {
 		err = l.file.Sync()
 	}
 	if err != nil {
-		truncate(l.file, l.size)
+		state.Truncate(l.file, l.size)
 		return err
 	}
 	l.lines, l.size, l.total = l.lines+1, l.size+n, l.total+n
@@ -381,8 +374,8 @@ func (l *Log) renew() error {
 	}
 	q := struct {
 		Queue string `json:"queue"`
-	}{random()}
-	if err := (&state{Dir: l.dir}).writeJSON("queue.json", q); err != nil {
+	}{state.RandomID()}
+	if err := (&state.Store{Dir: l.dir}).WriteJSON("queue.json", q); err != nil {
 		return err
 	}
 	f, err := l.create(1)
@@ -476,7 +469,7 @@ func (l *Log) visit(source, app string) *Visit {
 	if i := slices.IndexFunc(l.visits, func(v *Visit) bool { return v.source == source && v.app == app }); i >= 0 {
 		return l.visits[i]
 	}
-	v := &Visit{l: l, id: "vis_" + random(), source: source, app: app, closed: time.Now(), refused: map[string]bool{}, noticed: map[string]bool{}}
+	v := &Visit{l: l, id: "vis_" + state.RandomID(), source: source, app: app, closed: time.Now(), refused: map[string]bool{}, noticed: map[string]bool{}}
 	l.visits = append(l.visits, v)
 	l.save()
 	return v
@@ -492,7 +485,7 @@ func (l *Log) save() error {
 	for _, v := range l.visits {
 		left = append(left, map[string]string{"id": v.id, "source": v.source})
 	}
-	err := (&state{Dir: l.dir}).writeJSON("open.json", left)
+	err := (&state.Store{Dir: l.dir}).WriteJSON("open.json", left)
 	if err != nil {
 		log.Printf("native: log: %v", err)
 	}

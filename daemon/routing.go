@@ -129,7 +129,7 @@ func (d *daemon) route(ctx context.Context, caps coreCapabilities) {
 		log.Printf("native: GitHub broker: %v", err)
 		return
 	}
-	b, err := NewBroker(d.id.Origin, d.id.DeviceID, d.id.Key, CloudClient, d.state.path("github-proofs"), d.state.path(GitHubRouting))
+	b, err := NewBroker(d.id.Origin, d.id.DeviceID, d.id.Key, CloudClient, d.state.Path("github-proofs"), d.state.Path(GitHubRouting))
 	if err != nil {
 		log.Printf("native: GitHub broker: %v", err)
 		return
@@ -148,8 +148,8 @@ var HubRetry = time.Minute
 // while the Hub does not answer it on Windows, the next HubRetry.
 func (d *daemon) startHuggingFace(ctx context.Context) {
 	for {
-		hf, err := newHuggingFace(ctx, d.id.api(), d.device.Dir, d.state.path("huggingface-routing"),
-			d.state.path("huggingface-proofs"), d.passBinding)
+		hf, err := newHuggingFace(ctx, d.id.api(), d.device.Dir, d.state.Path("huggingface-routing"),
+			d.state.Path("huggingface-proofs"), d.passBinding)
 		if err != nil {
 			log.Printf("native: Hugging Face broker: %v", err)
 			if errors.Is(err, errNoHub) {

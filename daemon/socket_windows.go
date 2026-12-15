@@ -7,6 +7,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
+
 	"github.com/tailscale/go-winio"
 	"golang.org/x/sys/windows"
 )
@@ -23,10 +25,10 @@ func (d *daemon) listenProxy() (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	name := `\\.\pipe\openmachine-om-` + random()
+	name := `\\.\pipe\openmachine-om-` + state.RandomID()
 	ln, err := winio.ListenPipe(name, &winio.PipeConfig{SecurityDescriptor: "O:BA" + sddl, MessageMode: true})
 	if err == nil {
-		if err = d.state.write("pipe", []byte(name)); err != nil {
+		if err = d.state.Write("pipe", []byte(name)); err != nil {
 			ln.Close()
 		}
 	}
@@ -40,7 +42,7 @@ func sameUser(net.Conn) bool { return true }
 // pipe its state names, when Administrators or SYSTEM own that pipe, as
 // the elevated daemon's are.
 func dialDaemon(dir string) (daemonConn, error) {
-	name, err := (&state{Dir: dir}).read("pipe", 64)
+	name, err := state.ReadPrivate(dir, "pipe", 64)
 	if err != nil || !pipeName.Match(name) {
 		return nil, errors.New("the Open Machine Code service is not running on this computer")
 	}

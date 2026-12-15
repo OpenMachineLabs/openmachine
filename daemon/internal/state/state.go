@@ -1,14 +1,17 @@
-package daemon
+// Package state owns the daemon lock, private files and device identity on disk.
+package state
 
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"time"
 
@@ -16,21 +19,30 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// state is private Code state: this computer's daemon socket and SSH
+var ErrRecovery = errors.New("native: recovery is required")
+
+const MaxSize = 65536
+
+// MaxLifetimes bounds lifetimes.json, about 10,000 lifetimes.
+const MaxLifetimes = 4 << 20
+
+var machineID = regexp.MustCompile(`^[0-9a-f]{32}$`) // a hardware ID on Linux and Windows
+
+// Store holds private Code state: this computer's daemon socket and SSH
 // configuration, and under devices/ each device's own.
-type state struct {
+type Store struct {
 	Dir  string
 	lock *os.File // held while this process owns the state
 }
 
-// openState opens dir, creating it owner-only if missing, and takes it for
+// Open opens dir, creating it owner-only if missing, and takes it for
 // this process: another daemon on the same state is refused. On Unix the lock
 // file holds the owner's process ID, for om to end it.
-func openState(dir string) (*state, error) {
+func Open(dir string) (*Store, error) {
 	if err := private(dir); err != nil {
 		return nil, err
 	}
-	lock, err := openFile(filepath.Join(dir, "daemon.lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	lock, err := OpenFile(filepath.Join(dir, "daemon.lock"), os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -46,15 +58,18 @@ func openState(dir string) (*state, error) {
 		lock.Close()
 		return nil, err
 	}
-	return &state{Dir: dir, lock: lock}, nil
+	return &Store{Dir: dir, lock: lock}, nil
 }
 
-// device returns the Code state of one device: its SSH
+// Close releases the lock taken by Open.
+func (s *Store) Close() error { return s.lock.Close() }
+
+// Device returns the Code state of one device: its SSH
 // host key, network node, enrollment and lifetimes, kept while the Connector
 // stores the device. The directories of devices it no longer stores are
 // removed first.
-func (s *state) device(id string, stored []string) (*state, error) {
-	root := s.path("devices")
+func (s *Store) Device(id string, stored []string) (*Store, error) {
+	root := s.Path("devices")
 	if err := private(root); err != nil {
 		return nil, err
 	}
@@ -73,19 +88,19 @@ func (s *state) device(id string, stored []string) (*state, error) {
 	if err := private(dir); err != nil {
 		return nil, err
 	}
-	return &state{Dir: dir}, nil
+	return &Store{Dir: dir}, nil
 }
 
-func (s *state) path(name string) string { return filepath.Join(s.Dir, name) }
+func (s *Store) Path(name string) string { return filepath.Join(s.Dir, name) }
 
-// read returns a state file of at most max bytes; a missing one is os.ErrNotExist.
-func (s *state) read(name string, max int64) ([]byte, error) { return readPrivate(s.Dir, name, max) }
+// Read returns a state file of at most max bytes; a missing one is os.ErrNotExist.
+func (s *Store) Read(name string, max int64) ([]byte, error) { return ReadPrivate(s.Dir, name, max) }
 
-// write replaces a state file atomically, owner-only.
-func (s *state) write(name string, data []byte) error { return replace(s.Dir, name, data, 0o600) }
+// Write replaces a state file atomically, owner-only.
+func (s *Store) Write(name string, data []byte) error { return Replace(s.Dir, name, data, 0o600) }
 
-// replace replaces the file name in dir atomically with data and mode perm.
-func replace(dir, name string, data []byte, perm os.FileMode) error {
+// Replace replaces the file name in dir atomically with data and mode perm.
+func Replace(dir, name string, data []byte, perm os.FileMode) error {
 	f, err := os.CreateTemp(dir, ".pending-") // owner-only until it is complete
 	if err != nil {
 		return err
@@ -105,40 +120,40 @@ func replace(dir, name string, data []byte, perm os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	return syncDir(dir)
+	return SyncDir(dir)
 }
 
-func (s *state) readJSON(name string, max int64, v any) error {
-	b, err := s.read(name, max)
+func (s *Store) ReadJSON(name string, max int64, v any) error {
+	b, err := s.Read(name, max)
 	if err != nil {
 		return err
 	}
 	return json.Unmarshal(b, v)
 }
 
-func (s *state) writeJSON(name string, v any) error {
+func (s *Store) WriteJSON(name string, v any) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	return s.write(name, append(b, '\n'))
+	return s.Write(name, append(b, '\n'))
 }
 
-// hostKey returns this device's SSH host key, generated once. Its
+// HostKey returns this device's SSH host key, generated once. Its
 // private half never leaves this state; once registered, a lost key is never
 // replaced, since that is recovery.
-func (s *state) hostKey(registered bool) (ssh.Signer, error) {
+func (s *Store) HostKey(registered bool) (ssh.Signer, error) {
 	const name = "ssh_host_ed25519_key"
-	if b, err := s.read(name, maxState); err == nil {
+	if b, err := s.Read(name, MaxSize); err == nil {
 		signer, err := ssh.ParsePrivateKey(b)
 		if err != nil {
-			return nil, fmt.Errorf("%w: the SSH host key is unreadable: %v", errRecovery, err)
+			return nil, fmt.Errorf("%w: the SSH host key is unreadable: %v", ErrRecovery, err)
 		}
 		return signer, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("%w: the SSH host key is unreadable: %v", errRecovery, err)
+		return nil, fmt.Errorf("%w: the SSH host key is unreadable: %v", ErrRecovery, err)
 	} else if registered {
-		return nil, fmt.Errorf("%w: the registered SSH host key is missing", errRecovery)
+		return nil, fmt.Errorf("%w: the registered SSH host key is missing", ErrRecovery)
 	}
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -148,18 +163,15 @@ func (s *state) hostKey(registered bool) (ssh.Signer, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.write(name, pem.EncodeToMemory(block)); err != nil {
+	if err := s.Write(name, pem.EncodeToMemory(block)); err != nil {
 		return nil, err
 	}
 	return ssh.NewSignerFromKey(key)
 }
 
-// enrollment records a device's network registration and host binding. It
-// belongs to one device of one Cloud: other ones need recovery.
-type enrollment struct {
-	DeviceID   string `json:"device_id"`
-	Origin     string `json:"origin"`
-	ControlURL string `json:"control_url,omitempty"`
-	NodeKey    string `json:"node_key,omitempty"` // set once Cloud bound the node
-	Host       bool   `json:"host_registered,omitempty"`
+// RandomID returns 32 random hex digits for queues, visits and private pipes.
+func RandomID() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	return hex.EncodeToString(b)
 }

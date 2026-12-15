@@ -7,10 +7,13 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"time"
 	"unsafe"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -174,7 +177,7 @@ func managed() bool {
 
 func readPower(dir string) (power, error) {
 	p := power{State: "off"}
-	b, err := readPrivate(dir, "power.json", maxState)
+	b, err := state.ReadPrivate(dir, "power.json", state.MaxSize)
 	if err == nil {
 		err = json.Unmarshal(b, &p)
 	}
@@ -183,7 +186,7 @@ func readPower(dir string) (power, error) {
 
 func writePower(dir string, p power) error {
 	b, _ := json.Marshal(p)
-	return replace(dir, "power.json", b, 0o600)
+	return state.Replace(dir, "power.json", b, 0o600)
 }
 
 // sleepText names a plugged-in sleep timeout.
@@ -323,4 +326,10 @@ func watchPower(ctx context.Context, dir string) error {
 		runtime.KeepAlive(params) // Windows holds its address until then
 	}()
 	return nil
+}
+
+// WriteFile replaces the file at path atomically with data, as the daemon
+// writes its state, retrying a rename Windows briefly refuses.
+func WriteFile(path string, data []byte) error {
+	return state.Replace(filepath.Dir(path), filepath.Base(path), data, 0o600)
 }

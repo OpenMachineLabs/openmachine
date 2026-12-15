@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"log"
 	"slices"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 )
 
 // nameFile is names.json in the daemon's state, which om memory reads to name machines and never
@@ -38,7 +40,7 @@ func (d *daemon) keepNames(ctx context.Context) {
 
 // writeNames writes names.json when what it would hold changed.
 func (d *daemon) writeNames() error {
-	old, _ := d.state.read("names.json", maxState)
+	old, _ := d.state.Read("names.json", state.MaxSize)
 	var n nameFile
 	if json.Unmarshal(old, &n) != nil || n.DeviceID != d.id.DeviceID || n.Hosts == nil {
 		n = nameFile{DeviceID: d.id.DeviceID, Hosts: [][]string{}}
@@ -64,5 +66,5 @@ func (d *daemon) writeNames() error {
 	if b, _ := json.Marshal(n); bytes.Equal(old, append(b, '\n')) {
 		return nil
 	}
-	return d.state.writeJSON("names.json", n)
+	return d.state.WriteJSON("names.json", n)
 }

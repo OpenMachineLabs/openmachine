@@ -14,7 +14,7 @@ const socketName = "daemon.sock"
 
 // listenProxy opens the daemon's owner-only socket for local ProxyCommands.
 func (d *daemon) listenProxy() (net.Listener, error) {
-	path := d.state.path(socketName)
+	path := d.state.Path(socketName)
 	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSocket != 0 {
 		os.Remove(path) // a previous daemon's; this one holds the state lock
 	}

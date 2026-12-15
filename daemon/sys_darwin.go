@@ -1,34 +1,13 @@
 package daemon
 
 import (
-	"context"
-	"errors"
 	"net"
 	"os"
-	"os/exec"
-	"regexp"
 	"syscall"
-	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
-
-var platformUUID = regexp.MustCompile(`"IOPlatformUUID" = "([0-9A-F-]{36})"`)
-
-// readHardwareID reads this Mac's IOPlatformUUID.
-func readHardwareID(string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "/usr/sbin/ioreg", "-rd1", "-c", "IOPlatformExpertDevice").Output()
-	if err != nil {
-		return "", err
-	}
-	if m := platformUUID.FindSubmatch(out); m != nil {
-		return string(m[1]), nil
-	}
-	return "", errors.New("no IOPlatformUUID")
-}
 
 // Terminal attributes, for setModes.
 const getTermios, setTermios, vdisable = unix.TIOCGETA, unix.TIOCSETA, 0xff

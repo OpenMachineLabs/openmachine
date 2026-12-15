@@ -9,6 +9,8 @@ import (
 	"log"
 	"os"
 	"slices"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 )
 
 // binding is the authority one piece of Code work was admitted under: its
@@ -83,9 +85,6 @@ type lifetimesFile struct {
 	Format    int         `json:"format"`
 	Lifetimes []*lifetime `json:"lifetimes"`
 }
-
-// maxLifetimes bounds lifetimes.json, about 10,000 lifetimes.
-const maxLifetimes = 4 << 20
 
 // Apply enforces l: before it returns, it closes the
 // connections l no longer permits, with their channels and forwards, and drops
@@ -241,7 +240,7 @@ func (d *daemon) saveLifetimes() error {
 	for _, lt := range d.lifetimes {
 		f.Lifetimes = append(f.Lifetimes, lt)
 	}
-	err := d.device.writeJSON("lifetimes.json", f)
+	err := d.device.WriteJSON("lifetimes.json", f)
 	if err != nil {
 		log.Printf("native: recording lifetimes: %v", err)
 	}
@@ -250,12 +249,12 @@ func (d *daemon) saveLifetimes() error {
 
 func (d *daemon) loadLifetimes() error {
 	var f lifetimesFile
-	if err := d.device.readJSON("lifetimes.json", maxLifetimes, &f); errors.Is(err, os.ErrNotExist) {
+	if err := d.device.ReadJSON("lifetimes.json", state.MaxLifetimes, &f); errors.Is(err, os.ErrNotExist) {
 		return nil
 	} else if err != nil {
-		return fmt.Errorf("%w: lifetime metadata is unreadable: %v", errRecovery, err)
+		return fmt.Errorf("%w: lifetime metadata is unreadable: %v", state.ErrRecovery, err)
 	} else if f.Format != 1 || slices.Contains(f.Lifetimes, nil) {
-		return fmt.Errorf("%w: lifetime metadata has an unknown format", errRecovery)
+		return fmt.Errorf("%w: lifetime metadata has an unknown format", state.ErrRecovery)
 	}
 	for _, lt := range f.Lifetimes {
 		d.lifetimes[lt.Binding] = lt

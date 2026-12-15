@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
+
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
 )
 
@@ -17,7 +19,7 @@ var MaxDaemonLog int64 = 1 << 20
 // agent, so why it is not connected can be read. A supervisor that keeps the
 // log, as systemd or om's shell kind does, keeps it alone.
 func LogDiscarded(dir string) {
-	if !stderrDiscarded() {
+	if !state.StderrDiscarded() {
 		return
 	}
 	log.SetOutput(&daemonLog{path: filepath.Join(dir, "daemon.log")})
@@ -46,7 +48,7 @@ func (l *daemonLog) Write(b []byte) (int, error) {
 		if !l.open() {
 			return len(b), nil
 		}
-		if !moved && truncate(l.f, 0) == nil { // no earlier file can be kept: start over, within the bound
+		if !moved && state.Truncate(l.f, 0) == nil { // no earlier file can be kept: start over, within the bound
 			l.size = 0
 		}
 	}
@@ -56,7 +58,7 @@ func (l *daemonLog) Write(b []byte) (int, error) {
 }
 
 func (l *daemonLog) open() bool {
-	f, err := openFile(l.path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	f, err := state.OpenFile(l.path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
 		return false
 	}

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net"
 	"os"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 )
 
 // Lease is the lease a page opens under: the current one, once this computer
@@ -35,11 +37,11 @@ func (d *daemon) Dial(alias string) (net.Conn, error) { return d.dialAs(alias, "
 func (d *daemon) Key() ([]byte, error) {
 	d.keyMu.Lock()
 	defer d.keyMu.Unlock()
-	key, err := d.state.read("open_key", 32)
+	key, err := d.state.Read("open_key", 32)
 	if errors.Is(err, os.ErrNotExist) {
 		key = make([]byte, 32)
 		crand.Read(key)
-		err = d.state.write("open_key", key)
+		err = d.state.Write("open_key", key)
 	}
 	return key, err
 }
@@ -48,7 +50,7 @@ func (d *daemon) Key() ([]byte, error) {
 // pages; none before the first.
 func (d *daemon) Pages() ([]Page, error) {
 	var pages []Page
-	b, err := d.state.read("pages", maxState)
+	b, err := d.state.Read("pages", state.MaxSize)
 	if errors.Is(err, os.ErrNotExist) {
 		return []Page{}, nil
 	}
@@ -62,7 +64,7 @@ func (d *daemon) Pages() ([]Page, error) {
 func (d *daemon) SavePages(pages []Page) error {
 	b, err := json.Marshal(pages)
 	if err == nil {
-		err = d.state.write("pages", b)
+		err = d.state.Write("pages", b)
 	}
 	return err
 }

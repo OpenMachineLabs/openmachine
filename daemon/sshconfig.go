@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
+
 	"golang.org/x/crypto/ssh"
 )
 
@@ -52,7 +54,7 @@ func (d *daemon) config(l Lease) error {
 	if err != nil {
 		return err
 	}
-	known := sshPath(d.core.Home, d.state.path("known_hosts"))
+	known := sshPath(d.core.Home, d.state.Path("known_hosts"))
 	for _, p := range []string{exe, d.state.Dir} {
 		if strings.ContainsAny(p, "\"\n\r") {
 			return fmt.Errorf("unsupported path %q", p)
@@ -96,10 +98,10 @@ func (d *daemon) config(l Lease) error {
 		name string
 		b    []byte
 	}{{"known_hosts", hosts.Bytes()}, {"ssh_config", config.Bytes()}} {
-		if old, err := d.state.read(f.name, maxState); err == nil && bytes.Equal(old, f.b) {
+		if old, err := d.state.Read(f.name, state.MaxSize); err == nil && bytes.Equal(old, f.b) {
 			continue
 		}
-		if err := d.state.write(f.name, f.b); err != nil {
+		if err := d.state.Write(f.name, f.b); err != nil {
 			return err
 		}
 	}
@@ -125,11 +127,11 @@ const includeRecord = "ssh_include"
 // user's regular file is an error, tried again with a later lease. Nothing is
 // checked for conflicts or ever undone.
 func Include(home, dir string) error {
-	st := &state{Dir: dir}
-	if _, err := st.read(includeRecord, 64); !errors.Is(err, os.ErrNotExist) {
+	st := &state.Store{Dir: dir}
+	if _, err := st.Read(includeRecord, 64); !errors.Is(err, os.ErrNotExist) {
 		return err // nil: done before
 	}
-	config := sshPath(home, st.path("ssh_config"))
+	config := sshPath(home, st.Path("ssh_config"))
 	// The path holds no quote or glob.
 	if strings.ContainsAny(config, "\"\\\n\r*?[") {
 		return fmt.Errorf("unsupported path %q", config)
@@ -137,7 +139,7 @@ func Include(home, dir string) error {
 	if err := prepend(filepath.Join(home, ".ssh"), "Include \""+config+"\"\n"); err != nil {
 		return err
 	}
-	return st.write(includeRecord, nil)
+	return st.Write(includeRecord, nil)
 }
 
 // prepend puts line at the top of the file config in dir, unless it is a
@@ -177,5 +179,5 @@ func prepend(dir, line string) error {
 	if bytes.Contains(old, []byte(strings.TrimSuffix(line, "\n"))) {
 		return nil // added before its record was written
 	}
-	return replace(dir, "config", append([]byte(line), old...), perm)
+	return state.Replace(dir, "config", append([]byte(line), old...), perm)
 }

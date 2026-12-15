@@ -1,6 +1,6 @@
 //go:build !windows
 
-package daemon
+package state
 
 import (
 	"errors"
@@ -24,7 +24,7 @@ func private(dir string) error {
 		return err
 	}
 	if st := fi.Sys().(*syscall.Stat_t); !fi.IsDir() || fi.Mode().Perm()&0o077 != 0 || st.Uid != uint32(os.Getuid()) {
-		return fmt.Errorf("%w: Code state %s must be an owner-only directory of this user", errRecovery, dir)
+		return fmt.Errorf("%w: Code state %s must be an owner-only directory of this user", ErrRecovery, dir)
 	}
 	return nil
 }
@@ -41,16 +41,16 @@ func ownLock(f *os.File) error {
 	return err
 }
 
-// openFile is os.OpenFile that follows no link and never waits on a FIFO.
-func openFile(path string, flag int, perm os.FileMode) (*os.File, error) {
+// OpenFile is os.OpenFile that follows no link and never waits on a FIFO.
+func OpenFile(path string, flag int, perm os.FileMode) (*os.File, error) {
 	return os.OpenFile(path, flag|unix.O_NOFOLLOW|unix.O_NONBLOCK, perm)
 }
 
-// truncate cuts f to size.
-func truncate(f *os.File, size int64) error { return f.Truncate(size) }
+// Truncate cuts f to size.
+func Truncate(f *os.File, size int64) error { return f.Truncate(size) }
 
-// syncDir makes dir's entries durable.
-func syncDir(dir string) error {
+// SyncDir makes dir's entries durable.
+func SyncDir(dir string) error {
 	d, err := os.Open(dir)
 	if err != nil {
 		return err
@@ -59,9 +59,9 @@ func syncDir(dir string) error {
 	return d.Sync()
 }
 
-// readPrivate reads a bounded, owner-only regular file from an owner-only
+// ReadPrivate reads a bounded, owner-only regular file from an owner-only
 // directory, following no link.
-func readPrivate(dir, name string, max int64) ([]byte, error) {
+func ReadPrivate(dir, name string, max int64) ([]byte, error) {
 	d, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, err
@@ -105,10 +105,10 @@ func readAt(dir int, name string, max int64, ok func(mode uint32, links uint64) 
 	return b, nil
 }
 
-// intentFile reads the intent file at path, an exact absolute path, as the
+// IntentFile reads the intent file at path, an exact absolute path, as the
 // Connector's remote_access.read_intent does: walked without following
 // links, from an owner-only parent, a single-link 0600 file.
-func intentFile(path string) ([]byte, error) {
+func IntentFile(path string) ([]byte, error) {
 	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
 	fd, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -129,9 +129,9 @@ func intentFile(path string) ([]byte, error) {
 	return readAt(fd, parts[len(parts)-1], 4096, func(mode uint32, links uint64) bool { return mode == 0o600 && links == 1 })
 }
 
-// stderrDiscarded reports whether standard error is closed or /dev/null, as
+// StderrDiscarded reports whether standard error is closed or /dev/null, as
 // launchd leaves a Mac's agent.
-func stderrDiscarded() bool {
+func StderrDiscarded() bool {
 	var stderr, null unix.Stat_t
 	if err := unix.Fstat(2, &stderr); err == nil {
 		if unix.Stat(os.DevNull, &null) != nil || stderr.Mode&unix.S_IFMT != unix.S_IFCHR || stderr.Rdev != null.Rdev {
@@ -141,8 +141,8 @@ func stderrDiscarded() bool {
 	return true
 }
 
-// nodeDir leaves the network node's folder to the connector's own check.
-func nodeDir(string) error { return nil }
+// NodeDir leaves the network node's folder to the connector's own check.
+func NodeDir(string) error { return nil }
 
-// logDir is private: an unsafe log folder leaves om running with an empty log.
-func logDir(dir string) error { return private(dir) }
+// LogDir is private: an unsafe log folder leaves om running with an empty log.
+func LogDir(dir string) error { return private(dir) }

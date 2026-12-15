@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
+
 	"github.com/OpenMachineLabs/openmachine/connector"
 )
 
@@ -40,7 +42,7 @@ func RemoveInclude(home, dir string) error {
 	}
 	line := "Include \"" + sshPath(home, filepath.Join(dir, "ssh_config")) + "\"\n"
 	if kept := bytes.Replace(b, []byte(line), nil, 1); len(kept) != len(b) {
-		if err := replace(filepath.Dir(path), "config", kept, 0o600); err != nil {
+		if err := state.Replace(filepath.Dir(path), "config", kept, 0o600); err != nil {
 			return err
 		}
 	}

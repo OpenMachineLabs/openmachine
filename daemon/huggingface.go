@@ -22,6 +22,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
+
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
 )
 
@@ -134,7 +136,7 @@ func newHuggingFace(ctx context.Context, api deviceapi.Client, device, routing, 
 		return nil, err
 	}
 	var passes passesFile
-	if b, err := readPrivate(device, "huggingface-passes.json", maxLifetimes); err == nil {
+	if b, err := state.ReadPrivate(device, "huggingface-passes.json", state.MaxLifetimes); err == nil {
 		if err := json.Unmarshal(b, &passes); err != nil || passes.Format != 1 || slices.Contains(passes.Passes, nil) {
 			return nil, errors.New("huggingface-passes.json is unreadable")
 		}
@@ -162,7 +164,7 @@ func newHuggingFace(ctx context.Context, api deviceapi.Client, device, routing, 
 // the file, or with its port taken, on a new port with a new key, kept there, and reports fresh.
 func brokerListener(device string) (net.Listener, tls.Certificate, bool, error) {
 	var f brokerFile
-	if b, err := readPrivate(device, "huggingface-broker.json", maxState); err == nil && json.Unmarshal(b, &f) == nil && f.Format == 1 && f.Port > 0 {
+	if b, err := state.ReadPrivate(device, "huggingface-broker.json", state.MaxSize); err == nil && json.Unmarshal(b, &f) == nil && f.Format == 1 && f.Port > 0 {
 		if key, err := x509.ParsePKCS8PrivateKey(f.Key); err == nil {
 			if ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(f.Port))); err == nil {
 				return ln, tls.Certificate{Certificate: [][]byte{f.Certificate}, PrivateKey: key}, false, nil
@@ -182,7 +184,7 @@ func brokerListener(device string) (net.Listener, tls.Certificate, bool, error) 
 		return nil, cert, false, err
 	}
 	b, _ := json.Marshal(brokerFile{1, ln.Addr().(*net.TCPAddr).Port, der, cert.Certificate[0]})
-	if err := replace(device, "huggingface-broker.json", b, 0o600); err != nil {
+	if err := state.Replace(device, "huggingface-broker.json", b, 0o600); err != nil {
 		ln.Close()
 		return nil, cert, false, err
 	}
@@ -199,7 +201,7 @@ func (h *HuggingFace) start(entries []*passEntry, fresh bool, roots []byte) erro
 	if err := os.MkdirAll(h.routing, 0o700); err != nil {
 		return err
 	}
-	if err := replace(h.routing, "ca.pem", roots, 0o644); err != nil {
+	if err := state.Replace(h.routing, "ca.pem", roots, 0o644); err != nil {
 		return err
 	}
 	h.mu.Lock()
@@ -237,7 +239,7 @@ func (h *HuggingFace) add(e *passEntry) {
 // save writes the entries, which needs h.mu.
 func (h *HuggingFace) save() {
 	b, _ := json.Marshal(passesFile{1, h.entries})
-	if err := replace(h.device, "huggingface-passes.json", b, 0o600); err != nil {
+	if err := state.Replace(h.device, "huggingface-passes.json", b, 0o600); err != nil {
 		log.Printf("native: keeping Hugging Face passes: %v", err)
 	}
 }
@@ -265,7 +267,7 @@ func (h *HuggingFace) proof(e *passEntry) error {
 	if fi, err := os.Lstat(filepath.Join(h.proofs, name)); err == nil && fi.Mode().IsRegular() && fi.Size() == int64(len(e.Capability)) {
 		return nil
 	}
-	return replace(h.proofs, name, []byte(e.Capability), 0o400)
+	return state.Replace(h.proofs, name, []byte(e.Capability), 0o400)
 }
 
 // Close stops the broker and waits for its Cloud calls in flight.
