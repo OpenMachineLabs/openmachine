@@ -255,6 +255,12 @@ class RepositoryChecks(unittest.TestCase):
                     self.assertEqual(workflow.count("    runs-on: ubuntu-24.04"), expected_count)
                     self.assertNotIn("runs-on: " + chr(36) + "{{", workflow)
 
+    def test_session_vector_alone_selects_the_core_parser(self):
+        with patch.object(runner, "changed_paths", return_value={"test/vectors/session.json"}):
+            plan = runner.make_plan(ROOT, "HEAD")
+        self.assertEqual(plan["tests"], ["test/unit/access/test_sessions.py"])
+        self.assertTrue(plan["runtime_required"])
+
     def test_device_runs_only_the_jobs_a_change_needs_and_fails_toward_running(self):
         everything = {*DEVICE_JOBS, *WINDOWS}
         for paths, jobs in [
@@ -297,6 +303,7 @@ class RepositoryChecks(unittest.TestCase):
             (("scripts/check_licenses.py",), {"licenses", "core"}),
             (("scripts/verify-logs.mjs",), {"verifier"}),
             (("test/vectors/logs.json",), {"go", "python", "verifier", "om", "memory", "skills", "identity"}),
+            (("test/vectors/session.json",), {"go", "python", "verifier", "om", "memory", "skills", "identity", "core"}),
             ((".github/workflows/device.yml",), everything),
             (("scripts/select_device_jobs.py",), everything),
             ((".github/actions/tailnet/action.yml",), {"go", "om"}),

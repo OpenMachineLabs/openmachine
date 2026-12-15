@@ -58,7 +58,7 @@ func proxy(args []string) int {
 }
 
 // sessions is a target and a client machine, each a daemon in this process with a HOME of its own, joined to
-// a real Headscale and DERP through a stub Cloud that leases the target Full access from the client.
+// a real Headscale and DERP through a stub Cloud.
 type sessions struct {
 	target, client string      // their HOMEs
 	core           daemon.Core // the target's
@@ -68,9 +68,12 @@ type sessions struct {
 // startSessions starts the stub Cloud on n and the target's daemon with target's Core in a new HOME, then the
 // client's in client, and returns once ssh target.om runs a command. The client runs no Core.
 func startSessions(t *testing.T, n *network, target daemon.Core, client string) *sessions {
+	return startCloud(t, n, false).start(t, target, client)
+}
+
+func (cloud *sessionCloud) start(t *testing.T, target daemon.Core, client string) *sessions {
 	h := &sessions{target: newHome(t), client: client, core: target}
 	h.core.Home = h.target
-	cloud := startCloud(t, n)
 	onHardware(t, "hardware-A", nil)
 	signIn(t, h.target, cloud.URL, "dev_target", make([]byte, ed25519.SeedSize))
 	signIn(t, h.client, cloud.URL, "dev_client", make([]byte, ed25519.SeedSize))
@@ -217,7 +220,7 @@ func runFor(t *testing.T, core daemon.Core) (stop func()) {
 }
 
 // sessionCloud answers every call the two daemons make to Cloud: it enrolls each into Headscale, records its node
-// key and SSH host, and over each Code presence leases the target Full access from the client.
+// key and SSH host, and over each Code presence leases the target to the client.
 type sessionCloud struct {
 	*httptest.Server
 	mu        sync.Mutex
@@ -225,7 +228,7 @@ type sessionCloud struct {
 	presences []*websocket.Conn      // told of each registration, so they renew
 }
 
-func startCloud(t *testing.T, n *network) *sessionCloud {
+func startCloud(t *testing.T, n *network, teamWorkspace bool) *sessionCloud {
 	c := &sessionCloud{hosts: map[string]daemon.Host{}}
 	key := n.key()
 	route := regexp.MustCompile(`^/api/devices/(dev_target|dev_client)/(challenge|network/enroll|network/bind|code/host|code)$`)
@@ -268,7 +271,7 @@ func startCloud(t *testing.T, n *network) *sessionCloud {
 			c.mu.Lock()
 			c.presences = append(c.presences, conn)
 			c.mu.Unlock()
-			c.lease(conn, m[1])
+			c.lease(conn, m[1], teamWorkspace)
 		}
 	}))
 	t.Cleanup(c.Close)
@@ -276,7 +279,13 @@ func startCloud(t *testing.T, n *network) *sessionCloud {
 }
 
 // lease answers each renewal of device's presence with its lease, until the presence ends.
-func (c *sessionCloud) lease(conn *websocket.Conn, device string) {
+func (c *sessionCloud) lease(conn *websocket.Conn, device string, teamWorkspace bool) {
+	provider, home := "github", ""
+	policy := json.RawMessage(`{"revision":1,"mode":"full_access","folders":[]}`)
+	if teamWorkspace && device == "dev_target" {
+		provider, home = "team", "0123456789abcdef0123456789abcdef"
+		policy = json.RawMessage(`{"revision":1,"mode":"workspace","folders":["/workspace/project"]}`)
+	}
 	for {
 		var m map[string]any
 		if wsjson.Read(context.Background(), conn, &m) != nil {
@@ -285,7 +294,7 @@ func (c *sessionCloud) lease(conn *websocket.Conn, device string) {
 		if m["type"] != "renew" {
 			continue
 		}
-		l := daemon.Lease{Target: &daemon.Target{GrantID: "g", GrantRevision: 1, Policy: json.RawMessage(`{"revision":1,"mode":"full_access","folders":[]}`)},
+		l := daemon.Lease{Target: &daemon.Target{GrantID: "g", GrantRevision: 1, Policy: policy},
 			Machine: &daemon.Machine{Name: strings.TrimPrefix(device, "dev_")}}
 		c.mu.Lock()
 		client, target := c.hosts["dev_client"], c.hosts["dev_target"]
@@ -294,14 +303,14 @@ func (c *sessionCloud) lease(conn *websocket.Conn, device string) {
 			l.Target.Rules = &daemon.Rules{Head: "Blocked", Commands: []daemon.CommandRule{
 				{Title: "Test rule", Match: []daemon.Pattern{{W: [][]string{{"echo"}, {"blocked"}}}}},
 			}}
-			l.Sources = []daemon.Source{{DeviceID: "dev_client", NodeKey: client.NodeKey, GrantRevision: 1}}
+			l.Sources = []daemon.Source{{DeviceID: "dev_client", NodeKey: client.NodeKey, GrantRevision: 1, Home: home}}
 		}
 		if device == "dev_client" && target.Key != "" {
 			target.DeviceID, target.Aliases = "dev_target", []string{"target"}
 			l.Hosts = []daemon.Host{target}
 		}
 		f := frame(int64(m["seq"].(float64)), fmt.Sprintf("r%d%d", len(l.Sources), len(l.Hosts)), 60000, l)
-		f["account"] = json.RawMessage(`{"login":"tester","principal_id":"acct_one"}`)
+		f["account"] = map[string]string{"login": "tester", "principal_id": "acct_one", "provider": provider}
 		f["devices"] = json.RawMessage(`[` +
 			`{"device_id":"dev_target","name":"target","mode":"full_access","alias":"target","state":"online","last_seen_at":null,"core_version":null},` +
 			`{"device_id":"dev_client","name":"client","mode":"full_access","alias":"client","state":"online","last_seen_at":null,"core_version":null}]`)
