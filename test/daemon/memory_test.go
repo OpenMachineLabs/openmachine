@@ -1915,6 +1915,17 @@ func TestMemoryBriefBound(t *testing.T) {
 		t.Errorf("with 500 decisions brief listed %d and printed\n%s", listed, rest)
 	}
 
+	// Facts about so many other machines that their line takes every byte left: the person's
+	// decisions are still named by topic, whole, with their query.
+	m = memHome(t)
+	for i := range 900 {
+		put("knowledge", fmt.Sprintf("K-20260102T000000.%06dZ-00000000", i), fmt.Sprintf("topic: \"fan\"\nclaim: \"Loud.\"\nbasis: \"user_stated\"\nmachine: \"gpu-%03d\"\n", i))
+	}
+	put("knowledge", "K-20260105T000000.000000Z-00000000", "topic: \"tabs\"\nclaim: \"Use tabs.\"\nbasis: \"user_stated\"\nproject: \"inference\"\n")
+	if out := m.ok("", "brief"); len(out) > 8192 || !strings.Contains(out, memDecided+"not listed for room: tabs (before a task one may concern: om memory query knowledge project=inference basis=user_stated topic=NAME)\n") {
+		t.Errorf("with facts about 900 other machines brief printed\n%s", out)
+	}
+
 	// A project with one decision, of each length up to one that no longer fits, and a note:
 	// listed or named, the decision leaves the second head whole, with the note under it.
 	m = memHome(t)

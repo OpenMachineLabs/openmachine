@@ -380,8 +380,8 @@ func (c *command) brief() error {
 	}
 	// The bytes are taken in this order: the last two lines, which are always there, the
 	// first, and room for the second head and the count of conclusions not listed; the
-	// room for om's other lines; the count of the person's decisions for a kind of work, then
-	// the others, with room to name those that do not fit; om's other lines, from the top, and
+	// count of the person's decisions for a kind of work and room to name those that do not
+	// fit; room for om's other lines; the other decisions; om's other lines, from the top, and
 	// the notes; then the other conclusions.
 	last := fit("Before you end a turn, keep what the person decided or prefers beyond this task or asked you to remember, and what your work found, did or ran on a GPU: "+c.self+" memory guide says how.") +
 		fit("To find more, search in your own words: "+c.self+" memory query knowledge --text WORDS, or query records for notes, runs and task notes; fewer words find more. "+c.self+" memory get ID shows one file whole.")
@@ -448,10 +448,6 @@ func (c *command) brief() error {
 	if dropped > 0 {
 		fmt.Fprintf(&own, "%s here rejected or failed (%s memory query records%s status=rejected,failed): check them before you try a similar change; one on other software or hardware may be worth trying again.\n", plural(dropped, "run"), c.self, arg)
 	}
-	// om's own lines say what only brief says, such as a skill worth drafting: their bytes are
-	// kept before the decisions, one of which that does not fit is still named by its topic.
-	ownRoom := min(left, own.Len())
-	left -= ownRoom
 	// What the person decided, where it holds here and nothing disputes it, is to follow: a
 	// group's other projects' are those projects'. One for a kind of work is only counted, for
 	// a task of that kind to read; the others are listed most general first, as each tier holds
@@ -493,12 +489,16 @@ func (c *command) brief() error {
 	longest := slices.SortedFunc(slices.Values(decided), func(a, b *doc) int { return cmp.Compare(len(b.str("topic")), len(a.str("topic"))) })
 	spare := max(min(left, len(named(longest))+1), 0)
 	left -= spare
+	// om's own lines say what only brief says, such as a skill worth drafting: their bytes are
+	// kept after the head and the line naming decisions, before the decisions themselves.
+	ownRoom := max(min(left, own.Len()), 0)
+	left -= ownRoom
 	follow, rest := listed(decided)
 	if left += spare; len(rest) > 0 {
 		unlisted += fit(named(rest))
 	}
 	if follow+unlisted == "" {
-		left = held
+		left = held - ownRoom
 	} else {
 		follow = decisions + follow + unlisted
 	}
