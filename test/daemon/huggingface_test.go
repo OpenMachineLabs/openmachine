@@ -919,10 +919,16 @@ func TestHuggingFaceDroppedDuringItsFirstCallEndsThePassCloudGives(t *testing.T)
 	c, origin := newHFCloud(t)
 	m := newHFMachine(t, origin)
 	h, _ := m.start(t)
-	release := make(chan struct{})
+	grant, end := make(chan struct{}), make(chan struct{})
+	issue := sync.OnceFunc(func() { close(grant) })
+	finish := sync.OnceFunc(func() { close(end) })
+	defer issue()
+	defer finish()
 	c.script(func(body map[string]any) (int, any) {
 		if body["end"] == nil {
-			<-release
+			<-grant
+		} else {
+			<-end
 		}
 		return c.answer(body)
 	}, nil)
@@ -933,9 +939,12 @@ func TestHuggingFaceDroppedDuringItsFirstCallEndsThePassCloudGives(t *testing.T)
 	if h.Environment("lt1", true) != nil {
 		t.Fatal("a dropped lifetime got an environment")
 	}
-	time.Sleep(300 * time.Millisecond)
-	close(release)
+	c.quiet(t, 3*daemon.EndEvery)
+	issue()
 	c.next(t, `pass {"end":"lifetime","pass":"pass-1","v":1}`)
+	// A tick while Cloud is still answering must not send a second end.
+	c.quiet(t, 3*daemon.EndEvery)
+	finish()
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		if b, _ := os.ReadFile(filepath.Join(m.device, "huggingface-passes.json")); string(b) == `{"format":1,"passes":[]}` {
 			break

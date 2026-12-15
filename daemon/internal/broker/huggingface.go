@@ -79,6 +79,7 @@ type passEntry struct {
 
 	// Under HuggingFace.mu, never kept:
 	dropped bool      // its lifetime was dropped: it waits for Cloud's answer to its end
+	ending  bool      // the end of this pass is in flight
 	known   bool      // a pass answer this run gave expires and team
 	expires time.Time // the last expires_at Cloud gave
 	team    bool      // on a team's machine: a read or write ticket is for one repository
@@ -205,7 +206,7 @@ func (h *HuggingFace) start(entries []*passEntry, fresh bool, roots []byte) erro
 			gone = append(gone, e.Lifetime)
 		} else if fresh && e.Pass != nil && e.Ended == nil {
 			h.end(e, "port")
-			h.spawn(func() { h.post("code/huggingface/pass", map[string]any{"v": 1, "pass": *e.Pass, "end": "port"}, nil) })
+			h.calls.Go(func() { h.post("code/huggingface/pass", map[string]any{"v": 1, "pass": *e.Pass, "end": "port"}, nil) })
 		}
 	}
 	h.drop(gone)
@@ -270,13 +271,6 @@ func (h *HuggingFace) Close() error {
 	return err
 }
 
-// spawn runs f, a Cloud call, unless Close began; it needs h.mu.
-func (h *HuggingFace) spawn(f func()) {
-	if !h.closed {
-		h.calls.Go(f)
-	}
-}
-
 // Changed puts every entry in doubt, allowing one more check each.
 func (h *HuggingFace) Changed() {
 	h.mu.Lock()
@@ -305,29 +299,36 @@ func (h *HuggingFace) drop(lifetimes []string) {
 		}
 		if !e.dropped {
 			e.dropped = true
-			if e.call == nil { // else its call's answer ends the pass it gives
-				pass := *e.Pass
-				h.spawn(func() { h.ending(e, pass) })
-			}
+			h.endDropped(e)
 		}
 		return false
 	})
 	h.save()
 }
 
-// ending sends the end of e's pass, and deletes e once Cloud answered it or refused it for good.
-func (h *HuggingFace) ending(e *passEntry, pass string) {
-	var ce *cloudError
-	if err := h.post("code/huggingface/pass", map[string]any{"v": 1, "pass": pass, "end": "lifetime"}, nil); err != nil && !(errors.As(err, &ce) && ce.Final()) {
-		return // sent again within EndEvery
+// endDropped starts at most one end for the dropped entry, under h.mu.
+// A pass still being issued will call endDropped when its answer arrives.
+func (h *HuggingFace) endDropped(e *passEntry) {
+	if h.closed || e.ending || e.call != nil || e.Pass == nil {
+		return
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.entries = slices.DeleteFunc(h.entries, func(o *passEntry) bool { return o == e })
-	h.save()
+	e.ending = true
+	pass := *e.Pass
+	h.calls.Go(func() {
+		err := h.post("code/huggingface/pass", map[string]any{"v": 1, "pass": pass, "end": "lifetime"}, nil)
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		e.ending = false
+		var ce *cloudError
+		if err != nil && !(errors.As(err, &ce) && ce.Final()) {
+			return // the next tick retries it
+		}
+		h.entries = slices.DeleteFunc(h.entries, func(o *passEntry) bool { return o == e })
+		h.save()
+	})
 }
 
-// retry sends every dropped lifetime's end again at each tick of t, each hour, until Close.
+// retry retries unanswered ends on each tick, skipping calls still in flight.
 func (h *HuggingFace) retry(t *time.Ticker) {
 	defer t.Stop()
 	for {
@@ -338,8 +339,8 @@ func (h *HuggingFace) retry(t *time.Ticker) {
 		}
 		h.mu.Lock()
 		for _, e := range h.entries {
-			if pass := e.Pass; e.dropped && e.call == nil && pass != nil {
-				h.spawn(func() { h.ending(e, *pass) })
+			if e.dropped {
+				h.endDropped(e)
 			}
 		}
 		h.mu.Unlock()
@@ -453,8 +454,8 @@ func (h *HuggingFace) check(e *passEntry) *passCall {
 				e.Pass = &r.Pass
 				h.save() // restart must retry the end if it gets no answer
 			}
-			if pass := e.Pass; pass != nil && e.Ended == nil && !refused {
-				h.spawn(func() { h.ending(e, *pass) })
+			if e.Pass != nil && e.Ended == nil && !refused {
+				h.endDropped(e)
 			} else {
 				h.entries = slices.DeleteFunc(h.entries, func(o *passEntry) bool { return o == e })
 				h.save()
