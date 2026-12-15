@@ -12,7 +12,7 @@ if [[ $1 == all ]]; then
   first="^Test(Memory|Install$)|$skills"
   network="^TestLog|$network"
   # These tests time arrivals at the server. Keep other groups off the runner.
-  alone='^TestSkills(DailyPass|SignedRequestsAreLimited)$'
+  alone='^TestSkills(DailyPass|SendRule|SignedRequestsAreLimited)$'
   skip="$first|$network"
 else
   args+=(-v -timeout 20m)

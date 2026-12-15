@@ -709,7 +709,7 @@ func TestSkillsOverAHundred(t *testing.T) {
 // cross: what was answered is all it keeps, so news is never lost and nothing is sent again
 // that was answered.
 func TestSkillsSendRule(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it times requests, which other tests' load delays.
 	t.Run("a cut report answered 404 is not sent again with nothing changed", func(t *testing.T) {
 		n := skNetwork(t)
 		a := n.a

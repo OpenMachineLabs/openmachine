@@ -422,7 +422,7 @@ class RepositoryChecks(unittest.TestCase):
                         self.assertEqual(matched, {name for name in names if name == "TestSessionProxy"
                                                    or name.startswith(("TestOwnProxy", "TestKeepOnline"))})
                     if suite == "all" and command == groups[-1]:
-                        self.assertEqual(matched, {"TestSkillsDailyPass", "TestSkillsSignedRequestsAreLimited"})
+                        self.assertEqual(matched, {"TestSkillsDailyPass", "TestSkillsSendRule", "TestSkillsSignedRequestsAreLimited"})
                     ran.extend(matched)
                     self.assertCountEqual(commands(suite, fail=command), groups)
             self.assertCountEqual(ran, names)
