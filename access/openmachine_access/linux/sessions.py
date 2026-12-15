@@ -7,6 +7,7 @@ import select
 import shutil
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -17,6 +18,7 @@ from openmachine_access.foundation.sanitize import Fault
 from openmachine_access.foundation.state import lease, private_directory, save_json
 
 SPAWNER = "from openmachine_access.linux import sessions; sessions._spawner()"
+MCP_PLACEHOLDER = b'{"mcpServers": {}}\n'  # Valid, so that the owner's tools read it as no servers.
 
 
 def persistent_home(key: str | None, team: bool = False) -> tuple[Path, list[Path]]:
@@ -120,10 +122,17 @@ def _end(instance: dict) -> None:
 
 
 def _remove(known: dict) -> None:
-    """Remove the recorded placeholders that are still empty. Only while no instance lives."""
+    """Remove the recorded placeholders that are still as made. Only while no instance lives."""
     for path in known["placeholders"]:
         try:
-            os.rmdir(path)
+            if Path(path).name != sandbox.MCP:
+                os.rmdir(path)
+                continue
+            descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(descriptor, "rb") as file:
+                inert = stat.S_ISREG(os.fstat(descriptor).st_mode) and file.read(len(MCP_PLACEHOLDER) + 1) == MCP_PLACEHOLDER
+            if inert:
+                os.unlink(path)
         except OSError:
             pass
     known["placeholders"] = []
@@ -131,9 +140,9 @@ def _remove(known: dict) -> None:
 
 def _start_instance(bubblewrap: Path, scope: "rules.Scope | None", state: Path, home: Path, others: list[Path],
                     private: Path) -> tuple[dict, socket.socket]:
-    """Start one instance, which serves once its release is sent a byte. Its placeholders, the empty
-    directories under the protected names that do not exist, so that none can be created later, are created
-    first and removed once no instance lives.
+    """Start one instance, which serves once its release is sent a byte. Its placeholders, an empty
+    directory under each protected name and MCP_PLACEHOLDER at .mcp.json where none exists, so that none
+    can be created later, are created first and removed once no instance lives.
 
     Instances of other lifetimes mount over the same directories, and removing one from under a mount
     frees its name there. So one record for this user holds every live instance and every placeholder.
@@ -161,14 +170,26 @@ def _start_instance(bubblewrap: Path, scope: "rules.Scope | None", state: Path, 
             known = {"instances": [], "placeholders": []}  # A missing or unreadable record removes nothing.
         if not known["instances"]:
             _remove(known)
-        placeholders = [root / name for root in roots for name in sandbox.PROTECTED if not os.path.lexists(root / name)]
+        placeholders = [root / name for root in roots for name in (*sandbox.PROTECTED, sandbox.MCP)
+                        if not os.path.lexists(root / name)]
         known["placeholders"] = list(dict.fromkeys([*known["placeholders"], *map(str, placeholders)]))
         release = None
         try:
             save_json(record, known)  # Before any exists, so that none is left unrecorded.
             for path in placeholders:
                 try:
-                    path.mkdir()
+                    if path.name != sandbox.MCP:
+                        path.mkdir()
+                        continue
+                    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+                    made = os.fstat(descriptor)
+                    try:
+                        with os.fdopen(descriptor, "wb") as file:
+                            file.write(MCP_PLACEHOLDER)
+                    except OSError:
+                        if os.path.samestat(made, os.lstat(path)):
+                            os.unlink(path)  # Not left part-written, to be held later as the owner's.
+                        raise
                 except FileExistsError:
                     pass  # Made meanwhile: held as what it is, or refused as a link.
                 except OSError as error:  # The folder's owner can restore its mode, and so can restricted work.

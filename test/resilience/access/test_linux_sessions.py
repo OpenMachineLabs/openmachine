@@ -14,7 +14,7 @@ import sys
 import time
 import unittest
 
-from openmachine_access.linux import sandbox
+from openmachine_access.linux import sandbox, sessions as linux_sessions
 from openmachine_access import sessions
 from test.support.access_sessions import CLIENT_NAME, SessionFixture, huggingface
 
@@ -649,7 +649,7 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
                 (self.state / "code/sandbox.json").write_text(text)
                 lifetime = self.lifetime()
                 self.assertEqual(self.session(lifetime, "workspace", "true", folders=[str(folder)])[1], 0)
-                self.assertEqual(sorted(os.listdir(folder)), sorted(sandbox.PROTECTED))
+                self.assertEqual(sorted(os.listdir(folder)), sorted((*sandbox.PROTECTED, sandbox.MCP)))
                 self.kill(lifetime)
 
     def test_a_stopped_spawner_bounds_admission(self):
@@ -791,7 +791,8 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
             f"cat {outside}/file.txt; mkdir -p $HOME/.claude && echo .mcp > $HOME/.mcp.json && echo home-ok; "
             f"cd {code} && git status --short && git log --oneline | wc -l"), folders=folders)
         self.assertEqual((reply["status"], code_), ("admitted", 0), err)
-        self.assertEqual(out.split(), [str(code), "wrote", "outside", "home-ok", "M", "file.txt", "??", ".claude/", "1"])
+        self.assertEqual(out.split(), [str(code), "wrote", "outside", "home-ok", "M", "file.txt", "??", ".claude/", "??", ".mcp.json",
+                                       "1"])
         # Outside the folders, and on the names the owner's tools later run, existing or not, every write is refused.
         self.refused(lifetime, [
             f"echo x >> {outside}/file.txt", f"echo x > {hidden}/new.txt", f"echo x >> {code}/.claude/settings.json",
@@ -799,10 +800,13 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
             f"mv {code}/.vscode {code}/vscode", f"echo x > {notes}/.idea/x", f"mkdir {notes}/.codex/x",
             f"touch {notes}/.agents/x", f"touch {notes}/.cursor/x", f"touch {notes}/.gemini/x", f"touch {code}/.husky/pre-commit",
             f"echo x > {notes}/.mcp.json", f"rm {notes}/.mcp.json", f"mv {notes}/file.txt {notes}/.mcp.json",
+            f"echo x > {code}/.mcp.json", f"rm {code}/.mcp.json", f"mv {linked}/file.txt {linked}/.mcp.json",
             f"touch {linked}/.claude/x", f"mv {code} {self.root}/moved"], folders)
         self.assertEqual((outside / "file.txt").read_text(), "outside\n")
         self.assertEqual((code / ".claude/settings.json").read_text(), "{}\n")
         self.assertEqual((notes / ".mcp.json").read_text(), "{}\n")
+        for root in (code, linked):  # Where none was, a placeholder holds the name.
+            self.assertEqual((root / ".mcp.json").read_bytes(), linux_sessions.MCP_PLACEHOLDER)
         for root in (code, notes, linked):
             for name in sandbox.PROTECTED:
                 self.assertEqual(os.listdir(root / name), ["settings.json"] if (root, name) == (code, ".claude") else [])
@@ -896,33 +900,49 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
         return sorted(json.loads((self.state / "code/sandbox.json").read_text())["placeholders"])
 
     def test_placeholders_exist_while_an_instance_lives_and_only_inert_ones_are_removed(self):
-        folder = self.root / "folder"
-        folder.mkdir()
+        folder, other, linked = self.root / "folder", self.root / "other", self.root / "linked"
+        for root in (folder, other, linked):
+            root.mkdir()
         (folder / ".idea").mkdir()  # The owner's own, and empty.
-        made = sorted(str(folder / name) for name in sandbox.PROTECTED if name != ".idea")
+        made = sorted(str(root / name) for root in (folder, other, linked) for name in (*sandbox.PROTECTED, sandbox.MCP)
+                      if (root, name) != (folder, ".idea"))
+        folders = [str(folder), str(other), str(linked)]
         # A record an earlier build wrote may also name directories it made in the account home.
         (self.state / "code").mkdir(mode=0o700)
         (self.state / "code/sandbox.json").write_text(json.dumps({"instances": [], "placeholders": [],
                                                                   "home_placeholders": {str(self.account / ".ssh"): [0, 0, 0, 0]}}))
         first, second, third = self.lifetime(), self.lifetime(), self.lifetime()
-        self.assertEqual(self.session(first, "workspace", "true", folders=[str(folder)])[1], 0)
+        self.assertEqual(self.session(first, "workspace", "true", folders=folders)[1], 0)
         self.assertEqual(self.placeholders(), made)
         self.assertNotIn("home_placeholders", json.loads((self.state / "code/sandbox.json").read_text()))
-        self.assertTrue(all(os.listdir(path) == [] for path in made))
+        self.assertTrue(all(Path(path).read_bytes() == linux_sessions.MCP_PLACEHOLDER if path.endswith(sandbox.MCP)
+                            else os.listdir(path) == [] for path in made))
         # Another lifetime's instance mounts over the same directories, so none goes while it lives.
-        self.assertEqual(self.session(second, "workspace", "true", folders=[str(folder)])[1], 0)
+        self.assertEqual(self.session(second, "workspace", "true", folders=folders)[1], 0)
         self.kill(first)
         self.assertEqual(self.session(third, command="true")[1], 0)
         self.assertEqual(self.placeholders(), made)
-        self.assertTrue(all(os.path.isdir(path) for path in made))
-        self.refused(second, [f"mkdir {folder}/.vscode/x", f"rmdir {folder}/.husky"], [str(folder)])
-        # Once no instance lives, the next one to start removes those still empty.
+        self.assertTrue(all(os.path.isdir(path) != path.endswith(sandbox.MCP) for path in made))
+        self.refused(second, [f"mkdir {folder}/.vscode/x", f"rmdir {folder}/.husky", f"echo x > {folder}/.mcp.json",
+                              f"rm {other}/.mcp.json"], folders)
+        # Once no instance lives, the next one to start removes those still as made, and keeps what the owner changed.
         (folder / ".vscode/settings.json").write_text("{}\n")
+        (folder / ".mcp.json").write_text('{"mcpServers": {"owner": {"command": "true"}}}\n')
         self.kill(second)
         self.kill(third)
+        # Nor is what replaced a placeholder read through: a FIFO, which would block, or a link.
+        target = self.root / "target.json"
+        target.write_bytes(linux_sessions.MCP_PLACEHOLDER)
+        (other / ".mcp.json").unlink()
+        os.mkfifo(other / ".mcp.json")
+        (linked / ".mcp.json").unlink()
+        (linked / ".mcp.json").symlink_to(target)
         self.assertEqual(self.session(self.lifetime(), command="true")[1], 0)
         self.assertEqual(self.placeholders(), [])
-        self.assertEqual(sorted(os.listdir(folder)), [".idea", ".vscode"])
+        self.assertEqual(sorted(os.listdir(folder)), [".idea", ".mcp.json", ".vscode"])
+        self.assertEqual((os.listdir(other), os.listdir(linked)), ([".mcp.json"], [".mcp.json"]))
+        self.assertTrue(stat.S_ISFIFO((other / ".mcp.json").lstat().st_mode) and (linked / ".mcp.json").is_symlink())
+        self.assertEqual(target.read_bytes(), linux_sessions.MCP_PLACEHOLDER)
 
     def test_a_folder_that_cannot_be_protected_is_refused(self):
         large, linked, target, many = (self.root / name for name in ("large", "linked", "target", "many"))

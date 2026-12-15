@@ -30,8 +30,10 @@ SYSTEM_DENIED = ("/etc/shadow", "/etc/gshadow", "/etc/sudoers", "/etc/sudoers.d"
 SYSTEM = ("/etc", "/usr", "/bin", "/sbin", "/lib*", "/boot", "/var", "/dev", "/proc", "/sys", "/run", "/tmp")
 OWN = ("/dev", "/proc", "/tmp", "/run")  # Each instance's own: nothing of the machine's there is seen.
 GPU = ("/dev/nvidia*", "/dev/dri", "/dev/kfd")
-# What the owner's tools later run outside any sandbox, at the top of a Workspace folder or worktree.
+# What the owner's tools later run outside any sandbox, at the top of a Workspace folder or worktree. A
+# live instance's mount holds each, but leaves with its name when the owner removes it or renames over it.
 PROTECTED = (".vscode", ".idea", ".claude", ".codex", ".agents", ".cursor", ".gemini", ".husky")
+MCP = ".mcp.json"  # And the one file of them; the rest are directories.
 DEPTH = 4
 MAX_ENTRIES = 100_000
 MAX_REPOSITORIES = 500  # In one folder or worktree.
@@ -300,7 +302,7 @@ def protection(roots: dict[Path, list[Path]]) -> list[str]:
     """
     pinned, readonly = set(), []
     for root, entries in roots.items():
-        readonly += [path for path in (*(root / name for name in (*PROTECTED, ".mcp.json")), *entries) if _fixed(path)]
+        readonly += [path for path in (*(root / name for name in (*PROTECTED, MCP)), *entries) if _fixed(path)]
         for entry in entries:
             pinned.update(parent for parent in entry.parents if parent != root and parent.is_relative_to(root))
     if 3 * (len(pinned) + len(readonly)) > MAX_PROTECTION:
