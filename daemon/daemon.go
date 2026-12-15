@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/local"
+
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/access"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
 
@@ -184,7 +186,7 @@ func run(ctx context.Context, core Core, id *Identity, st *state.Store) error {
 	d.memory = NewMemorySync(core.Home, id.DeviceID, syncMachine{d}, SkillsTimes{})
 	go d.memory.Run(ctx)
 	go d.keepNames(ctx)
-	sock, err := d.listenProxy()
+	sock, err := local.Listen(d.state)
 	if err != nil {
 		return err
 	}

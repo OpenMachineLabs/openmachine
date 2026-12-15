@@ -1,15 +1,16 @@
-package daemon
+package local
 
 import (
 	"bytes"
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/access"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 
@@ -25,37 +26,13 @@ var (
 	osUser  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,31}$`)
 )
 
-// writeConfig keeps the OM-owned SSH configuration and known hosts current
-// with the hosts of the lease applied last: one exact
-// block per alias, under its device's canonical HostKeyAlias, strict host
-// checking against Cloud's binding, no credentials offered or forwarded, and
-// no ControlMaster unless asked for. Blocks are
-// Match host, which OpenSSH compares lowercased, so no spelling of a .om name
-// escapes to DNS. It is included, once, from ~/.ssh/config at the first applied
-// lease that has a host, so the SSH configuration of a device with none, as a
-// team's machine, is never touched.
-func (d *daemon) writeConfig() {
-	d.configMu.Lock()
-	defer d.configMu.Unlock()
-	d.mu.Lock()
-	l := d.applied
-	d.mu.Unlock()
-	err := d.config(*l)
-	if err == nil && len(l.Hosts) > 0 {
-		err = Include(d.core.Home, d.state.Dir)
-	}
-	if err != nil {
-		log.Printf("native: SSH configuration: %v", err)
-	}
-}
+// ValidAlias reports whether a name can appear in the local SSH configuration and names file.
+func ValidAlias(name string) bool { return display.MatchString(name) }
 
-func (d *daemon) config(l Lease) error {
-	exe, err := omClient()
-	if err != nil {
-		return err
-	}
-	known := sshPath(d.core.Home, d.state.Path("known_hosts"))
-	for _, p := range []string{exe, d.state.Dir} {
+// WriteConfig writes known hosts before the configuration that refers to them.
+func WriteConfig(st *state.Store, home, exe string, targets []access.Host) error {
+	known := sshPath(home, st.Path("known_hosts"))
+	for _, p := range []string{exe, st.Dir} {
 		if strings.ContainsAny(p, "\"\n\r") {
 			return fmt.Errorf("unsupported path %q", p)
 		}
@@ -64,15 +41,15 @@ func (d *daemon) config(l Lease) error {
 	config.WriteString("# Open Machine Code hosts, generated from Cloud; do not edit.\n")
 	block := func(pattern, target, extra string) {
 		fmt.Fprintf(&config, "\nMatch host %s\n%s", pattern, extra)
-		fmt.Fprintf(&config, "  ProxyCommand %s proxy -state %s %s\n", tokens(proxyQuote(exe)), tokens(proxyQuote(d.state.Dir)), target)
+		fmt.Fprintf(&config, "  ProxyCommand %s proxy -state %s %s\n", tokens(proxyQuote(exe)), tokens(proxyQuote(st.Dir)), target)
 		fmt.Fprintf(&config, "  UserKnownHostsFile \"%s\"\n  GlobalKnownHostsFile none\n  StrictHostKeyChecking yes\n  CheckHostIP no\n  UpdateHostKeys no\n", tokens(known))
 		config.WriteString("  ForwardAgent no\n  ForwardX11 no\n  IdentityAgent none\n  PubkeyAuthentication no\n" +
 			"  PasswordAuthentication no\n  KbdInteractiveAuthentication no\n  GSSAPIAuthentication no\n" +
 			"  HostbasedAuthentication no\n  ControlMaster no\n" +
 			"  ServerAliveInterval 15\n  ServerAliveCountMax 3\n") // a vanished target is hung up, as the daemon does a source
 	}
-	listed := slices.Clone(l.Hosts)
-	slices.SortFunc(listed, func(a, b Host) int { return strings.Compare(a.DeviceID, b.DeviceID) })
+	listed := slices.Clone(targets)
+	slices.SortFunc(listed, func(a, b access.Host) int { return strings.Compare(a.DeviceID, b.DeviceID) })
 	for _, h := range listed {
 		if len(h.Aliases) == 0 || !alias.MatchString(h.Aliases[0]) || !osUser.MatchString(h.User) {
 			continue
@@ -83,7 +60,7 @@ func (d *daemon) config(l Lease) error {
 		}
 		canonical := h.Aliases[0] + ".om"
 		for _, a := range h.Aliases {
-			if display.MatchString(a) { // one exact block per alias, which the ProxyCommand names
+			if ValidAlias(a) { // one exact block per alias, which the ProxyCommand names
 				block(a+".om,"+a+".om.", a+".om", fmt.Sprintf("  User %s\n  HostKeyAlias %s\n  HostKeyAlgorithms ssh-ed25519\n", h.User, canonical))
 			}
 		}
@@ -98,12 +75,15 @@ func (d *daemon) config(l Lease) error {
 		name string
 		b    []byte
 	}{{"known_hosts", hosts.Bytes()}, {"ssh_config", config.Bytes()}} {
-		if old, err := d.state.Read(f.name, state.MaxSize); err == nil && bytes.Equal(old, f.b) {
+		if old, err := st.Read(f.name, state.MaxSize); err == nil && bytes.Equal(old, f.b) {
 			continue
 		}
-		if err := d.state.Write(f.name, f.b); err != nil {
+		if err := st.Write(f.name, f.b); err != nil {
 			return err
 		}
+	}
+	if len(targets) > 0 {
+		return Include(home, st.Dir)
 	}
 	return nil
 }

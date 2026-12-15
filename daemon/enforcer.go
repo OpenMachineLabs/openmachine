@@ -162,7 +162,7 @@ func (d *daemon) admissible(c *conn) error {
 		return refused{errors.New("this connection has ended"), "changed"}
 	}
 	if d.applied == nil || !access.Permits(d.applied, c.binding) {
-		return refused{errors.New("Code authority changed; reconnect"), "changed"}
+		return refused{errors.New(access.Reconnect), "changed"}
 	}
 	if _, err := access.ParsePolicy(d.applied.Target.Policy); err != nil {
 		return refused{err, "unavailable"}

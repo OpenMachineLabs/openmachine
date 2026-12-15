@@ -13,6 +13,8 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/local"
+
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/host"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/launch"
@@ -379,3 +381,6 @@ func ScreenStatus() (string, error) { return host.ScreenStatus() }
 
 // ParseKeys translates a chord into Windows keyboard inputs.
 func ParseKeys(name string) ([]host.KeyInput, error) { return host.ParseKeys(name) }
+
+// RemoveInclude removes om's Include line from the user's SSH configuration.
+func RemoveInclude(home, dir string) error { return local.RemoveInclude(home, dir) }

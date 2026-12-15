@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"time"
 )
 
 // Binding is the authority one piece of Code work was admitted under: its
@@ -74,3 +75,10 @@ func Allows(l *Lease, source, plugin string) bool {
 	i := slices.IndexFunc(l.Sources, func(s Source) bool { return s.DeviceID == source })
 	return i >= 0 && slices.Contains(l.Sources[i].Allow, plugin)
 }
+
+// Both SSH ends use the same handshake bound and forwarding refusals.
+const (
+	HandshakeTimeout = 20 * time.Second
+	NeedsFull        = "om: ports need Full access on this machine"
+	Reconnect        = "Code authority changed; reconnect"
+)

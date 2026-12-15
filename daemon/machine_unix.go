@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 )
@@ -27,3 +28,12 @@ func omClient() (string, error) {
 
 // Only Windows adds account proxy settings to a session.
 var sessionProxy func([]string) ([]string, string)
+
+// addStatus adds nothing to the status line's reply off Windows.
+func (d *daemon) addStatus(map[string]any) {}
+
+// answer answers no other request off Windows.
+func (d *daemon) answer(string) []byte { return nil }
+
+// watchMachine watches nothing off Windows.
+func (d *daemon) watchMachine(context.Context) {}

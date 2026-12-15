@@ -19,11 +19,10 @@ import (
 )
 
 const (
-	admitWait        = 5 * time.Second // how long a new admission waits for current authority
-	handshakeTimeout = 20 * time.Second
-	maxConns         = 64 // SSH connections per daemon
-	maxSourceConns   = 16 // of them from one source
-	maxChannels      = 32 // open sessions and forwards per connection
+	admitWait      = 5 * time.Second // how long a new admission waits for current authority
+	maxConns       = 64              // SSH connections per daemon
+	maxSourceConns = 16              // of them from one source
+	maxChannels    = 32              // open sessions and forwards per connection
 	// A peer that answers no keepalive for three intervals is gone, as after
 	// power or path loss; Cloud plays no part, so an outage never trips it.
 	keepalive = 15 * time.Second
@@ -158,7 +157,7 @@ func (d *daemon) handle(nc *connector.Conn) {
 	if err != nil {
 		return
 	}
-	nc.SetDeadline(time.Now().Add(handshakeTimeout))
+	nc.SetDeadline(time.Now().Add(access.HandshakeTimeout))
 	stream := buffered{nc, bufio.NewReaderSize(nc, 64)}
 	app, source := ReadApp(stream.r), ""
 	d.mu.Lock()
@@ -282,7 +281,7 @@ func (c *conn) admitChannel() (*admission, error) {
 		return nil, err
 	}
 	if adm.binding != c.binding {
-		return nil, refused{errors.New("Code authority changed; reconnect"), "changed"}
+		return nil, refused{errors.New(access.Reconnect), "changed"}
 	}
 	c.d.mu.Lock()
 	defer c.d.mu.Unlock()
@@ -339,7 +338,7 @@ func (c *conn) forward(nch ssh.NewChannel) {
 	if adm.policy.Mode != "full_access" { // the effective policy: the machine's mode and the source's limit
 		to.Type, to.Kind, to.Rule = "block", "forward", "access"
 		c.visit.Write(to)
-		nch.Reject(ssh.Prohibited, needsFull)
+		nch.Reject(ssh.Prohibited, access.NeedsFull)
 		return
 	}
 	if stop := adm.lease.Target.Rules.Check("direct-tcpip", "", c.d.core.Home); stop != nil {
