@@ -169,16 +169,19 @@ type Broker struct {
 	stop           func() error
 	proofs, routes string
 
-	routing  sync.Mutex // one routing file is written or removed at a time
-	mu       sync.Mutex
-	sessions map[string]*gitSession // by capability
-	ops      map[string]*operation  // by credential
-	tickets  map[ticketKey]*sharedTicket
-	waits    map[string]*waiting  // by request
-	asked    map[string]time.Time // when each request Cloud refused this broker's calls for expires, kept a minute more
-	calls    []time.Time          // Cloud wait calls begun in the last minute, oldest first
-	queued   []*waiting           // requests held for one of them
-	freed    chan struct{}        // closed when one was taken
+	routing     sync.Mutex // one routing file is written or removed at a time
+	mu          sync.Mutex
+	sessions    map[string]*gitSession // by capability
+	ops         map[string]*operation  // by credential
+	tickets     map[ticketKey]*sharedTicket
+	waitCtx     context.Context // shared waits outlive individual callers, up to Close
+	cancelWaits context.CancelFunc
+	waiters     sync.WaitGroup
+	waits       map[string]*waiting  // by request
+	asked       map[string]time.Time // when each request Cloud refused this broker's calls for expires, kept a minute more
+	calls       []time.Time          // Cloud wait calls begun in the last minute, oldest first
+	queued      []*waiting           // requests held for one of them
+	freed       chan struct{}        // closed when one was taken
 }
 
 // NewBroker starts the broker of the device registered under deviceID with key, at the Cloud origin,
@@ -215,12 +218,20 @@ func NewBroker(origin, deviceID string, key ed25519.PrivateKey, client *http.Cli
 	b := &Broker{URL: "https://" + ln.Addr().String(), Pin: pin, api: deviceapi.New(origin, deviceID, key, client), proofs: proofs,
 		routes: routes, sessions: map[string]*gitSession{}, ops: map[string]*operation{}, tickets: map[ticketKey]*sharedTicket{},
 		waits: map[string]*waiting{}, asked: map[string]time.Time{}, freed: make(chan struct{})}
+	b.waitCtx, b.cancelWaits = context.WithCancel(context.Background())
 	b.stop = serveBroker(ln, cert, b)
 	return b, nil
 }
 
-// Close stops the broker.
-func (b *Broker) Close() error { return b.stop() }
+// Close stops the broker and its shared approval calls.
+func (b *Broker) Close() error {
+	b.mu.Lock()
+	b.cancelWaits() // no new wait can start after this
+	b.mu.Unlock()
+	err := b.stop()
+	b.waiters.Wait()
+	return err
+}
 
 // Open registers an admitted session, writing its routing if its source's allow has github, and
 // returns its capability, and a function that ends the session's GitHub access, called when the

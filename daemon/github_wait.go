@@ -77,7 +77,7 @@ func (b *Broker) approved(ctx context.Context, e *cloudError, say func(string)) 
 		switch {
 		case state == "approved":
 			return ""
-		case ctx.Err() != nil:
+		case ctx.Err() != nil || b.waitCtx.Err() != nil:
 			return "this SSH session has ended, and its GitHub access with it"
 		case errors.As(err, &ce) && ce.Final():
 			return cmp.Or(ce.Message, fmt.Sprintf("Cloud answered %d", ce.Status))
@@ -154,6 +154,10 @@ func (b *Broker) await(ctx context.Context, request string, deadline time.Time) 
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	b.mu.Lock()
+	if err := b.waitCtx.Err(); err != nil {
+		b.mu.Unlock()
+		return "", err
+	}
 	q := b.waits[request]
 	if q == nil {
 		for id, o := range b.waits {
@@ -168,7 +172,7 @@ func (b *Broker) await(ctx context.Context, request string, deadline time.Time) 
 	if c == nil {
 		c = &waitCall{done: make(chan struct{})}
 		q.call = c
-		go b.callWait(request, q, c)
+		b.waiters.Go(func() { b.callWait(request, q, c) })
 	}
 	b.mu.Unlock()
 	select {
@@ -186,14 +190,17 @@ func (b *Broker) callWait(request string, q *waiting, c *waitCall) {
 	failed := q.failed
 	b.mu.Unlock()
 	if !failed.IsZero() {
-		time.Sleep(time.Until(failed.Add(waitRetry)))
+		sleep(b.waitCtx, time.Until(failed.Add(waitRetry)))
 	}
 	b.slot(q)
 	began := time.Now()
 	var r struct {
 		State string `json:"state"`
 	}
-	err := b.api.PostJSON(context.Background(), "code/github/wait", map[string]any{"v": 1, "request": request}, &r)
+	err := b.waitCtx.Err()
+	if err == nil {
+		err = b.api.PostJSON(b.waitCtx, "code/github/wait", map[string]any{"v": 1, "request": request}, &r)
+	}
 	if err == nil && r.State != "waiting" && r.State != "approved" {
 		err = fmt.Errorf("native: Cloud answered a request's wait with %q", r.State)
 	}
@@ -214,15 +221,17 @@ func (b *Broker) slot(q *waiting) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.queued = append(b.queued, q)
-	for {
+	defer func() {
+		b.queued = slices.DeleteFunc(b.queued, func(o *waiting) bool { return o == q })
+		close(b.freed)
+		b.freed = make(chan struct{})
+	}()
+	for b.waitCtx.Err() == nil {
 		now := time.Now()
 		b.calls = slices.DeleteFunc(b.calls, func(t time.Time) bool { return now.Sub(t) >= time.Minute })
 		first := !slices.ContainsFunc(b.queued, func(o *waiting) bool { return o.since.Before(q.since) })
 		if first && len(b.calls) < maxWaits {
 			b.calls = append(b.calls, now)
-			b.queued = slices.DeleteFunc(b.queued, func(o *waiting) bool { return o == q })
-			close(b.freed)
-			b.freed = make(chan struct{})
 			return
 		}
 		freed, next := b.freed, time.Minute
@@ -231,6 +240,7 @@ func (b *Broker) slot(q *waiting) {
 		}
 		b.mu.Unlock()
 		select {
+		case <-b.waitCtx.Done():
 		case <-freed:
 		case <-time.After(next):
 		}

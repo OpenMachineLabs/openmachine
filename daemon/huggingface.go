@@ -460,6 +460,7 @@ func (h *HuggingFace) check(e *passEntry) *passCall {
 		case e.dropped: // its lifetime was dropped while the call was in flight: end the pass Cloud gave, if any
 			if err == nil {
 				e.Pass = &r.Pass
+				h.save() // restart must retry the end if it gets no answer
 			}
 			if pass := e.Pass; pass != nil && e.Ended == nil && !refused {
 				h.spawn(func() { h.ending(e, *pass) })
