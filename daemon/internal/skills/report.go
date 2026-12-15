@@ -67,7 +67,7 @@ type Sync struct {
 	seen    []byte                   // the lock's bytes as last read or written
 	ran     map[string]bool          // the imports run, by ID
 	queued  []job                    // imports taken from a notice, which the next pass runs first
-	results []map[string]any         // import results waiting for a report to carry them
+	results []importResult           // import results waiting for a report to carry them
 	sent    map[string]int64         // when an entry's findings were last sent, by key and versions
 	clock   int64                    // counts answered reports
 	asked   map[string]holderFailure // holders, the team space too, that answered with a failure, by holder and version
@@ -199,6 +199,12 @@ func (s *Sync) tidy(l *lock) {
 	l.Proposals = slices.DeleteFunc(l.Proposals, func(p pending) bool { return p.Kind == "version" && !s.mine(l.Skills[p.Key]) })
 }
 
+// An import's versions may be staged before the account first asks to keep them.
+type importResult struct {
+	body   map[string]any
+	staged []string
+}
+
 // A Report is one report to the account, and the lock it was made from.
 type Report struct {
 	Body []byte   // the request's JSON
@@ -272,38 +278,22 @@ type wireReport struct {
 // since a device never changes account, and is not marked; nor is a lock recover made, on
 // the pass that finds its team unknown.
 //
-// Unless the lease is a person's, the report leaves those entries out: their names, versions
-// and findings stay here. One the team has a skill of the same name for is told as a
-// conflict, by its key alone.
+// Without a lease with a target, only reconcile and return no report. On a team, those
+// entries are left out. A name the team wants here is reported only as a conflict.
 func (s *Sync) Prepare(daily bool) (*Report, error) {
 	c := s.command()
-	person := false // the lease is a person's
+	team, known := s.m.Team()
 	links, err := c.commit(func(l *lock) error {
 		s.tidy(l)
-		if team, ok := s.m.Team(); ok {
-			person = team == ""
-			if team != "" && team != l.Team && (l.Recovered == nil || l.Team != "") {
-				named := map[string]bool{}
+		if known && team != l.Team {
+			if team != "" && (l.Recovered == nil || l.Team != "") {
 				for _, e := range l.Skills {
 					if !s.mine(e) {
 						e.Cloud = &cloud{Refused: "joined_team"}
 					}
-					for _, digest := range versionsOf(e) {
-						named[id(digest)] = true
-					}
 				}
-				// What else waits in .staged was for the person's account: it goes, unreported.
-				c.after = append(c.after, func() error {
-					entries, _ := os.ReadDir(filepath.Join(c.scoped(), ".staged"))
-					for _, d := range entries {
-						if !named[d.Name()] {
-							os.RemoveAll(filepath.Join(c.scoped(), ".staged", d.Name()))
-						}
-					}
-					return nil
-				})
 			}
-			l.Team = team
+			l.Team, l.Keep = team, []string{}
 		}
 		return nil
 	})
@@ -312,7 +302,7 @@ func (s *Sync) Prepare(daily bool) (*Report, error) {
 		return nil, err
 	}
 	l, _, err := s.read()
-	if err != nil {
+	if err != nil || !known || team != l.Team {
 		return nil, err
 	}
 	// Imports taken from a notice run first, so that this report carries their results.
@@ -321,31 +311,34 @@ func (s *Sync) Prepare(daily bool) (*Report, error) {
 	}
 	s.queued = nil
 	r := &Report{lock: l, offered: map[string]*string{}}
-	// The versions only entries here before the team are told of stay out of staged too.
-	withheld := map[string]bool{}
-	if !person {
-		for _, e := range l.Skills {
-			if joined(e) {
-				for _, digest := range versionsOf(e) {
-					withheld[digest] = true
-				}
-			}
+	// A team's report names only versions of its entries, its pending imports and
+	// versions it asked to keep. Old personal imports follow normal local pruning.
+	var allowed map[string]bool
+	if team != "" {
+		allowed = map[string]bool{}
+		for _, digest := range l.Keep {
+			allowed[digest] = true
 		}
 		for _, e := range l.Skills {
 			if !joined(e) {
 				for _, digest := range versionsOf(e) {
-					delete(withheld, digest)
+					allowed[digest] = true
 				}
 			}
 		}
+		for _, result := range s.results {
+			for _, digest := range result.staged {
+				allowed[digest] = true
+			}
+		}
 	}
-	body := wireReport{V: 1, Git: gitFine(s.sys), Skills: []wireEntry{}, Staged: c.stagedVersions(withheld), Proposals: []map[string]any{}, Imports: []map[string]any{}}
-	keys := l.order(!person)
+	body := wireReport{V: 1, Git: gitFine(s.sys), Skills: []wireEntry{}, Staged: c.stagedVersions(allowed), Proposals: []map[string]any{}, Imports: []map[string]any{}}
+	keys := l.order()
 	keys = keys[:min(len(keys), reportLimit)]
 	for _, k := range keys {
 		name, _ := keyed(k)
 		e := l.Skills[k]
-		if !person && joined(e) {
+		if team != "" && joined(e) {
 			body.Skills = append(body.Skills, wireEntry{Key: k, State: "conflict", Held: []string{}})
 			continue
 		}
@@ -388,7 +381,7 @@ func (s *Sync) Prepare(daily bool) (*Report, error) {
 		}
 	}
 	for _, p := range l.Proposals {
-		if !slices.Contains(keys, p.Key) && l.Skills[p.Key] != nil || !person && joined(l.Skills[p.Key]) {
+		if !slices.Contains(keys, p.Key) && l.Skills[p.Key] != nil || team != "" && joined(l.Skills[p.Key]) {
 			continue
 		}
 		if w := s.proposal(c, l, p); w != nil && fits(w) {
@@ -396,9 +389,9 @@ func (s *Sync) Prepare(daily bool) (*Report, error) {
 		}
 	}
 	for _, result := range s.results {
-		if fits(result) {
-			body.Imports = append(body.Imports, result)
-			r.results = append(r.results, result["id"].(string))
+		if fits(result.body) {
+			body.Imports = append(body.Imports, result.body)
+			r.results = append(r.results, result.body["id"].(string))
 		}
 	}
 	// Last, the findings of at most four entries, and the account's version as this machine
@@ -462,7 +455,7 @@ func (s *Sync) Answered(r *Report) {
 	for _, mark := range r.flagged {
 		s.sent[mark] = s.clock
 	}
-	s.results = slices.DeleteFunc(s.results, func(result map[string]any) bool { return slices.Contains(r.results, result["id"].(string)) })
+	s.results = slices.DeleteFunc(s.results, func(result importResult) bool { return slices.Contains(r.results, result.body["id"].(string)) })
 }
 
 // heldVersions are the versions of e kept here that a report names, last used first.
@@ -492,9 +485,9 @@ func versionsOf(e *entry) []string {
 	return digests
 }
 
-// stagedVersions are the versions in .staged, which this machine can serve too, but for
-// those withheld: the last staged first.
-func (s *store) stagedVersions(withheld map[string]bool) []string {
+// stagedVersions are the versions in .staged, newest first. A nil allowed set
+// means all versions, as on a personal machine.
+func (s *store) stagedVersions(allowed map[string]bool) []string {
 	entries, _ := os.ReadDir(filepath.Join(s.scoped(), ".staged"))
 	at := map[string]time.Time{}
 	for _, e := range entries {
@@ -505,7 +498,7 @@ func (s *store) stagedVersions(withheld map[string]bool) []string {
 	slices.SortStableFunc(entries, func(a, b os.DirEntry) int { return at[b.Name()].Compare(at[a.Name()]) })
 	staged := []string{}
 	for _, e := range entries {
-		if digest := "sha256:" + e.Name(); digestForm.MatchString(digest) && !withheld[digest] && len(staged) < maxStaged {
+		if digest := "sha256:" + e.Name(); digestForm.MatchString(digest) && (allowed == nil || allowed[digest]) && len(staged) < maxStaged {
 			if inside, _ := os.ReadDir(filepath.Join(s.scoped(), ".staged", e.Name())); len(inside) > 0 {
 				staged = append(staged, digest)
 			}

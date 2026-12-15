@@ -422,9 +422,9 @@ func joined(e *entry) bool {
 // order is the lock's keys as a report takes them: the skills this machine's account has
 // confirmed first, then the rest, each by name. A team's machine leaves out those here before
 // it joined the team, but for one the team has a skill of the same name.
-func (l *lock) order(team bool) []string {
+func (l *lock) order() []string {
 	keys := slices.Sorted(maps.Keys(l.Skills))
-	if team {
+	if l.Team != "" {
 		keys = slices.DeleteFunc(keys, func(k string) bool { return joined(l.Skills[k]) && l.Skills[k].Cloud.Status == "" })
 	}
 	slices.SortStableFunc(keys, func(a, b string) int {
@@ -441,6 +441,6 @@ func (l *lock) order(team bool) []string {
 
 // reported is whether a report has room for the skill.
 func (l *lock) reported(key string) bool {
-	i := slices.Index(l.order(l.Team != ""), key)
+	i := slices.Index(l.order(), key)
 	return i >= 0 && i < reportLimit
 }

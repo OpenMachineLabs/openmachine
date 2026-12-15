@@ -233,7 +233,7 @@ func (s *Sync) run(c *command, l *lock, j job, skills map[string]*replySkill) {
 		if refused.name != "" {
 			result["name"] = refused.name
 		}
-		s.results = append(s.results, result)
+		s.results = append(s.results, importResult{body: result})
 	}
 	p, done, err := c.privately(s.m)
 	if err != nil {
@@ -349,7 +349,7 @@ func (s *Sync) run(c *command, l *lock, j job, skills map[string]*replySkill) {
 			if j.Source.Commit != nil {
 				old = *j.Source.Commit
 			}
-		case e != nil && e.Digest != nil && *e.Digest != v.digest && !joined(e):
+		case e != nil && e.Digest != nil && *e.Digest != v.digest && (l.Team == "" || !joined(e)):
 			base, old = c.version(v.name, *e.Digest), commitOf(e, *e.Digest)
 		}
 		if base != nil {
@@ -388,5 +388,9 @@ func (s *Sync) run(c *command, l *lock, j job, skills map[string]*replySkill) {
 		failed(err)
 		return
 	}
-	s.results = append(s.results, result)
+	ready := importResult{body: result}
+	for _, v := range stage {
+		ready.staged = append(ready.staged, v.digest)
+	}
+	s.results = append(s.results, ready)
 }
