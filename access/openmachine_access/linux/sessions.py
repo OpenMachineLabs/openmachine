@@ -1,7 +1,5 @@
 """The restricted backend: one bubblewrap instance per lifetime, entered through its spawner."""
 
-from contextlib import contextmanager
-import errno
 import json
 import os
 from pathlib import Path
@@ -121,71 +119,21 @@ def _end(instance: dict) -> None:
             pass
 
 
-@contextmanager
-def _home_parent(path: Path):
-    """Hold the planned physical parent while creating or removing a home entry."""
-    parent = os.open(path.parent, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        if os.fstat(parent).st_uid != os.getuid() or os.readlink(f"/proc/self/fd/{parent}") != str(path.parent):
-            raise PermissionError(errno.EACCES, "The parent directory changed", str(path.parent))
-        yield parent
-    finally:
-        os.close(parent)
-
-
-def _identity(parent: int, name: str) -> list[int]:
-    info = os.stat(name, dir_fd=parent, follow_symlinks=False)
-    return [info.st_dev, info.st_ino, info.st_uid, info.st_mode]
-
-
-def _prepare_home(directories: list[Path], created: dict) -> None:
-    """Only directories we actually made are candidates for removal."""
-    readonly = set()
-    for path in directories:
-        if path.parent in readonly:
-            readonly.add(path)
-            continue
-        try:
-            with _home_parent(path) as parent:
-                os.mkdir(path.name, 0o700, dir_fd=parent)
-                created[str(path)] = _identity(parent, path.name)
-        except FileExistsError:
-            pass  # Made by the host meanwhile. Hide it, but never clean it up.
-        except OSError as error:
-            if error.errno == errno.EROFS:
-                readonly.add(path)  # Its children cannot appear either.
-            elif isinstance(error, PermissionError):
-                raise Fault("scope_unsupported", f"{path} cannot be created to hide what appears there later. Create it, "
-                            "or make its directory writable.", effect="known_no_effect") from error
-            else:
-                raise
-
-
 def _remove(known: dict) -> None:
-    """Remove empty placeholders only while no instance lives. In the home, keep replacements and remove
-    children before their parents."""
+    """Remove the recorded placeholders that are still empty. Only while no instance lives."""
     for path in known["placeholders"]:
         try:
             os.rmdir(path)
         except OSError:
             pass
     known["placeholders"] = []
-    for name, identity in sorted(known["home_placeholders"].items(), reverse=True):
-        path = Path(name)
-        try:
-            with _home_parent(path) as parent:
-                if _identity(parent, path.name) == identity:
-                    os.rmdir(path.name, dir_fd=parent)
-        except OSError:
-            pass  # Missing, no longer empty, or the parent changed.
-    known["home_placeholders"] = {}
 
 
 def _start_instance(bubblewrap: Path, scope: "rules.Scope | None", state: Path, home: Path, others: list[Path],
                     private: Path) -> tuple[dict, socket.socket]:
-    """Start one instance, which serves once its release is sent a byte. Mounts can only protect existing
-    entries, so first reserve the missing Workspace names and prepare the denied directories of the account
-    home.
+    """Start one instance, which serves once its release is sent a byte. Its placeholders, the empty
+    directories under the protected names that do not exist, so that none can be created later, are created
+    first and removed once no instance lives.
 
     Instances of other lifetimes mount over the same directories, and removing one from under a mount
     frees its name there. So one record for this user holds every live instance and every placeholder.
@@ -208,19 +156,16 @@ def _start_instance(bubblewrap: Path, scope: "rules.Scope | None", state: Path, 
         try:
             known = json.loads(record.read_text())
             known = {"instances": [item for item in known["instances"] if restricted._spawner_alive(item)],
-                     "placeholders": list(map(str, known["placeholders"])),
-                     "home_placeholders": dict(known.get("home_placeholders", {}))}
+                     "placeholders": list(map(str, known["placeholders"]))}
         except (OSError, ValueError, KeyError, TypeError):
-            known = {"instances": [], "placeholders": [], "home_placeholders": {}}  # An unreadable record removes nothing.
+            known = {"instances": [], "placeholders": []}  # A missing or unreadable record removes nothing.
         if not known["instances"]:
             _remove(known)
         placeholders = [root / name for root in roots for name in sandbox.PROTECTED if not os.path.lexists(root / name)]
+        known["placeholders"] = list(dict.fromkeys([*known["placeholders"], *map(str, placeholders)]))
         release = None
         try:
-            account = rules.account_home()
-            directories = sandbox.absent_denials(account)
-            known["placeholders"] = list(dict.fromkeys([*known["placeholders"], *map(str, placeholders)]))
-            save_json(record, known)  # Record the Workspace placeholders before creating them.
+            save_json(record, known)  # Before any exists, so that none is left unrecorded.
             for path in placeholders:
                 try:
                     path.mkdir()
@@ -229,7 +174,7 @@ def _start_instance(bubblewrap: Path, scope: "rules.Scope | None", state: Path, 
                 except OSError as error:  # The folder's owner can restore its mode, and so can restricted work.
                     raise Fault("scope_unsupported", f"{path} cannot be created to protect it. Make the folder "
                                 "writable, or change it in the Console.", effect="known_no_effect") from error
-            _prepare_home(directories, known["home_placeholders"])
+            account = rules.account_home()
             hidden = [*sandbox.read_denials(account), *rules.control_paths(state), state, *others]
             # A routing folder is mounted only if it is there when the instance starts.
             routes = {name: Path(os.path.realpath(path)) for name, path in sessions.ROUTES.items()}

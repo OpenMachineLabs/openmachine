@@ -18,7 +18,8 @@ from openmachine_access.foundation.sanitize import Fault
 
 SYSTEM_BWRAP = Path("/usr/bin/bwrap")  # Tried first: Ubuntu's AppArmor rules attach to this path.
 # Unreadable in restricted sessions, relative to the account home: credentials, histories, keyrings, browsers.
-# Files among them, hidden by name (snapshots); the others are directories.
+# Each is hidden by its name (snapshots): the files among them with the names that begin with theirs; the
+# others, directories, as an empty directory.
 HOME_FILES = (".netrc", ".git-credentials", ".npmrc", ".pypirc", ".bash_history", ".zsh_history", ".sh_history",
               ".python_history", ".local/share/fish/fish_history")
 HOME_DENIED = (".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".config/gh", ".config/gcloud", ".local/share/keyrings",
@@ -60,61 +61,34 @@ def read_denials(home: Path) -> list[Path]:
     return list(dict.fromkeys(Path(os.path.realpath(path)) for path in [*(home / item for item in HOME_DENIED), *system]))
 
 
-def absent_denials(account: Path) -> list[Path]:
-    """What an instance's start creates so that a mount hides each denied directory of the account home
-    that does not exist yet, which the host may create while the instance lives: the missing directories,
-    parents first. Nothing is needed where this user cannot create anything. A Fault where it can but the
-    area would be created in another user's directory, or in a system directory outside the account home."""
-    directories = set()
-    home, system = Path(os.path.realpath(account)), system_directories()
-    for item in HOME_DENIED:
-        path = Path(os.path.realpath(account / item))
-        if item in HOME_FILES or os.path.lexists(path):
-            continue
-        parents = []
-        for anchor in path.parents:
-            if os.path.lexists(anchor):
-                break
-            parents.append(anchor)
-        info = anchor.lstat()
-        if not stat.S_ISDIR(info.st_mode):
-            continue  # Nothing can be created below it.
-        if info.st_uid != os.getuid() or _system(anchor, home, system):
-            if not os.access(anchor, os.W_OK | os.X_OK, effective_ids=True):
-                continue  # Nor can this user's processes create anything there.
-            raise Fault("scope_unsupported", f"{path} does not exist, and a restricted session cannot hide it while "
-                        f"{anchor} is a system directory or another user's. Create it, or remove the link that leads "
-                        "there.", effect="known_no_effect")
-        directories.update(parents)
-        directories.add(path)
-    return sorted(directories)
-
-
 def _system(path: Path, home: Path, system: list[Path]) -> bool:
     """Whether a path outside the account home is the root or in a system directory."""
     return not path.is_relative_to(home) and (path == Path("/") or any(path.is_relative_to(item) for item in system))
 
 
-def snapshots(account: Path) -> tuple[list[str], list[Path]]:
-    """The mounts that hide each denied file of the account home by its name, and where a link there leads,
-    and the paths they hide.
+def snapshots(account: Path, exposed: list[Path]) -> tuple[list[str], list[Path]]:
+    """The mounts that hide each denied area of the account home by its name, and where a link there
+    leads, and the paths they hide. exposed are the physical paths an instance needs.
 
-    A mount holds a dentry, and the host's rename over its name, as an atomic save does, detaches every
-    mount on it in every namespace. So each directory that holds such a name is a read-only tmpfs that
-    shows its other entries as they are when the instance starts, each bound live or made again as the
-    same link: neither the name nor any entry whose name begins with it, such as a save's copy or lock,
-    is there, whatever the host does. Each directory between the account home and one, and each that holds
-    a link on the way to one, is made the same way, so that none is mounted on a name the host can
-    replace; a missing one, or one that is not a directory, is hidden by its name in the nearest that
-    exists. Within them, an entry the host replaces or adds later shows as it was at the start until the
-    lifetime's next instance, and so does a save under way at the start whose copy has another name, with
-    what it saves; a session's HOME is its sandbox home, bound live.
+    A mount holds a dentry, and the host's rename over its name, as an atomic save does, or its removal
+    detaches every mount on it in every namespace. So each directory that holds such a name is a read-only
+    tmpfs that shows its other entries as they are when the instance starts, each bound live or made again
+    as the same link: neither a denied file's name nor any entry whose name begins with it, such as a
+    save's copy or lock, is there, and a denied directory's name is an empty directory, whatever the host
+    does. Each directory between the account home and one, outside it each above one up to the first that
+    this user cannot rename or that is in the root, and each that holds a link on the way to one, is made
+    the same way, so that none is mounted on a name the host can replace; a missing one, or one that is not
+    a directory, is hidden by its name in the nearest that exists, as the area's own would be. Within them,
+    an entry the host replaces or adds later shows as it was at the start until the lifetime's next
+    instance, and so does a save under way at the start whose copy has another name, with what it saves; a
+    session's HOME is its sandbox home, bound live.
 
-    Where this user cannot write the root or a system directory, a denied file there is left to a mount;
-    where it can, a Fault, as for a directory that cannot be listed."""
+    Where this user cannot write the root or a system directory, a denied area there is left to a mount;
+    where it can, a Fault, as for a directory that cannot be listed and for an exposed path in what is
+    hidden."""
     home, system = Path(os.path.realpath(account)), system_directories()
-    names, covered = {}, []
-    for item in HOME_FILES:
+    names, covered = {}, []  # By directory: those hidden with the names that begin with them, and those made empty.
+    for item in HOME_DENIED:
         path = account / item
         links = {Path(os.path.realpath(part.parent)) / part.name for part in path.parents
                  if part.is_relative_to(account) and part != account and os.path.islink(part)}
@@ -132,13 +106,19 @@ def snapshots(account: Path) -> tuple[list[str], list[Path]]:
                     continue  # Nor can this user's processes replace it: _masks hides it.
                 raise Fault("scope_unsupported", f"A restricted session cannot hide {target} while {directory} is a "
                             "system directory. Move it, or remove the link that leads there.", effect="known_no_effect")
-            held = names.setdefault(directory, set())  # A link's directory holds it as it is.
+            held = names.setdefault(directory, (set(), set()))  # A link's directory holds it as it is.
             if target not in links:
-                held.add(name)
+                held[0 if item in HOME_FILES else 1].add(name)
                 covered.append(target)
-    directories = set(names)
-    for directory in names:
+    # Nothing in a directory made empty is shown, though a denied file's link may lead there.
+    made = [directory / name for directory, (_, empty) in names.items() for name in empty]
+    directories = {directory for directory in names if not any(directory.is_relative_to(path) for path in made)}
+    for directory in list(directories):
         directories.update(parent for parent in directory.parents if parent.is_relative_to(home) and parent != Path("/"))
+        while (not directory.is_relative_to(home) and directory.parent != Path("/")
+               and os.access(directory.parent, os.W_OK | os.X_OK, effective_ids=True)):
+            directory = directory.parent  # This user can rename what it holds.
+            directories.add(directory)
     found = []
     for directory in sorted(directories, key=lambda path: path.parts):  # Parents first.
         try:
@@ -149,11 +129,20 @@ def snapshots(account: Path) -> tuple[list[str], list[Path]]:
                         "what it holds. Make it readable.", effect="known_no_effect") from error
         found += ["--tmpfs", str(directory)]
         for entry in entries:
-            if Path(entry.path) in directories or any(entry.name.startswith(name) for name in names.get(directory, ())):
-                continue  # Its own snapshot, or hidden.
+            if Path(entry.path) in directories:
+                continue  # Its own snapshot.
+            prefixes, empty = names.get(directory, ((), ()))
+            if entry.name in empty or any(entry.name.startswith(name) for name in prefixes):
+                needed = next((path for path in exposed if path.is_relative_to(entry.path)), None)
+                if needed:
+                    raise Fault("scope_unsupported", (f"A restricted session hides {needed}" if needed == Path(entry.path)
+                                else f"{needed} lies in {entry.path}, which a restricted session hides") + ". Move it.",
+                                effect="known_no_effect")
+                continue
             # An entry the host removes meanwhile is just not there.
             found += (["--symlink", os.readlink(entry.path), entry.path] if entry.is_symlink()
                       else ["--ro-bind-try", entry.path, entry.path])
+        found += [item for name in sorted(names.get(directory, ((), ()))[1]) for item in ("--dir", str(directory / name))]
     # Read-only once every mount point in them is made.
     return found + [item for directory in sorted(directories) for item in ("--remount-ro", str(directory))], covered
 
@@ -302,21 +291,22 @@ def arguments(*, account: Path, home: Path, roots: dict[Path, list[Path]], hidde
     in the runtime tree and its own /tmp and /run. account is the account home, whose snapshots come
     before every other mount there; roots maps each writable folder and worktree to its .git entries;
     client is the directory of Core's copy of the om client; routing, the host's routing folders, are
-    read only. More arguments than bubblewrap takes beside protection's are a Fault."""
+    read only. More arguments than bubblewrap takes beside protection's are a Fault, and so is a folder or
+    an exposed path that a snapshot hides."""
     found = _base()
     for path in (path for pattern in GPU for path in glob.glob(pattern)):
         found += ["--dev-bind", path, path]
     resolver = os.path.realpath("/etc/resolv.conf")
     if resolver.startswith("/run/") and os.path.exists(resolver):
         found += ["--ro-bind", resolver, resolver]
-    snapshot, covered = snapshots(account)
-    found += snapshot
     # What stays inside what is hidden: of the runtime tree, the lifetime's directory and the client; a home
     # of a key, among the others; and Core's own Python and packages, wherever they live, so that the
     # spawner can run.
     python = [Path(os.path.realpath(item)) for item in (sys.prefix, sys.base_prefix, *sys.path) if os.path.isdir(item)]
     exposed = dict.fromkeys(python, "--ro-bind") | {client: "--ro-bind", private: "--bind", home: "--bind"}
     exposed |= dict.fromkeys(routing, "--ro-bind")
+    snapshot, covered = snapshots(account, [Path(os.path.realpath(path)) for path in (*exposed, *roots)])
+    found += snapshot
     for path in sorted(exposed):
         if path.is_relative_to("/tmp") or path.is_relative_to("/run"):
             found += [exposed[path], str(path), str(path)]
@@ -324,8 +314,9 @@ def arguments(*, account: Path, home: Path, roots: dict[Path, list[Path]], hidde
     for path in (home, *roots):
         found += ["--bind", str(path), str(path)]
     if len(found) > MAX_ARGUMENTS - MAX_PROTECTION:
-        raise Fault("scope_unsupported", f"{account} holds too many entries for a restricted session to hide its "
-                    "denied files. Move some of them into a directory.", effect="known_no_effect")
+        raise Fault("scope_unsupported", f"{account}, or a directory that holds one of its denied areas, holds too "
+                    "many entries for a restricted session to hide them. Move some entries into a directory.",
+                    effect="known_no_effect")
     return found + protection(roots)
 
 
