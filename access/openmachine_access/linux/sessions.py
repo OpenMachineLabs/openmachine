@@ -7,6 +7,7 @@ import select
 import shutil
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -17,6 +18,7 @@ from openmachine_access.foundation.sanitize import Fault
 from openmachine_access.foundation.state import lease, private_directory, save_json
 
 SPAWNER = "from openmachine_access.linux import sessions; sessions._spawner()"
+MCP_PLACEHOLDER = b'{"mcpServers": {}}\n'  # Valid, so that the owner's tools read it as no servers.
 
 
 def persistent_home(key: str | None, team: bool = False) -> tuple[Path, list[Path]]:
@@ -119,21 +121,37 @@ def _end(instance: dict) -> None:
             pass
 
 
+def _identity(info: os.stat_result) -> list[int]:
+    return [info.st_dev, info.st_ino, info.st_ctime_ns]
+
+
 def _remove(known: dict) -> None:
-    """Remove the recorded placeholders that are still empty. Only while no instance lives."""
+    """Remove the recorded placeholders that are still as made. Only while no instance lives."""
     for path in known["placeholders"]:
         try:
-            os.rmdir(path)
+            if Path(path).name != sandbox.MCP:
+                os.rmdir(path)
+                continue
+            # Never remove an owner's identical replacement, or a file we lost the race to create.
+            identity = known["mcp"].get(path)
+            if _identity(os.lstat(path)) != identity:
+                continue
+            descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(descriptor, "rb") as file:
+                inert = stat.S_ISREG(os.fstat(descriptor).st_mode) and file.read(len(MCP_PLACEHOLDER) + 1) == MCP_PLACEHOLDER
+            if inert and _identity(os.lstat(path)) == identity:
+                os.unlink(path)
         except OSError:
             pass
     known["placeholders"] = []
+    known["mcp"] = {}
 
 
 def _start_instance(bubblewrap: Path, scope: "rules.Scope | None", state: Path, home: Path, others: list[Path],
                     private: Path) -> tuple[dict, socket.socket]:
-    """Start one instance, which serves once its release is sent a byte. Its placeholders, the empty
-    directories under the protected names that do not exist, so that none can be created later, are created
-    first and removed once no instance lives.
+    """Start one instance, which serves once its release is sent a byte. Its placeholders, an empty
+    directory under each protected name and MCP_PLACEHOLDER at .mcp.json where none exists, so that none
+    can be created later, are created first and removed once no instance lives.
 
     Instances of other lifetimes mount over the same directories, and removing one from under a mount
     frees its name there. So one record for this user holds every live instance and every placeholder.
@@ -156,24 +174,40 @@ def _start_instance(bubblewrap: Path, scope: "rules.Scope | None", state: Path, 
         try:
             known = json.loads(record.read_text())
             known = {"instances": [item for item in known["instances"] if restricted._spawner_alive(item)],
-                     "placeholders": list(map(str, known["placeholders"]))}
+                     "placeholders": list(map(str, known["placeholders"])), "mcp": dict(known.get("mcp", {}))}
         except (OSError, ValueError, KeyError, TypeError):
-            known = {"instances": [], "placeholders": []}  # A missing or unreadable record removes nothing.
+            known = {"instances": [], "placeholders": [], "mcp": {}}  # A missing or unreadable record removes nothing.
         if not known["instances"]:
             _remove(known)
-        placeholders = [root / name for root in roots for name in sandbox.PROTECTED if not os.path.lexists(root / name)]
+        placeholders = [root / name for root in roots for name in (*sandbox.PROTECTED, sandbox.MCP)
+                        if not os.path.lexists(root / name)]
         known["placeholders"] = list(dict.fromkeys([*known["placeholders"], *map(str, placeholders)]))
         release = None
         try:
             save_json(record, known)  # Before any exists, so that none is left unrecorded.
             for path in placeholders:
                 try:
-                    path.mkdir()
+                    if path.name != sandbox.MCP:
+                        path.mkdir()
+                        continue
+                    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+                    made = os.fstat(descriptor)
+                    try:
+                        with os.fdopen(descriptor, "wb") as file:
+                            file.write(MCP_PLACEHOLDER)
+                            file.flush()
+                            known["mcp"][str(path)] = _identity(os.fstat(descriptor))
+                    except OSError:
+                        if os.path.samestat(made, os.lstat(path)):
+                            os.unlink(path)  # Not left part-written, to be held later as the owner's.
+                        raise
                 except FileExistsError:
                     pass  # Made meanwhile: held as what it is, or refused as a link.
                 except OSError as error:  # The folder's owner can restore its mode, and so can restricted work.
                     raise Fault("scope_unsupported", f"{path} cannot be created to protect it. Make the folder "
                                 "writable, or change it in the Console.", effect="known_no_effect") from error
+            if placeholders:
+                save_json(record, known)
             account = rules.account_home()
             hidden = [*sandbox.read_denials(account), *rules.control_paths(state), state, *others]
             # A routing folder is mounted only if it is there when the instance starts.
