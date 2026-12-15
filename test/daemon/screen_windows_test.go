@@ -32,6 +32,34 @@ func TestScreenKeys(t *testing.T) {
 	}
 }
 
+// Run with an animated exclusive full-screen application in front. A maximized window
+// alone doesn't reproduce the stale desktop that Windows can leave behind.
+func TestScreenExclusive(t *testing.T) {
+	if os.Getenv("OM_DESKTOP") != "1" {
+		t.Skip("NOT RUN: set OM_DESKTOP=1 on an unlocked desktop")
+	}
+	var state uint32
+	query := windows.NewLazySystemDLL("shell32.dll").NewProc("SHQueryUserNotificationState")
+	if hr, _, _ := query.Call(uintptr(unsafe.Pointer(&state))); hr != 0 || state != 3 {
+		t.Skip("NOT RUN: no exclusive full-screen application")
+	}
+	id := strconv.FormatUint(uint64(windows.GetForegroundWindow()), 10)
+	if out, msg, code := omScreen(t, "shot", id); code != 1 || out != "" || !strings.Contains(msg, "whole screen") {
+		t.Errorf("shot %s: exit %d, %d bytes, %q; want a window-only refusal", id, code, len(out), msg)
+	}
+	out, msg, code := omScreen(t, "shot")
+	pic, err := png.Decode(bytes.NewReader([]byte(out)))
+	metrics := user32.NewProc("GetSystemMetrics")
+	width, _, _ := metrics.Call(78)  // SM_CXVIRTUALSCREEN
+	height, _, _ := metrics.Call(79) // SM_CYVIRTUALSCREEN
+	if code != 0 || err != nil || pic.Bounds().Dx() != int(width) || pic.Bounds().Dy() != int(height) {
+		t.Fatalf("whole screen: exit %d, %q, %v; want a %dx%d PNG", code, msg, err, width, height)
+	}
+	if next, msg, code := omScreen(t, "shot"); code != 0 || next == out {
+		t.Errorf("second shot: exit %d, %q; want a new frame from the animated desktop", code, msg)
+	}
+}
+
 // TestScreen drives test windows on this session's desktop, locks the screen and opens Windows' own security
 // windows, so it runs only when asked: in a signed-in desktop session, elevated, with OM_DESKTOP=1. Someone or
 // something must unlock the screen within five minutes of the lock.

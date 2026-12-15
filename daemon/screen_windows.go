@@ -131,7 +131,7 @@ func Screen(args []string, stdout, stderr *os.File) int {
 	case command == "shot" && h != 0 && hung(h):
 		return fail(fmt.Sprintf("Window %d is not responding, so nothing was done; try again later.", h))
 	case command == "shot":
-		pic, err := shot(h)
+		pic, err := shot(h, st.usable)
 		if err != nil {
 			return fail("om screen shot: " + err.Error())
 		}
@@ -620,8 +620,8 @@ func typed(text string) []keyInput {
 }
 
 // shot is the whole screen, or h's window drawn with its full content, at its
-// own pixels.
-func shot(h windows.HWND) (*img.RGBA, error) {
+// own pixels. A window shot must never include the rest of the desktop.
+func shot(h windows.HWND, desktopUsable bool) (*img.RGBA, error) {
 	failed := errors.New("Windows could not copy the screen.")
 	if h != 0 {
 		failed = fmt.Errorf("Windows could not draw window %d.", h)
@@ -639,6 +639,24 @@ func shot(h windows.HWND) (*img.RGBA, error) {
 	}
 	if w <= 0 || height <= 0 {
 		return nil, failed
+	}
+	// During exclusive presentation both BitBlt and PrintWindow can succeed
+	// with the last frame from before the application took over the display.
+	if desktopUsable {
+		const exclusive = 3 // QUNS_RUNNING_D3D_FULL_SCREEN
+		var state uint32
+		query := windows.NewLazySystemDLL("shell32.dll").NewProc("SHQueryUserNotificationState")
+		if hr, _, _ := query.Call(uintptr(unsafe.Pointer(&state))); hr != 0 {
+			return nil, fmt.Errorf("checking full-screen mode: HRESULT %#x", uint32(hr))
+		}
+		if state == exclusive {
+			if h == 0 {
+				return duplicateDesktop(img.Rect(int(x), int(y), int(x+w), int(y+height)))
+			}
+			if h == windows.GetForegroundWindow() {
+				return nil, errors.New("Windows cannot reliably capture this full-screen window alone. Use om screen shot for the whole screen.")
+			}
+		}
 	}
 	screen, _, _ := getDC.Call(0)
 	if screen == 0 {
@@ -678,10 +696,14 @@ func shot(h windows.HWND) (*img.RGBA, error) {
 	gdiFlush.Call()
 	pic := img.NewRGBA(img.Rect(0, 0, int(w), int(height)))
 	copy(pic.Pix, unsafe.Slice((*byte)(bits), len(pic.Pix)))
+	return fromBGRA(pic), nil
+}
+
+func fromBGRA(pic *img.RGBA) *img.RGBA {
 	for i := 0; i < len(pic.Pix); i += 4 {
 		pic.Pix[i], pic.Pix[i+2], pic.Pix[i+3] = pic.Pix[i+2], pic.Pix[i], 0xFF
 	}
-	return pic, nil
+	return pic
 }
 
 func rect(h windows.HWND) windows.Rect {
