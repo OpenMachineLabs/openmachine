@@ -15,7 +15,7 @@ import (
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/access"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
-	shapes "github.com/OpenMachineLabs/openmachine/daemon/internal/secret"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/secret"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 	"tailscale.com/types/logger"
 )
@@ -158,13 +158,13 @@ var (
 )
 
 // RedactNetwork removes from a network log line what must not reach a log:
-// what shapes.Redact hides, the node's registration key, any other key of that form
+// what secret.Redact hides, the node's registration key, any other key of that form
 // and URL queries; and writes home as ~, so a log can be shared.
 func RedactNetwork(line, home, authKey string) string {
 	if authKey != "" {
 		line = strings.ReplaceAll(line, authKey, "[key]")
 	}
-	line = shapes.Redact(line)
+	line = secret.Redact(line)
 	line = authKeyForm.ReplaceAllString(line, "$1-[key]")
 	line = urlQueryForm.ReplaceAllString(line, "$1?[query]")
 	if home != "" && home != "/" {

@@ -148,7 +148,8 @@ func (d *daemon) passBinding(id string) (PassBinding, bool) {
 			continue
 		}
 		allowed := d.applied == nil || access.Allows(d.applied, b.Source, "huggingface")
-		return PassBinding{b.Source, b.SourceGrantRevision, b.TargetGrant, b.TargetGrantRevision, b.PolicyRevision}, allowed
+		return PassBinding{Source: b.Source, SourceGrantRevision: b.SourceGrantRevision, TargetGrant: b.TargetGrant,
+			TargetGrantRevision: b.TargetGrantRevision, PolicyRevision: b.PolicyRevision}, allowed
 	}
 	return PassBinding{}, false
 }

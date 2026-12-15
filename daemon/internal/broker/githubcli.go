@@ -1,4 +1,4 @@
-package daemon
+package broker
 
 import (
 	"bufio"
@@ -18,15 +18,13 @@ import (
 	"time"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
-
-	"golang.org/x/term"
 )
 
 // GitCredential is om git-credential, a session's only Git credential helper for its broker
 // (gitcredentials(7)). get exchanges the session's capability for one command's credential for
 // the remote's repository; store and erase do nothing, so the credential
 // lives only in git's memory. A refusal stops git from asking anyone else.
-func GitCredential(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+func (g GitHub) GitCredential(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) != 1 {
 		fmt.Fprintln(stderr, "usage: om git-credential get|store|erase")
 		return 2
@@ -54,7 +52,7 @@ func GitCredential(args []string, stdin io.Reader, stdout, stderr io.Writer) int
 	ask := map[string]string{"path": request["path"]}
 	status, err := brokerCall(broker, "/v1/credential", ask, &reply, brokerTimeout)
 	if err == nil && reply.Error == "github_approval_required" {
-		if message := approve(broker, reply.brokerRefusal, stderr); message != "" {
+		if message := g.approve(broker, reply.brokerRefusal, stderr); message != "" {
 			return quit(message)
 		}
 		reply.brokerRefusal = brokerRefusal{}
@@ -76,26 +74,19 @@ type brokerRefusal struct {
 	ExpiresIn               int64 `json:"expires_in"`
 }
 
-// terminal reports whether w is a terminal, where a person reads the command's output; an AI
-// agent's output is not.
-func terminal(w io.Writer) bool {
-	f, ok := w.(*os.File)
-	return ok && term.IsTerminal(int(f.Fd()))
-}
-
 // approve says that the command waits for its person's approval, and waits, through the broker,
 // until the request r names is approved (""), refused or expired (what to show after "om: "),
 // saying each StillEvery that it still waits.
-func approve(broker string, r brokerRefusal, stderr io.Writer) string {
+func (g GitHub) approve(broker string, r brokerRefusal, stderr io.Writer) string {
 	io.WriteString(stderr, approvalLines)
 	deadline := time.Now().Add(time.Duration(r.ExpiresIn) * time.Second)
 	said := time.Now()
 	for left := time.Until(deadline); left > 0; left = time.Until(deadline) {
-		if time.Since(said) >= StillEvery {
+		if time.Since(said) >= g.StillEvery {
 			io.WriteString(stderr, stillLine(deadline))
 			said = time.Now()
 		}
-		next := said.Add(StillEvery) // a call cut off then leaves the broker's own Cloud call going
+		next := said.Add(g.StillEvery) // a call cut off then leaves the broker's own Cloud call going
 		var reply struct {
 			State string
 			brokerRefusal
@@ -205,10 +196,10 @@ Each takes --remote NAME (default origin) or --repo OWNER/NAME, and --json for t
 They use this computer's Open Machine GitHub connection through the SSH session; nothing else is called.
 `
 
-// GitHub is om github: a session's fixed pull request and CI operations,
+// Run is om github: a session's fixed pull request and CI operations,
 // through its broker and the account's GitHub connection in Cloud. There is no merge,
 // workflow dispatch, release or other call, and no gh or token.
-func GitHub(args []string, stdout, stderr io.Writer) int {
+func (g GitHub) Run(args []string, stdout, stderr io.Writer) int {
 	broker := os.Getenv("OM_BROKER")
 	if broker == "" {
 		fmt.Fprintln(stderr, "om: run om github inside an Open Machine SSH session")
@@ -295,7 +286,7 @@ func GitHub(args []string, stdout, stderr io.Writer) int {
 				return fail("pr view takes a pull request number")
 			}
 			number = n
-		} else if n, exit := openPull(broker, repository, branch(), stderr); exit >= 0 {
+		} else if n, exit := g.openPull(broker, repository, branch(), stderr); exit >= 0 {
 			return exit
 		} else if number = n; number == 0 {
 			return fail("no open pull request has the current branch as its head; give its number")
@@ -323,7 +314,7 @@ func GitHub(args []string, stdout, stderr io.Writer) int {
 		Effect string          `json:"effect"`
 		brokerRefusal
 	}
-	status, err, exit := githubCall(broker, map[string]any{"repository": repository, "call": call}, &reply, stderr)
+	status, err, exit := g.githubCall(broker, map[string]any{"repository": repository, "call": call}, &reply, stderr)
 	if exit >= 0 {
 		return exit
 	}
@@ -352,14 +343,14 @@ func gitOutput(args ...string) (string, error) {
 }
 
 // openPull returns the number of the one open pull request whose head is branch, or 0.
-func openPull(broker, repository, branch string, stderr io.Writer) (int, int) {
+func (g GitHub) openPull(broker, repository, branch string, stderr io.Writer) (int, int) {
 	if branch == "" {
 		return 0, -1
 	}
 	var reply struct {
 		Result []struct{ Number int } `json:"result"`
 	}
-	status, err, exit := githubCall(broker, map[string]any{"repository": repository,
+	status, err, exit := g.githubCall(broker, map[string]any{"repository": repository,
 		"call": map[string]any{"v": 1, "operation": "pull_list", "state": "open", "head": branch, "base": nil}}, &reply, stderr)
 	if exit >= 0 || err != nil || status != http.StatusOK || len(reply.Result) != 1 {
 		return 0, exit
@@ -370,12 +361,12 @@ func openPull(broker, repository, branch string, stderr io.Writer) (int, int) {
 // githubCall posts ask to the broker's /v1/github and decodes the last reply into out, through the
 // person's approval when Cloud asks for it. It returns that reply's status, and the exit code when
 // the approval ended the command, else -1.
-func githubCall(broker string, ask, out any, stderr io.Writer) (int, error, int) {
+func (g GitHub) githubCall(broker string, ask, out any, stderr io.Writer) (int, error, int) {
 	var raw json.RawMessage
 	var r brokerRefusal
 	status, err := brokerCall(broker, "/v1/github", ask, &raw, brokerTimeout)
 	if err == nil && json.Unmarshal(raw, &r) == nil && r.Error == "github_approval_required" {
-		if message := approve(broker, r, stderr); message != "" {
+		if message := g.approve(broker, r, stderr); message != "" {
 			fmt.Fprintf(stderr, "om: %s\n", message)
 			return status, nil, 1
 		}

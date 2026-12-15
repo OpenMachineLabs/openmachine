@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -201,3 +202,6 @@ func admit(control *os.File, r Request, launcher *exec.Cmd) (int, error) {
 
 // errLauncher is Core's access launcher that did not start.
 var errLauncher = &Denied{"launcher_unavailable", "Core's access launcher could not start", "known_no_effect"}
+
+// Quote escapes one shell word for Git helpers and OpenSSH proxy commands.
+func Quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

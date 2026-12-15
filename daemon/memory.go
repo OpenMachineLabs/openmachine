@@ -102,3 +102,10 @@ func AccountHome() (string, error) {
 	}
 	return u.HomeDir, nil
 }
+
+// terminal reports whether w is a terminal, where a person reads the command's output; an AI
+// agent's output is not.
+func terminal(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd()))
+}

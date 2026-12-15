@@ -1,4 +1,4 @@
-package daemon
+package broker
 
 import (
 	"bufio"

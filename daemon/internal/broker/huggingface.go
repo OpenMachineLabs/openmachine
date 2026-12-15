@@ -1,9 +1,8 @@
-package daemon
+package broker
 
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -27,17 +26,8 @@ import (
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
 )
 
-// HubOrigin is Hugging Face, where the allow-list's rows without a token go; tests replace it.
-var HubOrigin = "https://huggingface.co"
-
-// errNoHub is systemRoots' error on Windows when its request to the Hub fails.
-var errNoHub = errors.New("the request to the Hub failed")
-
-// The pace of passes; tests shorten them.
-var (
-	PassEvery = time.Minute // an entry calls pass at most this often, but for one more check after a change
-	EndEvery  = time.Hour   // a dropped lifetime's end is sent again
-)
+// ErrNoHub is systemRoots' error on Windows when its request to the Hub fails.
+var ErrNoHub = errors.New("the request to the Hub failed")
 
 const (
 	doubtWait    = 5 * time.Second // a session waits at most this for an entry in doubt
@@ -64,6 +54,7 @@ type PassBinding struct {
 // a file under proofs, which Core denies to restricted work: a restricted sandbox on macOS can read other
 // processes' environments.
 type HuggingFace struct {
+	hub             Hub
 	URL             string           // https://127.0.0.1:PORT
 	api             deviceapi.Client // never follows a redirect
 	ctx             context.Context  // bounds background pass calls to this daemon run
@@ -121,17 +112,16 @@ type passesFile struct {
 	Passes []*passEntry `json:"passes"`
 }
 
-// NewHuggingFace starts the broker of the device registered under deviceID with key, at the Cloud origin,
-// with its files in the owner-only directory device, Full Access proofs in proofs and the bundle in
-// routing, and lifetime telling a lifetime's binding. Without a system certificate bundle there is none.
-func NewHuggingFace(origin, deviceID string, key ed25519.PrivateKey, client *http.Client, device, routing, proofs string,
-	lifetime func(string) (PassBinding, bool)) (*HuggingFace, error) {
-	return newHuggingFace(context.Background(), deviceapi.New(origin, deviceID, key, client), device, routing, proofs, lifetime)
+// Hub configures the upstream origin and the rate of pass checks and retries.
+type Hub struct {
+	Origin              string
+	PassEvery, EndEvery time.Duration
 }
 
-func newHuggingFace(ctx context.Context, api deviceapi.Client, device, routing, proofs string,
+// Start opens a device's Hugging Face broker, including its certificate bundle.
+func (hub Hub) Start(ctx context.Context, api deviceapi.Client, device, routing, proofs string,
 	lifetime func(string) (PassBinding, bool)) (*HuggingFace, error) {
-	roots, err := systemRoots(ctx, api.HTTP)
+	roots, err := systemRoots(ctx, api.HTTP, hub.Origin)
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +138,7 @@ func newHuggingFace(ctx context.Context, api deviceapi.Client, device, routing, 
 		return nil, err
 	}
 	api.HTTP = &http.Client{Transport: api.HTTP.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	h := &HuggingFace{URL: "https://" + ln.Addr().String(), api: api, ctx: ctx, device: device,
+	h := &HuggingFace{hub: hub, URL: "https://" + ln.Addr().String(), api: api, ctx: ctx, device: device,
 		routing: routing, proofs: proofs, lifetime: lifetime, done: make(chan struct{})}
 	if err := h.start(passes.Passes, fresh, append(append(bytes.TrimRight(roots, "\n"), '\n'),
 		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]})...)); err != nil {
@@ -156,7 +146,7 @@ func newHuggingFace(ctx context.Context, api deviceapi.Client, device, routing, 
 		return nil, err
 	}
 	h.stop = serveBroker(ln, cert, h)
-	go h.retry(time.NewTicker(EndEvery))
+	go h.retry(time.NewTicker(hub.EndEvery))
 	return h, nil
 }
 
@@ -429,7 +419,7 @@ func (h *HuggingFace) check(e *passEntry) *passCall {
 	if e.call != nil {
 		return e.call
 	}
-	if h.closed || e.Ended != nil || e.dropped || time.Since(e.checked) < PassEvery && !e.again {
+	if h.closed || e.Ended != nil || e.dropped || time.Since(e.checked) < h.hub.PassEvery && !e.again {
 		return nil
 	}
 	binding, ok := h.lifetime(e.Lifetime)

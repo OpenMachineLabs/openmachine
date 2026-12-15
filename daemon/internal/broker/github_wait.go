@@ -1,4 +1,4 @@
-package daemon
+package broker
 
 import (
 	"cmp"
@@ -29,10 +29,6 @@ const requestExpired = "Nobody approved within 5 minutes. Nothing reached GitHub
 // approvalLines is what a command shows while it waits for its person's approval.
 const approvalLines = "Open Machine needs your approval.\nAllow it in Desktop or the Console.\n" +
 	"Waiting up to 5 minutes. If this command stops, run it again.\n"
-
-// StillEvery is how often a wait says it still waits, so that an agent's silence timeout never ends
-// it and an agent whose command was stopped learns why; tests shorten it.
-var StillEvery = time.Minute
 
 // stillLine says a wait still lasts, with until's minutes left.
 func stillLine(until time.Time) string {
@@ -66,11 +62,11 @@ func (b *Broker) approval(ctx context.Context, w http.ResponseWriter, e *cloudEr
 func (b *Broker) approved(ctx context.Context, e *cloudError, say func(string)) string {
 	deadline := time.Now().Add(time.Duration(e.ExpiresIn) * time.Second)
 	for said := time.Now(); time.Now().Before(deadline); {
-		if time.Since(said) >= StillEvery {
+		if time.Since(said) >= b.stillEvery {
 			say(stillLine(deadline))
 			said = time.Now()
 		}
-		until := said.Add(StillEvery) // the call in flight goes on, and the next await shares it
+		until := said.Add(b.stillEvery) // the call in flight goes on, and the next await shares it
 		if deadline.Before(until) {
 			until = deadline
 		}

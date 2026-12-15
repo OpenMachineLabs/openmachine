@@ -1,9 +1,8 @@
-package daemon
+package broker
 
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/json"
@@ -22,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/launch"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 
@@ -165,6 +166,7 @@ type sharedTicket struct {
 // follows the source's allow while the session lasts: the file exists only while that allow has github.
 // Restricted work may read the routing folder, never write it; a file holds no secret.
 type Broker struct {
+	stillEvery     time.Duration
 	URL            string // https://127.0.0.1:PORT
 	Pin            string // sha256//BASE64 of its key, Git's http.pinnedPubkey form
 	api            deviceapi.Client
@@ -186,11 +188,11 @@ type Broker struct {
 	freed       chan struct{}        // closed when one was taken
 }
 
-// NewBroker starts the broker of the device registered under deviceID with key, at the Cloud origin,
-// keeping Full Access sessions' proofs and pushes that wait for an approval in the owner-only
-// directory proofs, emptied first, and sessions' routing in the directory routes, whose files are
-// removed. routes itself stays: a restricted lifetime started earlier holds it.
-func NewBroker(origin, deviceID string, key ed25519.PrivateKey, client *http.Client, proofs, routes string) (*Broker, error) {
+// GitHub sets how often both sides tell the caller that approval is pending.
+type GitHub struct{ StillEvery time.Duration }
+
+// Start opens the device's broker and clears the previous sessions' proofs and routes.
+func (g GitHub) Start(api deviceapi.Client, proofs, routes string) (*Broker, error) {
 	cert, pin, err := brokerCertificate()
 	if err != nil {
 		return nil, err
@@ -217,7 +219,7 @@ func NewBroker(origin, deviceID string, key ed25519.PrivateKey, client *http.Cli
 	if err != nil {
 		return nil, err
 	}
-	b := &Broker{URL: "https://" + ln.Addr().String(), Pin: pin, api: deviceapi.New(origin, deviceID, key, client), proofs: proofs,
+	b := &Broker{URL: "https://" + ln.Addr().String(), Pin: pin, api: api, stillEvery: g.StillEvery, proofs: proofs,
 		routes: routes, sessions: map[string]*gitSession{}, ops: map[string]*operation{}, tickets: map[ticketKey]*sharedTicket{},
 		waits: map[string]*waiting{}, asked: map[string]time.Time{}, freed: make(chan struct{})}
 	b.waitCtx, b.cancelWaits = context.WithCancel(context.Background())
@@ -361,7 +363,7 @@ func (b *Broker) pairs(client string) [][2]string {
 		{"http." + b.URL + ".pinnedPubkey", b.Pin},
 		{"http." + b.URL + ".proxy", ""},        // straight to it: a proxy from the environment reaches its own loopback
 		{"credential." + b.URL + ".helper", ""}, // no other helper sees, or stores, these credentials
-		{"credential." + b.URL + ".helper", "!" + quote(client) + " git-credential"},
+		{"credential." + b.URL + ".helper", "!" + launch.Quote(client) + " git-credential"},
 		{"credential." + b.URL + ".useHttpPath", "true"},
 		// Pushes within the limit go with their length, so an oversized one fails before it is sent.
 		{"http." + b.URL + ".postBuffer", strconv.Itoa(maxPush)},

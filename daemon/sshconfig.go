@@ -108,9 +108,6 @@ func (d *daemon) config(l Lease) error {
 	return nil
 }
 
-// quote quotes a word for the shell OpenSSH runs ProxyCommand with.
-func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
-
 // tokens escapes OpenSSH's % tokens.
 func tokens(s string) string { return strings.ReplaceAll(s, "%", "%%") }
 

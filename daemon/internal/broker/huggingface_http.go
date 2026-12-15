@@ -1,4 +1,4 @@
-package daemon
+package broker
 
 import (
 	"bytes"
@@ -183,7 +183,7 @@ func (h *HuggingFace) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			refuse(http.StatusRequestEntityTooLarge, "not_routed", hfNotRouted+ownLoginFull)
 			return
 		}
-		h.forward(w, r, nil, row, http.MaxBytesReader(nil, r.Body, max(row.limit, 1)), r.ContentLength, HubOrigin+r.RequestURI, "")
+		h.forward(w, r, nil, row, http.MaxBytesReader(nil, r.Body, max(row.limit, 1)), r.ContentLength, h.hub.Origin+r.RequestURI, "")
 		return
 	}
 	bearer, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")

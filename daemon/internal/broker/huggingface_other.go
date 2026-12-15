@@ -1,6 +1,6 @@
 //go:build !windows
 
-package daemon
+package broker
 
 import (
 	"context"
@@ -11,7 +11,7 @@ import (
 )
 
 // systemRoots is Go's system certificate bundle: the first of its paths, in its order.
-func systemRoots(context.Context, *http.Client) ([]byte, error) {
+func systemRoots(context.Context, *http.Client, string) ([]byte, error) {
 	paths := []string{"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem",
 		"/etc/pki/tls/cacert.pem", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", "/etc/ssl/cert.pem"}
 	if runtime.GOOS == "darwin" {

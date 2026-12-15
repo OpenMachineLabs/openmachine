@@ -1,4 +1,5 @@
-package daemon
+// Package broker routes GitHub and Hugging Face access for admitted sessions.
+package broker
 
 import (
 	"context"
@@ -20,6 +21,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
 )
 
 const ticketMargin = time.Minute
@@ -99,3 +102,5 @@ func PinnedClient(pin string, timeout time.Duration) *http.Client {
 		},
 	}}
 }
+
+type cloudError = deviceapi.Error
