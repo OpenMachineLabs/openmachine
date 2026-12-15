@@ -41,7 +41,6 @@ func (p *pageConn) holds(h *access.Host) bool {
 func (l *Local) stream(_ context.Context, _, addr string) (net.Conn, error) {
 	at, port, _ := net.SplitHostPort(addr)
 	hexDevice, alias, _ := strings.Cut(at, ".")
-	device, _ := hex.DecodeString(hexDevice)
 	addr = alias + ":" + port
 	for first := true; ; first = false {
 		lease, err := l.o.Lease()
@@ -52,7 +51,7 @@ func (l *Local) stream(_ context.Context, _, addr string) (net.Conn, error) {
 		if h == nil {
 			return nil, fmt.Errorf("%s is not a machine this computer can use", alias)
 		}
-		if h.DeviceID != string(device) {
+		if hex.EncodeToString([]byte(h.DeviceID)) != hexDevice {
 			return nil, fmt.Errorf("%s names another machine now", alias)
 		}
 		l.mu.Lock()
@@ -130,7 +129,7 @@ func (l *Local) take(p *pageConn) bool {
 // it ends, as when the machine's access changes, or until its host changes in
 // the lease, read each second: the next request opens a new one.
 func (l *Local) open(addr, alias string, p *pageConn) {
-	p.client, p.err = l.connect(alias, p.host)
+	p.client, p.err = l.connect(p.host)
 	close(p.ready)
 	if p.err == nil {
 		go func() { p.client.Wait(); close(p.ended) }()
@@ -151,11 +150,13 @@ func (l *Local) open(addr, alias string, p *pageConn) {
 
 // connect runs an SSH client on a new OM SSH stream to h, as its user and
 // accepting only its key; OM SSH asks for no other authentication.
-func (l *Local) connect(alias string, h access.Host) (*ssh.Client, error) {
+func (l *Local) connect(h access.Host) (*ssh.Client, error) {
 	key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(h.Key))
 	if err != nil {
 		return nil, err
 	}
+	// Dial looks up the name again. Only the canonical alias stays with this device.
+	alias := h.Aliases[0]
 	nc, err := l.o.Dial(alias)
 	if err != nil {
 		return nil, err

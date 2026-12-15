@@ -100,7 +100,10 @@ func (l *Local) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// The machine as the view names it, with what this person gets there.
 	name, row := alias, (*access.ViewDevice)(nil)
 	i := slices.IndexFunc(devices, func(v access.ViewDevice) bool { return h != nil && v.DeviceID == h.DeviceID })
-	if i < 0 {
+	if h != nil {
+		// The view may still name a previous device by this alias.
+		name = h.Aliases[0]
+	} else {
 		i = slices.IndexFunc(devices, func(v access.ViewDevice) bool { return v.Alias != nil && *v.Alias == alias })
 	}
 	if i >= 0 {
@@ -142,7 +145,8 @@ func (l *Local) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// Ask's button carries a tag of the machine Ask named: the person agrees to
 	// that one only.
-	cookie, confirmed, asked := base64.RawURLEncoding.EncodeToString(sum("open")), "om_open_"+served, base64.RawURLEncoding.EncodeToString(sum("ask"))[:8]
+	cookie, confirmed := base64.RawURLEncoding.EncodeToString(sum("open")), "om_open_"+served
+	asked := base64.RawURLEncoding.EncodeToString(sum("ask"))
 	ask := func() {
 		show(w, http.StatusOK, "Open port "+port+"?", "It runs on "+name+".", `<form method="post"><input type="hidden" name="om_open" value="`+asked+`"><button class="primary" autofocus>Open port `+port+
 			`</button></form><p class="why">We ask once per page, so no other website can open it without you.</p>`)
@@ -178,7 +182,7 @@ func (l *Local) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// The page keeps its HttpOnly cookies as om<port>_<mark>_<name>, its mark
 	// made from the page, its port and its machine, so another page given the
 	// port later, or another machine behind the alias, gets none of them.
-	there, mine := "http://localhost:"+port, "om"+served+"_"+fmt.Sprintf("%x", sum("cookies")[:4])+"_"
+	there, mine := "http://localhost:"+port, "om"+served+"_"+hex.EncodeToString(sum("cookies")[:16])+"_"
 	// A connection opened under another device, node key, key or user of the host
 	// closes before this request, not up to a second after the change.
 	l.mu.Lock()
@@ -302,17 +306,18 @@ func (l *Local) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // confirming returns what Ask's POST, byte for byte, says Ask named, or
 // nothing for another request; its body stays whole.
 func confirming(r *http.Request) string {
-	if r.Method != "POST" || r.Header.Get("Content-Type") != "application/x-www-form-urlencoded" || r.ContentLength != 16 {
+	size := len("om_open=") + base64.RawURLEncoding.EncodedLen(sha256.Size)
+	if r.Method != "POST" || r.Header.Get("Content-Type") != "application/x-www-form-urlencoded" || r.ContentLength != int64(size) {
 		return ""
 	}
-	b := make([]byte, 16)
+	b := make([]byte, size)
 	n, _ := io.ReadFull(r.Body, b)
 	r.Body = struct {
 		io.Reader
 		io.Closer
 	}{io.MultiReader(bytes.NewReader(b[:n]), r.Body), r.Body}
 	tag, ok := strings.CutPrefix(string(b[:n]), "om_open=")
-	if !ok || n != 16 {
+	if !ok || n != size {
 		return ""
 	}
 	return tag

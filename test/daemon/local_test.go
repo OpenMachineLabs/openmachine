@@ -186,9 +186,13 @@ func (c *computer) SavePages(p []daemon.Page) error {
 	c.pages = slices.Clone(p)
 	return nil
 }
-func (c *computer) Dial(string) (net.Conn, error) {
+func (c *computer) Dial(alias string) (net.Conn, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// A display alias can change again between reading the lease and dialing.
+	if !slices.ContainsFunc(c.lease.Hosts, func(h daemon.Host) bool { return h.Aliases[0] == alias }) {
+		return nil, fmt.Errorf("dialed a movable alias %s", alias)
+	}
 	if c.dial != nil {
 		return nil, c.dial
 	}
@@ -283,7 +287,7 @@ func newEntry(t *testing.T) *entry {
 func mark(page string) string {
 	m := hmac.New(sha256.New, []byte(strings.Repeat("k", 32)))
 	m.Write([]byte("cookies " + page))
-	return fmt.Sprintf("%x", m.Sum(nil)[:4])
+	return fmt.Sprintf("%x", m.Sum(nil)[:16])
 }
 
 // open follows the entry's link to the page alias:port and returns the page's host.
@@ -332,7 +336,7 @@ func (e *entry) tag(host string) string {
 	_, body := e.do("GET", host, "/", "")
 	_, tag, _ := strings.Cut(body, `<input type="hidden" name="om_open" value="`)
 	tag, _, ok := strings.Cut(tag, `">`)
-	if !ok || len(tag) != 8 {
+	if !ok || tag == "" {
 		e.t.Fatalf("Ask of %s has no tag:\n%s", host, body)
 	}
 	return tag
@@ -736,8 +740,15 @@ func TestLocalAliasMoves(t *testing.T) {
 	}
 	// The alias names another machine: Ask names it, and nothing reaches it before the person agrees again,
 	// nor when they press the button of an Ask that named the first one.
-	_, stale := e.do("GET", gpu, "/", "")
+	tag := e.tag(gpu)
 	move(1)
+	// A delayed view still lists the old device under this alias, but lacks the new one.
+	view := e.computer.devices
+	e.computer.devices = view[2:]
+	if _, body := e.do("GET", gpu, "/", ""); !strings.Contains(body, "It runs on dev-2.") {
+		t.Error("Ask used the previous machine's display name")
+	}
+	e.computer.devices = view
 	asked := e.asked.Load()
 	if res, body := e.do("GET", gpu, "/", "", "Cookie", cookies()); res.StatusCode != 200 || !strings.Contains(body, "<h1>Open port 8080?</h1><p>It runs on Studio &lt;1&gt;.</p>") {
 		t.Errorf("the first machine's cookie on another = %d:\n%s", res.StatusCode, body)
@@ -745,8 +756,7 @@ func TestLocalAliasMoves(t *testing.T) {
 	if res, _ := e.do("POST", gpu, "/", "x", "Cookie", cookies(), "Origin", "http://"+gpu); res.StatusCode != 403 {
 		t.Errorf("a POST with the first machine's cookie = %d", res.StatusCode)
 	}
-	_, tag, _ := strings.Cut(stale, `name="om_open" value="`)
-	res, body := e.do("POST", gpu, "/", "om_open="+tag[:8], "Content-Type", "application/x-www-form-urlencoded", "Origin", "http://"+gpu)
+	res, body := e.do("POST", gpu, "/", "om_open="+tag, "Content-Type", "application/x-www-form-urlencoded", "Origin", "http://"+gpu)
 	if res.StatusCode != 200 || res.Header.Get("Set-Cookie") != "" || !strings.Contains(body, "<p>It runs on Studio &lt;1&gt;.</p>") {
 		t.Errorf("the button of an Ask that named the first machine = %d, Set-Cookie %q:\n%s", res.StatusCode, res.Header.Get("Set-Cookie"), body)
 	}
@@ -785,7 +795,7 @@ func TestLocalAliasMoves(t *testing.T) {
 	}
 	for _, offline := range []error{nil, daemon.ErrOffline} {
 		e.computer.set(func() { e.computer.offline = offline })
-		res, _ = e.do("POST", gpu, "/", "om_open="+tag[:8], "Content-Type", "application/x-www-form-urlencoded", "Origin", "http://"+gpu)
+		res, _ = e.do("POST", gpu, "/", "om_open="+tag, "Content-Type", "application/x-www-form-urlencoded", "Origin", "http://"+gpu)
 		if res.StatusCode != map[error]int{nil: 502, daemon.ErrOffline: 503}[offline] || res.Header.Get("Set-Cookie") != "" {
 			t.Errorf("confirming with no machine (%v) = %d, Set-Cookie %q", offline, res.StatusCode, res.Header.Get("Set-Cookie"))
 		}
