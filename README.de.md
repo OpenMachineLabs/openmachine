@@ -73,7 +73,7 @@ Jedes Versprechen wird durch Code in diesem Repository eingehalten, du kannst es
 | Versprechen | Der Code |
 | --- | --- |
 | **Keine Portfreigaben nötig.** Deine Rechner erreichen einander privat, Ende-zu-Ende-verschlüsselt. | [`connector/`](connector) |
-| **Das Gedächtnis bleibt lokal.** Es wird direkt zwischen deinen Rechnern synchronisiert. Wir sehen es nie. | [`daemon/internal/memory/`](daemon/internal/memory), [`daemon/memory_sync.go`](daemon/memory_sync.go) |
+| **Das Gedächtnis bleibt lokal.** Es wird direkt zwischen deinen Rechnern synchronisiert. Wir sehen es nie. | [`daemon/internal/memory/`](daemon/internal/memory), [`daemon/internal/sharing/memory.go`](daemon/internal/sharing/memory.go) |
 | **Nichts läuft in unserer Cloud.** Jeder Befehl läuft auf deinem eigenen Rechner. | [`access/`](access), [`daemon/ssh.go`](daemon/ssh.go) |
 | **Open Source.** Der Code in diesem Repository läuft auf deinen Rechnern und ist unter Apache 2.0 offen. | [`LICENSE`](LICENSE) |
 

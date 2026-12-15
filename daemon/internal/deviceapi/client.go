@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -137,3 +138,19 @@ func (c Client) PostJSON(ctx context.Context, route string, body, out any) error
 	}
 	return json.Unmarshal(reply, out)
 }
+
+// Retry is the initial reconnect delay for a device.
+const Retry = 5 * time.Second
+
+// Sleep waits for a retry or cancellation.
+func Sleep(ctx context.Context, d time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
+}
+
+var policyState = regexp.MustCompile(`^[a-z_]{1,64}$`)
+
+// ValidCode checks the format of a policy status or refusal code.
+func ValidCode(code string) bool { return policyState.MatchString(code) }

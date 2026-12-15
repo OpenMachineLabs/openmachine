@@ -3,768 +3,176 @@ package daemon
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/base64"
+	crand "crypto/rand"
+	"encoding/json"
 	"errors"
-	"fmt"
-	"html"
-	"io"
 	"log"
-	"maps"
 	"net"
-	"net/http"
-	"net/http/httptrace"
-	"net/http/httputil"
 	"net/netip"
-	"net/url"
-	"regexp"
+	"os"
 	"slices"
-	"strconv"
-	"strings"
-	"sync"
-	"time"
 
-	"golang.org/x/crypto/ssh"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/local"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 )
 
-// Opener is the daemon side of a Local: this computer's lease, its view of
-// the account's machines and the OM SSH streams out of it.
-type Opener interface {
-	// Lease returns the lease new work starts under, once this computer has
-	// joined the private network, or why it is not ready.
-	Lease() (*Lease, error)
-	// Devices returns the machines of the last lease's view.
-	Devices() []ViewDevice
-	// Approval returns the last lease's approval, if any.
-	Approval() *Approval
-	// Dial opens an OM SSH stream to the machine alias names, for a page, that
-	// going offline closes. ErrUnreachable reports a machine that is offline.
-	Dial(alias string) (net.Conn, error)
-	// Key returns the 32-byte key the cookies of confirmed pages are made with.
-	Key() ([]byte, error)
-	// Pages returns the pages given a port on this computer, the one opened
-	// last first, as SavePages last kept them.
-	Pages() ([]Page, error)
-	SavePages([]Page) error
-}
-
-// Page is a machine's web page with its port on this computer.
-type Page struct {
-	Page string `json:"page"` // alias:port
-	Port int    `json:"port"`
-}
-
-const (
-	pagePorts   = 299 // the ports after the entry's that pages get, as many as the state file holds
-	pageStreams = 30  // of one page's connection at once; the target allows 32
-	pageIdle    = 5 * time.Minute
-	needsFull   = "om: ports need Full access on this machine"
-	reconnect   = "om: Code authority changed; reconnect"
+type (
+	Opener = local.Opener
+	Page   = local.Page
+	Local  = local.Local
 )
 
-// Local is this computer's entry to the web pages on the machines it reaches.
-// http://localhost:<entry>/<alias>/<port> gives the page a port of its own on
-// this computer and sends the browser there:
-// http://127.0.0.1:<that port>/ is localhost:<port> on that machine, through
-// one OM SSH connection for each page, once the person has confirmed the page
-// in this browser. Of the names that reach this computer, only localhost and
-// its addresses are ones no browser sends to a system proxy, so pages differ
-// by port; 127.0.0.1 keeps their cookies apart from this computer's own
-// programs at localhost.
-type Local struct {
-	o           Opener
-	device      string         // this computer's
-	entry       string         // the entry's port
-	first, last int            // the ports pages get
-	path        *regexp.Regexp // an entry's path: a page's alias and port
-	transport   *http.Transport
+// NewLocal opens the entry to this machine's local pages.
+func NewLocal(o Opener, deviceID, port string) *Local { return local.New(o, deviceID, port) }
 
-	mu      sync.Mutex
-	pages   map[string]*pageConn // by alias:port
-	table   []Page               // nil until read; the one opened last first
-	serving context.Context      // set while Serve runs
-	server  *http.Server
-	bound   map[int][]net.Listener       // the pages' listeners, by port
-	set     map[string]map[string]string // the cookies each page set for its script, by page, name and value, while om runs
+// PeerUID finds the owner of a peer socket in a Linux TCP table.
+func PeerUID(proc []byte, peer, addr netip.AddrPort) (uint32, bool) {
+	return local.PeerUID(proc, peer, addr)
 }
 
-// pageConn is the OM SSH connection of one page.
-type pageConn struct {
-	host    Host          // as the lease had it when this opened
-	ready   chan struct{} // closed once client or err is set
-	client  *ssh.Client
-	err     error
-	ended   chan struct{} // closed once client has ended
-	slots   chan struct{} // one for each open stream
-	streams int           // open or being opened; under Local.mu
-	idle    *time.Timer   // closes it 5 minutes after its last stream; under Local.mu
-}
+// Include adds the generated hosts to OpenSSH's configuration once.
+func Include(home, dir string) error { return local.Include(home, dir) }
 
-// holds reports whether h, the page's host in the lease now, is the one p
-// opened to: it has the same node key, key and user.
-func (p *pageConn) holds(h *Host) bool {
-	return h != nil && p.host.NodeKey == h.NodeKey && p.host.Key == h.Key && p.host.User == h.User
-}
-
-// hostOf returns the host alias names in lease, if any.
-func hostOf(lease *Lease, alias string) *Host {
-	if i := slices.IndexFunc(lease.Hosts, func(h Host) bool { return slices.Contains(h.Aliases, alias) }); i >= 0 {
-		return &lease.Hosts[i]
-	}
-	return nil
-}
-
-// NewLocal returns the entry of the device deviceID, which listens on port.
-func NewLocal(o Opener, deviceID, port string) *Local {
-	n, _ := strconv.Atoi(port)
-	l := &Local{o: o, device: deviceID, entry: port, first: n + 1, last: n + pagePorts, pages: map[string]*pageConn{}, bound: map[int][]net.Listener{}, set: map[string]map[string]string{},
-		path: regexp.MustCompile(`^/(` + label + `(?:\.` + label + `)?)/([1-9][0-9]{0,4})/?$`)}
-	// Each stream is one direct-tcpip channel. The page's alias and port stand
-	// in for an address. The transport bounds the dials that wait; stream
-	// counts the streams, as the transport counts WebSockets apart and stops
-	// counting one once it is open.
-	l.transport = &http.Transport{DialContext: l.stream, MaxConnsPerHost: pageStreams, MaxIdleConnsPerHost: pageStreams,
-		IdleConnTimeout: time.Minute, DisableCompression: true}
-	return l
-}
-
-// Serve serves l on 127.0.0.1 and [::1], at its port and at each page's,
-// until ctx ends. An entry address it cannot bind is tried again every 30
-// seconds and logged once; a page whose port is taken gets another one when it
-// is opened next.
-func (l *Local) Serve(ctx context.Context, port string) {
-	srv := &http.Server{Handler: l}
-	l.mu.Lock()
-	l.serving, l.server = ctx, srv
-	if l.read() == nil {
-		for _, p := range slices.Clone(l.table) {
-			if l.listen(p.Port) != nil {
-				l.forget(p.Port)
-			}
-		}
-		l.o.SavePages(l.table)
-	}
-	l.mu.Unlock()
-	for _, addr := range []string{"127.0.0.1:" + port, "[::1]:" + port} {
-		go func() {
-			for logged := false; ctx.Err() == nil; sleep(ctx, 30*time.Second) {
-				ln, err := net.Listen("tcp", addr)
-				if err == nil {
-					err = srv.Serve(ownPeers{ln})
-				}
-				if !logged && ctx.Err() == nil {
-					log.Printf("native: serving pages on %s: %v", addr, err)
-					logged = true
-				}
-			}
-		}()
-	}
-	<-ctx.Done()
-	srv.Close()
-}
-
-// read reads the pages' ports once, under mu, keeping each page and port once.
-func (l *Local) read() error {
-	if l.table != nil {
-		return nil
-	}
-	table, err := l.o.Pages()
-	if err != nil {
-		return err
-	}
-	l.table = []Page{}
-	for _, p := range table {
-		if l.path.MatchString("/"+strings.Replace(p.Page, ":", "/", 1)) && p.Port >= l.first && p.Port <= l.last &&
-			!slices.ContainsFunc(l.table, func(q Page) bool { return q.Page == p.Page || q.Port == p.Port }) {
-			l.table = append(l.table, p)
-		}
-	}
-	return nil
-}
-
-// listen serves the page port on 127.0.0.1, under mu, while Serve runs.
-func (l *Local) listen(port int) error {
-	if l.serving == nil || l.bound[port] != nil {
-		return nil
-	}
-	ln, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
-	if err != nil {
-		return err
-	}
-	l.bound[port] = []net.Listener{ln}
-	go l.server.Serve(ownPeers{ln})
-	return nil
-}
-
-// forget takes the page at port out of the table and stops serving it, under mu.
-func (l *Local) forget(port int) {
-	l.table = slices.DeleteFunc(l.table, func(p Page) bool {
-		if p.Port == port {
-			delete(l.set, p.Page)
-		}
-		return p.Port == port
-	})
-	for _, ln := range l.bound[port] {
-		ln.Close()
-	}
-	delete(l.bound, port)
-}
-
-// portOf returns the port of page on this computer, giving it one first: the
-// lowest free one that binds, or else the one of the page opened longest ago.
-// The page becomes the one opened last.
-func (l *Local) portOf(page string) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if err := l.read(); err != nil {
-		return 0, err
-	}
-	if i := slices.IndexFunc(l.table, func(p Page) bool { return p.Page == page }); i >= 0 {
-		p := l.table[i]
-		l.table = slices.Insert(slices.Delete(l.table, i, i+1), 0, p)
-		return p.Port, l.o.SavePages(l.table)
-	}
-	for tried := map[int]bool{}; ; {
-		port := 0
-		for n := l.first; n <= l.last && port == 0; n++ {
-			if !tried[n] && !slices.ContainsFunc(l.table, func(p Page) bool { return p.Port == n }) {
-				port = n
-			}
-		}
-		if port == 0 {
-			if len(l.table) == 0 {
-				return 0, errors.New("no port is free for a page")
-			}
-			port = l.table[len(l.table)-1].Port
-			l.forget(port)
-		}
-		if l.listen(port) != nil {
-			tried[port] = true
-			continue
-		}
-		l.table = slices.Insert(l.table, 0, Page{page, port})
-		return port, l.o.SavePages(l.table)
-	}
-}
-
-// pageAt returns the page served at port, if any.
-func (l *Local) pageAt(port int) string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.read() == nil {
-		if i := slices.IndexFunc(l.table, func(p Page) bool { return p.Port == port }); i >= 0 {
-			return l.table[i].Page
-		}
-	}
-	return ""
-}
-
-// enter answers the entry: GET /<alias>/<port> sends the browser to the
-// page's port, given here; nothing else is found. Only a page the browser
-// loads is given a port, so another website cannot fill the table.
-func (l *Local) enter(w http.ResponseWriter, r *http.Request) {
-	own(w.Header())
-	m := l.path.FindStringSubmatch(strings.ToLower(r.URL.Path))
-	if m == nil || r.URL.RawQuery != "" || r.Method != "GET" && r.Method != "HEAD" || len(m[len(m)-1]) == 5 && m[len(m)-1] > "65535" {
-		http.Error(w, "Not found.", http.StatusNotFound)
-		return
-	}
-	if dest := r.Header.Get("Sec-Fetch-Dest"); dest != "" && dest != "document" {
-		http.Error(w, "Forbidden.", http.StatusForbidden)
-		return
-	}
-	alias, port := m[1], m[len(m)-1]
-	if slices.ContainsFunc(l.o.Devices(), func(v ViewDevice) bool { return v.DeviceID == l.device && v.Alias != nil && *v.Alias == alias }) {
-		http.Redirect(w, r, "http://localhost:"+port+"/", http.StatusFound)
-		return
-	}
-	n, err := l.portOf(alias + ":" + port)
-	if err != nil {
-		http.Error(w, "om: "+err.Error(), http.StatusInternalServerError)
-		return
-	}
-	http.Redirect(w, r, "http://127.0.0.1:"+strconv.Itoa(n)+"/", http.StatusFound)
-}
-
-// pageCookie names the cookies om keeps for a page, om<its port>_<its mark>_<name>.
-var pageCookie = regexp.MustCompile(`^om[0-9]+_`)
-
-// attrs returns the attributes of the Set-Cookie line c, trimmed.
-func attrs(c string) []string {
-	_, rest, _ := strings.Cut(c, ";")
-	var a []string
-	for _, v := range strings.Split(rest, ";") {
-		a = append(a, strings.TrimSpace(v))
-	}
-	return a
-}
-
-// httpOnly reports whether the Set-Cookie line c is HttpOnly.
-func httpOnly(c string) bool {
-	return slices.ContainsFunc(attrs(c), func(a string) bool { return strings.EqualFold(a, "HttpOnly") })
-}
-
-// removes reports whether the Set-Cookie line c removes its cookie: Max-Age
-// 0 or less, or Expires in the past.
-func removes(c string, now time.Time) bool {
-	return slices.ContainsFunc(attrs(c), func(a string) bool {
-		k, v, _ := strings.Cut(a, "=")
-		if strings.EqualFold(strings.TrimSpace(k), "Max-Age") {
-			n, err := strconv.Atoi(strings.TrimSpace(v))
-			return err == nil && n <= 0
-		}
-		t, err := http.ParseTime(strings.TrimSpace(v))
-		return strings.EqualFold(strings.TrimSpace(k), "Expires") && err == nil && t.Before(now)
-	})
-}
-
-// ownPeers accepts, on Linux and Windows, only the connections of om's own
-// account, as only that account reaches the daemon; any other is closed
-// unanswered.
-type ownPeers struct{ net.Listener }
-
-func (l ownPeers) Accept() (net.Conn, error) {
-	for {
-		c, err := l.Listener.Accept()
-		if err != nil || ownPeer(c) {
-			return c, err
-		}
-		c.Close()
-	}
-}
-
-// PeerUID finds, in Linux's /proc/net/tcp or tcp6, the socket connected from
-// peer to local, and returns the user that owns it.
-func PeerUID(proc []byte, peer, local netip.AddrPort) (uint32, bool) {
-	for _, line := range strings.Split(string(proc), "\n") {
-		f := strings.Fields(line)
-		if len(f) < 8 {
-			continue
-		}
-		from, ok := procAddr(f[1])
-		to, tok := procAddr(f[2])
-		uid, err := strconv.ParseUint(f[7], 10, 32)
-		// A socket of both families holds an IPv4 address as an IPv6 one.
-		same := func(a, b netip.AddrPort) bool { return a.Port() == b.Port() && a.Addr().Unmap() == b.Addr().Unmap() }
-		if ok && tok && err == nil && same(from, peer) && same(to, local) {
-			return uint32(uid), true
-		}
-	}
-	return 0, false
-}
-
-// The answers that are om's own, never a machine's.
-func own(h http.Header) {
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; frame-ancestors 'none'")
-	h.Set("Cache-Control", "no-store")
-	// Not no-referrer, under which Ask would post Origin: null and never confirm.
-	h.Set("Referrer-Policy", "same-origin")
-}
-
-func (l *Local) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	host := strings.ToLower(r.Host)
-	if host == "localhost:"+l.entry {
-		l.enter(w, r)
-		return
-	}
-	// A page answers only to its own address, so no name that resolves here reaches it.
-	at, _ := strconv.Atoi(strings.TrimPrefix(host, "127.0.0.1:"))
-	page := ""
-	if host == "127.0.0.1:"+strconv.Itoa(at) && at >= l.first && at <= l.last {
-		page = l.pageAt(at)
-	}
-	if page == "" {
-		own(w.Header())
-		http.Error(w, "Not found.", http.StatusNotFound)
-		return
-	}
-	alias, port, _ := strings.Cut(page, ":")
-	origin, served := "http://"+host, strconv.Itoa(at)
-	devices := l.o.Devices()
-	key, err := l.o.Key()
-	if err != nil {
-		own(w.Header())
-		http.Error(w, "om: "+err.Error(), http.StatusInternalServerError)
-		return
-	}
-	// The cookie is the page's at this port: a port given to another page asks again.
-	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte(page + "@" + served))
-	cookie, confirmed := base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), "om_open_"+served
-	if confirming(r) {
-		own(w.Header())
-		if r.Header.Get("Origin") != origin {
-			http.Error(w, "Forbidden.", http.StatusForbidden)
-			return
-		}
-		w.Header().Set("Set-Cookie", confirmed+"="+cookie+"; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax")
-		http.Redirect(w, r, origin+r.URL.RequestURI(), http.StatusSeeOther)
-		return
-	}
-	lease, err := l.o.Lease()
-	// The machine as the view names it, with what this person gets there.
-	name, row := alias, (*ViewDevice)(nil)
-	var h *Host
+// writeConfig keeps the OM-owned SSH configuration and known hosts current
+// with the hosts of the lease applied last: one exact
+// block per alias, under its device's canonical HostKeyAlias, strict host
+// checking against Cloud's binding, no credentials offered or forwarded, and
+// no ControlMaster unless asked for. Blocks are
+// Match host, which OpenSSH compares lowercased, so no spelling of a .om name
+// escapes to DNS. It is included, once, from ~/.ssh/config at the first applied
+// lease that has a host, so the SSH configuration of a device with none, as a
+// team's machine, is never touched.
+func (d *daemon) writeConfig() {
+	d.configMu.Lock()
+	defer d.configMu.Unlock()
+	d.mu.Lock()
+	l := d.applied
+	d.mu.Unlock()
+	exe, err := omClient()
 	if err == nil {
-		h = hostOf(lease, alias)
-	}
-	if i := slices.IndexFunc(devices, func(v ViewDevice) bool {
-		return v.Alias != nil && *v.Alias == alias || h != nil && v.DeviceID == h.DeviceID
-	}); i >= 0 {
-		name, row = devices[i].Name, &devices[i]
-	}
-	name = html.EscapeString(name)
-	notReady := func() {
-		show(w, http.StatusServiceUnavailable, "Open Machine isn’t ready", "Check that Open Machine is on and signed in on this computer, then try again.", again)
-	}
-	if !slices.ContainsFunc(r.Cookies(), func(c *http.Cookie) bool { return c.Name == confirmed && hmac.Equal([]byte(c.Value), []byte(cookie)) }) {
-		// The first visit: nothing is sent to the machine before the person agrees.
-		switch {
-		case r.Method != "GET" && r.Method != "HEAD":
-			own(w.Header())
-			http.Error(w, "Forbidden.", http.StatusForbidden)
-		case err != nil:
-			notReady()
-		default:
-			show(w, http.StatusOK, "Open port "+port+"?", "It runs on "+name+".", `<form method="post"><input type="hidden" name="om_open" value="1"><button class="primary" autofocus>Open port `+port+
-				`</button></form><p class="why">We ask once per page, so no other website can open it without you.</p>`)
-		}
-		return
+		err = local.WriteConfig(d.state, d.core.Home, exe, l.Hosts)
 	}
 	if err != nil {
-		notReady()
-		return
-	}
-	// Another page the person opened cannot post here or open a WebSocket.
-	if from := r.Header.Get("Origin"); from != "" && from != origin && !(from == "null" && r.Header.Get("Sec-Fetch-Site") == "same-origin") {
-		own(w.Header())
-		http.Error(w, "Forbidden.", http.StatusForbidden)
-		return
-	}
-	// The page keeps its HttpOnly cookies as om<port>_<mark>_<name>, its mark
-	// made from the page and its port, so another page given the port later
-	// gets none of them.
-	mark := hmac.New(sha256.New, key)
-	mark.Write([]byte("cookies " + page + "@" + served))
-	there, mine := "http://localhost:"+port, "om"+served+"_"+fmt.Sprintf("%x", mark.Sum(nil)[:4])+"_"
-	// A connection opened under another node key, key or user of the host
-	// closes before this request, not up to a second after the change.
-	l.mu.Lock()
-	held := l.pages[page]
-	l.mu.Unlock()
-	if held != nil && !held.holds(h) {
-		l.drop(page, held)
-	}
-	var got *httptrace.GotConnInfo
-	r = r.WithContext(httptrace.WithClientTrace(r.Context(), &httptrace.ClientTrace{GotConn: func(i httptrace.GotConnInfo) { got = &i }}))
-	(&httputil.ReverseProxy{
-		Transport: l.transport,
-		// The request as the machine's own browser would send it.
-		Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.Out.URL.Scheme, pr.Out.URL.Host, pr.Out.URL.RawQuery = "http", page, pr.In.URL.RawQuery
-			pr.Out.Host = "localhost:" + port
-			// The browser keeps one set of cookies for 127.0.0.1, whatever the
-			// port: the page gets its own, and a cookie for its script only with
-			// the value it set, so no other page's or program's.
-			l.mu.Lock()
-			set := maps.Clone(l.set[page])
-			l.mu.Unlock()
-			var cookies []string
-			for _, c := range strings.Split(strings.Join(pr.In.Header.Values("Cookie"), ";"), ";") {
-				c = strings.TrimSpace(c)
-				name, _, _ := strings.Cut(c, "=")
-				switch {
-				case strings.HasPrefix(c, mine):
-					cookies = append(cookies, strings.TrimPrefix(c, mine))
-				default:
-					if value, ok := set[name]; ok && strings.Contains(c, "=") && value == strings.TrimPrefix(c, name+"=") {
-						cookies = append(cookies, c)
-					}
-				}
-			}
-			if pr.Out.Header.Del("Cookie"); len(cookies) > 0 {
-				pr.Out.Header.Set("Cookie", strings.Join(cookies, "; "))
-			}
-			if pr.In.Header.Get("Origin") == origin {
-				pr.Out.Header.Set("Origin", there)
-			}
-			if path, ok := strings.CutPrefix(pr.In.Header.Get("Referer"), origin+"/"); ok {
-				pr.Out.Header.Set("Referer", there+"/"+path)
-			}
-			// A link from another site, such as the Console's, to the page's front
-			// door arrives as if typed; any other cross-site request stays one, for
-			// the page's own guard.
-			if pr.In.Method == "GET" && pr.In.URL.RequestURI() == "/" && pr.In.Header.Get("Sec-Fetch-Site") == "cross-site" && pr.In.Header.Get("Sec-Fetch-Dest") == "document" {
-				pr.Out.Header.Set("Sec-Fetch-Site", "none")
-			}
-		},
-		ModifyResponse: func(res *http.Response) error {
-			// An HttpOnly cookie, which no script of a page reads, is kept under
-			// the page's mark; any other is the page's with the value it set; a
-			// removal removes both; a page cannot set one of om's or another page's.
-			lines := res.Header.Values("Set-Cookie")
-			res.Header.Del("Set-Cookie")
-			for _, c := range lines {
-				c = strings.TrimSpace(c)
-				name, _, _ := strings.Cut(c, "=")
-				if name = strings.TrimSpace(name); name == "" || !strings.Contains(c, "=") || strings.HasPrefix(name, "om_open") || pageCookie.MatchString(name) {
-					continue
-				}
-				value, _, _ := strings.Cut(strings.TrimPrefix(c[strings.Index(c, "=")+1:], " "), ";")
-				l.mu.Lock()
-				set := l.set[page]
-				if set == nil {
-					set = map[string]string{}
-					l.set[page] = set
-				}
-				switch {
-				case removes(c, time.Now()):
-					delete(set, name)
-					res.Header.Add("Set-Cookie", mine+c)
-					res.Header.Add("Set-Cookie", c)
-				case httpOnly(c):
-					res.Header.Add("Set-Cookie", mine+c)
-				default:
-					if _, ok := set[name]; ok || len(set) < 64 {
-						set[name] = strings.TrimSpace(value)
-					}
-					res.Header.Add("Set-Cookie", c)
-				}
-				l.mu.Unlock()
-			}
-			n, _ := strconv.Atoi(port)
-			// A redirect to this port's address stays on the page.
-			if u, err := url.Parse(res.Header.Get("Location")); err == nil && u.Host != "" && here(u, n) {
-				u.Host = host
-				res.Header.Set("Location", u.String())
-			}
-			return nil
-		},
-		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
-			var refused *ssh.OpenChannelError
-			errors.As(err, &refused)
-			level := "Read only"
-			if row != nil && row.Mode != nil && *row.Mode == "workspace" {
-				level = "Workspace"
-			}
-			switch {
-			case refused != nil && refused.Reason == ssh.ConnectionFailed:
-				show(w, http.StatusBadGateway, "Nothing on port "+port, "Nothing on "+name+" is using this port. Check the number, or start the program first.", again)
-			case refused != nil && refused.Reason == ssh.Prohibited && refused.Message == needsFull && row != nil && row.Team != nil:
-				show(w, http.StatusForbidden, "You can’t open this", "You have "+level+" on "+name+". Ask an admin of "+html.EscapeString(row.Team.Name)+" for Full access.", "")
-			case refused != nil && refused.Reason == ssh.Prohibited && refused.Message == needsFull:
-				show(w, http.StatusForbidden, "You can’t open this", name+" is set to "+level+". Change it to Full access to open this.", "")
-			case refused != nil && refused.Reason == ssh.Prohibited && !strings.HasPrefix(refused.Message, "om: "): // a lock's
-				show(w, http.StatusForbidden, "You can’t open this", "A rule on "+name+" blocks it.", "")
-			case errors.Is(err, ErrUnreachable):
-				show(w, http.StatusBadGateway, "Can’t reach "+name, "It’s offline. Try again when it’s back.", again)
-			case refused == nil && got != nil && !got.Reused: // a new stream's first answer is not HTTP
-				show(w, http.StatusBadGateway, "This isn’t a web page", "Port "+port+" on "+name+" doesn’t answer as a web page. Use it as a program instead.", "")
-			default:
-				text := "This computer can’t connect to it."
-				if reason := l.o.Approval().of(alias); h == nil && reason != "" {
-					text = html.EscapeString(reason)
-				}
-				show(w, http.StatusBadGateway, "Can’t reach "+name, text, "")
-			}
-		},
-	}).ServeHTTP(w, r)
-}
-
-// confirming reports whether r is Ask's POST, byte for byte; the body of any
-// other request stays whole.
-func confirming(r *http.Request) bool {
-	if r.Method != "POST" || r.Header.Get("Content-Type") != "application/x-www-form-urlencoded" || r.ContentLength != 9 {
-		return false
-	}
-	b := make([]byte, 9)
-	n, _ := io.ReadFull(r.Body, b)
-	r.Body = struct {
-		io.Reader
-		io.Closer
-	}{io.MultiReader(bytes.NewReader(b[:n]), r.Body), r.Body}
-	return string(b[:n]) == "om_open=1"
-}
-
-// stream opens one stream of the page addr names, alias:port, to localhost
-// at that port on the machine, over the page's connection, once fewer than
-// 30 are open. It is asked for once more, on a new connection, when the
-// machine refuses it because its authority changed or when the connection
-// ended meanwhile.
-func (l *Local) stream(_ context.Context, _, addr string) (net.Conn, error) {
-	alias, port, _ := net.SplitHostPort(addr)
-	for first := true; ; first = false {
-		lease, err := l.o.Lease()
-		if err != nil {
-			return nil, err
-		}
-		h := hostOf(lease, alias)
-		if h == nil {
-			return nil, fmt.Errorf("%s is not a machine this computer can use", alias)
-		}
-		l.mu.Lock()
-		p := l.pages[addr]
-		if p == nil {
-			p = &pageConn{host: *h, ready: make(chan struct{}), ended: make(chan struct{}), slots: make(chan struct{}, pageStreams)}
-			l.pages[addr] = p
-			go l.open(addr, alias, p)
-		}
-		if p.streams++; p.idle != nil {
-			p.idle.Stop()
-		}
-		l.mu.Unlock()
-		<-p.ready
-		release := func() {
-			l.mu.Lock()
-			if p.streams--; p.streams == 0 && p.client != nil {
-				p.idle = time.AfterFunc(pageIdle, func() {
-					l.mu.Lock()
-					quiet := p.streams == 0
-					if quiet && l.pages[addr] == p {
-						delete(l.pages, addr)
-					}
-					l.mu.Unlock()
-					if quiet {
-						p.client.Close()
-					}
-				})
-			}
-			l.mu.Unlock()
-		}
-		if err = p.err; err == nil && l.take(p) {
-			var c net.Conn
-			if c, err = p.client.Dial("tcp", "localhost:"+port); err == nil {
-				return &pageStream{Conn: c, closed: func() { <-p.slots; release() }}, nil
-			}
-			<-p.slots
-		} else if err == nil {
-			err = errors.New("the page's connection ended")
-		}
-		release()
-		if refused := (*ssh.OpenChannelError)(nil); !first || p.err != nil || errors.As(err, &refused) && refused.Message != reconnect {
-			return nil, err
-		}
-		l.drop(addr, p)
+		log.Printf("native: SSH configuration: %v", err)
 	}
 }
 
-// take waits for one of p's 30 streams, and reports whether it got one
-// before p ended. While none is free, the streams the transport keeps open
-// for a next request close to make room: it keeps those of WebSockets and of
-// other requests apart, so neither would use the other's.
-func (l *Local) take(p *pageConn) bool {
-	for {
-		select {
-		case p.slots <- struct{}{}:
-			return true
-		default:
-			l.transport.CloseIdleConnections()
-		}
-		select {
-		case p.slots <- struct{}{}:
-			return true
-		case <-p.ended:
-			return false
-		case <-time.After(100 * time.Millisecond):
-		}
+// Lease is the lease a page opens under: the current one, once this computer
+// has joined the private network.
+func (d *daemon) Lease() (*Lease, error) {
+	l, err := d.lease("this computer")
+	if err == nil && d.node.Load() == nil {
+		err = errors.New("the Code service is still joining the private network")
 	}
+	return l, err
 }
 
-// open connects p, the connection of the page addr names, and holds it until
-// it ends, as when the machine's access changes, or until its host changes in
-// the lease, read each second: the next request opens a new one.
-func (l *Local) open(addr, alias string, p *pageConn) {
-	p.client, p.err = l.connect(alias, p.host)
-	close(p.ready)
-	if p.err == nil {
-		go func() { p.client.Wait(); close(p.ended) }()
-		for held := true; held; {
-			select {
-			case <-p.ended:
-				held = false
-			case <-time.After(time.Second):
-				// With no lease, as offline, the daemon closes what must end.
-				if lease, err := l.o.Lease(); err == nil {
-					held = p.holds(hostOf(lease, alias))
-				}
-			}
-		}
+// Devices returns the machines of the last lease's view.
+func (d *daemon) Devices() []ViewDevice { return d.authority.Devices() }
+
+// Approval returns the last lease's approval, if any.
+func (d *daemon) Approval() *Approval { return d.authority.Approval() }
+
+// Dial opens an OM SSH stream to a machine for its pages, as serveProxy does
+// for ssh: named for the Browser and held in d.streams, so that going offline
+// closes it.
+func (d *daemon) Dial(alias string) (net.Conn, error) { return d.dialAs(alias, "Browser") }
+
+// Key returns the key confirmed pages' cookies are made with: 32 bytes in the
+// state file open_key, made on first use. Deleting the file asks again for
+// every page.
+func (d *daemon) Key() ([]byte, error) {
+	d.keyMu.Lock()
+	defer d.keyMu.Unlock()
+	key, err := d.state.Read("open_key", 32)
+	if errors.Is(err, os.ErrNotExist) {
+		key = make([]byte, 32)
+		crand.Read(key)
+		err = d.state.Write("open_key", key)
 	}
-	l.drop(addr, p)
+	return key, err
 }
 
-// connect runs an SSH client on a new OM SSH stream to h, as its user and
-// accepting only its key; OM SSH asks for no other authentication.
-func (l *Local) connect(alias string, h Host) (*ssh.Client, error) {
-	key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(h.Key))
-	if err != nil {
-		return nil, err
+// Pages returns the pages given a port on this computer, from the state file
+// pages; none before the first.
+func (d *daemon) Pages() ([]Page, error) {
+	var pages []Page
+	err := d.state.ReadJSON("pages", state.MaxSize, &pages)
+	if errors.Is(err, os.ErrNotExist) {
+		return []Page{}, nil
 	}
-	nc, err := l.o.Dial(alias)
-	if err != nil {
-		return nil, err
-	}
-	nc.SetDeadline(time.Now().Add(handshakeTimeout))
-	c, chans, reqs, err := ssh.NewClientConn(nc, alias, &ssh.ClientConfig{User: h.User, HostKeyCallback: ssh.FixedHostKey(key)})
-	if err != nil {
-		nc.Close()
-		return nil, err
-	}
-	nc.SetDeadline(time.Time{})
-	return ssh.NewClient(c, chans, reqs), nil
+	return pages, err
 }
 
-// drop forgets p, unless another connection took its place, and closes it.
-func (l *Local) drop(addr string, p *pageConn) {
-	l.mu.Lock()
-	if l.pages[addr] == p {
-		delete(l.pages, addr)
+// SavePages keeps the pages' ports for Pages.
+func (d *daemon) SavePages(pages []Page) error {
+	b, err := json.Marshal(pages)
+	if err == nil {
+		err = d.state.Write("pages", b)
 	}
-	l.mu.Unlock()
-	if <-p.ready; p.client != nil {
-		p.client.Close()
-	}
-}
-
-// pageStream is one stream of a page's connection.
-type pageStream struct {
-	net.Conn
-	once   sync.Once
-	closed func()
-}
-
-// Close ends the stream before it is counted out, so the machine hears of
-// its end before the next one opens.
-func (s *pageStream) Close() error {
-	err := s.Conn.Close()
-	s.once.Do(s.closed)
 	return err
 }
 
-// again reloads the page.
-const again = `<a class="button" href="" autofocus>Try again</a>`
-
-// show writes one of om's own pages: the brand, then a title, a sentence and
-// what follows them, each escaped by its caller. It follows the system's theme
-// and loads nothing.
-func show(w http.ResponseWriter, status int, title, text, action string) {
-	own(w.Header())
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(status)
-	fmt.Fprintf(w, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>%s · Open Machine</title><style>`+
-		theme+`*{box-sizing:border-box}body{margin:0;padding:0 16px;display:flex;flex-direction:column;align-items:center;background:var(--bg);color:var(--ink);font:400 14px/20px Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:-.01em;-webkit-font-smoothing:antialiased;overflow-wrap:anywhere}`+
-		`header{display:flex;align-items:center;gap:10px;padding-top:72px;font-size:18px;line-height:24px;font-weight:600}header img{width:28px;height:28px;border-radius:6px;background:#090909}`+
-		`main{width:100%%;max-width:400px;padding:40px 0 48px}h1{margin:0 0 8px;font-size:24px;line-height:30px;font-weight:600;letter-spacing:-.02em}p{margin:0;color:var(--ink2)}`+
-		`button,.button{display:flex;align-items:center;justify-content:center;width:100%%;height:44px;margin-top:24px;border:0;border-radius:6px;background:var(--fill);color:var(--ink);font:inherit;font-size:15px;font-weight:500;text-decoration:none;cursor:pointer}`+
-		`button:hover,.button:hover{background:var(--pill)}.primary,.primary:hover{background:var(--pri);color:var(--onpri)}.primary:hover{opacity:.9}:focus-visible{outline:2px solid var(--link);outline-offset:2px}`+
-		`.why{margin-top:16px;color:var(--muted);font-size:12px;line-height:16px;text-align:center}@media(max-width:960px){header{padding-top:40px}main{padding-top:32px}}`+
-		`</style></head><body><header><img src="%s" alt=""><span>Open Machine</span></header><main><h1>%s</h1><p>%s</p>%s</main></body></html>`, title, mark, title, text, action)
+// nameFile is names.json in the daemon's state, which om memory reads to name machines and never
+// asks the daemon for: this device, its alias and its name in the authority view, and the
+// aliases of each host the applied lease reaches, the canonical one first. A reader ignores a
+// field it does not know; a change of meaning takes a new file name.
+type nameFile struct {
+	DeviceID string     `json:"device_id"`
+	Self     string     `json:"self"`
+	Name     string     `json:"name,omitempty"`
+	Hosts    [][]string `json:"hosts"`
 }
 
-// theme is the colors of om's own pages, by the system's theme.
-const theme = `:root{--bg:#fff;--ink:#1f1e1e;--ink2:#3b3938;--muted:#6b6867;--fill:#efedeb;--pill:#e2dfdd;--pri:#1f1e1e;--onpri:#fff;--link:#2b59c3}` +
-	`@media(prefers-color-scheme:dark){:root{--bg:#1f1e1e;--ink:#f7f5f4;--ink2:#dad6d5;--muted:#afacab;--fill:#2e2d2d;--pill:#444342;--pri:#f7f5f4;--onpri:#1f1e1e;--link:#93b4f5}}`
+// keepNames writes names.json at start and on each change of the authority view, until ctx
+// ends. What a view or a lease does not say stays as it was, through restarts, going offline
+// and signing out; another device's file starts again.
+func (d *daemon) keepNames(ctx context.Context) {
+	for {
+		_, changed := d.authority.View()
+		if err := d.writeNames(); err != nil {
+			log.Printf("native: names: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-changed:
+		}
+	}
+}
 
-// mark is the brand mark of the Console's shell.
-const mark = "data:image/svg+xml;base64,PHN2ZyBwcmVzZXJ2ZUFzcGVjdFJhdGlvPSJub25lIiBvdmVyZmxvdz0idmlzaWJsZSIgc3R5bGU9ImRpc3BsYXk6IGJsb2NrOyIgd2lkdGg9IjI5IiBoZWlnaHQ9IjI5IiB2aWV3Qm94PSIwIDAgMjkgMjkiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxnIGlkPSJPZmZpY2lhbCBPTSAmIzE5NDsmIzE4MzsgdmVjdG9yIHRyYWNlZCBmcm9tIHN1cHBsaWVkIGxvZ28iPgo8cGF0aCBpZD0iVmVjdG9yIiBkPSJNNS44NTA4OCAxMy4yNTEyTDUuNjY1ODcgMTQuMjkxOUw1LjY4OSAxNS4wNTVMNS44NzQgMTUuOTMzOEw2LjI5MDI3IDE2Ljg4Mkw2Ljc1Mjc5IDE3LjU1MjZMNy4zNzcxOSAxOC4xNzdMOC4wMjQ3MiAxOC42MTY0TDguOTQ5NzYgMTkuMDA5Nkw5Ljc4MjMgMTkuMTcxNUgxMC42MzhMMTEuMzA4NiAxOS4wNTU4TDEyLjE2NDMgMTguNzU1MkwxMy40MzYyIDE3LjkyMjZMMTQuMTc2MiAxNy4xNTk1TDE1LjEwMTMgMTUuOTMzOEwxNS45MTA3IDE2LjUzNTFMMTYuNDg4OCAxNi44MTI2TDE3LjE1OTUgMTYuOTA1MUwxNy44NTMzIDE2Ljc2NjNMMTguMzM4OSAxNi40ODg4TDE4Ljg3MDggMTUuOTgwMUwyMC4xNDI3IDE0LjM2MTJMMjAuNjA1MyAxMy45NjgxSDIwLjc5MDNMMjAuOTUyMiAxNC4xOTk0VjE4LjEwNzdMMjEuMDY3OCAxOC41MjM5TDIxLjI3NTkgMTguODAxNEwyMS42NDU5IDE5LjAzMjdMMjIuMjkzNSAxOS4xMDIxTDIyLjkxNzkgMTguODAxNEwyMy4xNDkxIDE4LjM4NTJMMjMuMTI2IDEyLjg4MTJMMjIuNzMyOSAxMi4wMjU1TDIyLjI0NzIgMTEuNjA5M0wyMS44MDc4IDExLjQyNDJMMjAuOTI5IDExLjM3OEwyMC4wNzM0IDExLjY3ODZMMTkuNjM0IDEyLjAwMjRMMTcuNDgzMyAxNC4xNTMxTDE3LjA5MDEgMTQuMzYxMkwxMy44MjkzIDExLjEwMDVMMTIuOTk2OCAxMC40Mjk4TDEyLjQ2NDkgMTAuMTUyM0wxMS42Nzg2IDkuODk3OTNMMTEuMDMxMSA5LjgwNTQyTDEwLjAzNjcgOS44Mjg1NUw4LjgxMSAxMC4xMjkyTDcuOTc4NDcgMTAuNTQ1NUw3LjQyMzQ0IDEwLjkzODZMNi41NDQ2NiAxMS44NjM2TDYuMTk3NzcgMTIuNDE4N0w1Ljg1MDg4IDEzLjI1MTJaIiBmaWxsPSJ1cmwoI3BhaW50MF9saW5lYXJfMF8xMSkiLz4KPHBhdGggaWQ9IlZlY3Rvcl8yIiBkPSJNMTAuMDM2NyAxMi4zNDkzSDEwLjkxNTVMMTEuNjA5MyAxMi41NTc0TDEyLjM3MjQgMTMuMDQzMUwxMi45NTA2IDEzLjY0NDNMMTIuOTI3NCAxNC41Njk0TDEyLjUxMTIgMTUuNTYzOEwxMS44MTc0IDE2LjI1NzZMMTEuMDA4IDE2LjYyNzZMMTAuMTI5MiAxNi42NzM4TDkuMzY2MDMgMTYuNDE5NUw4LjY3MjI1IDE1LjgxODJMOC4zMDIyMyAxNS4wMzE5TDguMjU1OTggMTQuMzM4MUw4LjU1NjYyIDEzLjQ1OTNMOS4xMTE2NCAxMi44MTE4TDkuNjg5NzkgMTIuNDQxOEwxMC4wMzY3IDEyLjM0OTNaIiBmaWxsPSIjMDUwNTA1Ii8+CjwvZz4KPGRlZnM+CjxsaW5lYXJHcmFkaWVudCBpZD0icGFpbnQwX2xpbmVhcl8wXzExIiB4MT0iNS42NjU4NyIgeTE9IjkuODA1NDIiIHgyPSIxMi4yOTc3IiB5Mj0iMjMuNTYwNCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgo8c3RvcCBzdG9wLWNvbG9yPSJ3aGl0ZSIvPgo8c3RvcCBvZmZzZXQ9IjAuNTUiIHN0b3AtY29sb3I9IiNGQUZBRkEiLz4KPHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjQkNCRUMyIi8+CjwvbGluZWFyR3JhZGllbnQ+CjwvZGVmcz4KPC9zdmc+Cg=="
+// writeNames writes names.json when what it would hold changed.
+func (d *daemon) writeNames() error {
+	old, _ := d.state.Read("names.json", state.MaxSize)
+	var n nameFile
+	if json.Unmarshal(old, &n) != nil || n.DeviceID != d.id.DeviceID || n.Hosts == nil {
+		n = nameFile{DeviceID: d.id.DeviceID, Hosts: [][]string{}}
+	}
+	view := d.authority.Devices()
+	i := slices.IndexFunc(view, func(v ViewDevice) bool { return v.DeviceID == d.id.DeviceID })
+	if i >= 0 && view[i].Alias != nil && local.ValidAlias(*view[i].Alias) {
+		n.Self = *view[i].Alias
+	}
+	if i >= 0 && view[i].Name != "" {
+		n.Name = view[i].Name
+	}
+	d.mu.Lock()
+	if d.applied != nil {
+		n.Hosts = [][]string{}
+		for _, h := range d.applied.Hosts {
+			if aliases := slices.DeleteFunc(slices.Clone(h.Aliases), func(a string) bool { return !local.ValidAlias(a) }); len(aliases) > 0 {
+				n.Hosts = append(n.Hosts, aliases)
+			}
+		}
+	}
+	d.mu.Unlock()
+	b, err := json.Marshal(n)
+	if err != nil {
+		return err
+	}
+	b = append(b, '\n')
+	if bytes.Equal(old, b) {
+		return nil
+	}
+	return d.state.Write("names.json", b)
+}

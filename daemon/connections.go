@@ -12,12 +12,14 @@ import (
 	"time"
 
 	"github.com/OpenMachineLabs/openmachine/connector"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/access"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/host"
 )
 
 const codePort = 22
 
 // ErrUnreachable is in dial's error for a machine that is offline.
-var ErrUnreachable = errors.New("offline or unreachable")
+var ErrUnreachable = access.ErrUnreachable
 
 // Admission reports whether this computer is online.
 func (d *daemon) Admission() error { return d.id.Admission() }
@@ -104,7 +106,7 @@ func (d *daemon) alias() string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.applied != nil && d.applied.Machine != nil {
-		return clean(d.applied.Machine.Name)
+		return host.PlainText(d.applied.Machine.Name)
 	}
 	return "<name>"
 }
@@ -126,7 +128,7 @@ func (d *daemon) host(host string) (Host, error) {
 	}
 	i := slices.IndexFunc(l.Hosts, func(h Host) bool { return slices.Contains(h.Aliases, name) })
 	if i < 0 {
-		if reason := d.authority.Approval().of(name); reason != "" {
+		if reason := access.ReasonFor(d.authority.Approval(), name); reason != "" {
 			return Host{}, fmt.Errorf("%s is not a machine this computer can use: %s", host, reason)
 		}
 		return Host{}, fmt.Errorf("%s is not a machine this computer can use", host)

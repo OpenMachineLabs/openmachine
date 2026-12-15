@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 )
 
 // Identity is this device's registration, owned by the Python Connector.
@@ -32,13 +34,10 @@ type Identity struct {
 // SSH and closes every SSH connection into or out of this computer.
 var ErrOffline = errors.New("native: this computer is disconnected from Open Machine")
 
-const maxState = 65536
-
 var (
 	identifier   = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 	revisionForm = regexp.MustCompile(`^(0|[1-9][0-9]*)$`)
 	fingerprint  = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	machineID    = regexp.MustCompile(`^[0-9a-f]{32}$`) // a hardware ID on Linux and Windows
 )
 
 // connectorConfig is the part of the Connector's config.json Code reads.
@@ -71,7 +70,7 @@ var HardwareID = func() func(dir string) (string, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		if ids[dir] == "" {
-			read, err := readHardwareID(dir)
+			read, err := state.HardwareID(dir)
 			if err != nil {
 				return "", err
 			}
@@ -98,7 +97,7 @@ func ReadIdentity(dir string) (*Identity, error) {
 		!fingerprint.MatchString(c.Device.KeyFingerprint) {
 		return nil, errors.New("native: this computer is not registered; sign in first")
 	}
-	seed, err := readPrivate(dir, "key-"+c.Device.KeyFingerprint, maxState)
+	seed, err := state.ReadPrivate(dir, "key-"+c.Device.KeyFingerprint, state.MaxSize)
 	if err == nil && len(seed) != ed25519.SeedSize {
 		err = errors.New("not a 32-byte seed")
 	}
@@ -124,7 +123,7 @@ func ReadIdentity(dir string) (*Identity, error) {
 }
 
 func readConfig(dir string) (*connectorConfig, error) {
-	raw, err := readPrivate(dir, "config.json", maxState)
+	raw, err := state.ReadPrivate(dir, "config.json", state.MaxSize)
 	var c connectorConfig
 	if err == nil {
 		err = json.Unmarshal(raw, &c)
@@ -189,7 +188,7 @@ func readIntent(path string) (bool, error) {
 	if path == "" || !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.ContainsRune(path, 0) {
 		return false, errors.New("invalid intent path")
 	}
-	raw, err := intentFile(path)
+	raw, err := state.IntentFile(path)
 	if err != nil {
 		return false, err
 	}

@@ -1,3 +1,6 @@
+// Package daemon runs Open Machine on a device. Run joins the network and
+// connects access decisions to SSH sessions, local clients, and sync.
+// The packages under internal own their protocols and platform operations.
 package daemon
 
 import (
@@ -15,8 +18,16 @@ import (
 	"time"
 
 	"github.com/OpenMachineLabs/openmachine/connector"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/access"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/launch"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/local"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 	"golang.org/x/crypto/ssh"
 )
+
+// Core configures the access launcher for this machine.
+type Core = launch.Core
 
 // StateDir is the daemon's private state under home. Core denies it, and the
 // Connector's state beside it, to restricted sessions, but for GitHubRouting
@@ -28,8 +39,8 @@ func StateDir(home string) string { return filepath.Join(home, ".local/state/ope
 // local ProxyCommands.
 type daemon struct {
 	id        *Identity
-	state     *state // shared by every device of this computer
-	device    *state // this device's own
+	state     *state.Store // shared by every device of this computer
+	device    *state.Store // this device's own
 	core      Core
 	user      string
 	signer    ssh.Signer
@@ -51,7 +62,7 @@ type daemon struct {
 	applied   *Lease
 	conns     map[*conn]struct{}           // admitted SSH connections into this computer
 	streams   map[*connector.Conn]struct{} // SSH streams out of it, for local clients
-	lifetimes map[binding]*lifetime        // one per binding; persisted
+	lifetimes map[access.Binding]*lifetime // one per binding; persisted
 }
 
 // Run runs the daemon of the user whose HOME is core.Home until ctx ends. It
@@ -68,22 +79,22 @@ func Run(ctx context.Context, core Core) error {
 	}
 	// The state is taken before the wait for a sign-in: its lock says a daemon
 	// runs, and a second one never waits beside it.
-	st, err := openState(StateDir(core.Home))
-	if errors.Is(err, errRecovery) {
+	st, err := state.Open(StateDir(core.Home))
+	if errors.Is(err, state.ErrRecovery) {
 		log.Print(err)
 		<-ctx.Done()
 		return nil
 	} else if err != nil {
 		return err
 	}
-	defer st.lock.Close() // so the state can be taken again, or removed on Windows
+	defer st.Close() // so the state can be taken again, or removed on Windows
 	dir := filepath.Join(core.Home, ".local/state/openmachine-connector")
 	id, err := ReadIdentity(dir)
 	if err != nil {
 		log.Printf("%v; waiting", err)
 	}
 	for err != nil {
-		sleep(ctx, retry)
+		deviceapi.Sleep(ctx, deviceapi.Retry)
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -96,18 +107,18 @@ func Run(ctx context.Context, core Core) error {
 			if id.changed() {
 				exit(ErrDeviceChanged)
 			}
-			sleep(ctx, time.Second)
+			deviceapi.Sleep(ctx, time.Second)
 		}
 	}()
 	err = run(ctx, core, id, st)
-	if errors.Is(err, errRecovery) {
+	if errors.Is(err, state.ErrRecovery) {
 		log.Print(err)
 		<-ctx.Done()
 	}
 	if errors.Is(context.Cause(ctx), ErrDeviceChanged) {
 		return ErrDeviceChanged
 	}
-	if errors.Is(err, errRecovery) {
+	if errors.Is(err, state.ErrRecovery) {
 		return nil
 	}
 	return err
@@ -116,7 +127,7 @@ func Run(ctx context.Context, core Core) error {
 // ErrDeviceChanged ends a daemon whose computer a sign-in moved to another device.
 var ErrDeviceChanged = errors.New("native: this computer moved to another device")
 
-func run(ctx context.Context, core Core, id *Identity, st *state) error {
+func run(ctx context.Context, core Core, id *Identity, st *state.Store) error {
 	u, err := user.Current()
 	if err != nil {
 		return err
@@ -129,24 +140,24 @@ func run(ctx context.Context, core Core, id *Identity, st *state) error {
 	if runtime.GOOS == "windows" {
 		name = core.Login // Windows names the account DOMAIN\name
 	}
-	own, err := st.device(id.DeviceID, id.stored)
+	own, err := st.Device(id.DeviceID, id.stored)
 	if err != nil {
 		return err
 	}
 	var e enrollment
-	if err := own.readJSON("enrollment.json", maxState, &e); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("%w: the enrollment record is unreadable: %v", errRecovery, err)
+	if err := own.ReadJSON("enrollment.json", state.MaxSize, &e); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%w: the enrollment record is unreadable: %v", state.ErrRecovery, err)
 	}
 	if e.DeviceID != "" && (e.DeviceID != id.DeviceID || e.Origin != id.Origin) {
-		return fmt.Errorf("%w: this Code state belongs to another registration", errRecovery)
+		return fmt.Errorf("%w: this Code state belongs to another registration", state.ErrRecovery)
 	}
 	e.DeviceID, e.Origin = id.DeviceID, id.Origin
-	signer, err := own.hostKey(e.Host)
+	signer, err := own.HostKey(e.Host)
 	if err != nil {
 		return err
 	}
-	d := &daemon{id: id, state: st, device: own, core: core, user: name, signer: signer, log: OpenLog(own.path("log"), id.DeviceID, id.Key),
-		netlog: newNetLog(core.Home), conns: map[*conn]struct{}{}, streams: map[*connector.Conn]struct{}{}, lifetimes: map[binding]*lifetime{}}
+	d := &daemon{id: id, state: st, device: own, core: core, user: name, signer: signer, log: OpenLog(own.Path("log"), id.DeviceID, id.Key),
+		netlog: newNetLog(core.Home), conns: map[*conn]struct{}{}, streams: map[*connector.Conn]struct{}{}, lifetimes: map[access.Binding]*lifetime{}}
 	defer d.log.Stop()
 	ctx, cancel := context.WithCancel(ctx)
 	defer func() {
@@ -174,7 +185,7 @@ func run(ctx context.Context, core Core, id *Identity, st *state) error {
 	d.memory = NewMemorySync(core.Home, id.DeviceID, syncMachine{d}, SkillsTimes{})
 	go d.memory.Run(ctx)
 	go d.keepNames(ctx)
-	sock, err := d.listenProxy()
+	sock, err := local.Listen(d.state)
 	if err != nil {
 		return err
 	}
@@ -189,10 +200,8 @@ func run(ctx context.Context, core Core, id *Identity, st *state) error {
 	go d.authority.Run(ctx)
 	d.routes.workers.Go(func() { d.readCore(ctx) })
 	go d.discover(ctx)
-	go watchBlocks(ctx)
+	go launch.WatchBlocks(ctx)
 	go AutoUpdate(ctx, st.Dir, d.authority.Refused(), d.connected, func() { StartUpdate() }, rand.N(24*time.Hour), 24*time.Hour, 10*time.Minute)
 	go d.watchMachine(ctx)
 	return d.serveNetwork(ctx, &e)
 }
-
-var errRecovery = errors.New("native: recovery is required")

@@ -13,15 +13,15 @@ import (
 	"time"
 
 	"github.com/OpenMachineLabs/openmachine/connector"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/access"
 	"golang.org/x/crypto/ssh"
 )
 
 const (
-	admitWait        = 5 * time.Second // how long a new admission waits for current authority
-	handshakeTimeout = 20 * time.Second
-	maxConns         = 64 // SSH connections per daemon
-	maxSourceConns   = 16 // of them from one source
-	maxChannels      = 32 // open sessions and forwards per connection
+	admitWait      = 5 * time.Second // how long a new admission waits for current authority
+	maxConns       = 64              // SSH connections per daemon
+	maxSourceConns = 16              // of them from one source
+	maxChannels    = 32              // open sessions and forwards per connection
 	// A peer that answers no keepalive for three intervals is gone, as after
 	// power or path loss; Cloud plays no part, so an outage never trips it.
 	keepalive = 15 * time.Second
@@ -31,8 +31,8 @@ const (
 type admission struct {
 	lease   *Lease
 	source  Source
-	binding binding
-	policy  *policy // of its sessions
+	binding access.Binding
+	policy  *access.Policy // of its sessions
 }
 
 // refused is an error with the reason the log gives its refusal: user,
@@ -59,7 +59,7 @@ func (d *daemon) admit(nodeKey string) (*admission, error) {
 	}
 	for _, s := range l.Sources {
 		if s.NodeKey == nodeKey {
-			b, p, err := bindingOf(l, s)
+			b, p, err := access.BindingOf(l, s)
 			if err != nil {
 				return nil, refused{err, "unavailable"}
 			}
@@ -75,7 +75,7 @@ type conn struct {
 	net     *connector.Conn
 	ssh     *ssh.ServerConn
 	address string // SSH_CONNECTION for its sessions
-	binding binding
+	binding access.Binding
 	visit   *Visit // its connection in the log; nil when it is not recorded
 	slots   chan struct{}
 	done    chan struct{} // closed when the connection ends
@@ -156,7 +156,7 @@ func (d *daemon) handle(nc *connector.Conn) {
 	if err != nil {
 		return
 	}
-	nc.SetDeadline(time.Now().Add(handshakeTimeout))
+	nc.SetDeadline(time.Now().Add(access.HandshakeTimeout))
 	stream := buffered{nc, bufio.NewReaderSize(nc, 64)}
 	app, source := ReadApp(stream.r), ""
 	d.mu.Lock()
@@ -280,7 +280,7 @@ func (c *conn) admitChannel() (*admission, error) {
 		return nil, err
 	}
 	if adm.binding != c.binding {
-		return nil, refused{errors.New("Code authority changed; reconnect"), "changed"}
+		return nil, refused{errors.New(access.Reconnect), "changed"}
 	}
 	c.d.mu.Lock()
 	defer c.d.mu.Unlock()
@@ -337,7 +337,7 @@ func (c *conn) forward(nch ssh.NewChannel) {
 	if adm.policy.Mode != "full_access" { // the effective policy: the machine's mode and the source's limit
 		to.Type, to.Kind, to.Rule = "block", "forward", "access"
 		c.visit.Write(to)
-		nch.Reject(ssh.Prohibited, needsFull)
+		nch.Reject(ssh.Prohibited, access.NeedsFull)
 		return
 	}
 	if stop := adm.lease.Target.Rules.Check("direct-tcpip", "", c.d.core.Home); stop != nil {

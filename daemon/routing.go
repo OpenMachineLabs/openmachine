@@ -2,12 +2,20 @@ package daemon
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
+	"io"
 	"log"
+	"net/http"
 	"runtime"
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/access"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/broker"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/launch"
 )
 
 // GitHubRouting is the folder of sessions' Git routing in the state.
@@ -69,7 +77,7 @@ func (d *daemon) readCore(ctx context.Context) {
 	wait := d.probeCore(ctx)
 	close(d.routes.ready)
 	for {
-		sleep(ctx, wait)
+		deviceapi.Sleep(ctx, wait)
 		if ctx.Err() != nil {
 			return
 		}
@@ -78,13 +86,13 @@ func (d *daemon) readCore(ctx context.Context) {
 }
 
 func (d *daemon) probeCore(ctx context.Context) time.Duration {
-	caps, err := d.core.capabilities(ctx)
+	caps, err := launch.CapabilitiesOf(ctx, d.core)
 	if ctx.Err() != nil {
 		return 0
 	}
 	if err != nil {
 		log.Printf("native: Core's capabilities: %v", err)
-		if errors.Is(err, errCoreProtocol) { // it runs no session of this protocol, whatever answered before
+		if errors.Is(err, launch.ErrProtocol) { // it runs no session of this protocol, whatever answered before
 			d.authority.Core(caps.Version, map[string]string{"read_only": "core_protocol", "workspace": "core_protocol", "full_access": "core_protocol"})
 		}
 		return time.Minute
@@ -98,7 +106,7 @@ func (d *daemon) probeCore(ctx context.Context) time.Duration {
 // then follows the om Core names for restricted sessions. It starts the
 // Hugging Face broker once, for a Core that takes its environment, and follows
 // whether Core takes a team's machine.
-func (d *daemon) route(ctx context.Context, caps coreCapabilities) {
+func (d *daemon) route(ctx context.Context, caps launch.Capabilities) {
 	r := &d.routes
 	r.mu.Lock()
 	start := caps.HuggingFace == "include" && r.current.hf == nil && !r.startingHub
@@ -129,7 +137,7 @@ func (d *daemon) route(ctx context.Context, caps coreCapabilities) {
 		log.Printf("native: GitHub broker: %v", err)
 		return
 	}
-	b, err := NewBroker(d.id.Origin, d.id.DeviceID, d.id.Key, CloudClient, d.state.path("github-proofs"), d.state.path(GitHubRouting))
+	b, err := NewBroker(d.id.Origin, d.id.DeviceID, d.id.Key, CloudClient, d.state.Path("github-proofs"), d.state.Path(GitHubRouting))
 	if err != nil {
 		log.Printf("native: GitHub broker: %v", err)
 		return
@@ -148,12 +156,12 @@ var HubRetry = time.Minute
 // while the Hub does not answer it on Windows, the next HubRetry.
 func (d *daemon) startHuggingFace(ctx context.Context) {
 	for {
-		hf, err := newHuggingFace(ctx, d.id.api(), d.device.Dir, d.state.path("huggingface-routing"),
-			d.state.path("huggingface-proofs"), d.passBinding)
+		hf, err := hub().Start(ctx, d.id.api(), d.device.Dir, d.state.Path("huggingface-routing"),
+			d.state.Path("huggingface-proofs"), d.passBinding)
 		if err != nil {
 			log.Printf("native: Hugging Face broker: %v", err)
-			if errors.Is(err, errNoHub) {
-				if sleep(ctx, HubRetry); ctx.Err() == nil {
+			if errors.Is(err, broker.ErrNoHub) {
+				if deviceapi.Sleep(ctx, HubRetry); ctx.Err() == nil {
 					continue
 				}
 			}
@@ -167,7 +175,7 @@ func (d *daemon) startHuggingFace(ctx context.Context) {
 
 // configure installs only the routes this session can use. A GitHub capability
 // ends with the channel. A Hub pass belongs to its lifetime, including detached jobs.
-func (r sessionRoutes) configure(s *session, adm *admission, req *coreRequest) {
+func (r sessionRoutes) configure(s *session, adm *admission, req *launch.Request) {
 	if req.Kind == "sftp" {
 		return
 	}
@@ -182,17 +190,71 @@ func (r sessionRoutes) configure(s *session, adm *admission, req *coreRequest) {
 			Mode: req.Policy, Visit: c.visit.ID(), Client: client, Done: c.done, Live: c.live, GitHub: func() bool {
 				c.d.mu.Lock()
 				defer c.d.mu.Unlock()
-				return c.d.applied.allows(b.Source, "github")
+				return access.Allows(c.d.applied, b.Source, "github")
 			}})
 		if s.endGitHub != nil {
 			s.endGitHub() // an earlier request of this channel that did not start its command
 		}
 		s.endGitHub = end
-		req.GitHub = &coreGitHub{Environment: r.github.Environment(capability), Client: r.client}
+		req.GitHub = &launch.GitHub{Environment: r.github.Environment(capability), Client: r.client}
 	}
 	if r.hf != nil && slices.Contains(adm.source.Allow, "huggingface") {
 		if env := r.hf.Environment(req.Lifetime, req.Policy == "full_access"); env != nil {
-			req.HuggingFace = &coreHuggingFace{env}
+			req.HuggingFace = &launch.HuggingFace{Environment: env}
 		}
 	}
+}
+
+// HubOrigin is Hugging Face, where the allow-list's rows without a token go; tests replace it.
+var HubOrigin = "https://huggingface.co"
+
+// The pace of passes; tests shorten them.
+var (
+	PassEvery = time.Minute // an entry calls pass at most this often, but for one more check after a change
+	EndEvery  = time.Hour   // a dropped lifetime's end is sent again
+)
+
+// StillEvery is how often a wait says it still waits, so that an agent's silence timeout never ends
+// it and an agent whose command was stopped learns why; tests shorten it.
+var StillEvery = time.Minute
+
+type (
+	Broker      = broker.Broker
+	GitSession  = broker.GitSession
+	HuggingFace = broker.HuggingFace
+	PassBinding = broker.PassBinding
+)
+
+const ProofsKey = broker.ProofsKey
+
+// PinnedClient contacts only a broker that holds the specified public key.
+func PinnedClient(pin string, timeout time.Duration) *http.Client {
+	return broker.PinnedClient(pin, timeout)
+}
+
+func github() broker.GitHub { return broker.GitHub{StillEvery: StillEvery} }
+func hub() broker.Hub       { return broker.Hub{Origin: HubOrigin, PassEvery: PassEvery, EndEvery: EndEvery} }
+
+// GitCredential handles om git-credential for a routed Git command.
+func GitCredential(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	return github().GitCredential(args, stdin, stdout, stderr)
+}
+
+// GitHub handles om github for a routed session.
+func GitHub(args []string, stdout, stderr io.Writer) int { return github().Run(args, stdout, stderr) }
+
+// NewBroker starts the broker of the device registered under deviceID with key, at the Cloud origin,
+// keeping Full Access sessions' proofs and pushes that wait for an approval in the owner-only
+// directory proofs, emptied first, and sessions' routing in the directory routes, whose files are
+// removed. routes itself stays: a restricted lifetime started earlier holds it.
+func NewBroker(origin, deviceID string, key ed25519.PrivateKey, client *http.Client, proofs, routes string) (*Broker, error) {
+	return github().Start(deviceapi.New(origin, deviceID, key, client), proofs, routes)
+}
+
+// NewHuggingFace starts the broker of the device registered under deviceID with key, at the Cloud origin,
+// with its files in the owner-only directory device, Full Access proofs in proofs and the bundle in
+// routing, and lifetime telling a lifetime's binding. Without a system certificate bundle there is none.
+func NewHuggingFace(origin, deviceID string, key ed25519.PrivateKey, client *http.Client, device, routing, proofs string,
+	lifetime func(string) (PassBinding, bool)) (*HuggingFace, error) {
+	return hub().Start(context.Background(), deviceapi.New(origin, deviceID, key, client), device, routing, proofs, lifetime)
 }

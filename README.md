@@ -79,7 +79,7 @@ Each promise is kept by code in this repository, so you can check it.
 | Promise | The code |
 | --- | --- |
 | **No ports to open.** Your machines reach each other privately, encrypted end to end. | [`connector/`](connector) |
-| **Memory stays local.** It syncs straight between your machines. We never see it. | [`daemon/internal/memory/`](daemon/internal/memory), [`daemon/memory_sync.go`](daemon/memory_sync.go) |
+| **Memory stays local.** It syncs straight between your machines. We never see it. | [`daemon/internal/memory/`](daemon/internal/memory), [`daemon/internal/sharing/memory.go`](daemon/internal/sharing/memory.go) |
 | **Nothing runs in our cloud.** Every command runs on your own machine. | [`access/`](access), [`daemon/ssh.go`](daemon/ssh.go) |
 | **Open source.** The code in this repository runs on your machines and is open under Apache 2.0. | [`LICENSE`](LICENSE) |
 

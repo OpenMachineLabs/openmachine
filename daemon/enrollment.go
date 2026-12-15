@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/OpenMachineLabs/openmachine/connector"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -37,26 +39,26 @@ func (d *daemon) serveNetwork(ctx context.Context, e *enrollment) error {
 		if ctx.Err() != nil {
 			return nil
 		}
-		if errors.Is(err, errRecovery) {
+		if errors.Is(err, state.ErrRecovery) {
 			return err
 		}
 		failed("joining the private network", err)
-		sleep(ctx, JoinRetry)
+		deviceapi.Sleep(ctx, JoinRetry)
 	}
 	defer node.Close()
 	d.node.Store(node)
 	d.authority.Joining("")
-	for wait := retry; !e.Host; wait = min(2*wait, 5*time.Minute) {
+	for wait := deviceapi.Retry; !e.Host; wait = min(2*wait, 5*time.Minute) {
 		err := d.registerHost(ctx, e)
 		if ctx.Err() != nil {
 			return nil
 		}
-		if errors.Is(err, errRecovery) {
+		if errors.Is(err, state.ErrRecovery) {
 			return err
 		}
 		if err != nil {
 			failed("registering the SSH host", err)
-			sleep(ctx, wait)
+			deviceapi.Sleep(ctx, wait)
 		}
 	}
 	ln, err := node.Listen(codePort)
@@ -74,7 +76,7 @@ func (d *daemon) serveNetwork(ctx context.Context, e *enrollment) error {
 var JoinTimeout = time.Minute
 
 // JoinRetry is the wait before a failed join is tried again; tests shorten it.
-var JoinRetry = retry
+var JoinRetry = deviceapi.Retry
 
 // errUnreachable is a node that did not reach the private network's control in time.
 var errUnreachable = errors.New("native: the private network's control cannot be reached")
@@ -90,7 +92,7 @@ func joinReason(err error) string {
 	switch {
 	case errors.As(err, &ce) && (ce.Code == "network_enrollment_wait" || ce.Code == "network_enrollment_changed"):
 		return "joining" // the next attempt proceeds
-	case errors.As(err, &ce) && policyState.MatchString(ce.Code):
+	case errors.As(err, &ce) && deviceapi.ValidCode(ce.Code):
 		return ce.Code
 	case errors.As(err, &ce):
 		return "cloud_unavailable"
@@ -144,10 +146,10 @@ func start(ctx context.Context, cfg connector.Config, nl *netLog) (*connector.No
 // unbound device enrolls through its one original intent, starts and binds,
 // and is recorded as bound. A bound device is never enrolled again.
 func (d *daemon) join(ctx context.Context, e *enrollment) (*connector.Node, error) {
-	dir := d.device.path("network")
+	dir := d.device.Path("network")
 	cfg := connector.Config{Dir: dir, ControlURL: e.ControlURL, Hostname: "om", // the control server's node name; nothing reads it
 		Allow: func(p connector.Peer) bool { return (*d.allowed.Load())[p.NodeKey] }, Proxy: nodeProxy}
-	if err := nodeDir(dir); err != nil {
+	if err := state.NodeDir(dir); err != nil {
 		return nil, err
 	}
 	var resumed error // why the node held here did not start
@@ -162,7 +164,7 @@ func (d *daemon) join(ctx context.Context, e *enrollment) (*connector.Node, erro
 		resumed = err
 	}
 	if e.NodeKey != "" {
-		return nil, fmt.Errorf("%w: the bound network identity is missing", errRecovery)
+		return nil, fmt.Errorf("%w: the bound network identity is missing", state.ErrRecovery)
 	}
 	if err := d.id.Admission(); err != nil {
 		return nil, err // enroll only while online
@@ -174,7 +176,7 @@ func (d *daemon) join(ctx context.Context, e *enrollment) (*connector.Node, erro
 	}
 	if err := d.id.api().PostJSON(ctx, "network/enroll", struct{}{}, &r); err != nil {
 		if ce := (*cloudError)(nil); errors.As(err, &ce) && ce.Code == "network_enrollment_wait" {
-			sleep(ctx, time.Minute)
+			deviceapi.Sleep(ctx, time.Minute)
 		}
 		return nil, err
 	}
@@ -182,13 +184,13 @@ func (d *daemon) join(ctx context.Context, e *enrollment) (*connector.Node, erro
 		if e.ControlURL != "" { // the bind reply was lost: the node held here is the bound one
 			return nil, fmt.Errorf("native: Cloud bound this computer's node, which did not start: %w", resumed)
 		}
-		return nil, fmt.Errorf("%w: Cloud holds a binding this state lost", errRecovery)
+		return nil, fmt.Errorf("%w: Cloud holds a binding this state lost", state.ErrRecovery)
 	}
 	if err := os.RemoveAll(dir); err != nil { // never bound: nothing to keep
 		return nil, err
 	}
 	e.ControlURL = r.ControlURL
-	if err := d.device.writeJSON("enrollment.json", e); err != nil {
+	if err := d.device.WriteJSON("enrollment.json", e); err != nil {
 		return nil, err
 	}
 	cfg.ControlURL, cfg.AuthKey = r.ControlURL, r.BootstrapKey
@@ -202,15 +204,15 @@ func (d *daemon) join(ctx context.Context, e *enrollment) (*connector.Node, erro
 func (d *daemon) bind(ctx context.Context, e *enrollment, node *connector.Node) (*connector.Node, error) {
 	st, err := node.Status(ctx)
 	if err == nil && e.NodeKey != "" && st.Self.NodeKey != e.NodeKey {
-		err = fmt.Errorf("%w: the network identity changed", errRecovery)
+		err = fmt.Errorf("%w: the network identity changed", state.ErrRecovery)
 	}
 	if err == nil && e.NodeKey == "" {
 		var r struct{ State string }
 		if err = d.id.api().PostJSON(ctx, "network/bind", map[string]string{"node_key": st.Self.NodeKey}, &r); err == nil {
 			e.NodeKey = st.Self.NodeKey
-			err = d.device.writeJSON("enrollment.json", e)
+			err = d.device.WriteJSON("enrollment.json", e)
 		} else if ce := (*cloudError)(nil); errors.As(err, &ce) && ce.Code == "network_rebind_required" {
-			err = fmt.Errorf("%w: %v", errRecovery, err)
+			err = fmt.Errorf("%w: %v", state.ErrRecovery, err)
 		}
 	}
 	if err != nil {
@@ -226,11 +228,21 @@ func (d *daemon) registerHost(ctx context.Context, e *enrollment) error {
 	var r struct{ State string }
 	err := d.id.api().PostJSON(ctx, "code/host", map[string]string{"host_key": key, "os_user": d.user}, &r)
 	if ce := (*cloudError)(nil); errors.As(err, &ce) && slices.Contains([]string{"code_host_changed", "invalid_host_key", "invalid_os_user", "invalid_fields"}, ce.Code) {
-		return fmt.Errorf("%w: %s", errRecovery, ce.Code) // retrying never helps
+		return fmt.Errorf("%w: %s", state.ErrRecovery, ce.Code) // retrying never helps
 	}
 	if err != nil {
 		return err
 	}
 	e.Host = true
-	return d.device.writeJSON("enrollment.json", e)
+	return d.device.WriteJSON("enrollment.json", e)
+}
+
+// enrollment records a device's network registration and host binding. It
+// belongs to one device of one Cloud: other ones need recovery.
+type enrollment struct {
+	DeviceID   string `json:"device_id"`
+	Origin     string `json:"origin"`
+	ControlURL string `json:"control_url,omitempty"`
+	NodeKey    string `json:"node_key,omitempty"` // set once Cloud bound the node
+	Host       bool   `json:"host_registered,omitempty"`
 }

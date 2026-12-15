@@ -8,16 +8,19 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/launch"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 )
 
 // AutoUpdate asks for updates of a headless installation until ctx ends:
 // after first and then once each daily, and at once when refused receives,
 // Cloud having refused this om as too old, then at most once each every while
-// it does. A request calls start when auto_update in state's headless.json,
+// it does. A request calls start when auto_update in the state directory's headless.json,
 // read then, is on and open reports no SSH connection; while one is open it
 // waits and looks again each every. A Mac has no headless.json, so it never
 // asks.
-func AutoUpdate(ctx context.Context, state string, refused <-chan struct{}, open func() bool, start func(),
+func AutoUpdate(ctx context.Context, dir string, refused <-chan struct{}, open func() bool, start func(),
 	first, daily, every time.Duration) {
 	next := time.NewTimer(first)
 	defer next.Stop()
@@ -42,7 +45,7 @@ func AutoUpdate(ctx context.Context, state string, refused <-chan struct{}, open
 		if !pending {
 			continue
 		}
-		if on := autoUpdate(state); on == nil || !*on {
+		if on := autoUpdate(dir); on == nil || !*on {
 			pending = false
 		} else if !open() {
 			pending = false
@@ -52,11 +55,11 @@ func AutoUpdate(ctx context.Context, state string, refused <-chan struct{}, open
 }
 
 // autoUpdate returns nil when the installed preference is unknown.
-func autoUpdate(state string) *bool {
+func autoUpdate(dir string) *bool {
 	var headless struct {
 		AutoUpdate *bool `json:"auto_update"`
 	}
-	b, err := readPrivate(state, "headless.json", maxState)
+	b, err := state.ReadPrivate(dir, "headless.json", state.MaxSize)
 	if err != nil || json.Unmarshal(b, &headless) != nil {
 		return nil
 	}
@@ -86,7 +89,7 @@ func startOM(command, input string) bool {
 		cmd.Stdin = strings.NewReader(input)
 	}
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
-	cmd.SysProcAttr = detached()
+	cmd.SysProcAttr = launch.Detached()
 	if err := cmd.Start(); err != nil {
 		log.Printf("native: %s: %v", command, err)
 		return false
@@ -99,13 +102,13 @@ func startOM(command, input string) bool {
 // whatever auto_update says and whoever is connected.
 // Only a headless installation has one, so a Mac starts nothing.
 func (d *daemon) Update() bool {
-	_, err := readPrivate(d.state.Dir, "headless.json", maxState)
+	_, err := state.ReadPrivate(d.state.Dir, "headless.json", state.MaxSize)
 	return err == nil && StartUpdate()
 }
 
 // Move starts om move for the person who moved this machine in the Console.
 // As an update, only a headless installation has one.
 func (d *daemon) Move(secret string) bool {
-	_, err := readPrivate(d.state.Dir, "headless.json", maxState)
+	_, err := state.ReadPrivate(d.state.Dir, "headless.json", state.MaxSize)
 	return err == nil && StartMove(secret)
 }
