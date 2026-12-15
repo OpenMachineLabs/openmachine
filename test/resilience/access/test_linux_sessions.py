@@ -74,12 +74,19 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
         self.account = self.root / "account"
         self.account.mkdir()
         self.home = sandbox.home(self.account) / "home"
+        # Core's control paths, as installed, in the account home: one outside it would make each instance
+        # snapshot every directory above it that this user can replace, here the user's real home.
+        self.state.rmdir()
+        self.state = self.account / ".local/state/openmachine"
+        self.state.mkdir(parents=True, mode=0o700)
         # The host's routing folders and Hugging Face proofs, here inside a control path.
         self.routes, self.bundles, self.proofs = (self.state / name for name in ("github-routing", "huggingface-routing", "huggingface-proofs"))
         self.prelude = ("from pathlib import Path as _P\nfrom openmachine_access import rules as _r, sessions as _s\n"
                         f"_r.account_home = lambda: _P({str(self.account)!r})\n_s.GITHUB_ROUTING = _P({str(self.routes)!r})\n"
                         f"_s.HUGGINGFACE_ROUTING = _P({str(self.bundles)!r})\n_s.HUGGINGFACE_PROOFS = _P({str(self.proofs)!r})\n"
-                        "_s.ROUTES = {'github': _s.GITHUB_ROUTING, 'huggingface': _s.HUGGINGFACE_ROUTING}\n")
+                        "_s.ROUTES = {'github': _s.GITHUB_ROUTING, 'huggingface': _s.HUGGINGFACE_ROUTING}\n"
+                        f"_r.DEFAULT_CONFIG = _P({str(self.account / '.config/openmachine/config.toml')!r})\n"
+                        f"_r.DEFAULT_STATE = _P({str(self.state)!r})\n")
 
     def instances(self, lifetime):
         return json.loads((self.state / "code" / lifetime / "record.json").read_text())["instances"]
@@ -183,12 +190,10 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
         project = self.root / "project"
         project.mkdir()
         (project / ".env").write_text("ENV-PROJECT\n")
-        default = self.root / "default/.local/state/openmachine"
-        hosts = [default.parent / "openmachine-om", default.parent / "openmachine-connector"]
+        hosts = [self.state.parent / "openmachine-om", self.state.parent / "openmachine-connector"]
         for path in hosts:
             path.mkdir(parents=True, mode=0o700)
             (path / "host").write_text("SECRET host\n")
-        self.prelude += f"_r.DEFAULT_STATE = _P({str(default)!r})\n"
         lifetime = self.lifetime()
         self.assertEqual(self.session(lifetime, command="true")[1], 0)  # The lifetime's record exists.
         dot = f"{self.account}/.[!.]*"  # In some shells .* also matches the fixture's parent.
@@ -339,6 +344,86 @@ class BubblewrapSessionTests(SessionFixture, unittest.TestCase):
         for out in (first.decode(), second):
             self.assertNotIn("SECRET", out)
             self.assertIn("kept\nkept\nssh= gnupg= config=app ", out)  # Empty, and what is beside them stays.
+
+    def test_control_paths_the_host_creates_after_an_instance_starts_stay_hidden(self):
+        """As when om or the connector is set up while a lifetime's instance lives."""
+        config, state, folder = self.account / ".config", self.account / ".local/state", self.root / "code"
+        for path in (config / "app", folder):
+            path.mkdir(parents=True)
+        (config / "app/c").write_text("kept\n")
+        names = ("openmachine", "openmachine-om", "openmachine-connector")
+        reads = (f"cat {config}/openmachine/config.toml {' '.join(f'{state}/{name}/x' for name in names)} {config}/app/c; "
+                 f"echo config=$(ls -A {config}/openmachine) {' '.join(f'{name}=$(ls -A {state}/{name})' for name in names)}")
+        lifetime = self.lifetime()
+        running, reply = self.start(self.request(lifetime, "workspace", "exec", (
+            f"while [ ! -e {folder}/go ]; do sleep 0.1; done; {reads}"), folders=[str(folder)]))
+        self.assertEqual(reply["status"], "admitted", reply)
+        # Nothing is made but Core's own state.
+        self.assertEqual(sorted(os.listdir(state)), ["openmachine", "openmachine-sandbox"])
+        self.assertEqual(os.listdir(config), ["app"])
+        (config / "openmachine").mkdir()
+        (config / "openmachine/config.toml").write_text("SECRET config\n")
+        for name in names:
+            (state / name).mkdir(exist_ok=True)
+            (state / name / "x").write_text(f"SECRET {name}\n")
+        (folder / "go").write_text("")
+        first, err = running.communicate(timeout=60)
+        self.assertEqual(running.returncode, 0, err)
+        reply, code, second, err = self.session(lifetime, "workspace", reads, folders=[str(folder)])
+        self.assertEqual((reply["status"], code), ("admitted", 0), err)
+        self.assertEqual(len(self.instances(lifetime)), 1)  # The same instance.
+        for out in (first.decode(), second):
+            self.assertNotIn("SECRET", out)
+            # Empty, and what is beside them stays.
+            self.assertIn("kept\nconfig= openmachine= openmachine-om= openmachine-connector=\n", out)
+
+    @unittest.skipUnless(sys.platform == "linux" and os.getuid() == 0, "requires root")
+    def test_system_secrets_the_host_adds_or_replaces_stay_hidden_from_root_sessions(self):
+        """As shadow-utils, pam_unix and systemd save through a copy, and ssh-keygen -A makes host keys later."""
+        # Where root can replace them, as in /etc. In the account home, so that no snapshot reaches the user's
+        # real home above the fixture; the component tests cover a system directory.
+        etc, folder = self.account / "etc", self.root / "code"
+        for path in (etc / "ssh", etc / "sudoers.d", etc / "security", folder):
+            path.mkdir(parents=True)
+        # With a backup, and a copy that systemd-sysusers has yet to rename over the name.
+        for name in ("shadow", "shadow-", ".#shadowAb12Cd", "sudoers", "ssh/ssh_host_rsa_key", "security/opasswd"):
+            (etc / name).write_text("SECRET-0\n")
+        # A host key may be a symlink. Its physical file needs the same protection across saves.
+        keys = self.account / "keys"
+        keys.mkdir()
+        (keys / "host[1]").write_text("SECRET-0\n")
+        (etc / "ssh/ssh_host_link_key").symlink_to(keys / "host[1]")
+        for name in ("passwd", "ssh/sshd_config"):
+            (etc / name).write_text("kept\n")
+        files = [str(etc / item) for item in ("shadow", "gshadow", ".pwd", "sudoers", "ssh/ssh_host_*_key", "security/opasswd")]
+        self.prelude += ("from openmachine_access.linux import sandbox as _b\n"
+                         f"_b.SYSTEM_FILES = {tuple(files)!r}\n_b.SYSTEM_DENIED = (*_b.SYSTEM_FILES, {str(etc / 'sudoers.d')!r})\n")
+        reads = (f"cat {etc}/* {etc}/.[!.]* {etc}/sudoers.d/* {etc}/ssh/* {etc}/security/* {keys}/*; "
+                 f"echo sudoers.d=$(ls -A {etc}/sudoers.d) ssh=$(ls -A {etc}/ssh) security=$(ls -A {etc}/security)")
+        lifetime = self.lifetime()
+        running, reply = self.start(self.request(lifetime, "workspace", "exec", (
+            f"while [ ! -e {folder}/go ]; do sleep 0.1; done; {reads}"), folders=[str(folder)]))
+        self.assertEqual(reply["status"], "admitted", reply)
+        # Saved through a copy renamed over the name, with a backup; made later; and a key made where there was none.
+        os.replace(etc / ".#shadowAb12Cd", etc / "shadow")
+        (keys / "save").write_text("SECRET-1\n")
+        (keys / "save").replace(keys / "host[1]")
+        for copy, name in (("shadow+", "shadow"), ("nshadow", "shadow"), (".pwdA1b2C3", "shadow"), ("gshadow+", "gshadow"),
+                           ("sudoers.tmp", "sudoers"), ("ssh/ssh_host_rsa_key.Ab12Cd34Ef", "ssh/ssh_host_rsa_key"),
+                           ("ssh/ssh_host_ed25519_key.Ab12Cd34Ef", "ssh/ssh_host_ed25519_key"),
+                           ("security/nopasswd", "security/opasswd")):
+            (etc / copy).write_text(f"SECRET-1 {name}\n")
+            os.replace(etc / copy, etc / name)
+        for name in ("sudoers.d/admins", "ssh/ssh_host_ed25519_key.pub"):
+            (etc / name).write_text("SECRET-1\n")
+        (folder / "go").write_text("")
+        first, err = running.communicate(timeout=60)
+        reply, code, second, _ = self.session(lifetime, "workspace", reads, folders=[str(folder)])
+        self.assertEqual(reply["status"], "admitted", reply)
+        self.assertEqual(len(self.instances(lifetime)), 1)  # The same instance.
+        for out in (first.decode(), second):
+            self.assertNotIn("SECRET", out)
+            self.assertIn("kept\nkept\nsudoers.d= ssh=sshd_config security=\n", out)  # The other entries stay.
 
     def test_links_keep_their_initial_view_through_indirection_and_permission_changes(self):
         config, links = self.account / "dotfiles/config", self.account / "links"
