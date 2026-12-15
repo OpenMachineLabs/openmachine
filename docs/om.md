@@ -409,9 +409,9 @@ while `om memory sync` is on ([Sync](#sync)).
   It counts the runs, the GPU-hours they record and those baseline or adopted,
   and how many were rejected or failed, each with its query; then it lists the
   five newest notes. It ends with how to keep what the turn settles and how to
-  search for more. When not all fits, the closing lines and the person's
-  decisions go in first, the other conclusions last; a line may be cut, the
-  notes' first.
+  search for more. When not all fits, the closing lines, om's own lines and
+  the person's decisions go in first, the other conclusions last; a line may
+  be cut, the notes' first.
 - A note may say what kind of task it was and how it ended: `workload`, a
   name of 1 to 64 of `a-z`, `0-9`, `_` and `-` that later notes of that kind
   reuse, as a decision for that kind does; `outcome`, one of `verified`,

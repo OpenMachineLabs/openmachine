@@ -1848,9 +1848,9 @@ func TestMemoryBriefKinds(t *testing.T) {
 	}
 }
 
-// brief is at most 8,192 bytes whatever the store holds: the person's decisions come first, the
-// count of the conclusions not listed stays whole, a line of om's own that does not fit is cut
-// at a character, and the last two lines are always there.
+// brief is at most 8,192 bytes whatever the store holds: om's own lines are kept before the
+// person's decisions, the count of the conclusions not listed stays whole, a note that does not
+// fit is cut at a character, and the last two lines are always there.
 func TestMemoryBriefBound(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
@@ -1901,8 +1901,8 @@ func TestMemoryBriefBound(t *testing.T) {
 	}
 	// With more than fit, those that fit are listed first and the next eight named, in a whole
 	// line, and how many more; the group's 20 are counted under the second head, also whole;
-	// om's next line is cut where the bytes end. The count of those for a kind of work goes in
-	// before them.
+	// om's own line stays whole, and the first note is cut where the bytes end. The count of
+	// those for a kind of work goes in before them.
 	rest, listed = brief(500)
 	var each []string
 	for i := range 8 {
@@ -1911,7 +1911,7 @@ func TestMemoryBriefBound(t *testing.T) {
 	named := fmt.Sprintf("not listed for room: %s, and %d more (before a task one may concern: om memory query knowledge project=inference basis=user_stated topic=NAME)\n", strings.Join(each, ", "), 492-listed)
 	_, cut, counted := strings.Cut(rest, "\n"+kind+named+memFound+more(20))
 	if !strings.HasPrefix(rest, "K-20260105T000000.000499Z-00000000\t") || listed < 20 || !counted ||
-		!strings.HasPrefix("facts about other machines: "+machines[2:], strings.TrimSuffix(cut, "\n")) || strings.Contains(rest, "NOTE-") {
+		!strings.HasPrefix(cut, "facts about other machines: "+machines[2:]+" (om memory query knowledge project= machine=NAME, when your task uses one)\nNOTE-") || strings.Count(rest, "NOTE-") != 1 {
 		t.Errorf("with 500 decisions brief listed %d and printed\n%s", listed, rest)
 	}
 

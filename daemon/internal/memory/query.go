@@ -380,8 +380,9 @@ func (c *command) brief() error {
 	}
 	// The bytes are taken in this order: the last two lines, which are always there, the
 	// first, and room for the second head and the count of conclusions not listed; the
-	// count of the person's decisions for a kind of work, then the others, with room to name
-	// those that do not fit; om's other lines, from the top; then the other conclusions.
+	// room for om's other lines; the count of the person's decisions for a kind of work, then
+	// the others, with room to name those that do not fit; om's other lines, from the top, and
+	// the notes; then the other conclusions.
 	last := fit("Before you end a turn, keep what the person decided or prefers beyond this task or asked you to remember, and what your work found, did or ran on a GPU: "+c.self+" memory guide says how.") +
 		fit("To find more, search in your own words: "+c.self+" memory query knowledge --text WORDS, or query records for notes, runs and task notes; fewer words find more. "+c.self+" memory get ID shows one file whole.")
 	first = fit(first)
@@ -418,6 +419,39 @@ func (c *command) brief() error {
 		}
 		return strings.Join(each, ", ")
 	}
+	var own strings.Builder
+	if len(others) > 0 {
+		var each []string
+		for _, machine := range slices.Sorted(maps.Keys(others)) {
+			each = append(each, fmt.Sprintf("%s %d", machine, others[machine]))
+		}
+		fmt.Fprintf(&own, "facts about other machines: %s (%s memory query knowledge project= machine=NAME, when your task uses one)\n", strings.Join(each, ", "), c.self)
+	}
+	if unplaced > 0 {
+		fmt.Fprintf(&own, "%d conclusions and notes of no project, unlisted (%s memory query knowledge project=%s --text WORDS, or query records, when your task may rely on one)\n", unplaced, c.self, noProject)
+	}
+	if waiting > 0 {
+		fmt.Fprintf(&own, "%d conclusions here wait for the person's yes (%s memory query knowledge%s standing=pending): ask about one only when your task relies on it.\n", waiting, c.self, arg)
+	}
+	c.grownLines(&own)
+	if runs > 0 {
+		used := ""
+		if gpuHours > 0 {
+			used = fmt.Sprintf(", %.1f GPU-hours recorded", gpuHours)
+		}
+		fmt.Fprintf(&own, "%s here%s (%s memory query records%s kind=experiment)", plural(runs, "run"), used, c.self, arg)
+		if compared > 0 {
+			fmt.Fprintf(&own, "; %d baseline or adopted, what a new run compares with (%s memory query records%s status=baseline,adopted)", compared, c.self, arg)
+		}
+		fmt.Fprintln(&own)
+	}
+	if dropped > 0 {
+		fmt.Fprintf(&own, "%s here rejected or failed (%s memory query records%s status=rejected,failed): check them before you try a similar change; one on other software or hardware may be worth trying again.\n", plural(dropped, "run"), c.self, arg)
+	}
+	// om's own lines say what only brief says, such as a skill worth drafting: their bytes are
+	// kept before the decisions, one of which that does not fit is still named by its topic.
+	ownRoom := min(left, own.Len())
+	left -= ownRoom
 	// What the person decided, where it holds here and nothing disputes it, is to follow: a
 	// group's other projects' are those projects'. One for a kind of work is only counted, for
 	// a task of that kind to read; the others are listed most general first, as each tier holds
@@ -472,39 +506,10 @@ func (c *command) brief() error {
 	if len(found) == 0 {
 		left, room = left+room, 0
 	}
-	left += headRoom
+	left += headRoom + ownRoom
 	head := ""
 	if len(found)+len(others)+len(notes)+runs > 0 {
 		head = fit(findings)
-	}
-	var own strings.Builder
-	if len(others) > 0 {
-		var each []string
-		for _, machine := range slices.Sorted(maps.Keys(others)) {
-			each = append(each, fmt.Sprintf("%s %d", machine, others[machine]))
-		}
-		fmt.Fprintf(&own, "facts about other machines: %s (%s memory query knowledge project= machine=NAME, when your task uses one)\n", strings.Join(each, ", "), c.self)
-	}
-	if unplaced > 0 {
-		fmt.Fprintf(&own, "%d conclusions and notes of no project, unlisted (%s memory query knowledge project=%s --text WORDS, or query records, when your task may rely on one)\n", unplaced, c.self, noProject)
-	}
-	if waiting > 0 {
-		fmt.Fprintf(&own, "%d conclusions here wait for the person's yes (%s memory query knowledge%s standing=pending): ask about one only when your task relies on it.\n", waiting, c.self, arg)
-	}
-	c.grownLines(&own)
-	if runs > 0 {
-		used := ""
-		if gpuHours > 0 {
-			used = fmt.Sprintf(", %.1f GPU-hours recorded", gpuHours)
-		}
-		fmt.Fprintf(&own, "%s here%s (%s memory query records%s kind=experiment)", plural(runs, "run"), used, c.self, arg)
-		if compared > 0 {
-			fmt.Fprintf(&own, "; %d baseline or adopted, what a new run compares with (%s memory query records%s status=baseline,adopted)", compared, c.self, arg)
-		}
-		fmt.Fprintln(&own)
-	}
-	if dropped > 0 {
-		fmt.Fprintf(&own, "%s here rejected or failed (%s memory query records%s status=rejected,failed): check them before you try a similar change; one on other software or hardware may be worth trying again.\n", plural(dropped, "run"), c.self, arg)
 	}
 	// The notes come last, so that bytes run out on them, which a query finds, and not on a
 	// line only brief says, such as a skill worth drafting or the runs that failed.
