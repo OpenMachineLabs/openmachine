@@ -58,7 +58,7 @@ type command struct {
 	stdin          io.Reader
 	stdout, stderr io.Writer
 	tty            *Terminal // standard input and output, when they are a terminal, for view
-	sharer         func() Sharer
+	sharer         func() (Sharer, error)
 	grown          func() Grown // what om skills holds, for brief's lines on skills
 	*store
 }
@@ -77,7 +77,7 @@ var (
 // finish; export exits 1 with nothing printed when it does not answer; hook always exits 0.
 // tty is the terminal view draws on, or nil; grown reads what om skills holds, which brief
 // counts candidates against.
-func Main(self, home, dir, tool, version string, args []string, stdin io.Reader, stdout, stderr io.Writer, tty *Terminal, grown func() Grown, sharer func() Sharer) int {
+func Main(self, home, dir, tool, version string, args []string, stdin io.Reader, stdout, stderr io.Writer, tty *Terminal, grown func() Grown, sharer func() (Sharer, error)) int {
 	// om memory hook is run by an agent's program at the start of a session, after a compaction
 	// and on each message, and by no agent: start prints what brief prints here, prompt one
 	// line reading no file, and antigravity reads the workspace from stdin JSON and wraps brief

@@ -32,13 +32,22 @@ func Memory(self, home, dir string, args []string, now func() time.Time, stdin i
 	tool, release := MemoryBy()
 	// brief counts skill candidates against what om skills holds, which memory never reads itself.
 	grown := func() memory.Grown { return skills.Grown(home, now()) }
-	share := func() memory.Sharer {
+	share := func() (memory.Sharer, error) {
 		data, err := Ask(StateDir(home), "memory-share")
 		var s memory.Sharer
-		if err != nil || json.Unmarshal(data, &s) != nil {
-			return memory.Sharer{}
+		if err != nil || json.Unmarshal(data, &s) != nil || !identifier.MatchString(s.Device) || !slices.Contains(s.Own, s.Device) {
+			return memory.Sharer{}, nil
 		}
-		return s
+		// Keep the nickname with this device registration. Changing
+		// accounts must never reuse the previous person's choice.
+		device := &state.Store{Dir: filepath.Join(StateDir(home), "devices", s.Device)}
+		if name, err := device.Read("memory-name", 512); err == nil {
+			s.Name, s.Login = string(name), ""
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return memory.Sharer{}, err
+		}
+		s.Remember = func(name string) error { return device.Write("memory-name", []byte(name)) }
+		return s, nil
 	}
 	return memory.Main(self, home, dir, tool, release, args, stdin, stdout, stderr, memoryTerminal(stdin, stdout), grown, share)
 }

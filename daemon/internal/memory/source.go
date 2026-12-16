@@ -4,15 +4,12 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"unicode"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/secret"
-	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 )
 
 // Sharer is the public part of a live personal account and the devices it
@@ -20,28 +17,24 @@ import (
 type Sharer struct {
 	Device, Name, Login string
 	Own                 []string
+	Remember            func(string) error `json:"-"`
 }
 
 // A nickname is private to this registration, outside the memory store.
 // Only a GitHub profile supplies a public default.
 func (c *command) sharing(nickname string) (Sharer, error) {
-	s := c.sharer()
-	if !deviceID.MatchString(s.Device) || !slices.Contains(s.Own, s.Device) {
-		if nickname != "" {
+	s, err := c.sharer()
+	if err != nil {
+		return Sharer{}, err
+	}
+	if nickname != "" {
+		if s.Remember == nil {
 			return Sharer{}, errors.New("connect a personal account to set a sharing nickname")
 		}
-		return Sharer{}, nil
-	}
-	store := s.nickname(c.home)
-	if nickname != "" {
 		if !shareName(nickname) {
 			return Sharer{}, errors.New("use a nickname of at most 80 letters, numbers, spaces or . _ - '")
 		}
 		s.Name = nickname
-	} else if data, err := store.Read("memory-name", 512); err == nil {
-		s.Name = string(data)
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return Sharer{}, err
 	} else if !shareName(s.Name) {
 		s.Name = s.Login
 	}
@@ -49,10 +42,6 @@ func (c *command) sharing(nickname string) (Sharer, error) {
 		s.Name = ""
 	}
 	return s, nil
-}
-
-func (s Sharer) nickname(home string) *state.Store {
-	return &state.Store{Dir: filepath.Join(home, ".local", "state", "openmachine-om", "devices", s.Device)}
 }
 
 func shareName(name string) bool {

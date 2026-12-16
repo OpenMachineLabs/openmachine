@@ -132,7 +132,7 @@ func (c *command) exportTo(projects []string, to, nickname string) error {
 		err = closed
 	}
 	if err == nil && nickname != "" {
-		err = sender.nickname(c.home).Write("memory-name", []byte(nickname))
+		err = sender.Remember(nickname)
 	}
 	if err != nil {
 		os.Remove(to)
