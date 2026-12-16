@@ -30,8 +30,8 @@ const usage = `usage: om memory brief [--skills]                         what ho
        om memory restore ID --author NAME --reason TEXT   only when the person asks: bring back an archived file
        om memory sync [on | off [--remove]]               for a person: share memory with your other machines
        om memory export                                   run by your other machines over Open Machine
-       om memory export PROJECT... [--to FILE]            for a person: hand memory to someone as a zip
-       om memory import FILE [PROJECT...]                 bring in memory someone exported
+       om memory export PROJECT... [--to FILE] [--nickname NAME]
+       om memory import FILE [PROJECT...] [--preview] [--pick FILE]
        om memory view                                     for a person, in a terminal
        om memory setup [--remove | --status]              for a person
        om memory hook start|prompt|antigravity            run by an agent's hooks`
@@ -57,7 +57,8 @@ type command struct {
 	names          computer // this computer's names, as the daemon keeps them
 	stdin          io.Reader
 	stdout, stderr io.Writer
-	tty            *Terminal    // standard input and output, when they are a terminal, for view
+	tty            *Terminal // standard input and output, when they are a terminal, for view
+	sharer         func() (Sharer, error)
 	grown          func() Grown // what om skills holds, for brief's lines on skills
 	*store
 }
@@ -76,7 +77,7 @@ var (
 // finish; export exits 1 with nothing printed when it does not answer; hook always exits 0.
 // tty is the terminal view draws on, or nil; grown reads what om skills holds, which brief
 // counts candidates against.
-func Main(self, home, dir, tool, version string, args []string, stdin io.Reader, stdout, stderr io.Writer, tty *Terminal, grown func() Grown) int {
+func Main(self, home, dir, tool, version string, args []string, stdin io.Reader, stdout, stderr io.Writer, tty *Terminal, grown func() Grown, sharer func() (Sharer, error)) int {
 	// om memory hook is run by an agent's program at the start of a session, after a compaction
 	// and on each message, and by no agent: start prints what brief prints here, prompt one
 	// line reading no file, and antigravity reads the workspace from stdin JSON and wraps brief
@@ -84,7 +85,7 @@ func Main(self, home, dir, tool, version string, args []string, stdin io.Reader,
 	if len(args) > 0 && args[0] == "hook" {
 		switch {
 		case slices.Equal(args[1:], []string{"start"}):
-			Main(self, home, dir, tool, version, []string{"brief"}, stdin, stdout, stderr, tty, grown)
+			Main(self, home, dir, tool, version, []string{"brief"}, stdin, stdout, stderr, tty, grown, sharer)
 		case slices.Equal(args[1:], []string{"prompt"}):
 			fmt.Fprintf(stdout, promptLine, word(self))
 		case slices.Equal(args[1:], []string{"antigravity"}):
@@ -109,7 +110,7 @@ func Main(self, home, dir, tool, version string, args []string, stdin io.Reader,
 				target = in.WorkspacePaths[0]
 			}
 			var out bytes.Buffer
-			Main(self, home, target, tool, version, []string{"brief"}, bytes.NewReader(nil), &out, stderr, nil, grown)
+			Main(self, home, target, tool, version, []string{"brief"}, bytes.NewReader(nil), &out, stderr, nil, grown, sharer)
 			if out.Len() == 0 {
 				fmt.Fprintln(stdout, "{}")
 			} else {
@@ -127,7 +128,7 @@ func Main(self, home, dir, tool, version string, args []string, stdin io.Reader,
 	if !release.MatchString(version) {
 		version = "unknown"
 	}
-	c := &command{self: word(self), started: self, home: home, tool: tool, version: version, args: args, place: locate(dir, home), stdin: stdin, stdout: stdout, stderr: stderr, tty: tty, grown: grown}
+	c := &command{self: word(self), started: self, home: home, tool: tool, version: version, args: args, place: locate(dir, home), stdin: stdin, stdout: stdout, stderr: stderr, tty: tty, grown: grown, sharer: sharer}
 	c.by = "om_tool: " + quote(tool) + "\nom_version: " + quote(version) + "\n"
 	// The store's folder is chosen here and nowhere else: a temporary folder's own, but for a
 	// person's view, setup, sync, export and import, and the export the person's other machines run.
@@ -158,6 +159,8 @@ func (c *command) run(args []string) error {
 	supersede, why, undo := flags.String("supersede", "", ""), flags.String("reason", "", ""), flags.String("undo", "", "")
 	by, author, text, file := flags.String("by", "", ""), flags.String("author", "", ""), flags.String("text", "", ""), flags.String("file", "", "")
 	to := flags.String("to", "om-memory.zip", "")
+	nickname := flags.String("nickname", "", "")
+	preview, pick := flags.Bool("preview", false, ""), flags.String("pick", "", "")
 	dispute, history, also := flags.Bool("dispute", false, ""), flags.Bool("history", false, ""), flags.Bool("also", false, "")
 	remove, status := flags.Bool("remove", false, ""), flags.Bool("status", false, "")
 	skills := flags.Bool("skills", false, "")
@@ -251,10 +254,10 @@ func (c *command) run(args []string) error {
 		return c.sync(words, *remove)
 	case command == "export" && has(0, nil):
 		return c.export()
-	case command == "export" && has(-1, nil, "to"):
-		return c.exportTo(words, *to)
-	case command == "import" && has(-1, nil):
-		return c.importFrom(words[0], words[1:])
+	case command == "export" && has(-1, nil, "to", "nickname") && (!given["nickname"] || *nickname != ""):
+		return c.exportTo(words, *to, *nickname)
+	case command == "import" && has(-1, nil, "preview", "pick") && (!given["pick"] || *pick != ""):
+		return c.importFrom(words[0], words[1:], *preview, *pick)
 	}
 	return errUsage
 }

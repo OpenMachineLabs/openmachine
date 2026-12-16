@@ -267,10 +267,11 @@ var kinds = []string{"knowledge", "experiments", "records", "events"}
 func newShelf(root string) shelf {
 	var warn strings.Builder
 	s := load(root, func(string) bool { return true }, &warn)
+	s.attachSources(true)
 	v := shelf{store: s, said: warn.String(), domains: s.domains, byID: s.byID, folders: map[string][]*doc{}, lower: map[*doc]string{}, back: map[string][]link{}}
 	docs := slices.DeleteFunc(slices.Clone(s.docs), func(d *doc) bool { return d.bare })
 	slices.SortFunc(docs, func(a, b *doc) int { return strings.Compare(b.stamp(), a.stamp()) })
-	v.all, v.isKey = docs, map[string]bool{"kind": true, "status": true, "folder": true, "id": true}
+	v.all, v.isKey = docs, map[string]bool{"kind": true, "status": true, "folder": true, "id": true, "contributor": true, "from": true}
 	for _, d := range docs {
 		for _, key := range d.keys {
 			if !v.isKey[key] {

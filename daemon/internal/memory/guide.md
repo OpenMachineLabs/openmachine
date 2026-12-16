@@ -141,6 +141,8 @@ LOOKING FURTHER (when brief is not enough)
   om memory query knowledge --text "batch size"       conclusions with every word
   om memory query knowledge project= machine=gpu-a    before your task uses gpu-a
   om memory query records project=NAME status=failed  runs that did not work
+  om memory query records contributor=NAME            work by someone (from=NAME for what they shared)
+  om memory import FILE --preview                     check a shared zip before reading new files
 Fewer words find more. --history adds what was replaced or archived. A line
 marked "(later om)" was written by a newer om and may be incomplete.
 

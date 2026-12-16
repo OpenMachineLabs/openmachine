@@ -37,6 +37,8 @@ type store struct {
 	hidden  []string        // the knowledge folders and <id>.md files in them this om could not read
 	unread  bool            // a folder could not be listed, so a file not read may still exist
 	later   int             // how many files a later om wrote
+
+	attachments []string // source files, read only for attribution
 }
 
 // load reads the store under root once: each document's front matter, and all of a file
@@ -73,6 +75,10 @@ func load(root string, whole func(name string) bool, warn io.Writer) *store {
 			for _, file := range files {
 				name, ok := strings.CutSuffix(file.Name(), ".md")
 				if !ok || strings.HasPrefix(name, ".") {
+					continue
+				}
+				if folder == "records" && strings.HasPrefix(name, "SRC-") && idForm.MatchString(name) {
+					s.attachments = append(s.attachments, domain.Name()+"/records/"+file.Name())
 					continue
 				}
 				path := filepath.Join(dir, file.Name())

@@ -27,12 +27,29 @@ import (
 // Memory is om memory: what an agent tried and learned on this computer, kept as files
 // the person owns under home's .openmachine/memory. self is how om was started, and dir the
 // folder it runs in, which decides the project, and now the time brief counts skill
-// candidates at. It opens no connection and never asks the running daemon.
+// candidates at. Only a project export asks for the current local account view.
 func Memory(self, home, dir string, args []string, now func() time.Time, stdin io.Reader, stdout, stderr io.Writer) int {
 	tool, release := MemoryBy()
 	// brief counts skill candidates against what om skills holds, which memory never reads itself.
 	grown := func() memory.Grown { return skills.Grown(home, now()) }
-	return memory.Main(self, home, dir, tool, release, args, stdin, stdout, stderr, memoryTerminal(stdin, stdout), grown)
+	share := func() (memory.Sharer, error) {
+		data, err := Ask(StateDir(home), "memory-share")
+		var s memory.Sharer
+		if err != nil || json.Unmarshal(data, &s) != nil || !identifier.MatchString(s.Device) || !slices.Contains(s.Own, s.Device) {
+			return memory.Sharer{}, nil
+		}
+		// Keep the nickname with this device registration. Changing
+		// accounts must never reuse the previous person's choice.
+		device := &state.Store{Dir: filepath.Join(StateDir(home), "devices", s.Device)}
+		if name, err := device.Read("memory-name", 512); err == nil {
+			s.Name, s.Login = string(name), ""
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return memory.Sharer{}, err
+		}
+		s.Remember = func(name string) error { return device.Write("memory-name", []byte(name)) }
+		return s, nil
+	}
+	return memory.Main(self, home, dir, tool, release, args, stdin, stdout, stderr, memoryTerminal(stdin, stdout), grown, share)
 }
 
 // MemoryBy names, in each file om memory writes, the agent tool that runs om and om's release.
