@@ -3,9 +3,7 @@ package memory
 import (
 	"archive/zip"
 	"bytes"
-	"crypto/sha256"
 	_ "embed"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -28,7 +26,7 @@ var exportText string
 // at its path in the store, then README.md. It leaves out a file with a secret's shape, named
 // on stderr, and any that would stand otherwise in the zip than here. It writes nothing when it
 // fails.
-func (c *command) exportTo(projects []string, to string) error {
+func (c *command) exportTo(projects []string, to, nickname string) error {
 	projects = unique(projects)
 	c.load(nil, io.Discard)
 	l := &Listing{root: c.root}
@@ -56,7 +54,7 @@ func (c *command) exportTo(projects []string, to string) error {
 			}
 		}
 	}
-	docs = settle(&store{byID: map[string]*doc{}}, docs)
+	docs = settle(&store{byID: map[string]*doc{}}, docs, nil)
 	counts := make([][3]int, len(projects)) // each project's records, conclusions and events
 	var size int64
 	for _, d := range docs {
@@ -78,10 +76,24 @@ func (c *command) exportTo(projects []string, to string) error {
 		return fmt.Errorf("cannot read %s: %s", oneLine(c.root), reason(err))
 	}
 	defer r.Close()
+	sender, err := c.sharing(nickname)
+	if err != nil {
+		return err
+	}
+	names := c.sources()
 	var zipped bytes.Buffer
 	w := zip.NewWriter(&zipped)
-	add := func(name string, data []byte) error {
-		f, err := w.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate, Modified: now})
+	signature := comment(sender.Name)
+	if err = w.SetComment(signature); err != nil {
+		return err
+	}
+	size += int64(len(signature))
+	add := func(name string, data []byte, by string) error {
+		label := comment(by)
+		if size += int64(len(label)); size > MaxExport {
+			return errors.New("the export with source names exceeds 64 MiB")
+		}
+		f, err := w.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate, Modified: now, Comment: label})
 		if err == nil {
 			_, err = f.Write(data)
 		}
@@ -90,13 +102,21 @@ func (c *command) exportTo(projects []string, to string) error {
 	for _, d := range docs {
 		path := docPath(d)
 		data, err := readRegular(r, path)
-		if sum := sha256.Sum256(data); err != nil || hex.EncodeToString(sum[:]) != l.files[path].sum {
+		sum := l.files[path].sum
+		if err != nil || digest(data) != sum {
 			return fmt.Errorf("%s changed as it was read: run again", oneLine(filepath.Join(c.root, path)))
-		} else if err := add(path, data); err != nil {
+		}
+		by := d.str("contributor")
+		if src := names[d.id]; src != nil {
+			by = src[sum].by
+		} else if by == "" && d.str("om_tool") != "" && slices.Contains(sender.Own, d.str("om_machine_id")) {
+			by = sender.Name
+		}
+		if err := add(path, data, by); err != nil {
 			return err
 		}
 	}
-	if err := add("README.md", []byte(readme)); err != nil {
+	if err := add("README.md", []byte(readme), ""); err != nil {
 		return err
 	} else if err := w.Close(); err != nil {
 		return err
@@ -111,12 +131,18 @@ func (c *command) exportTo(projects []string, to string) error {
 	if closed := out.Close(); err == nil {
 		err = closed
 	}
+	if err == nil && nickname != "" {
+		err = sender.nickname(c.home).Write("memory-name", []byte(nickname))
+	}
 	if err != nil {
 		os.Remove(to)
 		return cannotWrite(to, err)
 	}
 	for _, path := range secrets {
 		fmt.Fprintf(c.stderr, "om: left out %s: it holds what looks like a secret\n", oneLine(path))
+	}
+	if sender.Name != "" {
+		fmt.Fprintf(c.stdout, "Sharing as %s.\n", sender.Name)
 	}
 	fmt.Fprintf(c.stdout, "exported %s of %s to %s\n", plural(len(docs), "file"), oneLine(strings.Join(projects, ", ")), oneLine(to))
 	return nil
@@ -149,7 +175,7 @@ func (c *command) readme(projects []string, counts [][3]int, now time.Time) stri
 // most 1 MiB and 64 MiB in all; any other refuses the zip, which then writes nothing. It judges
 // the files together, as load does a store. Then, under the store's lock, it writes each file
 // it takes as a pull does, but never a stub, and adds no ID to the received list.
-func (c *command) importFrom(file string, projects []string) error {
+func (c *command) importFrom(file string, projects []string, preview bool, pick string) error {
 	z, err := zip.OpenReader(file)
 	if err != nil {
 		return fmt.Errorf("cannot read %s: %s", oneLine(file), reason(err))
@@ -157,7 +183,9 @@ func (c *command) importFrom(file string, projects []string) error {
 	defer z.Close()
 	zipped := &store{byID: map[string]*doc{}}
 	data, secret := map[string][]byte{}, map[string]bool{}
-	size := 0
+	by := map[string]string{}
+	from := sharedName(z.Comment)
+	size := len(z.Comment)
 	for _, f := range z.File {
 		refused := fmt.Errorf("%s is not an om memory export: %s", oneLine(file), oneLine(f.Name))
 		if !f.Mode().IsRegular() {
@@ -169,14 +197,18 @@ func (c *command) importFrom(file string, projects []string) error {
 		}
 		b, err := io.ReadAll(io.LimitReader(r, maxDoc+1))
 		r.Close()
-		if size += len(b); err != nil || len(b) > maxDoc || size > MaxExport {
+		if size += len(b) + len(f.Comment); err != nil || len(b) > maxDoc || size > MaxExport {
 			return refused
 		} else if f.Name == "README.md" {
 			continue
 		}
 		d, secretShape, err := synced(f.Name, b)
-		if err != nil || zipped.admit(d, d.id) != nil {
+		if err != nil || strings.HasPrefix(d.id, "SRC-") || zipped.admit(d, d.id) != nil {
 			return refused
+		}
+		by[d.id] = sharedName(f.Comment)
+		if shareName(d.str("contributor")) {
+			by[d.id] = d.str("contributor")
 		}
 		data[d.id], secret[d.id] = b, secretShape
 	}
@@ -201,41 +233,103 @@ func (c *command) importFrom(file string, projects []string) error {
 			return fmt.Errorf("no memory of project %s in %s", oneLine(p), oneLine(file))
 		}
 	}
+	chosen, err := selection(pick, data)
+	if err != nil {
+		return err
+	}
 	wrote, unwritten, left := 0, 0, 0
-	err = locked(c.home, func() error {
-		c.load(nil, io.Discard)
-		live := map[string]bool{} // the scope of each live conclusion here
+	var report strings.Builder
+	process := func() error {
+		c.load(func(id string) bool { return data[id] != nil }, io.Discard)
+		var files []*doc
+		var imported sources
+		live := map[string]bool{}
+		blocked := map[string]string{}
+		of := map[string]bool{}
 		for _, d := range c.docs {
 			if d.folder == "knowledge" && oneOf("current|disputed", d.standing) {
 				live[d.scope()] = true
 			}
+			// An incoming file cannot declare another file redundant. Only a
+			// local, attributed redaction of this original protects its ID.
+			if id := d.str("source_record"); data[id] != nil && c.byID[id] == nil && d.str("source_created") != "" && d.str("contributor") != "" && !d.forgotten() {
+				if imported == nil {
+					imported = c.sources()
+				}
+				if _, shared := imported[d.id]; !shared && d.str("project") == zipped.byID[id].str("project") {
+					blocked[id] = "local redacted copy"
+				}
+			}
 		}
-		// The files of the projects: their records and conclusions, then the events that name one.
-		// One with a new ID must not change how a file here stands.
-		of := map[string]bool{}
-		var files []*doc
 		for _, events := range []bool{false, true} {
 			for _, d := range zipped.docs {
 				if events && (d.folder != "events" || !of[d.str("target")]) || !events && !ours(d) {
 					continue
 				}
-				of[d.id] = true
-				switch held := c.byID[d.id] != nil; {
-				case d.later, d.forgotten(), secret[d.id], membership(d),
-					d.folder == "knowledge" && (!oneOf("current|pending|disputed", d.standing) || d.str("basis") == "user_stated" || !held && live[d.scope()]),
-					!held && slices.ContainsFunc([]string{d.str("target"), d.str("supersedes"), d.str("replaces")}, c.exists):
-					left++
-				case held:
+				id := d.id
+				of[id] = true
+				held := c.byID[id]
+				switch {
+				case d.later, d.forgotten(), secret[id], membership(d):
+				case held != nil && held.forgotten():
+					blocked[id] = "forgotten"
+				case held != nil && held.text != string(data[id]):
+					blocked[id] = "same ID, different or unreadable content"
+				case c.skipped[id]:
+					blocked[id] = "unreadable local file"
+				case d.folder == "knowledge" && (!oneOf("current|pending|disputed", d.standing) || d.str("basis") == "user_stated"):
+				case held != nil:
 					unwritten++
+					continue
+				case blocked[id] != "", chosen != nil && !chosen[id],
+					d.folder == "knowledge" && live[d.scope()],
+					slices.ContainsFunc([]string{d.str("target"), d.str("supersedes"), d.str("replaces")}, c.exists):
 				default:
 					files = append(files, d)
+					continue
+				}
+				left++
+			}
+		}
+		for id := range chosen {
+			if !of[id] {
+				return fmt.Errorf("%s is outside the selected projects", id)
+			}
+		}
+		// A partial selection cannot silently lose evidence present in
+		// the package. Files still missing from the original keep their mark.
+		if chosen != nil {
+			for _, d := range files {
+				for _, id := range d.names("evidence") {
+					if data[id] != nil && !chosen[id] && !c.exists(id) {
+						blocked[d.id] = "missing selected evidence " + id
+					}
 				}
 			}
 		}
-		kept := settle(c.store, files)
+		kept := settle(c.store, files, blocked)
 		left += len(files) - len(kept)
-		// Events first, so that no file is ever seen here without the events that name it.
+		for _, id := range slices.Sorted(maps.Keys(blocked)) {
+			if of[id] {
+				fmt.Fprintf(&report, "conflict\t%s\t%s\n", id, blocked[id])
+			}
+		}
+		if preview {
+			for _, d := range kept {
+				kind := d.folder
+				if kind == "records" {
+					kind = d.str("kind")
+				}
+				fmt.Fprintf(&report, "%s\t%s\t%s\n", d.id, digest(data[d.id]), kind)
+			}
+			wrote = len(kept)
+			return nil
+		}
+		// Events first, so that no file is ever seen without its events.
 		pull := &Pull{home: c.home}
+		if err := pull.saveSources(kept, data, by, from); err != nil {
+			return err
+		}
 		for _, d := range slices.Backward(kept) {
 			if ok, err := pull.write(docPath(d), data[d.id], nil); err != nil {
 				return unwritable(filepath.Join(c.root, docPath(d)), err)
@@ -246,11 +340,27 @@ func (c *command) importFrom(file string, projects []string) error {
 			}
 		}
 		return nil
-	})
+	}
+	if preview {
+		err = process()
+	} else {
+		err = locked(c.home, process)
+	}
 	if err != nil {
 		return err
 	}
+	fmt.Fprint(c.stdout, report.String())
+	if preview {
+		fmt.Fprintf(c.stdout, "preview: %s to import; %d already held; %d left out. To select files, copy candidate rows to a file and import with --pick FILE.\n", plural(wrote, "file"), unwritten, left)
+		return nil
+	}
 	fmt.Fprintf(c.stdout, "imported %s of %s; %d not written; %d left out (see README.md in %s)\n", plural(wrote, "file"), oneLine(strings.Join(projects, ", ")), unwritten, left, oneLine(file))
+	if from != "" {
+		fmt.Fprintf(c.stdout, "Shared by %s. ", from)
+	}
+	if from != "" || slices.ContainsFunc(zipped.docs, func(d *doc) bool { return by[d.id] != "" && ours(d) }) {
+		fmt.Fprintln(c.stdout, "Query records or knowledge with contributor=NAME for the original work, from=NAME for the sender.")
+	}
 	// The sharer's decisions that hold, which the person may want: the agent shows them now.
 	decisions := 0
 	for _, d := range zipped.docs {
@@ -264,10 +374,35 @@ func (c *command) importFrom(file string, projects []string) error {
 	return nil
 }
 
+// selection accepts candidate rows copied out of preview, bound to those bytes.
+func selection(file string, data map[string][]byte) (map[string]bool, error) {
+	if file == "" {
+		return nil, nil
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxManifest+1))
+	if err != nil || len(b) > maxManifest {
+		return nil, errors.New("cannot read selection of at most 16 MiB")
+	}
+	ids := map[string]bool{}
+	for line := range strings.SplitSeq(strings.TrimSpace(string(b)), "\n") {
+		row := strings.Fields(line)
+		if len(row) < 2 || len(row) > 3 || data[row[0]] == nil || ids[row[0]] || digest(data[row[0]]) != row[1] {
+			return nil, errors.New("invalid or stale selection: copy the chosen rows from --preview")
+		}
+		ids[row[0]] = true
+	}
+	return ids, nil
+}
+
 // settle is docs but each that would stand otherwise, judged with them and the files of base,
 // than it stands now, and each event whose file is not among them or in base: those left out
 // may change how others stand, so it leaves out until none does.
-func settle(base *store, docs []*doc) []*doc {
+func settle(base *store, docs []*doc, blocked map[string]string) []*doc {
 	was := map[*doc]string{}
 	for _, d := range docs {
 		was[d] = d.standing
@@ -279,6 +414,19 @@ func settle(base *store, docs []*doc) []*doc {
 		}
 		s.judge()
 		kept := slices.DeleteFunc(slices.Clone(docs), func(d *doc) bool {
+			if len(blocked) > 0 {
+				if blocked[d.id] != "" {
+					return true
+				}
+				for _, key := range naming {
+					for _, id := range d.names(key) {
+						if blocked[id] != "" {
+							blocked[d.id] = "depends on " + id
+							return true
+						}
+					}
+				}
+			}
 			return d.standing != was[d] || d.folder == "events" && s.byID[d.str("target")] == nil
 		})
 		if len(kept) == len(docs) {

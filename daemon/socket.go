@@ -14,6 +14,7 @@ import (
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/launch"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/local"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
 )
 
 // proxyGrace bounds a ProxyCommand's stream once its side has ended, as when
@@ -65,6 +66,8 @@ func (d *daemon) serveRequest(uc net.Conn, deadline time.Duration) {
 		}
 		d.addStatus(reply)
 		json.NewEncoder(uc).Encode(reply)
+	case "memory-share":
+		json.NewEncoder(uc).Encode(d.sharer())
 	case "watch":
 		d.watchView(uc, r)
 	default:
@@ -76,6 +79,38 @@ func (d *daemon) serveRequest(uc net.Conn, deadline time.Duration) {
 			uc.Write(reply)
 		}
 	}
+}
+
+// A one-shot local read avoids starting a watch (which polls Cloud).
+// Give the exporter only personal devices and public profile fields.
+func (d *daemon) sharer() memory.Sharer {
+	var view struct {
+		Live    bool
+		Account struct {
+			Provider, Login string
+			Name            string `json:"display_name"`
+		}
+		Devices []ViewDevice
+	}
+	data, _ := d.authority.View()
+	if json.Unmarshal(data, &view) != nil || !view.Live || d.authority.Held() == nil || d.id.Admission() != nil {
+		return memory.Sharer{}
+	}
+	var s memory.Sharer
+	switch view.Account.Provider {
+	case "github":
+		s.Name, s.Login = view.Account.Name, view.Account.Login
+	case "google", "email": // A login can be a private email address.
+	default:
+		return s
+	}
+	s.Device = d.id.DeviceID
+	for _, dev := range view.Devices {
+		if dev.Team == nil {
+			s.Own = append(s.Own, dev.DeviceID)
+		}
+	}
+	return s
 }
 
 func (d *daemon) watchView(uc net.Conn, r io.Reader) {

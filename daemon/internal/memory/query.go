@@ -118,7 +118,11 @@ func line(d *doc) string {
 func (c *command) query(folder string, filters []filter, text string, history bool) error {
 	// Words found apart, as grep finds them, each in any case.
 	words := strings.Fields(strings.ToLower(text))
-	c.load(func(string) bool { return len(words) > 0 }, c.stderr)
+	sources := slices.ContainsFunc(filters, func(f filter) bool { return f.key == "contributor" || f.key == "from" })
+	c.load(func(string) bool { return sources || len(words) > 0 }, c.stderr)
+	if sources {
+		c.attachSources(false)
+	}
 	if err := c.fold(filters); err != nil {
 		return err
 	}
@@ -173,6 +177,8 @@ func (c *command) fold(filters []filter) error {
 			f.fold, near = foldGPU, func(a, b string) bool { return loose(a) == loose(b) && (bracket(a) == "" || bracket(a) == bracket(b)) }
 		case "project":
 			f.fold, near = strings.ToLower, nearProject
+		case "contributor", "from":
+			f.fold = strings.ToLower
 		}
 		stored := c.stored(keys...)
 		for j, v := range f.values {
@@ -203,6 +209,14 @@ func (c *command) get(id string) error {
 	fmt.Fprint(c.stdout, printable(d.text))
 	if !strings.HasSuffix(d.text, "\n") {
 		fmt.Fprintln(c.stdout)
+	}
+	if src, ok := c.sources()[id][digest([]byte(d.text))]; ok && !d.forgotten() {
+		if src.by != "" && src.by != d.str("contributor") {
+			fmt.Fprintln(c.stdout, "contributor:", src.by)
+		}
+		if src.from != "" && src.from != src.by && src.from != d.str("from") {
+			fmt.Fprintln(c.stdout, "from:", src.from)
+		}
 	}
 	links, events := c.named(id)
 	if len(links) > 50 {

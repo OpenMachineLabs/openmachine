@@ -1173,6 +1173,8 @@ LOOKING FURTHER (when brief is not enough)
   om memory query knowledge --text "batch size"       conclusions with every word
   om memory query knowledge project= machine=gpu-a    before your task uses gpu-a
   om memory query records project=NAME status=failed  runs that did not work
+  om memory query records contributor=NAME            work by someone (from=NAME for what they shared)
+  om memory import FILE --preview                     check a shared zip before reading new files
 Fewer words find more. --history adds what was replaced or archived. A line
 marked "(later om)" was written by a newer om and may be incomplete.
 
@@ -2201,8 +2203,8 @@ const memUsage = `usage: om memory brief [--skills]                         what
        om memory restore ID --author NAME --reason TEXT   only when the person asks: bring back an archived file
        om memory sync [on | off [--remove]]               for a person: share memory with your other machines
        om memory export                                   run by your other machines over Open Machine
-       om memory export PROJECT... [--to FILE]            for a person: hand memory to someone as a zip
-       om memory import FILE [PROJECT...]                 bring in memory someone exported
+       om memory export PROJECT... [--to FILE] [--nickname NAME]
+       om memory import FILE [PROJECT...] [--preview] [--pick FILE]
        om memory view                                     for a person, in a terminal
        om memory setup [--remove | --status]              for a person
        om memory hook start|prompt|antigravity            run by an agent's hooks

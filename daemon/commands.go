@@ -27,12 +27,20 @@ import (
 // Memory is om memory: what an agent tried and learned on this computer, kept as files
 // the person owns under home's .openmachine/memory. self is how om was started, and dir the
 // folder it runs in, which decides the project, and now the time brief counts skill
-// candidates at. It opens no connection and never asks the running daemon.
+// candidates at. Only a project export asks for the current local account view.
 func Memory(self, home, dir string, args []string, now func() time.Time, stdin io.Reader, stdout, stderr io.Writer) int {
 	tool, release := MemoryBy()
 	// brief counts skill candidates against what om skills holds, which memory never reads itself.
 	grown := func() memory.Grown { return skills.Grown(home, now()) }
-	return memory.Main(self, home, dir, tool, release, args, stdin, stdout, stderr, memoryTerminal(stdin, stdout), grown)
+	share := func() memory.Sharer {
+		data, err := Ask(StateDir(home), "memory-share")
+		var s memory.Sharer
+		if err != nil || json.Unmarshal(data, &s) != nil {
+			return memory.Sharer{}
+		}
+		return s
+	}
+	return memory.Main(self, home, dir, tool, release, args, stdin, stdout, stderr, memoryTerminal(stdin, stdout), grown, share)
 }
 
 // MemoryBy names, in each file om memory writes, the agent tool that runs om and om's release.

@@ -631,13 +631,37 @@ machine never syncs. The daemon does it.
 
 ### Export and import
 
-A person hands a project's memory to someone as one zip; nothing goes through
-Cloud. Both work on `~/.openmachine/memory` from any folder.
+Hand a project to someone as a self-contained zip. Each command uses
+`~/.openmachine/memory` from any folder. Nothing goes through Cloud.
 
 | Command | What it does |
-| --- | --- |
-| `om memory export PROJECT... [--to FILE]` | Writes a new zip of at most 64 MiB, `om-memory.zip` unless `--to` names another: each file of the projects that [sync](#sync) would copy, and each event that names one, byte for byte at its path, then a `README.md` for the agent that receives it. It leaves out any that would stand otherwise in the zip, and names on stderr each that looks like a secret |
-| `om memory import FILE [PROJECT...]` | Brings in an export's projects, all unless some are named, writing each file as sync does but adding no ID to `memory-received`, so `sync off --remove` keeps them; a file already here is not written. It leaves out stubs, the sharer's decisions and group memberships, conclusions that no longer hold or whose topic and scope a current or disputed one here has, files of a newer `om` or that look like secrets, and any that would stand otherwise here or change how a file held here stands. Then it tells the agent to show the person the sharer's decisions that still hold, to keep only on their word. A zip holding anything but `README.md` and files of the store is refused, and nothing is written |
+|---|---|
+| `om memory export PROJECT... [--to FILE] [--nickname NAME]` | Creates a new zip (`om-memory.zip` by default, up to 64 MiB) of the selected projects' [syncable files](#sync) and their events, byte for byte, plus a README. Leaves out files that would stand differently in the zip and names any it skips for resembling a secret. |
+| `om memory import FILE [PROJECT...] --preview` | Checks the zip against this store without writing. Lists new IDs, SHA-256 digests and kinds. Counts matches and reports conflicting contents and any records depending on them. |
+| `om memory import FILE [PROJECT...] [--pick LIST]` | Rechecks and imports eligible files. To select a subset, copy candidate rows from the preview to LIST, including evidence and events. An unknown ID or changed digest refuses the selection. |
+
+An export asks only the local daemon for the active personal account's
+public GitHub name or handle. To use a nickname, give it once on export
+for this device registration. With no safe name or live personal account,
+the sender stays unnamed. Only records attributable to the account's
+personal devices get its name. Forwarding preserves an existing contributor.
+ZIP comments carry the names, which can be lost on repacking. Older zips
+work. Names alone prove no identity.
+
+Use `om memory query records contributor=NAME` for original contributions
+or `from=NAME` for what someone sent. Both work for knowledge too.
+`get` and the Properties in `view` show known names, once when equal.
+Search there with `contributor:NAME` or `from:NAME`. Separate `SRC-`
+attachments sync with the person's files and match only the original ID
+and bytes. They stay out of brief, free text, counts and skill suggestions.
+
+Import checks the entire zip before writing. It refuses unexpected entries,
+never overwrites a file, and keeps imported files on `sync off --remove`.
+It skips forgotten stubs, protected originals of local redactions, files
+from a newer om or resembling secrets, the sharer's decisions and group
+memberships, inactive or conflicting conclusions, and files that would
+change standing. The agent offers the sharer's current decisions separately.
+Only the recipient can adopt them.
 
 ## Skills
 
