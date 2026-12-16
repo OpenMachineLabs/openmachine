@@ -66,6 +66,19 @@ func (d *daemon) connected() bool {
 	return len(d.conns)+len(d.streams) > 0
 }
 
+// ConnectionProblem describes a local network failure for SSH and om status.
+func ConnectionProblem(reason string) string {
+	switch reason {
+	case "tcp_ports_busy":
+		return "No local TCP port was available."
+	case "dns_failed":
+		return "DNS lookup failed."
+	case "proxy_failed":
+		return "Could not connect through the proxy."
+	}
+	return ""
+}
+
 // lease returns the current lease for new Code work while this computer is
 // online; a refusal names the side that refuses.
 func (d *daemon) lease(where string) (*Lease, error) {
@@ -84,6 +97,9 @@ func (d *daemon) lease(where string) (*Lease, error) {
 	case errors.Is(err, ErrOffline):
 		return nil, disconnected(where)
 	case errors.Is(err, ErrUnavailable):
+		if problem := ConnectionProblem(d.authority.Status()); problem != "" {
+			return nil, fmt.Errorf("%s cannot reach Cloud. %s Existing sessions continue.", where, problem)
+		}
 		return nil, fmt.Errorf("%s cannot reach Cloud, so it refuses new SSH; existing sessions continue", where)
 	case errors.Is(err, ErrNoAuthority):
 		return nil, fmt.Errorf("%s has no Code authority", where)

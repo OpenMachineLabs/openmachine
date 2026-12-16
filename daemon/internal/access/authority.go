@@ -2,6 +2,7 @@
 package access
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
@@ -93,7 +94,7 @@ type Authority struct {
 
 	mu        sync.Mutex
 	live      bool              // a Cloud session is open
-	outdated  bool              // Cloud refused the last connection attempt as too old
+	failure   string            // specific cause of the last failed Cloud connection
 	lease     *Lease            // admits new work; nil outside a session and while a change applies
 	start     time.Time         // when the renewal behind lease was sent
 	ttl       time.Duration     // of lease
@@ -193,7 +194,7 @@ func (a *Authority) Services(list []host.Service) {
 // "" when it is, else the first reason it is not:
 // offline; joining, or while the network is not joined why the last step
 // failed (see joinReason); update_required (Cloud refused this om as too old);
-// cloud_unavailable or no_authority.
+// a local network failure, cloud_unavailable or no_authority.
 func (a *Authority) Status() string {
 	err := a.device.Admission()
 	a.mu.Lock()
@@ -205,10 +206,8 @@ func (a *Authority) Status() string {
 		return a.joining
 	case !a.listening:
 		return "joining"
-	case a.outdated:
-		return "update_required"
 	case !a.live:
-		return "cloud_unavailable"
+		return cmp.Or(a.failure, "cloud_unavailable")
 	case a.current(time.Now()) == nil:
 		return "no_authority"
 	}

@@ -807,6 +807,12 @@ func TestStatus(t *testing.T) {
 	h.om("up", "--key", "omkey_secret", "--name", "gpu-01")
 	details := "Name: gpu-01\nAlias: gpu-01.om\nUser: tester\nAccount: alice\nPermission: Full access\nVersion: 0.0.16\n"
 	known := "User: tester\nVersion: 0.0.16\n"
+	edit(h.world, func(w *world) { w.Reason = "tcp_ports_busy" })
+	raw, _, exit := h.om("status", "--json")
+	var status struct{ State, Reason string }
+	if err := json.Unmarshal([]byte(raw), &status); err != nil || exit != 1 || status.State != "connecting" || status.Reason != "tcp_ports_busy" {
+		t.Fatalf("status during port conflict = %d %s, %v", exit, raw, err)
+	}
 	for _, c := range []struct {
 		name   string
 		change func(w *world)
@@ -815,6 +821,9 @@ func TestStatus(t *testing.T) {
 	}{
 		{"connected", func(w *world) {}, 0, "Connected\n" + details},
 		{"joining the network", func(w *world) { w.Reason = "joining" }, 1, "Connecting\n" + details},
+		{"TCP port conflict", func(w *world) { w.Reason = "tcp_ports_busy" }, 1, "Connecting. No local TCP port was available.\n" + details},
+		{"DNS failure", func(w *world) { w.Reason = "dns_failed" }, 1, "Connecting. DNS lookup failed.\n" + details},
+		{"proxy failure", func(w *world) { w.Reason = "proxy_failed" }, 1, "Connecting. Could not connect through the proxy.\n" + details},
 		{"refused as too old", func(w *world) { w.Reason = "update_required" }, 1, "Update required. Run: om update\n" + details},
 		{"signed out", func(w *world) { w.Connector.Session = "signed_out" }, 1, "Signed out. Run: om up\n" + known},
 		{"removed in the Console", func(w *world) { w.Connector.Revoked = true }, 1, "Removed from the account. Run: om up\n" + known},

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/OpenMachineLabs/openmachine/daemon"
 )
 
 // intent is the connection intent, in Desktop's format.
@@ -353,6 +355,7 @@ func (m *machine) status(asJSON bool) error {
 		}
 	}
 	state, line := "connecting", "Connecting"
+	var reason string
 	v := view{}
 	pending := pendingSignIn(connection)
 	switch remote := text(connection, "remote_access", "state"); {
@@ -369,11 +372,15 @@ func (m *machine) status(asJSON bool) error {
 	case !m.running(): // the daemon opens its socket only once a device exists
 		state, line = "not_running", m.notRunning()
 	default:
-		switch m.disconnected() {
+		switch why := m.disconnected(); why {
 		case "":
 			state, line = "connected", "Connected"
 		case "update_required":
 			state, line = "update_required", "Update required. Run: om update"
+		default:
+			if problem := daemon.ConnectionProblem(why); problem != "" {
+				reason, line = why, "Connecting. "+problem
+			}
 		}
 		v = m.view()
 	}
@@ -389,6 +396,9 @@ func (m *machine) status(asJSON bool) error {
 		}
 		reply := map[string]any{"state": state, "name": name, "alias": alias, "user": m.user, "account": account,
 			"permission": mode, "version": m.rec.Release.Version}
+		if reason != "" {
+			reply["reason"] = reason
+		}
 		m.addSettings(reply, pending)
 		b, _ := json.Marshal(reply)
 		fmt.Fprintf(m.out, "%s\n", b)

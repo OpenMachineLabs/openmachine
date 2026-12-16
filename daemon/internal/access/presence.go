@@ -32,11 +32,32 @@ var (
 
 // Run holds the lease until ctx ends, reconnecting to Cloud as needed.
 func (a *Authority) Run(ctx context.Context) {
+	wait := deviceapi.Retry
 	for ctx.Err() == nil {
-		if err := a.session(ctx); ctx.Err() == nil {
-			log.Printf("native: Code session ended: %v", err)
+		err := a.session(ctx)
+		a.mu.Lock()
+		if a.leased { // A WebSocket alone does not mean Cloud renewed our lease.
+			wait = deviceapi.Retry
 		}
-		deviceapi.Sleep(ctx, deviceapi.Retry)
+		a.failure = deviceapi.NetworkReason(err)
+		if errors.Is(err, errUpdateRequired) {
+			a.failure = "update_required"
+			select {
+			case a.refused <- struct{}{}:
+			default:
+			}
+		}
+		if a.live {
+			a.leased = false
+			a.set(false, nil, time.Time{}, 0)
+		}
+		a.mu.Unlock()
+		if ctx.Err() != nil {
+			return
+		}
+		log.Printf("native: Code session ended: %v", err)
+		deviceapi.Sleep(ctx, wait)
+		wait = min(2*wait, 30*time.Second)
 	}
 }
 
@@ -76,15 +97,6 @@ type message struct {
 func (a *Authority) session(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	conn, err := a.dial(ctx)
-	a.mu.Lock()
-	a.outdated = errors.Is(err, errUpdateRequired)
-	a.mu.Unlock()
-	if a.outdated {
-		select {
-		case a.refused <- struct{}{}:
-		default:
-		}
-	}
 	if err != nil {
 		cancel()
 		return err
@@ -104,10 +116,6 @@ func (a *Authority) session(ctx context.Context) error {
 		cancel()
 		conn.CloseNow()
 		<-done
-		a.mu.Lock()
-		a.leased = false
-		a.set(false, nil, time.Time{}, 0)
-		a.mu.Unlock()
 	}()
 	go func() {
 		defer close(done)

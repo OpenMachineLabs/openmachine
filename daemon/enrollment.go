@@ -32,7 +32,7 @@ func (d *daemon) serveNetwork(ctx context.Context, e *enrollment) error {
 			last = line
 		}
 	}
-	for {
+	for wait := JoinRetry; ; wait = min(2*wait, 30*time.Second) {
 		if node, err = d.join(ctx, e); err == nil {
 			break
 		}
@@ -43,7 +43,7 @@ func (d *daemon) serveNetwork(ctx context.Context, e *enrollment) error {
 			return err
 		}
 		failed("joining the private network", err)
-		deviceapi.Sleep(ctx, JoinRetry)
+		deviceapi.Sleep(ctx, wait)
 	}
 	defer node.Close()
 	d.node.Store(node)
@@ -75,7 +75,7 @@ func (d *daemon) serveNetwork(ctx context.Context, e *enrollment) error {
 // JoinTimeout bounds each start of the network node; tests shorten it.
 var JoinTimeout = time.Minute
 
-// JoinRetry is the wait before a failed join is tried again; tests shorten it.
+// JoinRetry is the first wait before a failed join is tried again; tests shorten it.
 var JoinRetry = deviceapi.Retry
 
 // errUnreachable is a node that did not reach the private network's control in time.
@@ -88,11 +88,14 @@ var errUnreachable = errors.New("native: the private network's control cannot be
 // network_unreachable when the node cannot reach the control; joining for a
 // wait Cloud asked for; else join_failed. The log has the detail.
 func joinReason(err error) string {
+	if reason := deviceapi.NetworkReason(err); reason != "" {
+		return reason
+	}
 	var ce *cloudError
 	switch {
 	case errors.As(err, &ce) && (ce.Code == "network_enrollment_wait" || ce.Code == "network_enrollment_changed"):
 		return "joining" // the next attempt proceeds
-	case errors.As(err, &ce) && deviceapi.ValidCode(ce.Code):
+	case errors.As(err, &ce) && deviceapi.ValidCode(ce.Code) && ConnectionProblem(ce.Code) == "":
 		return ce.Code
 	case errors.As(err, &ce):
 		return "cloud_unavailable"

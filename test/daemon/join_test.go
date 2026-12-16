@@ -88,6 +88,7 @@ func TestJoinStatus(t *testing.T) {
 	for _, tc := range []struct{ name, code, want string }{
 		{"a Cloud with no private network", "network_unavailable", "network_unavailable"},
 		{"a private network at capacity", "network_capacity", "network_capacity"},
+		{"a server code is not a local diagnosis", "tcp_ports_busy", "cloud_unavailable"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := logged(t)
