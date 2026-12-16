@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -66,10 +67,9 @@ func TestPresenceReconnect(t *testing.T) {
 			{30, io.EOF, "cloud_unavailable"},
 			{30, fmt.Errorf("proxyconnect: address already in use"), "cloud_unavailable"},
 		}
-		var calls int
+		var calls atomic.Int32
 		client := &http.Client{Transport: &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
-			calls++
-			return nil, trials[calls-1].err
+			return nil, trials[calls.Add(1)-1].err
 		}}}
 		a := daemon.NewAuthority("http://cloud.invalid", "dev", nil, &enforcer{}, nil, client)
 		a.Listening()
@@ -79,8 +79,8 @@ func TestPresenceReconnect(t *testing.T) {
 		for i, trial := range trials {
 			time.Sleep(trial.after * time.Second)
 			synctest.Wait()
-			if got := a.Status(); got != trial.want || calls != i+1 {
-				t.Fatalf("attempt %d: status %q after %d dials, want %q", i+1, got, calls, trial.want)
+			if got, n := a.Status(), int(calls.Load()); got != trial.want || n != i+1 {
+				t.Fatalf("attempt %d: status %q after %d dials, want %q", i+1, got, n, trial.want)
 			}
 			if _, err := a.Wait(ctx); err != daemon.ErrUnavailable {
 				t.Fatalf("admission during reconnect: %v", err)
