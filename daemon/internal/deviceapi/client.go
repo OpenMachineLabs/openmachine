@@ -9,11 +9,15 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"regexp"
+	"runtime"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -137,6 +141,23 @@ func (c Client) PostJSON(ctx context.Context, route string, body, out any) error
 		return e
 	}
 	return json.Unmarshal(reply, out)
+}
+
+// NetworkReason returns a safe local diagnosis, never an address or a server's error text.
+func NetworkReason(err error) string {
+	if op, ok := errors.AsType[*net.OpError](err); ok && (op.Op == "dial" || op.Op == "proxyconnect") {
+		// Windows ConnectEx returns WSAEADDRINUSE instead of Go's synthetic EADDRINUSE.
+		if errors.Is(err, syscall.EADDRINUSE) || runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(10048)) {
+			return "tcp_ports_busy"
+		}
+		if op.Op == "proxyconnect" {
+			return "proxy_failed"
+		}
+	}
+	if _, ok := errors.AsType[*net.DNSError](err); ok {
+		return "dns_failed"
+	}
+	return ""
 }
 
 // Retry is the initial reconnect delay for a device.

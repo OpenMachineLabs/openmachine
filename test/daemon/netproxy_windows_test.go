@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/base64"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -265,6 +266,9 @@ func TestCloudClientSendsTheProxyItsUserAndPassword(t *testing.T) {
 	req, _ := http.NewRequestWithContext(ctx, "GET", cloudTarget, nil)
 	if res, err := daemon.CloudClient.Do(req); err == nil {
 		res.Body.Close()
+		t.Fatal("the proxy refused CONNECT but the request succeeded")
+	} else if op, ok := errors.AsType[*net.OpError](err); !ok || op.Op != "proxyconnect" {
+		t.Fatalf("CONNECT refusal lost its proxy cause: %v", err)
 	}
 	select {
 	case got := <-auth:

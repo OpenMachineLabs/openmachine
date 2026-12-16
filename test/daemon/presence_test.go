@@ -17,7 +17,10 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/OpenMachineLabs/openmachine/daemon"
@@ -43,6 +46,47 @@ func (p *presence) presenceRenewal() (int64, bool, any) {
 		p.t.Fatalf("renewal %v without core_version", m)
 	}
 	return int64(m["seq"].(float64)), online, version
+}
+
+// A failed Cloud handshake exposes only the cause, with a bounded retry rate.
+func TestPresenceReconnect(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		busy := syscall.EADDRINUSE
+		if runtime.GOOS == "windows" {
+			busy = syscall.Errno(10048) // WSAEADDRINUSE
+		}
+		trials := []struct {
+			after time.Duration
+			err   error
+			want  string
+		}{
+			{0, &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", busy)}, "tcp_ports_busy"},
+			{5, &net.DNSError{Name: "private.invalid", Err: "not found"}, "dns_failed"},
+			{10, &net.OpError{Op: "proxyconnect", Err: io.EOF}, "proxy_failed"},
+			{20, &net.OpError{Op: "proxyconnect", Err: busy}, "tcp_ports_busy"},
+			{30, io.EOF, "cloud_unavailable"},
+			{30, fmt.Errorf("proxyconnect: address already in use"), "cloud_unavailable"},
+		}
+		var calls atomic.Int32
+		client := &http.Client{Transport: &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+			return nil, trials[calls.Add(1)-1].err
+		}}}
+		a := daemon.NewAuthority("http://cloud.invalid", "dev", nil, &enforcer{}, nil, client)
+		a.Listening()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go a.Run(ctx)
+		for i, trial := range trials {
+			time.Sleep(trial.after * time.Second)
+			synctest.Wait()
+			if got, n := a.Status(), int(calls.Load()); got != trial.want || n != i+1 {
+				t.Fatalf("attempt %d: status %q after %d dials, want %q", i+1, got, n, trial.want)
+			}
+			if _, err := a.Wait(ctx); err != daemon.ErrUnavailable {
+				t.Fatalf("admission during reconnect: %v", err)
+			}
+		}
+	})
 }
 
 func TestPresence(t *testing.T) {
@@ -144,6 +188,14 @@ func TestPresence(t *testing.T) {
 		// The reason goes once Cloud takes a connection again.
 		c.newer.Store(false)
 		waitFor(t, 15*time.Second, "the next session", func() bool { return a.Status() == "no_authority" })
+		p = c.presence()
+		p.lease(p.renewal(), "restored", 60000, granted())
+		e.want(t, "apply restored")
+		p.applied(t, "restored")
+		want(a, "")
+		p.conn.CloseNow()
+		// A valid lease resets the wait to 5 seconds instead of the next 20.
+		waitFor(t, 12*time.Second, "a prompt reconnect after recovery", func() bool { return len(c.conns) > 0 })
 		c.presence()
 	})
 }

@@ -90,8 +90,13 @@ network.
 
 Until the machine's network node listens, the `status` of the owner-only
 socket says why the last join step failed, for example `network_unavailable`,
-`cloud_unavailable` or `network_unreachable`; `om status` on Linux shows
-Connecting, or Update required. The `status` reply's `in_use` is true while an
+`cloud_unavailable` or `network_unreachable`. During network join and Cloud
+reconnection, `om status` explains a local TCP port conflict, DNS failure or
+proxy failure. Its JSON keeps `state` as `connecting` and adds `reason` for
+these failures: `tcp_ports_busy`, `dns_failed` or `proxy_failed`. The retries
+wait 5, 10, 20 and then 30 seconds. A fresh lease resets the Cloud delay.
+
+The `status` reply's `in_use` is true while an
 SSH connection or stream into or out of the machine is open. Where its
 supervisor discards standard error, as launchd does, `om` logs to `daemon.log`
 in its state directory; the network node's lines there are rate-limited and

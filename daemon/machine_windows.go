@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -203,6 +204,13 @@ func useProxy(t *http.Transport, dial func(ctx context.Context, network, addr st
 	t.DialContext = dial
 	t.TLSClientConfig = &tls.Config{RootCAs: roots, NextProtos: []string{"http/1.1"}, MinVersion: tls.VersionTLS12}
 	tshttpproxy.SetTransportGetProxyConnectHeader(t)
+	// net/http tags proxy dial failures, but strips the type from a rejected CONNECT.
+	t.OnProxyConnectResponse = func(_ context.Context, _ *url.URL, _ *http.Request, r *http.Response) error {
+		if r.StatusCode != http.StatusOK {
+			return &net.OpError{Op: "proxyconnect", Net: "tcp", Err: fmt.Errorf("CONNECT returned HTTP %d", r.StatusCode)}
+		}
+		return nil
+	}
 }
 
 // nodeProxy is the network node's proxy for control, DERP and log connections.
