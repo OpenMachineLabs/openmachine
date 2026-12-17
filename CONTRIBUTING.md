@@ -6,7 +6,7 @@ fixes. You do not need an AI agent to contribute. Read our
 
 ## Report a bug or request a feature
 
-- **Questions:** ask on [Discord](https://discord.gg/TAxEWV7fgZ).
+- **Questions:** ask on [Discord](https://discord.gg/SPz5v4Qf86).
 - **Bugs:** open a [Bug report](.github/ISSUE_TEMPLATE/bug.md) with safe steps
   to reproduce, what you expected and saw, the version and the platform.
 - **Features:** open a [Feature Request](.github/ISSUE_TEMPLATE/feature-request.md)
