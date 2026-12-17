@@ -14,7 +14,7 @@ OpenMachine은 모든 AI 에이전트를 위한 하나의 메모리입니다.<br
 
 <a href="https://github.com/OpenMachineLabs/openmachine/releases/latest"><img src="https://img.shields.io/github/v/release/OpenMachineLabs/openmachine?style=flat-square&amp;color=141414&amp;label=release" alt="Latest release"></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-43A047?style=flat-square" alt="Apache-2.0 License"></a>
-<a href="https://discord.gg/TAxEWV7fgZ"><img src="https://img.shields.io/badge/Discord-Join-5865F2?style=flat-square&amp;logo=discord&amp;logoColor=white" alt="Join Discord"></a>
+<a href="https://discord.gg/SPz5v4Qf86"><img src="https://img.shields.io/badge/Discord-Join-5865F2?style=flat-square&amp;logo=discord&amp;logoColor=white" alt="Join Discord"></a>
 <a href="https://x.com/OpenMachineAI"><img src="https://img.shields.io/badge/X-Follow-181717?style=flat-square&amp;logo=x&amp;logoColor=white" alt="Follow on X"></a>
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · 한국어 · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · [Deutsch](README.de.md) · [Français](README.fr.md)
@@ -99,7 +99,7 @@ ssh gpu-01.om
 
 ## 기여하기
 
-변경 사항을 보내려면 [CONTRIBUTING.md](CONTRIBUTING.md)를 보세요. 질문은 [Discord](https://discord.gg/TAxEWV7fgZ)에서 하세요.
+변경 사항을 보내려면 [CONTRIBUTING.md](CONTRIBUTING.md)를 보세요. 질문은 [Discord](https://discord.gg/SPz5v4Qf86)에서 하세요.
 
 OpenMachine에 기여하는 모든 분께 감사드립니다.
 
