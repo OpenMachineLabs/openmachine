@@ -632,7 +632,7 @@ func TestMemoryRefusals(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		exists = unplugged.store + ": Cannot create a file when that file already exists"
 	}
-	if code, out, errs := unplugged.run(memDoc(memNote), "record"); code != 1 || out != "" || errs != "om: cannot write "+exists+sandbox {
+	if code, out, errs := unplugged.run(memDoc(memNote), "record", "--for", "none"); code != 1 || out != "" || errs != "om: cannot write "+exists+sandbox {
 		t.Errorf("a link to nothing: exit %d, %q, %q", code, out, errs)
 	}
 }
@@ -867,7 +867,7 @@ func TestMemoryConsent(t *testing.T) {
 			t.Errorf("standing=pending %s printed %v, want %v", filter, ids, want)
 		}
 	}
-	out := m.ok(memDoc(memConclusion, `basis: "inferred"`, `topic: "other"`), "propose", "--dispute")
+	out := m.ok(memDoc(memConclusion, `basis: "inferred"`, `topic: "other"`), "propose", "--dispute", "--for", "none")
 	id, _, _ := strings.Cut(out, "\t")
 	if want := id + "\tpending\nIt waits for the person's yes. In your final message, show them its claim and ask once whether it holds. For yes: om memory mark confirm " + id + " --author NAME --reason TEXT; for no: om memory mark archive " + id + " --author NAME --reason TEXT\n"; out != want {
 		t.Errorf("an inferred conclusion printed %q, want %q", out, want)
@@ -897,6 +897,7 @@ func TestMemoryQuery(t *testing.T) {
 	note := m.new(strings.Replace(memDoc(memNote, `project: "voicebench"`), "The body.", "The cause was a ZOMBIE process.", 1), "record")
 	// Written one after another, at once, they read back newest first.
 	other := memHome(t)
+	other.dir = other.home
 	var burst []string
 	for i := range 5 {
 		burst = slices.Insert(burst, 0, other.new(memDoc(memNote, fmt.Sprintf(`title: "Note %d"`, i)), "record"))
@@ -989,6 +990,7 @@ func TestMemoryQuery(t *testing.T) {
 func TestMemoryMerge(t *testing.T) {
 	t.Parallel()
 	m, other := memHome(t), memHome(t)
+	m.dir, other.dir = m.home, other.home
 	one, two := m.store, other.store
 	shared := m.new(memDoc(memConclusion), "propose")
 	if err := os.CopyFS(two, os.DirFS(one)); err != nil {
@@ -1977,6 +1979,7 @@ func TestMemoryOlderStore(t *testing.T) {
 		}
 	}
 	// A day of writes: notes, runs and conclusions of this project and of others, and groups.
+	m.use("inference")
 	for i := range 5 {
 		m.new(memDoc(memNote), "record")
 		m.new(memDoc(memExperiment, fmt.Sprintf(`change: "Run %d"`, i)), "record")
@@ -2062,6 +2065,7 @@ const memUsage = `usage: om memory brief [--for TARGET] [--skills]          this
 func TestMemoryFile(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
+	m.dir = m.home
 	file := func(name, text string) string {
 		path := filepath.Join(t.TempDir(), name)
 		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {

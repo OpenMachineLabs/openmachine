@@ -533,6 +533,7 @@ func (v *viewTerm) quit() int {
 func TestMemoryViewReadsAgain(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
+	m.dir = m.home
 	note := m.new(memDoc(memNote), "record")
 	v := memView(t, m, 110, 30)
 	v.send("\x1b[C\x1b[B\x1b[B\r")

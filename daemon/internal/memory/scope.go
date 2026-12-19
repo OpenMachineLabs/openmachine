@@ -58,7 +58,7 @@ func (c *command) target(selector string, links []binding, names labels) (bindin
 		if p.dir == "" {
 			return binding{}, errors.New("cannot resolve the working folder")
 		}
-		b, err := p.bound(links)
+		b, err := c.bound(p, links, names)
 		if err != nil {
 			return binding{}, err
 		}
@@ -113,7 +113,7 @@ func (c *command) assign(d *doc, o options, old *doc) error {
 		if b.Revision != o.binding || (b.Revision != "" && !b.Automatic && named != b.Key) {
 			return errors.New("missing or stale folder selection; repeat the scoped brief and supply its project key and --binding")
 		}
-		if b.Automatic {
+		if b.Revision != "" {
 			if err := c.prepareProject(&b, key, names, links); err != nil {
 				return err
 			}
@@ -129,10 +129,14 @@ func (c *command) assign(d *doc, o options, old *doc) error {
 	case named == "" && old != nil:
 		key = old.str("project")
 	case named == "":
-		if b, err := c.place.bound(links); err != nil {
-			return err
-		} else if b != nil && b.Key != "" {
-			return fmt.Errorf("nothing saved. For work on this folder run %s memory brief --for here first. Otherwise choose --for project:KEY or --for none for personal or unclear work", c.self)
+		if c.place.dir != "" {
+			b, err := c.target("here", links, names)
+			if err != nil {
+				return err
+			}
+			if b.Key != noProject {
+				return fmt.Errorf("nothing saved. For work on this folder run %s memory brief --for here first. Otherwise choose --for project:KEY or --for none for personal or unclear work", c.self)
+			}
 		}
 		key = noProject
 	}

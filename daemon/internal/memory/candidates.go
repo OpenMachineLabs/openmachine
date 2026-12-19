@@ -382,7 +382,7 @@ func Read(home, dir string, g Grown) *Records {
 	c := &command{home: home, place: locate(dir, home), root: storeRoot(home)}
 	c.load(nil, io.Discard)
 	if links, err := c.bindings(); err == nil {
-		if b, err := c.place.bound(links); err == nil && b != nil {
+		if b, err := c.bound(c.place, links, c.labels(links)); err == nil && b != nil {
 			c.project = b.Key
 		}
 	}

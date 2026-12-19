@@ -73,6 +73,8 @@ func (m *mem) selection(target string) (string, string) {
 	return match[1], match[2]
 }
 
+const selectWork = "nothing saved. For work on this folder run om memory brief --for here first. Otherwise choose --for project:KEY or --for none for personal or unclear work"
+
 func TestMemoryPlaceNames(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
@@ -98,7 +100,7 @@ func TestMemoryPlaceNames(t *testing.T) {
 	doc := memDoc(memNote, `project: "`+key+`"`)
 	m.refused(stale, doc, "record", "--for", "here")
 	m.refused(stale, memDoc(memNote), "record", "--for", "here", "--binding", rev)
-	m.refused("nothing saved. For work on this folder run om memory brief --for here first. Otherwise choose --for project:KEY or --for none for personal or unclear work", memDoc(memNote), "record")
+	m.refused(selectWork, memDoc(memNote), "record")
 	id := m.new(doc, "record", "--for", "here", "--binding", rev)
 	if m.stored(id, "om_project_label") != `"研究"` || m.folderOf(id) != key || strings.Contains(m.ok("", "get", id), root) {
 		t.Fatal("label, path or key", id)
@@ -219,7 +221,8 @@ title: "Pilot"`, changes...)
 	if k, _ := m.selection("here"); k != "" {
 		t.Fatal(k)
 	}
-	if got := m.folderOf(m.new(task(), "record")); got != "no-project" {
+	m.refused(selectWork, task(), "record")
+	if got := m.folderOf(m.new(task(), "record", "--for", "none")); got != "no-project" {
 		t.Fatal(got)
 	}
 	first := m.new(task(), "record", "--for", "project:inference")
@@ -264,8 +267,9 @@ func TestMemoryNoProject(t *testing.T) {
 	m.dir = filepath.Join(m.home, "inference")
 	m.new(memDoc(memNote, `project: "inference"`), "record")
 	m.new(memDoc(memNote, `project: "alpha"`), "record")
-	// An empty field does not infer a project from the checkout.
-	if got := m.stored(m.new(memDoc(memConclusion, `project: ""`), "propose"), "project"); got != `"no-project"` {
+	// An empty field still needs an explicit selection in a checkout.
+	m.refused(selectWork, memDoc(memConclusion, `project: ""`), "propose")
+	if got := m.stored(m.new(memDoc(memConclusion, `project: ""`), "propose", "--for", "none"), "project"); got != `"no-project"` {
 		t.Errorf(`project "" was written %s`, got)
 	}
 	for _, dir := range none {
@@ -496,7 +500,7 @@ func TestMemoryEmptyGit(t *testing.T) {
 func TestMemoryTemporaryNamesKept(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
-	base := m.new(memDoc(memExperiment), "record")
+	base := m.new(memDoc(memExperiment), "record", "--for", "none")
 	tmp, _ := filepath.EvalSymlinks(t.TempDir())
 	m.dir = filepath.Join(tmp, "omrec")
 	os.Mkdir(m.dir, 0o700)
@@ -507,7 +511,7 @@ func TestMemoryTemporaryNamesKept(t *testing.T) {
 	none := "EXP-20260101T000000.000000Z-00000000"
 	m.refused(none+" does not exist", run(none), "record")
 	m.dir = filepath.Join(m.home, "inference")
-	m.new(run(base), "record")
+	m.new(run(base), "record", "--for", "none")
 }
 
 func TestMemoryTemporary(t *testing.T) {
@@ -878,6 +882,7 @@ func TestMemoryAutomaticProject(t *testing.T) {
 	}
 	m.dir = book
 	target := "path:" + file
+	m.refused(selectWork, memDoc(memConclusion, "gpu"), "propose")
 	key, rev := m.selection(target)
 	if key != "" || rev == "" {
 		t.Fatal("expected an uncommitted folder", key, rev)
@@ -988,8 +993,10 @@ func TestMemoryFolderBrief(t *testing.T) {
 
 func TestMemoryPublishLocalProject(t *testing.T) {
 	t.Parallel()
-	m := memHome(t)
-	m.strict = true
+	n := memNet(t, "dev_1", "dev_2")
+	a, b := n.machines[0], n.machines[1]
+	m, peer := a.mem(), b.mem()
+	m.strict, peer.strict = true, true
 	m.initRepo("draft", "")
 	_, rev := m.selection("here")
 	id := m.new(memDoc(memNote), "record", "--for", "here", "--binding", rev)
@@ -1017,8 +1024,66 @@ func TestMemoryPublishLocalProject(t *testing.T) {
 	if copyKey, _ := m.selection("path:" + filepath.Join(m.home, "copy")); copyKey != key {
 		t.Fatal("a verified clone lost the published project")
 	}
+	z := filepath.Join(m.home, "draft.zip")
+	m.ok("", "export", key, "--to", z)
+	for path, content := range memUnzip(t, z) {
+		if strings.Contains(path, "SRC-") || strings.Contains(content, "repository:") {
+			t.Fatal("exported a private repository association")
+		}
+	}
+	n.converge("published local project", func() bool { return n.alike(a, b) })
+	for path, text := range b.stored() {
+		if strings.Contains(text, m.home) || strings.Contains(text, "github.com") || strings.Contains(text, "team/") {
+			t.Fatal("synced checkout details", path)
+		}
+	}
+	peer.dir = filepath.Join(peer.home, "atlas")
+	memoryGit(t, peer.home, "clone", "-q", m.dir, peer.dir)
+	memoryGit(t, peer.dir, "remote", "set-url", "origin", "git@github.com:other/atlas.git")
+	checkMemoryBrief(t, peer.ok("", "brief"), nil, []string{key, id, next})
+	memoryGit(t, peer.dir, "remote", "set-url", "origin", "git@github.com:team/atlas.git")
+	checkMemoryBrief(t, peer.ok("", "brief"), []string{key, next, id}, nil)
+	_, revision := peer.selection("here")
+	if peer.folderOf(peer.new(memDoc(memNote), "record", "--for", "here", "--binding", revision)) != key {
+		t.Fatal("a second machine split the published project")
+	}
 	memoryGit(t, m.dir, "remote", "set-url", "origin", "https://github.com/other/atlas.git")
 	m.refused("repository changed; check its Memory association", "", "brief", "--for", "here")
+}
+
+func TestMemoryCheckoutRelocation(t *testing.T) {
+	t.Parallel()
+	for _, op := range []string{"rename", "reclone"} {
+		t.Run(op, func(t *testing.T) {
+			m := memHome(t)
+			m.strict = true
+			key := m.saveRepo("app", "https://github.com/team/atlas.git")
+			_, old := m.selection("here")
+			moved := m.dir + "-moved"
+			if err := os.Rename(m.dir, moved); err != nil {
+				t.Fatal(err)
+			}
+			if op == "rename" {
+				m.dir = moved
+			} else {
+				memoryGit(t, m.home, "clone", "-q", moved, m.dir)
+				memoryGit(t, m.dir, "remote", "set-url", "origin", "git@github.com:other/atlas.git")
+				m.refused("repository changed; check its Memory association", "", "brief", "--for", "here")
+				memoryGit(t, m.dir, "remote", "set-url", "origin", "git@github.com:team/atlas.git")
+			}
+			checkMemoryBrief(t, m.ok("", "brief"), []string{key, "Decision for app."}, nil)
+			m.refused("missing or stale folder selection; repeat the scoped brief and supply its project key and --binding",
+				memDoc(memNote), "record", "--for", "here", "--binding", old)
+			_, rev := m.selection("here")
+			if m.folderOf(m.new(memDoc(memNote), "record", "--for", "here", "--binding", rev)) != key {
+				t.Fatal("lost the project")
+			}
+			m.ok("", "project", "unlink", key, ".")
+			if k, r := m.selection("here"); k != "" || r != "" {
+				t.Fatal("undid an explicit unlink")
+			}
+		})
+	}
 }
 
 func TestMemoryAutomaticLegacy(t *testing.T) {

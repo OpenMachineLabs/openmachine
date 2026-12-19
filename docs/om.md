@@ -291,18 +291,19 @@ while `om memory sync` is on ([Sync](#sync)).
     name. The project's key alone in a document also selects it.
     `task:ID` continues a standing task without replacing it.
   - `none` keeps unrelated work in `no-project`. Omit private details.
-    An untargeted fresh save in a linked folder asks the agent to select
-    the subject. Elsewhere it uses `no-project`. Reserve `--global` for
-    facts that hold everywhere.
+    In a linked folder or one eligible for a first project, a new save
+    without a target asks the agent to choose one and retry. Elsewhere
+    it uses `no-project`. Reserve `--global` for facts that hold everywhere.
 - Independent repositories stop inheritance. A registered worktree can use
   its main checkout unless a nested association conflicts. Full clones can
   reuse an automatic project locally or after personal sync when Git can
   verify both the origin (host and full repository path) and the root of
   the first-parent history locally. A name or URL alone is insufficient.
-  If an older project has only a repository name, confirm the checkout
-  once before using its history. A first remote on the same local checkout
-  keeps its memory. The next successful save records the association.
-  Opening a folder never writes a link.
+  The same checks apply after moving, renaming or cloning the checkout
+  again. If an older project has only a repository name, confirm the checkout
+  once before using its history. Adding a first remote keeps the local
+  project's history. The next successful save for that folder records
+  the association. Opening a folder never writes a link.
 - For a specific name or correction the person can ask the agent to run
   `om memory project create NAME FOLDER`, `om memory project link KEY FOLDER`
   or `om memory project unlink KEY FOLDER`. Unlinking stops automatic
@@ -623,11 +624,10 @@ machine never syncs. The daemon does it.
   file in a folder that is a link, a name starting with `.`, or anything in
   `~/.openmachine/scratch`. Both commands use `~/.openmachine/memory` in any
   folder.
-- For a new automatically recognized GitHub project, a private `SRC-`
-  attachment carries the project label and a fingerprint of the GitHub
-  owner. A second machine uses it with the project's synced notes to
-  reconstruct groups. Folder paths and checkout links stay local. The
-  attachment stays out of project ZIPs and creates no user decision.
+- When a local project gets its first verified remote, a private `SRC-`
+  attachment carries a repository fingerprint. A second machine uses it
+  with the project's synced notes to recognize the original project.
+  Folder paths and checkout links stay local. Project ZIPs omit the attachment.
 - **The report:** every 10 seconds the daemon reads the switch, what
   `setup --status` says and the store; when something changed it tells the
   account whether memory is on, off or finds no AI tool, whether sync is on,

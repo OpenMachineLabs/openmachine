@@ -23,7 +23,7 @@ const memHosts = `{"device_id":"dev_9","self":"mac-1","hosts":[["dev-1","gpu-a"]
 // and whose store holds memGPU already.
 func memStrict(t *testing.T, names string) *mem {
 	m := memHome(t)
-	m.strict = true
+	m.strict, m.dir = true, m.home
 	m.known("inference")
 	m.names(names)
 	m.new(memDoc(memExperiment, `project: "inference"`), "record", "--new-name", memGPU)
@@ -63,7 +63,7 @@ func TestMemoryThisComputer(t *testing.T) {
 		{"folder", unknown},
 	} {
 		m := memHome(t)
-		m.strict = true
+		m.strict, m.dir = true, m.home
 		m.names(c.names)
 		if c.names == "folder" {
 			os.Remove(filepath.Join(m.home, ".local", "state", "openmachine-om", "names.json"))
@@ -86,7 +86,7 @@ func TestMemoryThisComputer(t *testing.T) {
 		if got := m.ok("", "brief"); !strings.Contains(got, " this computer "+unknown+".\n") {
 			t.Errorf("with names.json unreadable brief printed %q", got)
 		}
-		m.strict = true
+		m.strict, m.dir = true, m.home
 		m.refused(cannot, memDoc(memConclusion, `gpu: "none"`, `machine: "`+memHost()+`"`), "propose")
 	}
 }
@@ -260,14 +260,14 @@ func TestMemoryGPUs(t *testing.T) {
 func TestMemoryOlderGPULine(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
-	m.strict = true
+	m.strict, m.dir = true, m.home
 	m.names(memHosts)
 	memPut(t, m.store, "inference", "records", "EXP-20260101T000000.000000Z-0000beef", "created: \"2026-01-01T00:00:00Z\"\n"+memExperiment+"\nproject: \"inference\"\n")
 	if got := m.stored(m.new(memDoc(memExperiment), "record"), "gpu"); got != `"`+memGPU+`"` {
 		t.Errorf("the older line again was written %s", got)
 	}
 	m = memHome(t)
-	m.strict = true
+	m.strict, m.dir = true, m.home
 	m.names(memHosts)
 	memPut(t, m.store, "inference", "knowledge", "K-20260101T000000.000000Z-0000beef", "topic: \"tile-size\"\nclaim: \"Tile 64.\"\nbasis: \"user_stated\"\nproject: \"inference\"\ngpu: \"NVIDIA GeForce RTX 5090, 32607 MiB\"\n")
 	if got := m.stored(m.new(memDoc(memConclusion, `gpu: "`+memGPU+`"`), "propose"), "gpu"); got != `"`+memGPU+`"` {
@@ -465,7 +465,7 @@ func TestMemoryNamesDaemon(t *testing.T) {
 		if got := m.ok("", "brief"); !strings.HasPrefix(got, "om memory: common context, this computer mac-1.acme.\n") {
 			t.Errorf("brief printed %q", got)
 		}
-		if got := m.stored(m.new(memDoc(memConclusion, `gpu: "none"`, `machine: "GPU-01.acme.om"`), "propose"), "machine"); got != `"gpu-01.acme"` {
+		if got := m.stored(m.new(memDoc(memConclusion, `gpu: "none"`, `machine: "GPU-01.acme.om"`), "propose", "--for", "none"), "machine"); got != `"gpu-01.acme"` {
 			t.Errorf("a host's team alias was written %s", got)
 		}
 	})
