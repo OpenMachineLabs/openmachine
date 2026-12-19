@@ -264,30 +264,62 @@ func TestMemoryViewNeedsATerminal(t *testing.T) {
 	}
 }
 
-// The Groups row comes first and is chosen at start; its page is the rows om memory groups
-// prints, wrapped at the page's width, and read as a file's page. A project's page names its
-// groups with their other projects; global's names none. A search hides the row.
+func TestMemoryViewRepositoryGroup(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	m.strict = true
+	main := m.saveRepo("app", "https://github.com/north/atlas.git")
+	infra := m.saveRepo("ops", "https://github.com/north/atlas-infra.git", "atlas-infra")
+	internal := m.saveRepo("team", "https://github.com/north/atlas-internal.git", "atlas-internal")
+	m.ok("", "group", "atlas", main, infra, internal, "--also")
+	v := memView(t, m, 80, 20)
+	defer v.quit()
+	v.screen("3 projects · 1 group", "atlas  3 projects", "├─ atlas", "├─ atlas-infra", "└─ atlas-internal", "!"+main, "!"+infra, "!"+internal)
+	v.send("jj")
+	v.screen("group atlas", "Other projects  atlas, atlas-internal", "!"+main, "!"+internal)
+	v.send("k")
+	v.screen("group atlas, with atlas-infra", "!"+infra, "!"+internal)
+	m.ok("", "group", "alone", infra)
+	v.screen("group atlas, with atlas-internal", "!with atlas-infra")
+}
+
+// The Groups row comes first. Each group gets a tree, even without a project of the
+// same name. A project's page names its groups and their other projects.
 func TestMemoryViewGroups(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
-	for _, p := range []string{"acme-api", "acme-cloud", "acme-desktop", "acme-web", "admin-api", "admin-web", "ui-kit", "shop-api", "shop-web", "blog", "dotfiles", "voice-app"} {
+	const shared = "shared-design-library"
+	for _, p := range []string{"acme-api", "acme-cloud", "acme-desktop", "acme-web", "admin-api", "admin-web", shared, "shop-api", "shop-web", "blog", "dotfiles", "voice-app"} {
 		m.conclude(p, "t")
 	}
 	m.ok("", "group", "acme", "acme-api", "acme-cloud", "acme-desktop", "acme-web")
-	m.ok("", "group", "admin", "admin-api", "admin-web", "ui-kit")
-	m.ok("", "group", "storefront", "shop-api", "shop-web", "ui-kit", "--also")
+	m.ok("", "group", "admin", "admin-api", "admin-web", shared)
+	m.ok("", "group", "storefront", "shop-api", "shop-web", shared, "--also")
 	m.ok("", "group", "alone", "voice-app")
-	groups := []string{
-		"Groups",
-		"3 groups · to change one, tell your agent",
-		"",
-		"acme:       acme-api acme-cloud acme-desktop acme-web",
-		"admin:      admin-api admin-web ui-kit+",
-		"storefront: shop-api shop-web ui-kit+",
-		"no group:   blog dotfiles voice-app",
-		"",
-		"+ in more than one group",
-	}
+	groups := strings.Split(`Groups
+3 groups · to change one, tell your agent
++ in more than one group
+
+acme  4 projects
+├─ acme-api
+├─ acme-cloud
+├─ acme-desktop
+└─ acme-web
+
+admin  3 projects
+├─ admin-api
+├─ admin-web
+└─ shared-design-library+
+
+storefront  3 projects
+├─ shared-design-library+
+├─ shop-api
+└─ shop-web
+
+Ungrouped  3 projects
+├─ blog
+├─ dotfiles
+└─ voice-app`, "\n")
 
 	// At 80 columns the list is 32 wide and the page 44, from column 34.
 	v := memView(t, m, 80, 30)
@@ -296,10 +328,10 @@ func TestMemoryViewGroups(t *testing.T) {
 		t.Errorf("the list's first row is %q", first)
 	}
 	page := memPage(rows, 34)
-	if want := slices.Concat(groups[:3], []string{"acme:       acme-api acme-cloud acme-desktop", "            acme-web"}, groups[4:]); !slices.Equal(page, want) {
-		t.Errorf("the Groups page at 44 columns:\n%s\nwant\n%s", strings.Join(page, "\n"), strings.Join(want, "\n"))
+	if !slices.Equal(page, groups) {
+		t.Errorf("the Groups page at 44 columns:\n%s\nwant\n%s", strings.Join(page, "\n"), strings.Join(groups, "\n"))
 	}
-	// Tab and enter read it, enter again and z show it full width, as om memory groups prints it.
+	// Tab and enter read it, enter again and z show it full width.
 	for _, keys := range []string{"\t", "\r"} {
 		v.send(keys)
 		v.screen("← list", "◆ Groups")
@@ -308,12 +340,16 @@ func TestMemoryViewGroups(t *testing.T) {
 	}
 	for _, keys := range []string{"\r\r", "z"} {
 		v.send(keys)
-		if page := memPage(v.screen("!◆ Groups", "acme-desktop acme-web"), 3); !slices.Equal(page, groups) {
+		if page := memPage(v.screen("!◆ Groups", "└─ voice-app"), 3); !slices.Equal(page, groups) {
 			t.Errorf("the Groups page full width:\n%s", strings.Join(page, "\n"))
 		}
 		v.send("\x1b\x1b")
 		v.screen("◆ Groups", "→← open")
 	}
+	// At minimum width the name alone would fill the line. Keep the + attached.
+	v.resize(30, 32)
+	v.send("z")
+	v.screen("└─ shared-design-librar", "   y+", "├─ shared-design-librar", "│  y+", "└─ voice-app")
 	if code := v.quit(); code != 0 {
 		t.Errorf("om memory view: exit %d, %q", code, v.errs.String())
 	}
@@ -323,10 +359,10 @@ func TestMemoryViewGroups(t *testing.T) {
 	m.dir = m.home
 	m.ok(memDoc(memNote), "record", "--global")
 	v = memView(t, m, 140, 50)
-	v.screen("13 projects · 4 groups", "◆ Groups")
+	v.screen("13 projects · 4 groups", "◆ Groups", "journal  1 project", "└─ blog")
 	for name, want := range map[string][]string{
 		"acme-api":  {"group acme, with acme-cloud, acme-desktop, acme-web"},
-		"ui-kit":    {"group admin, with admin-api, admin-web", "group storefront, with shop-api, shop-web"},
+		shared:      {"group admin, with admin-api, admin-web", "group storefront, with shop-api, shop-web"},
 		"blog":      {"group journal"},
 		"dotfiles":  {"no group"},
 		"voice-app": {"alone"},
@@ -497,6 +533,7 @@ func (v *viewTerm) quit() int {
 func TestMemoryViewReadsAgain(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
+	m.dir = m.home
 	note := m.new(memDoc(memNote), "record")
 	v := memView(t, m, 110, 30)
 	v.send("\x1b[C\x1b[B\x1b[B\r")
@@ -567,7 +604,7 @@ func TestMemoryViewSearchBoxAndSince(t *testing.T) {
 	put("alpha", "records", "NOTE", now.Add(-96*time.Hour), "kind: \"note\"\nauthor: \"claude\"\nproject: \"alpha\"\ntitle: \"Older alpha note\"\n")
 	// An archived conclusion so the search box notes hidden old files.
 	m.in("beta")
-	old := m.new(memDoc(memConclusion, `topic: "old-topic"`), "propose")
+	old := m.new(memDoc(memConclusion, `topic: "old-topic"`), "propose", "--for", "project:beta")
 	m.new("", "mark", "archive", old, "--author", "a", "--reason", "r")
 
 	v := memView(t, m, 110, 18)
@@ -684,4 +721,60 @@ func TestMemoryViewSinceExpires(t *testing.T) {
 	if code := v.quit(); code != 0 {
 		t.Errorf("om memory view: exit %d, %q", code, v.errs.String())
 	}
+}
+
+func TestMemoryViewProjectLabel(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	m.strict = true
+	key := strings.TrimSpace(m.ok("", "project", "create", "Paper notes", "."))
+	old := m.new(memDoc(memNote), "record", "--for", "project:"+key)
+	m.new(memDoc(memNote, `replaces: "`+old+`"`), "record")
+	v := memView(t, m, 110, 20)
+	v.screen("▸ Paper notes", "!"+key)
+	v.send("h")
+	v.screen("▸ Paper notes", "old shown", "!"+key)
+	v.send("h")
+	v.send(`/project:"Paper notes"` + "\r")
+	v.screen("Paper notes › records", "!"+key, "!om_project_label")
+	v.send("\x1b")
+	v.screen("!search “", "Paper notes")
+	v.send(`/folder:"Paper notes"` + "\r")
+	v.screen("Paper notes › records", "!"+key)
+
+	if code := v.quit(); code != 0 {
+		t.Fatal(code)
+	}
+}
+
+func TestMemoryViewSameName(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	m.strict = true
+	var keys []string
+	for _, client := range []string{"North", "South"} {
+		path := filepath.Join(m.home, client, "Website")
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		key := strings.TrimSpace(m.ok("", "project", "create", "Website", path))
+		keys = append(keys, key)
+		m.new(memDoc(memNote, `title: "`+client+` site"`), "record", "--for", "project:"+key)
+	}
+	m.ok("", "group", "clients", keys[0], keys[1])
+	v := memView(t, m, 110, 20)
+	defer v.quit()
+	v.screen("▸ Website · North", "▸ Website · South", "clients  2 projects", "├─ Website · ", "└─ Website · ", "!Ungrouped", "!"+keys[0], "!"+keys[1])
+	v.send("j")
+	v.screen("group clients, with Website ·", "!"+keys[0], "!"+keys[1])
+	v.send(`/project:"Website · North"` + "\r")
+	v.screen("North site", "!South site", "!"+keys[0])
+	v.send("\x1b")
+	v.screen("!search “")
+	v.send(`/project:"Website"` + "\r")
+	v.screen("North site", "South site")
+	v.send("\x1b")
+	v.screen("!search “")
+	v.send(`/"Website · South"` + "\r")
+	v.screen("South site", "!North site")
 }

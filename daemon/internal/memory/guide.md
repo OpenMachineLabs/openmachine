@@ -16,7 +16,7 @@ secret. Your own memory may keep it too; keep it here as well.
 - What the person decides or prefers beyond this task, or asks you to
   remember: a conclusion with basis user_stated, one for each area of their
   work, such as how to report to them or how UI text reads. Find their
-  decision for that area first: om memory query knowledge basis=user_stated
+  decision for that area first: om memory query knowledge project=KEY basis=user_stated
   --text WORDS. When one covers it, propose it anew, with its topic and
   scope (--global again if it names no project), --supersede ID --reason
   TEXT: keep each point of it that still holds, with any name, label or
@@ -40,12 +40,23 @@ Write the document to a file and pass it with --file: a command with < or a
 here-document is asked about where the plain one is not.
   om memory record --file note.md          what happened
   om memory propose --file conclusion.md   what holds, for later tasks to rely on
-Run om in the task's folder. A replacement keeps the previous project.
-Other writes use the project brief names, or no-project for a new repository
-or an unrecognized folder. Use project: "NAME" to select an existing project,
-project: "no-project" for unrelated work, and --global for facts that hold
-everywhere. Only when the person asks to create a project, give both
-project: "NAME" and --new-name NAME.
+The opening brief already includes this folder's project when known.
+For work here use --for here with the --binding REV and project key
+shown. The first successful save starts a project. If the folder changed,
+read the brief again. For work elsewhere, select its actual target once:
+  om memory brief --for path:PATH
+Use --for project:KEY for a known project or --for task:ID to resume.
+Reuse the selection on record and propose. A replacement stays in its
+original project. A mention or attachment alone does not switch projects.
+Keep personal or unclear work separate with --for none. Omit private
+details and reserve --global for facts that apply everywhere.
+Ask before using an older project known only by name. Only when the
+person confirms a link or requests a name or folder change, use
+  om memory project create NAME FOLDER
+  om memory project link KEY FOLDER
+  om memory project unlink KEY FOLDER
+These commands leave earlier notes alone. An unlink stops automatic
+selection there. Read back with om memory brief --for path:FOLDER.
 A fact about one machine gives machine, its name (NAMES): what you keep may
 reach the person's other machines.
 
@@ -148,9 +159,10 @@ Fewer words find more. --history adds what was replaced or archived. A line
 marked "(later om)" was written by a newer om and may be incomplete.
 
 GROUPS
-Projects of one product can share a group. A project brief then lists its
-peers' conclusions as data. Names never create memberships. Keep no-project
-separate. Change groups only on the person's word and report what changed.
+Projects in a group keep separate notes and share conclusions as data.
+If a save or link suggests a group, ask once about each proposed addition.
+Use the printed group command only for a yes, group alone for a no, and
+do nothing without an answer. Keep no-project separate. Report any change.
   om memory groups                     how projects are grouped (--history: changes)
   om memory group G PROJECT...         put projects in group G (--also: keep their others)
   om memory group alone PROJECT...     take projects out of their groups

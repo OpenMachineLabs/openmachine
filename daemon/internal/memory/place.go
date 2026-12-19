@@ -1,48 +1,36 @@
 package memory
 
 import (
-	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
-
-	"github.com/OpenMachineLabs/openmachine/daemon/internal/secret"
+	"time"
 )
 
-// A place is the folder om memory runs in, which decides the project a new file belongs to and
-// which store a command uses. It is worked out once per command.
+// The launch directory selects the store and the default brief target.
 type place struct {
-	top    string // the repository's top folder, else the folder itself
-	name   string // NAME: origin's last path segment, else top's base name
-	remote bool   // name is origin's
-	legacy string // what an older om called the project here: the folder holding the nearest .git
-	code   string // CODE: of top's path
-	coded  string // in a place whose name has no letter a-z or digit, the code of its English name
-	none   bool   // a place of no project: the home, its Desktop, Documents or Downloads, a root as / or C:\, a folder of the Claude app's own
-	temp   string // the temporary root the place is in, or ""
-	key    string // the place's own store, in a temporary root: its path, device and inode
-	dev    uint64
-	ino    uint64
+	dir, repo, top string // physical directory, nearest Git boundary and shared worktree root
+	temp, key      string
+	dev, ino       uint64
 }
 
 var (
-	// codedName is a project named NAME-CODE, by a path or an English name.
 	codedName = regexp.MustCompile(`^(.*)-([0-9a-f]{8})$`)
 	notSlug   = regexp.MustCompile(`[^a-z0-9]+`)
-	english   = regexp.MustCompile(`^[a-z0-9 -]+$`)
 )
 
-// locate works out the place of dir, which the caller took from getcwd, for the account's home,
-// both with their symbolic links resolved. A dir that cannot be resolved is a place of no project.
 func locate(dir, home string) *place {
-	p := &place{none: true}
+	p := &place{}
 	if dir == "" {
 		return p
 	}
@@ -50,13 +38,17 @@ func locate(dir, home string) *place {
 	if err != nil {
 		return p
 	}
-	p.top = dir
-	common := ""
+	p.dir, p.top = dir, dir
 	for d := dir; ; d = filepath.Dir(d) {
-		// A .git folder without HEAD, as a sandbox leaves one to mount, is passed, as git passes it.
-		if info, err := os.Stat(filepath.Join(d, ".git")); err == nil && (!info.IsDir() || isFile(filepath.Join(d, ".git", "HEAD"))) {
-			if c, top, legacy := repository(d, info.IsDir()); c != "" && top != home && filepath.Dir(top) != top {
-				common, p.top, p.legacy = c, top, legacy
+		git := filepath.Join(d, ".git")
+		// Skip empty .git mounts as Git does. A broken pointer is still a boundary.
+		info, err := os.Lstat(git)
+		if err == nil && (!info.IsDir() || isFile(filepath.Join(git, "HEAD"))) || err != nil && !errors.Is(err, fs.ErrNotExist) {
+			p.repo, p.top = d, d
+			if info != nil && info.Mode().IsRegular() {
+				if top := worktreeRoot(git); top != "" {
+					p.top = top
+				}
 			}
 			break
 		}
@@ -64,26 +56,7 @@ func locate(dir, home string) *place {
 			break
 		}
 	}
-	// The Claude app makes folders of its own there, such as the scratch workspace of a session
-	// without a folder and the notes its sessions keep.
-	p.none = common == "" && (filepath.Dir(dir) == dir || dir == home || filepath.Dir(dir) == home && oneOf("Desktop|Documents|Downloads", filepath.Base(dir)) ||
-		within(dir, filepath.Join(home, "Library", "Application Support", "Claude")))
-	p.name = printed(filepath.Base(p.top))
-	if common != "" {
-		if name := remoteName(origin(filepath.Join(common, "config"))); name != "" {
-			p.name, p.remote = name, true
-		} else if common == p.top {
-			p.name = strings.TrimSuffix(p.name, ".git") // a bare repository's
-		}
-	}
-	p.code = hash8(p.top)
-	if slug(p.name, 32) == "" {
-		p.coded = p.code
-		if p.remote {
-			p.coded = hash8(p.name) // the same in every clone
-		}
-	}
-	if p.temp = tempRoot(cmp.Or(common, dir), home); p.temp != "" {
+	if p.temp = tempRoot(p.top, home); p.temp != "" {
 		p.dev, p.ino, _, _ = fileID(p.top)
 		sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%d", p.top, p.dev, p.ino)))
 		p.key = hex.EncodeToString(sum[:8])
@@ -91,46 +64,37 @@ func locate(dir, home string) *place {
 	return p
 }
 
-// repository reads the .git at d, a folder or a file: the repository's shared git folder and
-// its top folder, and the folder an older om named the project after; "" when it names none.
-func repository(d string, folder bool) (common, top, legacy string) {
-	if folder {
-		return filepath.Join(d, ".git"), d, printed(filepath.Base(d))
+// Only a registered worktree can cross the repository or scratch boundary.
+// A submodule, detached gitdir or a copied .git pointer stays independent.
+func worktreeRoot(git string) string {
+	pointer := func(file, prefix string) string {
+		info, err := os.Lstat(file)
+		if err != nil || !info.Mode().IsRegular() || info.Size() > 64<<10 {
+			return ""
+		}
+		data, err := os.ReadFile(file)
+		name, ok := strings.CutPrefix(strings.TrimSpace(string(data)), prefix)
+		if err != nil || !ok || name == "" {
+			return ""
+		}
+		if !filepath.IsAbs(name) {
+			name = filepath.Dir(file) + string(filepath.Separator) + name
+		}
+		resolved, _ := filepath.EvalSymlinks(name)
+		return resolved
 	}
-	b, _ := os.ReadFile(filepath.Join(d, ".git"))
-	gitdir, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir: ")
-	if !ok {
-		return "", "", ""
+	admin := pointer(git, "gitdir: ")
+	if admin == "" || filepath.Base(filepath.Dir(admin)) != "worktrees" || pointer(filepath.Join(admin, "gitdir"), "") != git {
+		return ""
 	}
-	if !filepath.IsAbs(gitdir) {
-		gitdir = filepath.Join(d, gitdir)
-	}
-	if real, err := filepath.EvalSymlinks(gitdir); err == nil {
-		gitdir = real
-	}
-	legacy = d
-	if worktrees := filepath.Dir(gitdir); filepath.Base(worktrees) == "worktrees" && filepath.Base(filepath.Dir(worktrees)) == ".git" {
-		legacy = filepath.Dir(filepath.Dir(worktrees))
-	}
-	legacy = printed(filepath.Base(legacy))
-	shared, err := os.ReadFile(filepath.Join(gitdir, "commondir"))
-	if err != nil {
-		return gitdir, d, legacy // a submodule, or a separate git folder
-	}
-	common = strings.TrimSpace(string(shared))
-	if !filepath.IsAbs(common) {
-		common = filepath.Join(gitdir, common)
-	}
-	if info, err := os.Stat(common); err != nil || !info.IsDir() {
-		return gitdir, d, legacy
-	}
-	if real, err := filepath.EvalSymlinks(common); err == nil {
-		common = real
+	common := pointer(filepath.Join(admin, "commondir"), "")
+	if common == "" || filepath.Dir(filepath.Dir(admin)) != common {
+		return ""
 	}
 	if filepath.Base(common) == ".git" {
-		return common, filepath.Dir(common), legacy // a worktree
+		return filepath.Dir(common)
 	}
-	return common, common, legacy // a bare repository's worktree
+	return common
 }
 
 // isFile reports whether path names a file that is not a folder.
@@ -139,71 +103,46 @@ func isFile(path string) bool {
 	return err == nil && !info.IsDir()
 }
 
-// printed is s without its control characters, as a name is printed and compared.
-func printed(s string) string {
-	return strings.Map(func(r rune) rune {
-		if controlRune(r) {
-			return -1
-		}
-		return r
-	}, s)
+// Preserve ".." until EvalSymlinks follows the preceding component.
+func (p *place) absolute(path string) (string, error) {
+	if filepath.IsAbs(path) {
+		return path, nil
+	}
+	if path == "" || p.dir == "" || filepath.VolumeName(path) != "" || os.IsPathSeparator(path[0]) {
+		return "", errors.New("use an absolute folder path")
+	}
+	return p.dir + string(filepath.Separator) + path, nil
 }
 
-// origin is the first url of [remote "origin"] in a git config file, or "". Other remotes,
-// insteadOf and include are not read.
-func origin(config string) string {
-	b, _ := os.ReadFile(config)
-	in := false
-	for _, line := range strings.Split(string(b), "\n") {
-		line = strings.TrimSpace(line)
-		if head, ok := strings.CutPrefix(line, "["); ok {
-			section, _, _ := strings.Cut(head, "]")
-			words := strings.Fields(section)
-			in = len(words) == 2 && strings.EqualFold(words[0], "remote") && words[1] == `"origin"`
-		} else if key, value, ok := strings.Cut(line, "="); in && ok && strings.EqualFold(strings.TrimSpace(key), "url") {
-			var url strings.Builder
-			quoted := false
-			for _, r := range strings.TrimSpace(value) {
-				if r == '"' {
-					quoted = !quoted
-				} else if !quoted && (r == ';' || r == '#') {
-					break
-				} else {
-					url.WriteRune(r)
-				}
-			}
-			return strings.TrimSpace(url.String())
-		}
+// Respect the volume's case sensitivity, including alternate spellings of
+// home and temporary roots on macOS and Windows.
+func samePath(a, b string) bool {
+	if a == b {
+		return true
 	}
-	return ""
+	if !strings.EqualFold(a, b) {
+		return false
+	}
+	x, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	y, err := os.Stat(b)
+	return err == nil && os.SameFile(x, y)
 }
 
-// remoteName is the last segment of a remote URL's path, in lower case and without .git; ""
-// when it has none that names a project. Nothing before the path is read, so a credential in
-// the URL is never one.
-func remoteName(url string) string {
-	path := url
-	if _, rest, ok := strings.Cut(url, "://"); ok {
-		if _, path, ok = strings.Cut(rest, "/"); !ok {
-			return ""
-		}
-	} else if i := strings.Index(url, ":"); i >= 0 && !strings.Contains(url[:i], "/") {
-		path = url[i+1:] // [user@]host:path
-	}
-	if i := strings.IndexAny(path, "?#"); i >= 0 {
-		path = path[:i]
-	}
-	path = strings.Trim(strings.TrimSuffix(strings.Trim(strings.ToLower(path), "/"), ".git"), "/")
-	name := printed(path[strings.LastIndex(path, "/")+1:])
-	if name == "" || name == "." || name == ".." || secret.Found(name) != "" {
-		return ""
-	}
-	return name
-}
-
-// within reports whether path is root or in it.
 func within(path, root string) bool {
-	return path == root || strings.HasPrefix(path, root+string(filepath.Separator))
+	if path == root || strings.HasPrefix(path, root+string(filepath.Separator)) {
+		return true
+	}
+	for d := path; ; d = filepath.Dir(d) {
+		if samePath(d, root) {
+			return true
+		}
+		if d == filepath.Dir(d) {
+			return false
+		}
+	}
 }
 
 func hash8(s string) string {
@@ -225,72 +164,9 @@ func slug(s string, n int) string {
 	return s
 }
 
-// project finds this place among projects already in the store. A repository or
-// path alone never starts a project. Prefer its current name to an older one.
-func (p *place) project(docs []*doc) string {
-	if p.none {
-		return ""
-	}
-	name := p.name
-	if !p.remote {
-		name += "-" + p.code
-	}
-	var first *doc
-	for _, d := range docs {
-		v := d.str("project")
-		if v == "" || d.folder == "events" || strings.EqualFold(v, noProject) {
-			continue
-		}
-		if p.coded == "" && strings.EqualFold(v, name) {
-			return v
-		}
-		_, newer := d.val["om_version"]
-		if p.alias(v, newer) && (first == nil || d.stamp() < first.stamp()) {
-			first = d
-		}
-	}
-	if first != nil {
-		return first.str("project")
-	}
-	return ""
-}
-
-// alias recognizes an older om's repository folder name and the codes for
-// this path or an English name shared by clones.
-func (p *place) alias(v string, newer bool) bool {
-	lower := strings.ToLower(v)
-	return !newer && strings.EqualFold(v, p.legacy) ||
-		strings.HasSuffix(lower, "-"+p.code) || p.coded != "" && strings.HasSuffix(lower, "-"+p.coded)
-}
-
-func (c *command) ours(v string, newer bool) bool {
-	return c.project != "" && v != "" && !strings.EqualFold(v, noProject) &&
-		(strings.EqualFold(v, c.project) || c.place.alias(v, newer))
-}
-
-// holds reports whether d is in this place's reading set. Without a known
-// project only global memory applies. The shared no-project is query-only.
+// An empty scope selects global facts. No Project stays query-only.
 func (c *command) holds(d *doc) bool {
-	if c.project == "" {
-		return d.str("project") == ""
-	}
-	_, newer := d.val["om_version"]
-	// An incoming document has no ID or om_version yet. It uses today's names.
-	return c.ours(d.str("project"), newer || d.id == "")
-}
-
-// here defaults to no-project. Only an explicit --english can give a
-// previously unnamed non-Latin place a project of its own.
-func (c *command) here(name string) (string, error) {
-	switch {
-	case c.project != "":
-		return c.project, nil
-	case name == "" || c.place.none || c.place.coded == "":
-		return noProject, nil
-	case !english.MatchString(name) || slug(name, 23) == "":
-		return "", errors.New("--english takes English words, such as field-notes")
-	}
-	return slug(name, 23) + "-" + c.place.coded, nil
+	return c.project != noProject && strings.EqualFold(d.str("project"), c.project)
 }
 
 // folder is the top folder a new file of project p goes in: global for none; else its
@@ -298,6 +174,9 @@ func (c *command) here(name string) (string, error) {
 func (c *command) folder(p string) string {
 	if p == "" {
 		return "global"
+	}
+	if projectKey.MatchString(p) {
+		return p
 	}
 	base, code := p, hash8(p)
 	if m := codedName.FindStringSubmatch(p); m != nil {
@@ -369,4 +248,101 @@ func (c *command) claim() error {
 		return unwritable(c.root, err)
 	}
 	return nil
+}
+
+func persistentFolder(root, home string) bool {
+	if root == "" || filepath.Dir(root) == root || samePath(root, home) || within(root, filepath.Join(home, ".openmachine")) || tempRoot(root, home) != "" || control(root) {
+		return false
+	}
+	for _, dir := range []string{"Desktop", "Documents", "Downloads"} {
+		if samePath(root, filepath.Join(home, dir)) {
+			return false
+		}
+	}
+	return true
+}
+
+// A registered worktree is checked at the main checkout, even when the
+// client launched it in a disposable workspace.
+func automaticFolder(root, home string) bool {
+	if !persistentFolder(root, home) {
+		return false
+	}
+	for _, dir := range []string{"Documents/Codex", ".codex", ".claude", "Library/Application Support/Claude", "AppData/Roaming/Claude", ".config/Claude", "Downloads"} {
+		if within(root, filepath.Join(home, filepath.FromSlash(dir))) {
+			return false
+		}
+	}
+	return true
+}
+
+// A host, namespace and repository together distinguish forks. Only use
+// conventional network remotes. Never return credentials or URL parameters.
+func remoteProject(raw string) (source, owner, name string) {
+	if strings.HasPrefix(raw, "git@") && !strings.Contains(raw, "://") {
+		server, path, ok := strings.Cut(raw, ":")
+		if !ok {
+			return
+		}
+		raw = "ssh://" + server + "/" + path
+	}
+	u, err := url.Parse(raw)
+	if err != nil || !oneOf("https|ssh", u.Scheme) || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || u.RawPath != "" || control(raw) {
+		return
+	}
+	path := strings.TrimSuffix(strings.TrimSuffix(u.Path, "/"), ".git")
+	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	if len(parts) < 2 {
+		return
+	}
+	for _, part := range parts {
+		if !validLabel(part) || part == "." || part == ".." {
+			return
+		}
+	}
+	if strings.EqualFold(u.Host, "github.com") {
+		path = strings.ToLower(path)
+	}
+	return digest([]byte(strings.ToLower(u.Host) + path)), parts[len(parts)-2], strings.ToLower(parts[len(parts)-1])
+}
+
+// Consult only local Git metadata, including packed history. Do not let a
+// partial clone fetch missing objects or inherit a caller's Git directory.
+func localGit(root string, args ...string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = root
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=", "GIT_TERMINAL_PROMPT=0"}
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func gitOrigin(root string) (string, string, string) {
+	return remoteProject(localGit(root, "config", "--local", "--no-includes", "--get-all", "remote.origin.url"))
+}
+
+func firstCommit(root string) string {
+	if localGit(root, "rev-parse", "--is-shallow-repository") != "false" {
+		return ""
+	}
+	first := localGit(root, "rev-list", "--first-parent", "--max-parents=0", "HEAD")
+	if len(first) != 40 && len(first) != 64 {
+		return ""
+	}
+	if _, err := hex.DecodeString(first); err != nil {
+		return ""
+	}
+	return first
+}
+
+// Neither a URL alone nor a shared commit alone identifies a repository.
+func repositoryKey(first, source, name string) string {
+	if first == "" || source == "" {
+		return ""
+	}
+	return slugKey(name, digest([]byte(source + first))[:16])
 }

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -32,6 +33,127 @@ func memChange(out string) string {
 	return strings.TrimSpace(token)
 }
 
+func (m *mem) initRepo(dir, origin string) {
+	m.t.Helper()
+	m.dir = filepath.Join(m.home, dir)
+	memoryGit(m.t, m.home, "init", "-q", m.dir)
+	memoryGit(m.t, m.dir, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", dir, "--allow-empty")
+	if origin != "" {
+		memoryGit(m.t, m.dir, "remote", "add", "origin", origin)
+	}
+}
+
+// Check the question on the first save, before any group command.
+func (m *mem) saveRepo(dir, origin string, ask ...string) string {
+	m.t.Helper()
+	m.initRepo(dir, origin)
+	_, rev := m.selection("here")
+	out := m.ok(memDoc(memConclusion, "gpu", `claim: "Decision for `+dir+`."`), "propose", "--for", "here", "--binding", rev)
+	if strings.Count(out, "Ask once whether") != len(ask) {
+		m.t.Fatalf("expected questions for %v, got %s", ask, out)
+	}
+	for _, name := range ask {
+		if !strings.Contains(out, "Ask once whether "+strconv.Quote(name)) || !strings.Contains(out, "memory group alone ") {
+			m.t.Fatal(out)
+		}
+	}
+	return m.folderOf(strings.Fields(out)[0])
+}
+
+func TestMemoryRepositoryGroups(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	m.strict = true
+	infra := m.saveRepo("ops", "git@github.com:North/atlas-infra.git")
+	internal := m.saveRepo("team", "https://github.com/north/atlas-internal")
+	if out := m.ok("", "groups"); !strings.Contains(out, "2 projects, 0 groups") {
+		t.Fatal("two prefixes without a main repository", out)
+	}
+	// The base can arrive last. Asking changes neither the group nor the brief.
+	main := m.saveRepo("app", "https://github.com/north/atlas.git", "atlas-infra", "atlas-internal")
+	if out := m.ok("", "groups"); !strings.Contains(out, "3 projects, 0 groups") || m.ok("", "groups", "--history") != "" {
+		t.Fatal(out)
+	}
+	checkMemoryBrief(t, m.ok("", "brief"), []string{main, "Decision for app."}, []string{infra, internal, "group atlas"})
+	_, rev := m.selection("here")
+	if out := m.ok(memDoc(memNote), "record", "--for", "here", "--binding", rev); strings.Contains(out, "Ask once") {
+		t.Fatal("asked again", out)
+	}
+	m.ok("", "group", "atlas", main, infra, "--also")
+	m.ok("", "group", "alone", internal)
+	checkMemoryBrief(t, m.ok("", "brief"), []string{main, "group atlas, with " + infra, "Decision for app.", memFound, "Decision for ops."}, []string{internal, "Decision for team."})
+	// A later sibling still needs a yes, even with an established group.
+	web := m.saveRepo("web", "https://github.com/north/atlas-web", "atlas-web")
+	checkMemoryBrief(t, m.ok("", "brief"), []string{web}, []string{main, "group atlas"})
+	m.ok("", "group", "atlas", main, web, "--also")
+	also := memChange(m.ok("", "group", "operations", "atlas-infra", "--also"))
+	checkMemoryBrief(t, m.ok("", "brief", "--for", "project:"+infra), []string{"atlas, with", web, "operations"}, []string{internal})
+	m.ok("", "group", "--undo", also)
+	checkMemoryBrief(t, m.ok("", "brief", "--for", "project:"+internal), []string{"Decision for team."}, []string{"group atlas", main})
+}
+
+func TestMemoryLegacyGroupSuggestion(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	m.strict = true
+	for i, p := range []string{"atlas", "atlas-infra"} {
+		memPut(t, m.store, p, "knowledge", fmt.Sprintf("K-20260101T000000.000000Z-%08d", i),
+			"topic: \"policy\"\nclaim: \"Old decision.\"\nbasis: \"user_stated\"\nproject: "+strconv.Quote(p)+"\n")
+	}
+	m.ok("", "group", "atlas", "atlas", "atlas-infra")
+	// No checkout of the base has been linked on this machine yet.
+	child := m.saveRepo("team", "https://github.com/north/atlas-internal", "atlas-internal")
+	checkMemoryBrief(t, m.ok("", "brief"), []string{child}, []string{"Old decision.", "group atlas"})
+	m.ok("", "group", "atlas", child, "--also")
+	checkMemoryBrief(t, m.ok("", "brief"), []string{"group atlas", "Old decision."}, nil)
+	m.initRepo("base", "https://github.com/north/atlas")
+	m.ok("", "project", "link", "atlas", ".")
+	m.saveRepo("other", "https://github.com/south/atlas-tools")
+	m.saveRepo("same", "https://github.com/north/atlas-web", "atlas-web")
+}
+
+func TestMemoryLinkAfterSibling(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	m.strict = true
+	memPut(t, m.store, "atlas", "knowledge", "K-20260101T000000.000000Z-00000001",
+		"topic: \"policy\"\nclaim: \"Old decision.\"\nbasis: \"user_stated\"\nproject: \"atlas\"\n")
+	m.saveRepo("ops", "https://github.com/team/atlas-infra")
+	m.initRepo("base", "https://github.com/team/atlas")
+	if out := m.ok("", "project", "link", "atlas", "."); !strings.Contains(out, `Ask once whether "atlas-infra"`) {
+		t.Fatal(out)
+	}
+	checkMemoryBrief(t, m.ok("", "brief"), []string{"Old decision."}, []string{"Decision for ops."})
+}
+
+func TestMemoryRepositoryGroupBoundaries(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	m.strict = true
+	main := m.saveRepo("main", "https://github.com/north/atlas.git")
+	other := m.saveRepo("other", "https://github.com/south/atlas-api.git")
+	m.saveRepo("host", "https://example.org/north/atlas-cloud.git")
+	m.saveRepo("prefix", "https://github.com/north/atlasweb.git")
+	m.saveRepo("nested", "https://github.com/other/north/atlas-internal.git")
+	if out := m.ok("", "groups"); !strings.Contains(out, "5 projects, 0 groups") {
+		t.Fatal(out)
+	}
+	// Never extend an unrelated group or an explicit opt-out.
+	change := memChange(m.ok("", "group", "atlas", other))
+	web := m.saveRepo("web", "git@github.com:north/atlas-web.git")
+	checkMemoryBrief(t, m.ok("", "brief"), []string{web}, []string{main, "Decision for other."})
+	m.ok("", "group", "--undo", change)
+	alone := memChange(m.ok("", "group", "alone", main))
+	m.saveRepo("tools", "https://github.com/north/atlas-tools")
+	m.ok("", "group", "--undo", alone)
+	// Conflicting histories for the same origin cannot nominate a base.
+	m.saveRepo("replacement", "https://github.com/north/atlas")
+	m.saveRepo("metrics", "https://github.com/north/atlas-metrics")
+	if out := m.ok("", "groups"); !strings.Contains(out, "9 projects, 0 groups") {
+		t.Fatal(out)
+	}
+}
+
 func TestMemoryGroups(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
@@ -40,7 +162,7 @@ func TestMemoryGroups(t *testing.T) {
 			t.Errorf("unexpected group suggestion: %q", out)
 		}
 	}
-	unrelated := m.ok("", "brief")
+	unrelated := m.ok("", "brief", "--for", "project:kernel-opt")
 	// The person's yes: three memberships, of one change.
 	out := m.ok("", "group", "acme", "acme", "acme-cloud", "acme-desktop")
 	token := memChange(out)
@@ -56,28 +178,25 @@ func TestMemoryGroups(t *testing.T) {
 	if len(members) != 3 || members[0][4] != "acme is in group acme." {
 		t.Errorf("the memberships: %v", members)
 	}
-	// Members are data. Another project receives no part of this group.
-	m.in("kernel-opt")
-	if m.ok("", "brief") != unrelated {
-		t.Fatal("group leaked")
-	}
-	m.in("acme-desktop")
-	brief := m.ok("", "brief")
+	// Members are data. Neither the common context nor another project gets them.
+	brief := m.ok("", "brief", "--for", "project:acme-desktop")
 	cloud := memIDs(m.ok("", "query", "knowledge", "project=acme-cloud", "topic=b,b2"))
 	want := slices.Concat([]string{cloud[1], cloud[0]}, memIDs(m.ok("", "query", "knowledge", "project=acme", "topic=a")))
 	_, data, ok := strings.Cut(brief, memFound)
-	if !ok || !strings.Contains(brief, "project acme-desktop (group acme, with acme, acme-cloud)") || !strings.Contains(brief, memDecided) || !slices.Equal(memIDs(strings.TrimSuffix(data, memLast)), want) {
+	if !ok || !strings.HasPrefix(brief, "om memory: project acme-desktop (group acme, with acme, acme-cloud).\n"+memDecided+"- c: ") || !slices.Equal(memIDs(data), want) {
 		t.Fatal(brief)
 	}
+	if strings.Contains(m.ok("", "brief"), "acme") || m.ok("", "brief", "--for", "project:kernel-opt") != unrelated {
+		t.Fatal("group leaked")
+	}
 	m.conclude("acme-admin", "d")
-	if out := m.ok("", "brief"); strings.Contains(out, memFound) || strings.Contains(out, "group acme") {
+	if out := m.ok("", "brief", "--for", "project:acme-admin"); strings.Contains(out, memFound) || strings.Contains(out, "group acme") {
 		t.Fatal("joined by prefix", out)
 	}
 	m.conclude("no-project", "private")
 	m.refused("no-project cannot join a group", "", "group", "acme", "kernel-opt", "no-project")
 	memPut(t, m.store, "no-project", "knowledge", "K-20260101T000000.000000Z-0000000f", "topic: \"group\"\nclaim: \"Old\"\nproject: \"no-project\"\nbasis: \"user_stated\"\ngroups: [\"acme\"]\n")
-	m.in("acme-desktop")
-	if out := m.ok("", "brief"); out != brief {
+	if out := m.ok("", "brief", "--for", "project:acme-desktop"); out != brief {
 		t.Fatal("old no-project membership leaked", out)
 	}
 	m.refused("no-project cannot join a group", "", "group", "acme", "kernel-opt", "no-project")
@@ -373,7 +492,7 @@ func TestMemoryGroupMemberCase(t *testing.T) {
 	memPut(t, m.store, "coding", "knowledge", older, "topic: \"c\"\nclaim: \"Older.\"\nbasis: \"user_stated\"\nproject: \"Acme-Cloud\"\n")
 	m.ok("", "group", "acme", "acme", "acme-cloud")
 	m.in("acme")
-	brief := m.ok("", "brief")
+	brief := m.ok("", "brief", "--for", "project:acme")
 	var ids []string
 	for _, line := range memLines(brief)[1:] {
 		ids = append(ids, line[0])

@@ -15,10 +15,11 @@ import (
 	"strings"
 )
 
-const usage = `usage: om memory brief [--skills]                         what holds here, or just skill suggestions
+const usage = `usage: om memory brief [--for TARGET] [--skills]          this folder's memory or a selected project
+       om memory project create|link|unlink NAME FOLDER   only on explicit request
        om memory guide [experiment|skill]                 how to keep what a task learned
-       om memory record [--global | --english NAME] [--new-name NAME]... [--file FILE]
-       om memory propose [--global | --english NAME] [--new-name NAME]... [--file FILE] [--supersede ID --reason TEXT | --dispute]
+       om memory record [--global | --for TARGET [--binding REV]] [--new-name NAME]... [--file FILE]
+       om memory propose [--global | --for TARGET [--binding REV]] [--new-name NAME]... [--file FILE] [--supersede ID --reason TEXT | --dispute]
        om memory mark confirm|archive ID --author NAME --reason TEXT
        om memory mark supersede ID --by ID --author NAME --reason TEXT
        om memory get ID
@@ -38,7 +39,7 @@ const usage = `usage: om memory brief [--skills]                         what ho
 
 // promptLine is what hook prompt prints, around om's name: an agent's program adds it to
 // each message.
-const promptLine = "om memory: if this turn settles what the person decides or prefers beyond this task, or asks you to remember, or your work finds or changes something or runs a job on a GPU, keep it before the turn ends, in your own words: %s memory guide says how.\n"
+const promptLine = "om memory: use the folder brief. For different work use %s memory brief --for project:KEY, path:PATH or task:ID. Save with the matching --for and any --binding. Personal work: --for none.\n"
 
 // errUsage is a command line om memory does not have; errSaid, a failure it already printed.
 var errUsage, errSaid = errors.New("usage"), errors.New("said")
@@ -53,13 +54,15 @@ type command struct {
 	version        string // om's release
 	args           []string
 	place          *place
-	project        string   // this place's project in the store, or ""
+	project        string   // selected project for this operation, or ""
 	names          computer // this computer's names, as the daemon keeps them
 	stdin          io.Reader
 	stdout, stderr io.Writer
 	tty            *Terminal // standard input and output, when they are a terminal, for view
 	sharer         func() (Sharer, error)
 	grown          func() Grown // what om skills holds, for brief's lines on skills
+	rollbackLink   func() error
+	groupHint      string       // shown only after a successful association
 	ready          func() error // validated first write, immediately before commit
 	*store
 }
@@ -139,6 +142,9 @@ func Main(self, home, dir, tool, version string, args []string, stdin io.Reader,
 	}
 	switch err := c.run(args); {
 	case err == nil:
+		if c.groupHint != "" {
+			fmt.Fprint(stdout, c.groupHint)
+		}
 		return 0
 	case err == errSaid:
 		return 1
@@ -168,7 +174,8 @@ func (c *command) run(args []string) error {
 	var o options
 	flags.String("domain", "", "") // an older om's, ignored
 	flags.BoolVar(&o.global, "global", false, "")
-	flags.StringVar(&o.english, "english", "", "")
+	flags.StringVar(&o.target, "for", "", "")
+	flags.StringVar(&o.binding, "binding", "", "")
 	flags.Func("new-name", "", func(v string) error { o.newNames = append(o.newNames, v); return nil })
 	// Flags and words may come in any order.
 	var words []string
@@ -192,9 +199,9 @@ func (c *command) run(args []string) error {
 		return ok
 	}
 	switch command := args[0]; {
-	case given["global"] && given["english"]:
+	case given["global"] && (given["for"] || given["binding"]), given["for"] && o.target == "", given["binding"] && (o.binding == "" || !given["for"]):
 		return errUsage
-	case command == "record" && has(0, nil, "domain", "file", "global", "english", "new-name"), command == "propose" && has(0, nil, "domain", "file", "global", "english", "new-name", "supersede", "reason", "dispute") && (*supersede == "") == (*why == "") && !(*dispute && *supersede != ""):
+	case command == "record" && has(0, nil, "domain", "file", "global", "for", "binding", "new-name"), command == "propose" && has(0, nil, "domain", "file", "global", "for", "binding", "new-name", "supersede", "reason", "dispute") && (*supersede == "") == (*why == "") && !(*dispute && *supersede != ""):
 		// The document is the file --file names, so the command is plain words: one with
 		// < is asked about, or kept in the sandbox, by an agent that allows om memory.
 		if given["file"] {
@@ -230,8 +237,10 @@ func (c *command) run(args []string) error {
 		return c.get(words[0])
 	case command == "view" && has(0, nil):
 		return c.view()
-	case command == "brief" && has(0, nil, "skills"):
-		return c.brief(*skills)
+	case command == "brief" && has(0, nil, "skills", "for"):
+		return c.brief(*skills, o.target)
+	case command == "project" && has(3, nil) && oneOf("create|link|unlink", words[0]):
+		return c.projectFolder(words[0], words[1], words[2])
 	case command == "guide" && has(0, nil):
 		return c.guide("")
 	case command == "guide" && has(1, nil) && oneOf("experiment|skill", words[0]):
@@ -263,10 +272,9 @@ func (c *command) run(args []string) error {
 	return errUsage
 }
 
-// load reads the store for this command, and works out this place's project in it.
+// Load only the chosen store. Project selection happens separately for each request.
 func (c *command) load(whole func(name string) bool, warn io.Writer) {
 	c.store = load(c.root, whole, warn)
-	c.project = c.place.project(c.docs)
 	c.names = readComputer(c.home)
 }
 
@@ -299,7 +307,7 @@ func (c *command) loadForWrite(whole func(string) bool) (func(), error) {
 			return unwritable(c.root, err)
 		}
 		for _, item := range items {
-			if !strings.HasPrefix(item.Name(), ".") {
+			if item.Name() == projectFile || !strings.HasPrefix(item.Name(), ".") {
 				return errors.New("memory changed during the first write; check the current records and try again")
 			}
 		}
@@ -324,7 +332,11 @@ func (c *command) write(folder, prefix, front, body string) (*doc, error) {
 	if c.names.id != "" {
 		by += "om_machine_id: " + quote(c.names.id) + "\n"
 	}
-	return c.store.write(folder, prefix, by+front, body, c.ready)
+	d, err := c.store.write(folder, prefix, by+front, body, c.ready)
+	if err != nil && c.rollbackLink != nil {
+		return nil, errors.Join(err, c.rollbackLink())
+	}
+	return d, err
 }
 
 // how says how to update Open Machine on this computer.

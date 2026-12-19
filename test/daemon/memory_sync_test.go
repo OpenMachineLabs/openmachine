@@ -199,6 +199,65 @@ func memNet(t *testing.T, ids ...string) *skNet {
 	return n
 }
 
+// One checkout must be enough to get the other repositories' findings
+// on the first read, before writing anything on the second machine.
+func TestMemorySyncRepositoryGroup(t *testing.T) {
+	t.Parallel()
+	n := memNet(t, "dev_1", "dev_2")
+	a, b := n.machines[0], n.machines[1]
+	src, dst := a.mem(), b.mem()
+	src.strict, dst.strict = true, true
+	dst.ok("", "sync", "off")
+	// Drop the test account's unrelated fixture to start without any links.
+	links := filepath.Join(dst.store, ".projects.json")
+	if err := os.Remove(links); err != nil {
+		t.Fatal(err)
+	}
+	main := src.saveRepo("atlas", "https://github.com/team/atlas.git")
+	infra := src.saveRepo("atlas-infra", "https://github.com/team/atlas-infra.git", "atlas-infra")
+	internal := src.saveRepo("atlas-internal", "git@github.com:Team/atlas-internal.git", "atlas-internal")
+	src.saveRepo("unrelated", "https://github.com/other/atlas-ui.git")
+	src.ok("", "group", "atlas", main, infra, internal, "--also")
+	dst.dir = filepath.Join(dst.home, "only-checkout")
+	memoryGit(t, dst.home, "clone", "-q", filepath.Join(src.home, "atlas-infra"), dst.dir)
+	memoryGit(t, dst.dir, "remote", "set-url", "origin", "git@github.com:team/atlas-infra.git")
+	dst.ok("", "sync", "on")
+	n.converge("project group", func() bool { return n.alike(a, b) })
+	checkMemoryBrief(t, dst.ok("", "brief"),
+		[]string{infra, "group atlas, with " + main + ", " + internal, "Decision for atlas-infra.", memFound, "Decision for atlas-internal.", "Decision for atlas."},
+		[]string{"unrelated"})
+	if _, err := os.Stat(links); !os.IsNotExist(err) {
+		t.Fatal("a synced group created checkout links")
+	}
+	if out := dst.ok("", "groups"); !strings.Contains(out, "4 projects, 1 group\n") || dst.ok("", "groups", "--history") == "" {
+		t.Fatal("confirmed membership did not sync", out)
+	}
+	for path, text := range b.stored() {
+		if strings.Contains(text, src.home) || strings.Contains(text, "github.com") || strings.Contains(text, "team/") {
+			t.Fatal("synced local checkout details in", path)
+		}
+	}
+	zip := filepath.Join(src.home, "atlas.zip")
+	src.ok("", "export", main, infra, internal, "--to", zip)
+	for path, text := range memUnzip(t, zip) {
+		if strings.Contains(path, "SRC-") || strings.Contains(text, "namespace:") {
+			t.Fatal("shared a private project source", path)
+		}
+	}
+	dst.ok("", "sync", "off", "--remove")
+	if len(b.stored()) != 0 || strings.Contains(dst.ok("", "brief", "--for", "here"), "group atlas") {
+		t.Fatal("removed sync files left a group behind")
+	}
+	dst.ok("", "sync", "on")
+	n.converge("receive the group again", func() bool { return n.alike(a, b) })
+	undo := memChange(dst.ok("", "group", "alone", infra))
+	n.converge("manual opt-out", func() bool { return n.alike(a, b) })
+	checkMemoryBrief(t, src.ok("", "brief", "--for", "project:"+main), []string{internal}, []string{infra})
+	src.ok("", "group", "--undo", undo)
+	n.converge("undo opt-out", func() bool { return n.alike(a, b) })
+	checkMemoryBrief(t, dst.ok("", "brief"), []string{main, internal}, nil)
+}
+
 // memMachine gives the account one more machine, with memory and sync on and syncing memory
 // at the times given.
 func (n *skNet) memMachine(id string, times daemon.SkillsTimes) *skMachine {
@@ -241,6 +300,7 @@ func (m *skMachine) mem() *mem {
 	if !m.exists("work/.git/HEAD") {
 		s.repo(s.dir, "https://github.com/alice/app.git")
 	}
+	s.use("app")
 	return s
 }
 

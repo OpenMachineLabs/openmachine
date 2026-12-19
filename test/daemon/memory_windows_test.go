@@ -83,7 +83,7 @@ func TestMemoryTempInProfile(t *testing.T) {
 	}
 	t.Setenv("TEMP", temp)
 	scratch := filepath.Join(m.home, ".openmachine", "scratch")
-	m.new(memDoc(memNote), "record")
+	m.new(memDoc(memNote), "record", "--for", "none")
 	if _, err := os.Stat(scratch); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("a write in the profile made a store of its own: %v", err)
 	}

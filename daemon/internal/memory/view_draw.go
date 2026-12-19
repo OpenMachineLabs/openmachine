@@ -251,7 +251,7 @@ func (v *viewer) drawList(s *screen, w int) {
 		}
 		if r.doc == nil {
 			arrow := map[bool]string{true: "▾ ", false: "▸ "}[v.isOpen(r.key)]
-			name, style := r.key, bold+fg(253)
+			name, style := v.name(r.key), bold+fg(253)
 			if r.key == groupsKey {
 				arrow, name, style = "◆ ", "Groups", bold+fg(110)
 			} else if r.depth > 0 {
@@ -334,7 +334,7 @@ func (t *text) gap() {
 // page is d as Obsidian shows a note: its title and how it stands, its properties, its body, then its links.
 func (v *viewer) page(t *text, d *doc, w int) {
 	t.add(nil, wrap([]span{{title(d), bold + fg(255)}}, w)...)
-	facts := about(d)
+	facts := v.about(d)
 	meta := []span{{"● " + facts[0], fg(hue(d))}}
 	for i, m := range facts[1:] {
 		color := fg(246)
@@ -378,7 +378,7 @@ func (v *viewer) page(t *text, d *doc, w int) {
 // copyText is d's page as Markdown, to copy: its title, how it stands, its lead, all its
 // properties, its body and its links.
 func (v *viewer) copyText(d *doc) string {
-	parts := []string{"# " + title(d), strings.Join(about(d), " · "), d.id, lead(d)}
+	parts := []string{"# " + title(d), strings.Join(v.about(d), " · "), d.id, lead(d)}
 	if keys := shownKeys(d); len(keys) > 0 {
 		props := "**Properties**"
 		for _, k := range keys {
@@ -403,12 +403,16 @@ func (v *viewer) copyText(d *doc) string {
 
 // about is what a page says under a file's title: how it stands, what became of its evidence,
 // then where, when, by whom, on which machine and for which project.
-func about(d *doc) []string {
+func (v *viewer) about(d *doc) []string {
 	facts := []string{status(d)}
 	if d.mark != "" {
 		facts = append(facts, "evidence "+d.mark)
 	}
-	for _, m := range []string{d.domain + " › " + folderOf(d), when(d, true), d.str("author"), d.str("om_machine"), d.str("project")} {
+	project := d.str("project")
+	if project == d.domain && v.name(project) != project {
+		project = ""
+	}
+	for _, m := range []string{v.name(d.domain) + " › " + folderOf(d), when(d, true), d.str("author"), d.str("om_machine"), v.name(project)} {
 		if m != "" {
 			facts = append(facts, m)
 		}
@@ -451,7 +455,7 @@ func lead(d *doc) string {
 func shownKeys(d *doc) []string {
 	var keys []string
 	for _, k := range d.keys {
-		if !slices.Contains(naming, k) && !oneOf("id|created|kind|author|om_machine|om_machine_id|project|title|topic|claim|change|status|type|metric|value|direction|correctness", k) {
+		if !slices.Contains(naming, k) && !oneOf("id|created|kind|author|om_machine|om_machine_id|project|om_project_label|title|topic|claim|change|status|type|metric|value|direction|correctness", k) {
 			keys = append(keys, k)
 		}
 	}
@@ -464,16 +468,30 @@ func (v *viewer) folder(t *text, r row, w int) {
 		v.groups(t, w)
 		return
 	}
-	t.add(nil, []span{{strings.ReplaceAll(r.key, "/", " › "), bold + fg(255)}}, []span{{inUseOf(r.use, r.all), fg(246)}})
+	key, sub, _ := strings.Cut(r.key, "/")
+	heading := v.name(key)
+	if sub != "" {
+		heading += " › " + sub
+	}
+	t.add(nil, []span{{heading, bold + fg(255)}}, []span{{inUseOf(r.use, r.all), fg(246)}})
 	if r.depth == 0 && len(v.in) > 0 && r.key != "global" {
 		m := v.member[r.key]
-		if len(groupsIn(m)) == 0 {
-			t.add(nil, []span{{shownGroups(groupsIn(m)), fg(243)}})
+		groups := groupsIn(m)
+		if len(groups) == 0 {
+			t.add(nil, []span{{shownGroups(groups), fg(243)}})
 		}
-		for _, g := range groupsIn(m) {
+		for _, g := range groups {
 			line := []span{{"group ", fg(246)}, {g, bold + fg(110)}}
 			if others := slices.DeleteFunc(slices.Clone(v.in[g]), func(q string) bool { return strings.EqualFold(q, m.str("project")) }); len(others) > 0 {
-				line = append(line, span{", with " + strings.Join(others, ", "), fg(246)})
+				for i, p := range others {
+					others[i] = v.name(p)
+				}
+				if slices.Contains(others, g) {
+					t.add(nil, line)
+					line = []span{{"Other projects  " + strings.Join(others, ", "), fg(246)}}
+				} else {
+					line = append(line, span{", with " + strings.Join(others, ", "), fg(246)})
+				}
 			}
 			t.add(nil, wrap(line, w)...)
 		}
@@ -493,38 +511,40 @@ func (v *viewer) folder(t *text, r row, w int) {
 	}
 }
 
-// groups is the Groups page: each group and its projects as om memory groups lists them,
-// wrapped at w.
 func (v *viewer) groups(t *text, w int) {
-	t.add(nil, []span{{"Groups", bold + fg(255)}}, []span{{plural(len(v.in), "group") + " · to change one, tell your agent", fg(246)}}, nil)
-	width := 0
-	for _, row := range v.table {
-		width = max(width, cells(row[0])+1)
-	}
-	for _, row := range v.table {
-		style := bold + fg(110)
-		if row[0] == "no group:" {
-			style = bold + fg(245)
-		}
-		line, n := []span{{fmt.Sprintf("%-*s", width, row[0]), style}}, width
-		for i, p := range row[1:] {
-			if i > 0 && n+1+cells(p) > w {
-				t.add(nil, line)
-				line, n = []span{{strings.Repeat(" ", width), ""}, {"", wrapped + " "}}, width
-			} else if i > 0 {
-				line, n = append(line, span{" ", ""}), n+1
-			}
-			name, many := strings.CutSuffix(p, "+")
-			line, n = append(line, span{name, fg(252)}), n+cells(p)
-			if many {
-				line = append(line, span{"+", bold + fg(221)})
-			}
-		}
-		t.add(nil, line)
-	}
+	t.add(nil, []span{{"Groups", bold + fg(255)}})
+	t.add(nil, wrap([]span{{plural(len(v.in), "group") + " · to change one, tell your agent", fg(246)}}, w)...)
 	if v.many {
+		t.add(nil, []span{{"+", bold + fg(221)}, {" in more than one group", fg(246)}})
+	}
+	for _, row := range v.table {
 		t.gap()
-		t.add(nil, []span{{"+", bold + fg(221)}, {" in more than one group", fg(243)}})
+		name, style := strings.TrimSuffix(row[0], ":"), bold+fg(110)
+		if name == "no group" {
+			name, style = "Ungrouped", bold+fg(249)
+		}
+		projects := row[1:]
+		t.add(nil, wrap([]span{{name, style}, {"  " + plural(len(projects), "project"), fg(246)}}, w)...)
+		for i, p := range projects {
+			branch, continuation := "├─ ", "│  "
+			if i == len(projects)-1 {
+				branch, continuation = "└─ ", "   "
+			}
+			key, shared := strings.CutSuffix(p, "+")
+			width := w - 3
+			if shared {
+				width-- // Keep the + with the name, even at the right edge.
+			}
+			lines := wrap([]span{{v.name(key), fg(252)}}, width)
+			if shared {
+				last := len(lines) - 1
+				lines[last] = append(lines[last], span{"+", bold + fg(221)})
+			}
+			for _, line := range lines {
+				t.add(nil, append([]span{{branch, fg(243)}}, line...))
+				branch = continuation
+			}
+		}
 	}
 }
 

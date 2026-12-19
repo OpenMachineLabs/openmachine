@@ -96,6 +96,63 @@ func (s *store) grouped() (map[string][]string, map[string]*doc) {
 	return in, current
 }
 
+// Suggest on the first association. Only a confirmed group command shares context.
+func (c *command) suggestGroup(fresh binding, links []binding) string {
+	if fresh.Repository == "" || fresh.Owner == "" || len(c.hidden) > 0 || c.later > 0 {
+		return ""
+	}
+	// Match complete GitHub checkouts under one owner. Ignore duplicate
+	// clones and abstain on conflicting histories for the same name.
+	prefix := "github.com/" + strings.ToLower(fresh.Owner) + "/"
+	repos := map[string]string{}
+	for _, b := range append(links, fresh) {
+		if b.Repository == "" || b.Origin != digest([]byte(prefix+b.Label)) {
+			continue
+		}
+		if key, ok := repos[b.Label]; ok && key != b.Key {
+			repos[b.Label] = ""
+		} else {
+			repos[b.Label] = b.Key
+		}
+	}
+	in, current := c.grouped()
+	if repos[fresh.Label] != fresh.Key || fresh.Label == fresh.Key && current[foldProject(fresh.Key)] != nil {
+		return ""
+	}
+	var hints strings.Builder
+	for _, name := range slices.Sorted(maps.Keys(repos)) {
+		child := repos[name]
+		if child == "" || current[foldProject(child)] != nil {
+			continue
+		}
+		for i := range name {
+			if name[i] != '-' || i == len(name)-1 {
+				continue
+			}
+			g := name[:i]
+			base, known := repos[g]
+			// A confirmed legacy group may predate local checkout links.
+			// Offer it by name, never override evidence of a different owner.
+			if !known && slices.Contains(in[g], g) && !slices.ContainsFunc(links, func(b binding) bool { return b.Key == g }) {
+				base = g
+			}
+			if base == "" || g == "alone" || !domainName.MatchString(g) {
+				continue
+			}
+			if fresh.Key != base && fresh.Key != child {
+				break
+			}
+			if (current[foldProject(base)] != nil || len(in[g]) > 0) && !slices.Contains(in[g], base) {
+				break
+			}
+			fmt.Fprintf(&hints, "Ask once whether %s and %s should share conclusions in group %s. Only if yes: %s memory group %s %s %s --also\nIf no: %s memory group alone %s\n",
+				quote(name), quote(g), g, c.self, g, word(base), word(child), c.self, word(child))
+			break
+		}
+	}
+	return hints.String()
+}
+
 // and joins words as a sentence lists them: a, b and c.
 func and(words []string) string {
 	if len(words) < 2 {
@@ -134,6 +191,16 @@ func (c *command) groups(history bool) error {
 		return nil
 	}
 	projects := c.projects()
+	names, err := c.projectLabels()
+	if err != nil {
+		return err
+	}
+	for key := range names {
+		if !slices.ContainsFunc(projects, func(p string) bool { return strings.EqualFold(p, key) }) {
+			projects = append(projects, key)
+		}
+	}
+	slices.SortFunc(projects, byName)
 	if len(projects) == 0 {
 		fmt.Fprintln(c.stdout, "om memory groups: no projects yet.")
 		return nil
@@ -158,6 +225,11 @@ func (c *command) groups(history bool) error {
 	}
 	if many {
 		fmt.Fprintln(c.stdout, "+ in more than one group")
+	}
+	for _, key := range projects {
+		if name := names[key]; name != "" && name != key {
+			fmt.Fprintf(c.stdout, "%s  %s\n", key, name)
+		}
 	}
 	return nil
 }
@@ -270,9 +342,19 @@ func (c *command) group(name string, projects []string, also bool, newNames []st
 		}
 	}
 	stored := c.projects()
+	keys, err := c.projectLabels()
+	if err != nil {
+		return err
+	}
+	if err := keys.canonicalize(projects); err != nil {
+		return err
+	}
 	var changes []change
 	for _, p := range projects {
 		i := slices.IndexFunc(stored, func(s string) bool { return strings.EqualFold(s, p) })
+		if i < 0 && keys[p] != "" {
+			return fmt.Errorf("project %s has no notes to group yet", p)
+		}
 		if i < 0 {
 			return fmt.Errorf("%s is not a project here%s; %s memory groups lists them", p, nearest(p, stored), c.self)
 		}

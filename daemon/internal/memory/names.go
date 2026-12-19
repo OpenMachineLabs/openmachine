@@ -120,9 +120,9 @@ func (c *command) stored(keys ...string) []string {
 
 // options are a write's flags for the names it gives.
 type options struct {
-	global   bool
-	english  string
-	newNames []string
+	global          bool
+	target, binding string
+	newNames        []string
 }
 
 // settle gives a document's project, machines and GPUs their one spelling here, or refuses it
@@ -141,37 +141,8 @@ func (c *command) settle(d *doc, o options, old *doc) error {
 		}
 		return found
 	}
-	project := d.str("project")
-	admitted := project != "" && named(strings.ToLower, project)
-	switch {
-	case o.global && project != "":
-		say("--global keeps it for every project, but the document names project %s. Remove one and run again", project)
-	case o.global:
-		d.set("project", nil)
-	case project == "" && old != nil && old.str("project") != "":
-		d.set("project", old.str("project"))
-	case project == "" || strings.EqualFold(project, c.project):
-		if p, err := c.here(o.english); err != nil {
-			problems = append(problems, err.Error())
-		} else {
-			d.set("project", p)
-		}
-	default:
-		if p, problem := c.otherProject(project, admitted); problem != "" {
-			problems = append(problems, problem)
-		} else {
-			d.set("project", p)
-		}
-	}
-	if old != nil && len(problems) == 0 {
-		switch {
-		case o.global && old.str("project") != "":
-			return errors.New("a global item cannot replace project work")
-		case !o.global && old.str("project") == "":
-			return errors.New("to replace a global item, use --global")
-		case !strings.EqualFold(d.str("project"), old.str("project")):
-			return fmt.Errorf("project %s cannot replace work in %s; save a separate item", d.str("project"), old.str("project"))
-		}
+	if err := c.assign(d, o, old); err != nil {
+		return err
 	}
 	if v := d.str("machine"); v != "" {
 		if m, problem := c.machine(v, named(foldMachine, v)); problem != "" {
@@ -201,7 +172,7 @@ func (c *command) settle(d *doc, o options, old *doc) error {
 	}
 	for i, n := range o.newNames {
 		if !matched[i] {
-			say("--new-name %q names no machine, gpu or project of this document", n)
+			say("--new-name %q names no machine or gpu of this document", n)
 		}
 	}
 	if problems != nil {
@@ -213,31 +184,6 @@ func (c *command) settle(d *doc, o options, old *doc) error {
 // noProject is the one project of work that belongs to no project, such as a personal errand.
 // Only a query lists it.
 const noProject = "no-project"
-
-// otherProject is a project a document names that is not this place's: as stored, in any case,
-// noProject, or a new one the person's --new-name admits.
-func (c *command) otherProject(v string, admitted bool) (string, string) {
-	others := slices.DeleteFunc(c.projects(), func(p string) bool { return strings.EqualFold(p, c.project) })
-	if i := slices.IndexFunc(others, func(p string) bool { return strings.EqualFold(p, v) }); i >= 0 {
-		return others[i], ""
-	}
-	if admitted || v == noProject {
-		return v, ""
-	}
-	for _, p := range append([]string{c.project}, others...) {
-		if p != "" && nearProject(p, v) {
-			return "", fmt.Sprintf("project %q is written %q here: use that. Use --new-name %s only if the person requested a separate project", v, p, word(v))
-		}
-	}
-	known := []string{"This place has no project"}
-	if c.project != "" {
-		known[0] = "This place is " + c.project
-	}
-	if len(others) > 0 {
-		known = append(known, "this store also names "+strings.Join(others[:min(10, len(others))], ", "))
-	}
-	return "", fmt.Sprintf("project %q is new here. %s. Use no-project or an existing project. Add --new-name %s only if the person asked to create it", v, strings.Join(known, "; "), word(v))
-}
 
 // machine is a machine's name as om writes it, or why it cannot be: one name per machine, so
 // that a later query finds all of its work.

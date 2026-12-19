@@ -14,6 +14,7 @@ import (
 func TestMemoryTaskKeys(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
+	m.dir = m.home
 	m.strict = true
 	note := func(changes ...string) string { return memDoc(memNote, changes...) }
 	id := m.new(note(`workload: "ios-testflight-release"`, `outcome: "verified"`, `skill: "ios-release"`), "record")
@@ -74,6 +75,7 @@ func TestMemoryTaskKeys(t *testing.T) {
 func TestMemoryTaskKeysAcrossVersions(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
+	m.dir = m.home
 	plain := m.new(memDoc(memNote), "record")
 	keyed := m.new(memDoc(memNote, `workload: "ios-testflight-release"`, `outcome: "verified"`, `skill: "ios-release"`), "record")
 	read := func(id string) string {
@@ -124,6 +126,7 @@ func TestMemoryTaskKeysAcrossVersions(t *testing.T) {
 func TestMemoryTaskNote(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
+	m.dir = m.home
 	m.strict = true
 	task := func(changes ...string) string {
 		return memDoc(memNote, append([]string{`kind: "task"`, "source"}, changes...)...)

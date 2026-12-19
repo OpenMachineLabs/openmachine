@@ -43,8 +43,8 @@ const (
 	memOld  = "At the start of every task, and when I ask you to remember something, run " + memWord + " memory brief and follow it."
 	memRule = `prefix_rule(pattern = ["` + memOM + `", "memory", ["brief", "guide", "get", "query", "record", "propose", "mark", "groups", "group"]], decision = "allow", justification = "Open Machine memory: reads and writes only ~/.openmachine")
 prefix_rule(pattern = ["` + memOM + `", "skills", ["draft", "list", "show", "reject"]], decision = "allow", justification = "Open Machine skills: reads skills and writes only drafts in ~/.openmachine/drafts")
-prefix_rule(pattern = ["` + memOM + `", "memory", ["forget", "restore", "sync"]], decision = "prompt", justification = "Open Machine memory: forget erases a memory for good, restore brings one back and sync shares memory with the person's other machines, so the person says yes first")
-prefix_rule(pattern = ["om", "memory", ["forget", "restore", "sync"]], decision = "prompt", justification = "Open Machine memory: forget erases a memory for good, restore brings one back and sync shares memory with the person's other machines, so the person says yes first")
+prefix_rule(pattern = ["` + memOM + `", "memory", ["forget", "restore", "sync", "project"]], decision = "prompt", justification = "Open Machine memory: ask before erasing or restoring memory, sharing it with other machines or changing project folders")
+prefix_rule(pattern = ["om", "memory", ["forget", "restore", "sync", "project"]], decision = "prompt", justification = "Open Machine memory: ask before erasing or restoring memory, sharing it with other machines or changing project folders")
 `
 	memPolicy = `[[rule]]
 toolName = "run_shell_command"
@@ -54,7 +54,7 @@ priority = 100
 
 [[rule]]
 toolName = "run_shell_command"
-commandPrefix = ["` + memWord + ` memory forget", "` + memWord + ` memory restore", "` + memWord + ` memory sync", "om memory forget", "om memory restore", "om memory sync"]
+commandPrefix = ["` + memWord + ` memory forget", "` + memWord + ` memory restore", "` + memWord + ` memory sync", "` + memWord + ` memory project", "om memory forget", "om memory restore", "om memory sync", "om memory project"]
 decision = "ask_user"
 priority = 200
 `
@@ -75,9 +75,11 @@ priority = 200
 	memAsk = `"Bash(` + memWord + ` memory forget *)",
       "Bash(` + memWord + ` memory restore *)",
       "Bash(` + memWord + ` memory sync *)",
+      "Bash(` + memWord + ` memory project *)",
       "Bash(om memory forget *)",
       "Bash(om memory restore *)",
-      "Bash(om memory sync *)"`
+      "Bash(om memory sync *)",
+      "Bash(om memory project *)"`
 	memWrite = `"~/.openmachine/memory",
         "~/.openmachine/scratch",
         "~/.openmachine/drafts"`

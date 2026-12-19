@@ -74,10 +74,19 @@ func Syncs(home string) bool { return readSwitch(home).On }
 
 // write writes the switch whole, kept on the disk: a temporary file, then a rename over it.
 func (s Switch) write(home string) error {
-	dir := filepath.Join(home, ".openmachine")
-	path := filepath.Join(dir, switchName)
-	data, _ := json.Marshal(s)
-	f, err := os.CreateTemp(dir, "."+switchName+".*.tmp")
+	return saveState(filepath.Join(home, ".openmachine"), switchName, s)
+}
+
+func saveState(dir, name string, value any) error {
+	path := filepath.Join(dir, name)
+	data, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	if name == projectFile && len(data) >= maxDoc {
+		return errors.New("too many project folders")
+	}
+	f, err := os.CreateTemp(dir, "."+name+".*.tmp")
 	if err != nil {
 		return cannotWrite(path, err)
 	}

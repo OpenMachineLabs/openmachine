@@ -274,21 +274,51 @@ while `om memory sync` is on ([Sync](#sync)).
   or a task note; `knowledge/`, a conclusion, with the records
   it rests on and any conclusion it supersedes; `events/`, what later
   confirmed, superseded, archived or restored one of them.
-- `brief` recognizes existing projects. Git clones and worktrees use the
-  last part of the `origin` URL, such as `fish-speech`. Older repository names
-  and local projects identified by a path code such as `Data-246f448e` still
-  work. A new repository or unrecognized folder has no project.
-- `record` and `propose` use the project named in the document. If omitted,
-  they keep the project of the record being replaced or the conclusion being
-  superseded, then fall back to the project in `brief`, then to `no-project`.
-  A replacement needs a live predecessor in the same project. Save a
-  separate record to carry an outcome into another project.
-  A query can find these shared notes. A brief without a project counts them
-  without listing them. Use `--global` for facts that hold everywhere.
-- To start a separate project on request, write `project: "fish-speech"`
-  and pass `--new-name fish-speech` on the first write. For a folder or
-  repository whose name has no letter a-z or digit, `--english NAME` can
-  explicitly give it an English name.
+- With Memory enabled, work normally. The first successful save for a
+  specific work folder starts its project. Opening a folder creates nothing.
+  A book or other document project needs no Git repository or account.
+  Personal work stays separate, even during a project task.
+- `om memory brief` automatically loads the current folder's project and
+  general preferences. For work here the agent saves with `--for here`.
+  Only to switch tasks, run `om memory brief --for TARGET` and save with
+  that target. Use the returned `--binding REV` and include `project: "KEY"`
+  when supplied. Read again if the selection changed.
+  - `here` targets this work folder. `path:PATH` follows a real folder or
+    file to its closest linked root. Automatic projects in ordinary folders
+    keep subfolders separate. If the first save targets a document below
+    the working folder, its containing folder shares the project. Explicitly
+    linking the parent includes its unassigned subfolders. A loose attachment
+    outside the working folder, a generated chat workspace or an ordinary
+    download cannot start a project.
+  - `project:KEY` selects existing work from anywhere by key or unambiguous
+    name. The project's key alone in a document also selects it.
+    `task:ID` continues a standing task without replacing it.
+  - `none` keeps unrelated work in `no-project`. Omit private details.
+    In a linked folder or one eligible for a first project, a new save
+    without a target asks the agent to choose one and retry. Elsewhere
+    it uses `no-project`. Reserve `--global` for facts that hold everywhere.
+- Independent repositories stop inheritance. A registered worktree can use
+  its main checkout unless a nested association conflicts. Full clones can
+  reuse an automatic project locally or after personal sync when Git can
+  verify both the origin (host and full repository path) and the root of
+  the first-parent history locally. A name or URL alone is insufficient.
+  The same checks apply after moving, renaming or cloning the checkout
+  again. If an older project has only a repository name, confirm the checkout
+  once before using its history. After adding a remote, making the first
+  commit or fetching full history, save in the original checkout to make
+  its project recognizable in other clones. Opening a folder never writes
+  a link.
+- For a specific name or correction the person can ask the agent to run
+  `om memory project create NAME FOLDER`, `om memory project link KEY FOLDER`
+  or `om memory project unlink KEY FOLDER`. Unlinking stops automatic
+  selection there until linked again. These commands neither move notes
+  nor grant folder access. `om memory groups` lists keys for ambiguous names.
+  Source paths and folder associations stay in the local
+  `~/.openmachine/memory/.projects.json`. Project keys and labels travel
+  with their records. A ZIP import does not link a local checkout.
+- A replacement needs a live predecessor in the same project. An implicit
+  replacement retains that scope. Repeat `--global` for a global predecessor.
+  Save a separate summary to carry an outcome into another project.
 - A folder in `/tmp`, `/var/tmp`, `/dev/shm` or a Mac's temporary folder,
   outside the home, keeps its memory apart, under `~/.openmachine/scratch`, and
   reads nothing of the person's: a benchmark case or a scratch clone. A task's
@@ -297,8 +327,7 @@ while `om memory sync` is on ([Sync](#sync)).
   saying so. A worktree there of a repository kept elsewhere uses the person's
   store. A folder made again there starts empty, and the next new one removes
   the memory of folders that are gone. `view` reads the person's store.
-- The files are the person's. `om` holds no other copy and no state about
-  them but the IDs [sync](#sync) brought: read, edit, move or delete any of
+- The files are the person's. `om` holds no other copy. You can read, edit, move or delete any of
   them, and back them up as any other file. The folder opens in Obsidian to
   read; editing a property there can save the file in a form `om` skips.
   If a write cannot verify an ID, check `om memory get ID` for duplicate
@@ -312,10 +341,11 @@ while `om memory sync` is on ([Sync](#sync)).
   file that is missing says `missing`. A click or `l` follows a link and
   backspace comes back. `?` lists the keys. The view shows files in use and
   events by default. Press `h` to include replaced, superseded or archived
-  files. Events count toward the total only. While a
-  project is in a group, the first row, `Groups`, opens a page that lists each
-  group and its projects as `groups` does, and the page of a project's folder
-  names its groups with their other projects, or says `no group` or `alone`. A
+  files. Events count toward the total only. When any group exists, the
+  first row, `Groups`, shows a tree for each group, followed by any
+  `Ungrouped` projects. A `+` marks a project in multiple groups.
+  Each project's page lists its groups and the other members, or says
+  `no group` or `alone`. A
   drag on the right copies the text it selects, and `c` the whole file as
   Markdown: on a Mac's own screen with `pbcopy`; else in tmux through tmux
   3.2 or later (`load-buffer -w`), which passes it on to the terminal; and
@@ -387,10 +417,10 @@ while `om memory sync` is on ([Sync](#sync)).
   `brief` says so and lists no fact about it, and work on it cannot be named
   yet. A GPU is the line its tool prints, as
   `nvidia-smi --query-gpu=name,memory.total --format=csv,noheader`, kept as
-  `NAME [NGB]`. A name `om` does not know yet is refused, naming the spelling
+  `NAME [NGB]`. An unknown machine or GPU is refused, naming the spelling
   it knows when one is close; for one that is new, the write is run again with
   `--new-name NAME`, and a new GPU is given as its tool's line. A query finds
-  every spelling of a machine, GPU or project. Each file says which agent,
+  every spelling of a machine or GPU and matches stored project keys. Each file says which agent,
   which `om` and which machine wrote it, as `om_tool`, `om_version`,
   `om_machine`, the machine's name in Console when it wrote the file, and
   `om_machine_id`, its device ID, which never changes; each is left out when it
@@ -398,32 +428,28 @@ while `om memory sync` is on ([Sync](#sync)).
 - A conclusion with `basis: "inferred"` waits for the person's yes: `propose`
   prints the question to ask them, with the `mark confirm` and `mark archive`
   that record their answer.
-- The projects of one product share their conclusions as a group, on the
-  person's word: `om memory group GROUP PROJECT...` sets one, `group alone`
-  keeps a project apart, `groups` lists them, and `group --undo` takes a change
-  back. A name prefix never creates a membership. Keep `no-project` out of
-  groups. Historical memberships remain available in `groups --history`.
-- `om memory brief` prints at most 8,192 bytes for the project it is run in.
-  First, under a head that says to follow them, the person's decisions and
-  preferences: the conclusions with `basis: "user_stated"` that stand
-  undisputed, most general first: those that hold on any machine, this
-  computer's, then the project's. Those for one kind of work (`workload`)
-  are counted by kind, with the query that lists what holds for a task of
-  that kind; those that do not fit are named by topic, with the query that
-  reads one. Then, under a head that says a line with an ID is data, the other
-  conclusions, its group's other projects' among them. Each is one line, while
-  they fit, with the query that reads the rest. It counts other machines'
-  conclusions in one line, and how many conclusions wait for the person's
-  yes. In a place of no project it lists what names no project, and counts
-  what `no-project` keeps in one line.
-  As space allows, it lists the last eight workloads, counts runs and GPU-hours,
-  points to baseline, adopted, rejected and failed runs, and lists the five
-  newest notes. The opening description and a note can be cut mid-line.
-  The closing lines say how to keep and find more. They include one reminder
-  for up to three [skill suggestions](#skills) or a draft awaiting an answer.
-  Suggestions never displace a decision. If the names do not fit, the reminder
-  points to `om memory brief --skills`, which shows the full suggestions and
-  recent workloads. Temporary folders show neither.
+- On the first save in a related GitHub checkout such as `team/app-web`
+  alongside `team/app`, the agent asks once before grouping them. An
+  existing group with its original `app` member can be suggested before
+  that checkout is linked. Each addition needs its own yes. A no keeps
+  that project separate.
+  After [personal sync](#sync), a full clone of just `team/app-web` can
+  use the confirmed group's conclusions on the first read.
+- `om memory groups` lists the current groups. Your choices take precedence.
+  `om memory group GROUP PROJECT...` sets a group, `group alone PROJECT`
+  keeps a project apart, `groups --history` lists explicit changes and
+  `group --undo CHANGE` reverses one. Keep `no-project` out of groups.
+- The project and general sections each have up to 8 KiB. The project
+  section includes its decisions and findings, then conclusions from
+  its groups as reference. The general section includes preferences and
+  applicable machine facts. It counts unassigned items without listing
+  their text. An explicit project switch prints just that project section.
+- Current, undisputed `user_stated` conclusions come first. Workload-specific
+  decisions are counted by kind and overflow decisions listed by topic with
+  lookup commands. As space allows, the brief also points to pending
+  conclusions, runs and GPU hours, recent notes and reusable workloads.
+  For full [skill suggestions](#skills), use
+  `om memory brief --for project:KEY --skills`. Temporary folders have none.
 - A note may say what kind of task it was and how it ended: `workload`, a
   name of 1 to 64 of `a-z`, `0-9`, `_` and `-` that later notes of that kind
   reuse, as a decision for that kind does; `outcome`, one of `verified`,
@@ -490,7 +516,7 @@ than one, the others come out as with `--remove`. On Linux, run
 
 - Runs without asking: `brief`, `guide`, `get`, `query`, `record`, `propose`,
   `mark`, `groups` and `group`, by `om`'s full path. Asks first: `forget`,
-  `restore` and `sync`, by `om`'s full path and as bare `om`. `setup`, `view`,
+  `restore`, `sync` and `project`, by `om`'s full path and as bare `om`. `setup`, `view`,
   `export` and any later command follow the agent's own default. So those that
   ask first ask in Claude Code in every mode, `bypassPermissions` too, and are
   denied where nothing can ask (`dontAsk`, `-p`); in Codex they ask under
@@ -544,9 +570,9 @@ Where an agent's program can inject a hook's output into the model's context,
 `setup` also adds hooks, so that the agent reads memory without running a
 command. At the start of a session, and after a resume, a clear or a
 compaction, plain-output hooks run `<om> memory hook start || true`, which
-prints what `brief` prints there, and with each message run
-`<om> memory hook prompt || true`, which prints one line: keep what this turn
-settles before it ends. `om memory hook` always exits 0, so it never stops a
+prints the folder brief. With each message they run
+`<om> memory hook prompt || true`, a short reminder to select the subject
+and keep outcomes separately. Neither hook reads the prompt or transcript. `om memory hook` always exits 0, so it never stops a
 message. The other agents have the line alone.
 
 | Agent | The hooks go in |
@@ -602,6 +628,10 @@ machine never syncs. The daemon does it.
   file in a folder that is a link, a name starting with `.`, or anything in
   `~/.openmachine/scratch`. Both commands use `~/.openmachine/memory` in any
   folder.
+- A private `SRC-` attachment can flag an incomplete checkout on another
+  machine to prevent duplicate projects. Only a verified repository
+  fingerprint and synced notes can identify a project started locally.
+  Folder paths and checkout links stay local. Project ZIPs omit the attachment.
 - **The report:** every 10 seconds the daemon reads the switch, what
   `setup --status` says and the store; when something changed it tells the
   account whether memory is on, off or finds no AI tool, whether sync is on,
@@ -760,8 +790,8 @@ sign-in or rebuilding the lock.
   enters each skill it finds after a yes; it changes no link. A lock a newer
   `om` wrote is left: update `om`.
 - **From memory:** a skill can grow from the notes agents keep, which name
-  their task's kind as `workload`. `om memory brief` names a candidate for
-  the place it runs in, and `om memory record` names one that the record it
+  their task's kind as `workload`. A project brief names a candidate for
+  the selected subject, and `om memory record` names one that the record it
   just wrote concerns: a new skill, for a workload no skill covers that has 3
   standing records in the last 90 days, on 2 dates, 8 hours or more apart, 1
   of them verified; or a new version of a skill from memory, when since its
@@ -773,7 +803,7 @@ sign-in or rebuilding the lock.
   they ask for also rests on the records the skill was approved on.
 - **A draft** is one `SKILL.md` in `~/.openmachine/drafts/<name>/`, beside
   `draft.json`, which says what it is for; it is in no agent's folder and not
-  in `skills.lock`. One waits at a time; `brief` names it until it is
+  in `skills.lock`. One waits at a time. A project brief names it until it is
   answered or its 14 days end, so a later task of its kind asks again.
   Revising a draft keeps its deadline. If interrupted, `show` and `brief`
   still find the last complete draft. `draft`

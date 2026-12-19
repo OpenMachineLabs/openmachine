@@ -299,7 +299,7 @@ func (c *command) skillHint(room int) string {
 	}
 	hint := "For " + strings.Join(ideas, " or ") + ", run " + c.self + " memory guide skill before replying if the user is present."
 	if len(hint) >= room {
-		return plural(len(here), "skill suggestion") + ". If the user is present, check " + c.self + " memory brief --skills before replying."
+		return plural(len(here), "skill suggestion") + ". If the user is present, check " + c.self + " memory brief --skills --for project:" + word(c.project) + " before replying."
 	}
 	return hint
 }
@@ -381,6 +381,11 @@ func Read(home, dir string, g Grown) *Records {
 	home = realHome(home)
 	c := &command{home: home, place: locate(dir, home), root: storeRoot(home)}
 	c.load(nil, io.Discard)
+	if links, err := c.bindings(); err == nil {
+		if b, err := c.bound(c.place, links, c.labels(links)); err == nil && b != nil {
+			c.project = b.Key
+		}
+	}
 	return &Records{c, g}
 }
 

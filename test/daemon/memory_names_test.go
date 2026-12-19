@@ -23,9 +23,10 @@ const memHosts = `{"device_id":"dev_9","self":"mac-1","hosts":[["dev-1","gpu-a"]
 // and whose store holds memGPU already.
 func memStrict(t *testing.T, names string) *mem {
 	m := memHome(t)
-	m.strict = true
+	m.strict, m.dir = true, m.home
+	m.known("inference")
 	m.names(names)
-	m.new(memDoc(memExperiment, `project: "inference"`), "record", "--new-name", memGPU, "--new-name", "inference")
+	m.new(memDoc(memExperiment, `project: "inference"`), "record", "--new-name", memGPU)
 	return m
 }
 
@@ -48,7 +49,7 @@ func (m *mem) stored(id, key string) string {
 
 func TestMemoryThisComputer(t *testing.T) {
 	t.Parallel()
-	unknown := "(its Open Machine name cannot be read here)"
+	unknown := "unknown"
 	cannot := "this computer's Open Machine name cannot be read here (~/.local/state/openmachine-om/names.json), so work on it cannot be named yet. Connect Open Machine, or in a sandbox ask the person to allow reading that file; then run again"
 	for _, c := range []struct{ names, want string }{
 		{"", memHost()}, // Open Machine was never installed here
@@ -62,12 +63,12 @@ func TestMemoryThisComputer(t *testing.T) {
 		{"folder", unknown},
 	} {
 		m := memHome(t)
-		m.strict = true
+		m.strict, m.dir = true, m.home
 		m.names(c.names)
 		if c.names == "folder" {
 			os.Remove(filepath.Join(m.home, ".local", "state", "openmachine-om", "names.json"))
 		}
-		if got := m.ok("", "brief"); got != "om memory: nothing kept for no project on "+c.want+".\n"+memLast {
+		if got := m.ok("", "brief"); !strings.HasPrefix(got, "om memory: common context, this computer "+c.want+".\n") {
 			t.Errorf("names %.40q: brief printed %q, want this computer %s", c.names, got, c.want)
 		}
 		// The name is unknown for writes too: no work on this computer can be named.
@@ -82,10 +83,10 @@ func TestMemoryThisComputer(t *testing.T) {
 	if os.Getuid() != 0 && runtime.GOOS != "windows" {
 		m := memHome(t)
 		memShut(t, filepath.Join(m.home, ".local", "state", "openmachine-om", "names.json"))
-		if got := m.ok("", "brief"); !strings.Contains(got, " on "+unknown+".\n") {
+		if got := m.ok("", "brief"); !strings.Contains(got, " this computer "+unknown+".\n") {
 			t.Errorf("with names.json unreadable brief printed %q", got)
 		}
-		m.strict = true
+		m.strict, m.dir = true, m.home
 		m.refused(cannot, memDoc(memConclusion, `gpu: "none"`, `machine: "`+memHost()+`"`), "propose")
 	}
 }
@@ -126,7 +127,7 @@ func TestMemoryMachines(t *testing.T) {
 		m.refused(want, memDoc(memExperiment, `machines: `+in), "record")
 	}
 	// --new-name admits a new machine, and the store then holds it.
-	m.refused(`--new-name "node8" names no machine, gpu or project of this document`, memDoc(memExperiment), "record", "--new-name", "node8")
+	m.refused(`--new-name "node8" names no machine or gpu of this document`, memDoc(memExperiment), "record", "--new-name", "node8")
 	m.new(memDoc(memExperiment, `machines: ["Node7"]`), "record", "--new-name", "node7")
 	if got := m.stored(m.new(memDoc(memExperiment, `machines: ["node7"]`), "record"), "machines"); got != `["node7"]` {
 		t.Errorf("node7 was written %s", got)
@@ -146,22 +147,15 @@ func TestMemoryMachines(t *testing.T) {
 func TestMemoryProjectNames(t *testing.T) {
 	t.Parallel()
 	m := memStrict(t, memHosts)
-	m.new(memDoc(memNote, `project: "core"`), "record", "--new-name", "core")
-	// This place's project, in any case, and one of the store's, as stored.
-	for in, want := range map[string]string{`"INFERENCE"`: `"inference"`, `""`: `"inference"`, `"Core"`: `"core"`} {
-		if got := m.stored(m.new(memDoc(memNote, `project: `+in), "record"), "project"); got != want {
-			t.Errorf("project %s was written %s, want %s", in, got, want)
-		}
+	for _, project := range []string{"new", "In_ference", "c-o-r-e"} {
+		doc := memDoc(memNote, `project: "`+project+`"`)
+		err := `unknown project "` + project + `"; use an existing project or --for none. Do not infer a project from a folder name`
+		m.refused(err, doc, "record")
+		m.refused(err, doc, "record", "--new-name", project)
 	}
-	// --new-name naming this place's project names a project of the document.
-	m.new(memDoc(memNote, `project: "inference"`), "record", "--new-name", "inference")
-	m.refused(`project "In_ference" is written "inference" here: use that. Use --new-name In_ference only if the person requested a separate project`, memDoc(memNote, `project: "In_ference"`), "record")
-	m.refused(`project "c-o-r-e" is written "core" here: use that. Use --new-name c-o-r-e only if the person requested a separate project`, memDoc(memNote, `project: "c-o-r-e"`), "record")
-	m.refused(`project "foo" is new here. This place is inference; this store also names core. Use no-project or an existing project. Add --new-name foo only if the person asked to create it`, memDoc(memNote, `project: "foo"`), "record")
-	m.dir = m.home
-	m.refused(`project "foo" is new here. This place has no project; this store also names core, inference. Use no-project or an existing project. Add --new-name foo only if the person asked to create it`, memDoc(memNote, `project: "foo"`), "record")
-	if got := m.stored(m.new(memDoc(memNote, `project: "foo"`), "record", "--new-name", "foo"), "project"); got != `"foo"` {
-		t.Errorf("a new project was written %s", got)
+	m.refused(`--new-name "inference" names no machine or gpu of this document`, memDoc(memNote, `project: "inference"`), "record", "--new-name", "inference")
+	if got := m.stored(m.new(memDoc(memNote, `project: "INFERENCE"`), "record"), "project"); got != `"inference"` {
+		t.Errorf("project = %s", got)
 	}
 }
 
@@ -266,14 +260,14 @@ func TestMemoryGPUs(t *testing.T) {
 func TestMemoryOlderGPULine(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
-	m.strict = true
+	m.strict, m.dir = true, m.home
 	m.names(memHosts)
 	memPut(t, m.store, "inference", "records", "EXP-20260101T000000.000000Z-0000beef", "created: \"2026-01-01T00:00:00Z\"\n"+memExperiment+"\nproject: \"inference\"\n")
 	if got := m.stored(m.new(memDoc(memExperiment), "record"), "gpu"); got != `"`+memGPU+`"` {
 		t.Errorf("the older line again was written %s", got)
 	}
 	m = memHome(t)
-	m.strict = true
+	m.strict, m.dir = true, m.home
 	m.names(memHosts)
 	memPut(t, m.store, "inference", "knowledge", "K-20260101T000000.000000Z-0000beef", "topic: \"tile-size\"\nclaim: \"Tile 64.\"\nbasis: \"user_stated\"\nproject: \"inference\"\ngpu: \"NVIDIA GeForce RTX 5090, 32607 MiB\"\n")
 	if got := m.stored(m.new(memDoc(memConclusion, `gpu: "`+memGPU+`"`), "propose"), "gpu"); got != `"`+memGPU+`"` {
@@ -288,7 +282,7 @@ func TestMemoryQueryFolding(t *testing.T) {
 	memPut(t, m.store, "inference", "knowledge", "K-20261201T000000.000000Z-00000001", "topic: \"a\"\nclaim: \"A.\"\nbasis: \"user_stated\"\ngpu: \"RTX 5090\"\nmachine: \"GPU-A\"\n")
 	memPut(t, m.store, "inference", "knowledge", "K-20261201T000000.000000Z-00000002", "topic: \"b\"\nclaim: \"B.\"\nbasis: \"user_stated\"\nmachine: \"Mac-1.local\"\n")
 	memPut(t, m.store, "inference", "records", "NOTE-20261201T000000.000000Z-00000003", "kind: \"note\"\ntitle: \"Machines.\"\nmachines: [\"gpu-b\"]\n")
-	gpuA := m.new(memDoc(memConclusion, `machine: "gpu-a"`), "propose")
+	gpuA := m.new(memDoc(memConclusion, `project: "inference"`, `machine: "gpu-a"`), "propose")
 	for query, want := range map[string][]string{
 		"machine=GPU-A": {"K-20261201T000000.000000Z-00000001", gpuA},
 		"machine=gpu-a": {"K-20261201T000000.000000Z-00000001", gpuA},
@@ -332,7 +326,8 @@ func TestMemoryProvenance(t *testing.T) {
 	note := m.new(memDoc(memNote), "record")
 	k := m.new(memDoc(memConclusion, `basis: "inferred"`), "propose")
 	out := m.ok("", "mark", "confirm", k, "--author", "a", "--reason", "seen")
-	m.new(memDoc(memNote, `project: "core"`), "record", "--new-name", "core")
+	m.known("core")
+	m.new(memDoc(memNote, `project: "core"`), "record")
 	m.ok("", "group", "openmachine", "inference", "core")
 	ids := []string{note, k, strings.Fields(out)[0]}
 	for _, line := range memLines(m.ok("", "query", "knowledge", "topic=group")) {
@@ -467,10 +462,10 @@ func TestMemoryNamesDaemon(t *testing.T) {
 		// It is the file om memory reads: this computer's team alias, and the hosts' aliases.
 		m := &mem{t: t, home: home, store: filepath.Join(home, ".openmachine", "memory"), self: "om", dir: filepath.Join(home, "inference"), now: time.Now, strict: true}
 		m.repo(m.dir, "")
-		if got := m.ok("", "brief"); !strings.HasPrefix(got, "om memory: nothing kept for no project on mac-1.acme.\n") {
+		if got := m.ok("", "brief"); !strings.HasPrefix(got, "om memory: common context, this computer mac-1.acme.\n") {
 			t.Errorf("brief printed %q", got)
 		}
-		if got := m.stored(m.new(memDoc(memConclusion, `gpu: "none"`, `machine: "GPU-01.acme.om"`), "propose"), "machine"); got != `"gpu-01.acme"` {
+		if got := m.stored(m.new(memDoc(memConclusion, `gpu: "none"`, `machine: "GPU-01.acme.om"`), "propose", "--for", "none"), "machine"); got != `"gpu-01.acme"` {
 			t.Errorf("a host's team alias was written %s", got)
 		}
 	})
