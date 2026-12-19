@@ -3,7 +3,6 @@ package memory
 import (
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -38,13 +37,11 @@ func (c *command) forget(id, author, why string) error {
 	} else if err := plain("--reason", why); err != nil {
 		return err
 	}
-	// Forgets run one at a time, so each reads what the one before it wrote.
-	if lock, err := lockRoot(c.root); err == nil {
-		defer lock.Close()
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return unwritable(c.root, err)
+	unlock, err := c.loadForWrite(func(string) bool { return true })
+	if err != nil {
+		return err
 	}
-	c.load(func(string) bool { return true }, io.Discard) // the other files' text may mention id
+	defer unlock()
 	d := c.byID[id]
 	if d == nil || d.later || d.standing == "unknown" {
 		_, err := c.ref(id)
@@ -166,7 +163,11 @@ func (c *command) restore(id, author, why string) error {
 	} else if err := plain("--reason", why); err != nil {
 		return err
 	}
-	c.load(nil, io.Discard)
+	unlock, err := c.loadForWrite(nil)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	d, err := c.ref(id)
 	switch {
 	case err != nil:

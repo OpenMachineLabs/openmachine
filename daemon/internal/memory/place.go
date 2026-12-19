@@ -316,7 +316,7 @@ func (c *command) folder(p string) string {
 	}
 	founded := func(folder string) bool {
 		f := founder[folder]
-		return f != nil && (strings.EqualFold(f.str("project"), p) || p == c.project && c.holds(f))
+		return f != nil && strings.EqualFold(f.str("project"), p)
 	}
 	switch {
 	case clean != "global" && founded(clean):

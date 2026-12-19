@@ -85,7 +85,7 @@ func (c *command) briefGroups(p string) (header string, members []string) {
 		return "", nil
 	}
 	grouped, current := c.grouped()
-	groups := groupsIn(current[strings.ToLower(p)])
+	groups := groupsIn(current[foldProject(p)])
 	if len(groups) == 0 {
 		return "", nil
 	}

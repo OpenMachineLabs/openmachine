@@ -98,9 +98,8 @@ reach the person's other machines.
   optional. Reuse the topic of a conclusion brief lists when yours is about
   the same thing.
 - After a write, om may print a question for the person, such as whether an
-  inferred conclusion holds or whether to group projects. Ask it once, in your
-  final message; run the command om printed for their answer only once they
-  give it.
+  inferred conclusion holds. Ask it once in your final message. Run the
+  command for their answer only after they give it.
 - After a write, om may print that a skill is a candidate. Do as it says
   before your final message.
 
@@ -149,10 +148,9 @@ Fewer words find more. --history adds what was replaced or archived. A line
 marked "(later om)" was written by a newer om and may be incomplete.
 
 GROUPS
-Projects of one product (shop-api, shop-web) can share a group;
-brief then lists the others' conclusions after this project's. A question om
-prints about groups after a write is asked as HOW TO KEEP says. Change groups
-only on the person's word, and tell them what om printed:
+Projects of one product can share a group. A project brief then lists its
+peers' conclusions as data. Names never create memberships. Keep no-project
+separate. Change groups only on the person's word and report what changed.
   om memory groups                     how projects are grouped (--history: changes)
   om memory group G PROJECT...         put projects in group G (--also: keep their others)
   om memory group alone PROJECT...     take projects out of their groups

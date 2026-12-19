@@ -236,7 +236,11 @@ func (c *command) record(o options) error {
 	if err := d.check(headline, slices.Concat(record, fields)); err != nil {
 		return err
 	}
-	c.load(nil, io.Discard)
+	unlock, err := c.loadForWrite(nil)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if err := c.taskChecked(d); err != nil {
 		return err
 	}
@@ -246,6 +250,8 @@ func (c *command) record(o options) error {
 			return err
 		} else if old.folder != "records" || old.str("kind") != d.str("kind") {
 			return fmt.Errorf("replaces %s is not %s", id, a)
+		} else if old.standing != "standing" {
+			return fmt.Errorf("replaces %s is %s; choose a standing record", id, old.standing)
 		}
 	}
 	if err := c.settle(d, o, old); err != nil {
@@ -264,7 +270,6 @@ func (c *command) record(o options) error {
 		return err
 	}
 	fmt.Fprintf(c.stdout, "%s\n%s\n", written.id, line(written))
-	c.join(written)
 	c.candidate(written)
 	return nil
 }
@@ -432,7 +437,11 @@ func (c *command) propose(o options, supersede, why string, dispute bool) error 
 	case supersede != "" && d.str("basis") == "inferred":
 		return errors.New("an inferred conclusion waits for its person. Propose it without --supersede; after their yes, mark confirm, then mark supersede")
 	}
-	c.load(nil, io.Discard)
+	unlock, err := c.loadForWrite(nil)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	var old *doc
 	if supersede != "" {
 		if old, err = c.conclusion(supersede); err != nil {
@@ -461,9 +470,7 @@ func (c *command) propose(o options, supersede, why string, dispute bool) error 
 		return errors.New(`basis "experiment" needs an experiment record in evidence`)
 	}
 	if old != nil {
-		if p := c.projectOf(old); p != "" && p != c.projectOf(d) {
-			return fmt.Errorf(`%s is a conclusion of project %s, so this one cannot supersede it. To replace it, write yours with "project": %s`, old.id, p, quote(p))
-		} else if err := c.sameScope(old, d, "this one"); err != nil && !c.resized(old, d) {
+		if err := c.sameScope(old, d, "this one"); err != nil && !c.resized(old, d) {
 			return err
 		}
 	}
@@ -493,7 +500,6 @@ func (c *command) propose(o options, supersede, why string, dispute bool) error 
 	if written.standing == "pending" {
 		fmt.Fprintf(c.stdout, "It waits for the person's yes. In your final message, show them its claim and ask once whether it holds. For yes: %[1]s memory mark confirm %[2]s --author NAME --reason TEXT; for no: %[1]s memory mark archive %[2]s --author NAME --reason TEXT\n", c.self, written.id)
 	}
-	c.join(written)
 	return nil
 }
 
@@ -504,7 +510,11 @@ func (c *command) mark(kind, id, by, author, why string) error {
 	} else if err := plain("--reason", why); err != nil {
 		return err
 	}
-	c.load(nil, io.Discard)
+	unlock, err := c.loadForWrite(nil)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	// A record can only be archived; an event is never a target.
 	target, err := c.ref(id)
 	if kind != "archive" || err == nil && target.folder == "events" {
@@ -549,21 +559,11 @@ func (c *command) sameScope(old, by *doc, named string) error {
 	return fmt.Errorf("%s is not of the topic and scope of %s, so it cannot supersede it. A conclusion of a narrower scope stands beside it; archive one that no longer holds", named, old.id)
 }
 
-// projectOf is d's project, one of this place's reading set counted as this place's project.
-func (c *command) projectOf(d *doc) string {
-	if p := d.str("project"); p == "" || c.project == "" || !c.holds(d) {
-		return p
-	}
-	return c.project
-}
-
-// scope is d's scope as a write compares it: its project as projectOf says, so a conclusion kept
-// under an older name of this place's project holds for the project, and its machine and GPU as
-// a query folds them, so one an older om spelled otherwise holds for the same ones.
+// Match stored project keys independently of the current location.
 func (c *command) scope(d *doc) string {
 	folded := *d
 	folded.val = maps.Clone(d.val)
-	folded.val["machine"], folded.val["gpu"], folded.val["project"] = readMachine(d.str("machine")), foldGPU(d.str("gpu")), c.projectOf(d)
+	folded.val["machine"], folded.val["gpu"], folded.val["project"] = readMachine(d.str("machine")), foldGPU(d.str("gpu")), foldProject(d.str("project"))
 	return folded.scope()
 }
 

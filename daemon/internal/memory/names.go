@@ -149,7 +149,7 @@ func (c *command) settle(d *doc, o options, old *doc) error {
 	case o.global:
 		d.set("project", nil)
 	case project == "" && old != nil && old.str("project") != "":
-		d.set("project", c.projectOf(old))
+		d.set("project", old.str("project"))
 	case project == "" || strings.EqualFold(project, c.project):
 		if p, err := c.here(o.english); err != nil {
 			problems = append(problems, err.Error())
@@ -161,6 +161,16 @@ func (c *command) settle(d *doc, o options, old *doc) error {
 			problems = append(problems, problem)
 		} else {
 			d.set("project", p)
+		}
+	}
+	if old != nil && len(problems) == 0 {
+		switch {
+		case o.global && old.str("project") != "":
+			return errors.New("a global item cannot replace project work")
+		case !o.global && old.str("project") == "":
+			return errors.New("to replace a global item, use --global")
+		case !strings.EqualFold(d.str("project"), old.str("project")):
+			return fmt.Errorf("project %s cannot replace work in %s; save a separate item", d.str("project"), old.str("project"))
 		}
 	}
 	if v := d.str("machine"); v != "" {

@@ -89,7 +89,9 @@ func TestMemoryExportZip(t *testing.T) {
 	decided := m.new(memDoc(memConclusion), "propose")
 	m.ok("", "mark", "archive", note, "--author", "alice", "--reason", "done")
 	older := m.new(memDoc(memNote), "record")
-	m.new(memDoc(memNote, `replaces: "`+older+`"`), "record", "--global") // of no project: so older, which would stand in the zip, is left out
+	// Older releases allowed a global record to replace a project's. The ZIP must
+	// still omit a record that would regain standing if exported by itself.
+	memPut(t, m.store, "global", "records", "NOTE-20261201T000000.000000Z-0000000b", "kind: \"note\"\ntitle: \"Next.\"\nreplaces: \""+older+"\"\n")
 	m.dir = filepath.Join(m.home, "train")
 	m.repo(m.dir, "https://github.com/alice/train.git")
 	train := m.new(memDoc(memNote, `project: "train"`), "record")
