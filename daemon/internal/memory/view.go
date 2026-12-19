@@ -168,6 +168,7 @@ type shelf struct {
 	store   *store
 	said    string // what the read said on standard error, a line for each file or folder it skipped
 	domains []string
+	labels  labels
 	byID    map[string]*doc
 	folders map[string][]*doc // each domain/folder's files, newest first
 	lower   map[*doc]string   // each file's text in lower case, for search
@@ -268,7 +269,7 @@ func newShelf(root string) shelf {
 	var warn strings.Builder
 	s := load(root, func(string) bool { return true }, &warn)
 	s.attachSources(true)
-	v := shelf{store: s, said: warn.String(), domains: s.domains, byID: s.byID, folders: map[string][]*doc{}, lower: map[*doc]string{}, back: map[string][]link{}}
+	v := shelf{store: s, labels: s.labels(nil), said: warn.String(), domains: s.domains, byID: s.byID, folders: map[string][]*doc{}, lower: map[*doc]string{}, back: map[string][]link{}}
 	docs := slices.DeleteFunc(slices.Clone(s.docs), func(d *doc) bool { return d.bare })
 	slices.SortFunc(docs, func(a, b *doc) int { return strings.Compare(b.stamp(), a.stamp()) })
 	v.all, v.isKey = docs, map[string]bool{"kind": true, "status": true, "folder": true, "id": true, "contributor": true, "from": true}

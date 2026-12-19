@@ -40,7 +40,7 @@ func TestMemoryGroups(t *testing.T) {
 			t.Errorf("unexpected group suggestion: %q", out)
 		}
 	}
-	unrelated := m.ok("", "brief")
+	unrelated := m.ok("", "brief", "--for", "project:kernel-opt")
 	// The person's yes: three memberships, of one change.
 	out := m.ok("", "group", "acme", "acme", "acme-cloud", "acme-desktop")
 	token := memChange(out)
@@ -56,28 +56,25 @@ func TestMemoryGroups(t *testing.T) {
 	if len(members) != 3 || members[0][4] != "acme is in group acme." {
 		t.Errorf("the memberships: %v", members)
 	}
-	// Members are data. Another project receives no part of this group.
-	m.in("kernel-opt")
-	if m.ok("", "brief") != unrelated {
-		t.Fatal("group leaked")
-	}
-	m.in("acme-desktop")
-	brief := m.ok("", "brief")
+	// Members are data. Neither the common context nor another project gets them.
+	brief := m.ok("", "brief", "--for", "project:acme-desktop")
 	cloud := memIDs(m.ok("", "query", "knowledge", "project=acme-cloud", "topic=b,b2"))
 	want := slices.Concat([]string{cloud[1], cloud[0]}, memIDs(m.ok("", "query", "knowledge", "project=acme", "topic=a")))
 	_, data, ok := strings.Cut(brief, memFound)
-	if !ok || !strings.Contains(brief, "project acme-desktop (group acme, with acme, acme-cloud)") || !strings.Contains(brief, memDecided) || !slices.Equal(memIDs(strings.TrimSuffix(data, memLast)), want) {
+	if !ok || !strings.HasPrefix(brief, "om memory: project acme-desktop (group acme, with acme, acme-cloud).\n"+memDecided+"- c: ") || !slices.Equal(memIDs(data), want) {
 		t.Fatal(brief)
 	}
+	if strings.Contains(m.ok("", "brief"), "acme") || m.ok("", "brief", "--for", "project:kernel-opt") != unrelated {
+		t.Fatal("group leaked")
+	}
 	m.conclude("acme-admin", "d")
-	if out := m.ok("", "brief"); strings.Contains(out, memFound) || strings.Contains(out, "group acme") {
+	if out := m.ok("", "brief", "--for", "project:acme-admin"); strings.Contains(out, memFound) || strings.Contains(out, "group acme") {
 		t.Fatal("joined by prefix", out)
 	}
 	m.conclude("no-project", "private")
 	m.refused("no-project cannot join a group", "", "group", "acme", "kernel-opt", "no-project")
 	memPut(t, m.store, "no-project", "knowledge", "K-20260101T000000.000000Z-0000000f", "topic: \"group\"\nclaim: \"Old\"\nproject: \"no-project\"\nbasis: \"user_stated\"\ngroups: [\"acme\"]\n")
-	m.in("acme-desktop")
-	if out := m.ok("", "brief"); out != brief {
+	if out := m.ok("", "brief", "--for", "project:acme-desktop"); out != brief {
 		t.Fatal("old no-project membership leaked", out)
 	}
 	m.refused("no-project cannot join a group", "", "group", "acme", "kernel-opt", "no-project")
@@ -373,7 +370,7 @@ func TestMemoryGroupMemberCase(t *testing.T) {
 	memPut(t, m.store, "coding", "knowledge", older, "topic: \"c\"\nclaim: \"Older.\"\nbasis: \"user_stated\"\nproject: \"Acme-Cloud\"\n")
 	m.ok("", "group", "acme", "acme", "acme-cloud")
 	m.in("acme")
-	brief := m.ok("", "brief")
+	brief := m.ok("", "brief", "--for", "project:acme")
 	var ids []string
 	for _, line := range memLines(brief)[1:] {
 		ids = append(ids, line[0])

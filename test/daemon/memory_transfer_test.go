@@ -83,6 +83,7 @@ func memOf(stored map[string]string, ids ...string) map[string]string {
 func TestMemoryExportZip(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
+	m.use("inference")
 	inference := m.dir
 	exp := m.new(memDoc(memExperiment, `project: "inference"`), "record")
 	note := m.new(memDoc(memNote), "record")
@@ -155,6 +156,7 @@ func TestMemoryExportZip(t *testing.T) {
 func TestMemoryImportZip(t *testing.T) {
 	t.Parallel()
 	a := memHome(t)
+	a.use("inference")
 	confirm := func(id string) { a.ok("", "mark", "confirm", id, "--author", "alice", "--reason", "checked") }
 	exp := a.new(memDoc(memExperiment, `project: "inference"`), "record")
 	note := a.new(memDoc(memNote), "record")
@@ -237,7 +239,7 @@ func TestMemoryImportZip(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(b.home, ".openmachine", "memory-received")); err == nil {
 		t.Errorf("import kept what it wrote as received")
 	}
-	if brief := b.ok("", "brief"); strings.Contains(brief, "The sharer") || strings.Contains(brief, memDecided) {
+	if brief := b.ok("", "brief", "--for", "project:inference"); strings.Contains(brief, "The sharer") || strings.Contains(brief, memDecided) {
 		t.Errorf("brief after an import:\n%s", brief)
 	}
 	if got, all := memIDs(b.ok("", "query", "records")), memIDs(b.ok("", "query", "records", "--history")); !slices.Equal(got, []string{exp}) || !slices.Contains(all, note) {
@@ -374,7 +376,7 @@ func TestMemorySharing(t *testing.T) {
 	lease["devices"] = []any{map[string]string{"device_id": "dev_a", "alias": "mac-1", "name": "Mac"}, map[string]any{"device_id": "dev_b", "team": map[string]string{"slug": "org"}}}
 	p.write(lease)
 	p.applied(t, "r1")
-	waitFor(t, 5*time.Second, "personal device name", func() bool { return strings.Contains(a.ok("", "brief"), "on mac-1.") })
+	waitFor(t, 5*time.Second, "personal device name", func() bool { return strings.Contains(a.ok("", "brief"), "this computer mac-1.") })
 	first := a.new(memDoc(memNote, `project: "inference"`), "record")
 	outsider := "NOTE-20261201T100000.000000Z-0000000f"
 	memPut(t, a.store, "inference", "records", outsider, "kind: \"note\"\nproject: \"inference\"\ntitle: \"On a team\"\nom_tool: \"codex\"\nom_machine_id: \"dev_b\"\n")
@@ -431,6 +433,7 @@ func TestMemorySharing(t *testing.T) {
 func TestMemoryImportPreview(t *testing.T) {
 	t.Parallel()
 	a, b := memHome(t), memHome(t)
+	a.use("inference")
 	exp := a.new(memDoc(memExperiment, `project: "inference"`), "record")
 	k := a.new(memDoc(memConclusion, `basis: "experiment"`, `evidence: ["`+exp+`"]`), "propose")
 	note := a.new(memDoc(memNote), "record")
@@ -508,5 +511,39 @@ func TestMemoryRedactedOriginal(t *testing.T) {
 	c.ok("", "import", other)
 	if out := c.ok("", "import", z); !strings.Contains(out, "imported 1 file") {
 		t.Fatal(out)
+	}
+}
+
+// Names travel with notes. Absolute paths and binding state stay on the
+// originating machine, even for an archived project and a repeated import.
+func TestMemoryProjectTransfer(t *testing.T) {
+	t.Parallel()
+	a, b := memHome(t), memHome(t)
+	a.strict, b.strict = true, true
+	key := strings.TrimSpace(a.ok("", "project", "create", "Paper notes", "."))
+	id := a.new(memDoc(memNote), "record", "--for", "project:Paper notes")
+	private := a.new(memDoc(memNote, `title: "PRIVATE_MARKER"`), "record", "--for", "none")
+	a.ok("", "mark", "archive", id, "--author", "person", "--reason", "done")
+	z := filepath.Join(a.home, "share.zip")
+	a.ok("", "export", "Paper notes", "--to", z)
+	for name, data := range memUnzip(t, z) {
+		for _, bad := range []string{private, "PRIVATE_MARKER", a.home, ".projects.json", "--binding"} {
+			if strings.Contains(name+data, bad) {
+				t.Fatalf("%s contained %s", name, bad)
+			}
+		}
+	}
+	for range 2 {
+		b.ok("", "import", z, "Paper notes")
+	}
+	if got := b.ok("", "query", "records", "project=Paper notes", "--history"); strings.Count(got, id) != 1 || !strings.Contains(got, "archived") {
+		t.Fatal(got)
+	}
+	if p, _ := b.selection("here"); p != "" {
+		t.Fatal("import linked local directory", p)
+	}
+	b.ok("", "project", "link", key, ".")
+	if p, _ := b.selection("here"); p != key {
+		t.Fatal("could not reuse imported key", p)
 	}
 }

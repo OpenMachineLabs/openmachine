@@ -134,6 +134,16 @@ func (c *command) groups(history bool) error {
 		return nil
 	}
 	projects := c.projects()
+	names, err := c.projectLabels()
+	if err != nil {
+		return err
+	}
+	for key := range names {
+		if !slices.ContainsFunc(projects, func(p string) bool { return strings.EqualFold(p, key) }) {
+			projects = append(projects, key)
+		}
+	}
+	slices.SortFunc(projects, byName)
 	if len(projects) == 0 {
 		fmt.Fprintln(c.stdout, "om memory groups: no projects yet.")
 		return nil
@@ -158,6 +168,11 @@ func (c *command) groups(history bool) error {
 	}
 	if many {
 		fmt.Fprintln(c.stdout, "+ in more than one group")
+	}
+	for _, key := range projects {
+		if name := names[key]; name != "" && name != key {
+			fmt.Fprintf(c.stdout, "%s  %s\n", key, name)
+		}
 	}
 	return nil
 }
@@ -270,9 +285,19 @@ func (c *command) group(name string, projects []string, also bool, newNames []st
 		}
 	}
 	stored := c.projects()
+	keys, err := c.projectLabels()
+	if err != nil {
+		return err
+	}
+	if err := keys.canonicalize(projects); err != nil {
+		return err
+	}
 	var changes []change
 	for _, p := range projects {
 		i := slices.IndexFunc(stored, func(s string) bool { return strings.EqualFold(s, p) })
+		if i < 0 && keys[p] != "" {
+			return fmt.Errorf("project %s has no notes to group yet", p)
+		}
 		if i < 0 {
 			return fmt.Errorf("%s is not a project here%s; %s memory groups lists them", p, nearest(p, stored), c.self)
 		}

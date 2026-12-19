@@ -567,7 +567,7 @@ func TestMemoryViewSearchBoxAndSince(t *testing.T) {
 	put("alpha", "records", "NOTE", now.Add(-96*time.Hour), "kind: \"note\"\nauthor: \"claude\"\nproject: \"alpha\"\ntitle: \"Older alpha note\"\n")
 	// An archived conclusion so the search box notes hidden old files.
 	m.in("beta")
-	old := m.new(memDoc(memConclusion, `topic: "old-topic"`), "propose")
+	old := m.new(memDoc(memConclusion, `topic: "old-topic"`), "propose", "--for", "project:beta")
 	m.new("", "mark", "archive", old, "--author", "a", "--reason", "r")
 
 	v := memView(t, m, 110, 18)
@@ -683,5 +683,21 @@ func TestMemoryViewSinceExpires(t *testing.T) {
 	v.screen("!search “")
 	if code := v.quit(); code != 0 {
 		t.Errorf("om memory view: exit %d, %q", code, v.errs.String())
+	}
+}
+
+func TestMemoryViewProjectLabel(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	m.strict = true
+	key := strings.TrimSpace(m.ok("", "project", "create", "Paper notes", "."))
+	old := m.new(memDoc(memNote), "record", "--for", "project:"+key)
+	m.new(memDoc(memNote, `replaces: "`+old+`"`), "record")
+	v := memView(t, m, 110, 20)
+	v.screen("▸ Paper notes", "!"+key)
+	v.send("h")
+	v.screen("▸ Paper notes", "old shown", "!"+key)
+	if code := v.quit(); code != 0 {
+		t.Fatal(code)
 	}
 }

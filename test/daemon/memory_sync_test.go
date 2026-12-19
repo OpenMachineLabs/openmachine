@@ -241,6 +241,7 @@ func (m *skMachine) mem() *mem {
 	if !m.exists("work/.git/HEAD") {
 		s.repo(s.dir, "https://github.com/alice/app.git")
 	}
+	s.use("app")
 	return s
 }
 

@@ -251,7 +251,7 @@ func (v *viewer) drawList(s *screen, w int) {
 		}
 		if r.doc == nil {
 			arrow := map[bool]string{true: "▾ ", false: "▸ "}[v.isOpen(r.key)]
-			name, style := r.key, bold+fg(253)
+			name, style := v.labels.display(r.key), bold+fg(253)
 			if r.key == groupsKey {
 				arrow, name, style = "◆ ", "Groups", bold+fg(110)
 			} else if r.depth > 0 {
@@ -464,7 +464,7 @@ func (v *viewer) folder(t *text, r row, w int) {
 		v.groups(t, w)
 		return
 	}
-	t.add(nil, []span{{strings.ReplaceAll(r.key, "/", " › "), bold + fg(255)}}, []span{{inUseOf(r.use, r.all), fg(246)}})
+	t.add(nil, []span{{strings.ReplaceAll(v.labels.display(r.key), "/", " › "), bold + fg(255)}}, []span{{inUseOf(r.use, r.all), fg(246)}})
 	if r.depth == 0 && len(v.in) > 0 && r.key != "global" {
 		m := v.member[r.key]
 		if len(groupsIn(m)) == 0 {
@@ -508,14 +508,19 @@ func (v *viewer) groups(t *text, w int) {
 		}
 		line, n := []span{{fmt.Sprintf("%-*s", width, row[0]), style}}, width
 		for i, p := range row[1:] {
-			if i > 0 && n+1+cells(p) > w {
+			key, many := strings.CutSuffix(p, "+")
+			name := v.labels.display(key)
+			widthName := cells(name)
+			if many {
+				widthName++
+			}
+			if i > 0 && n+1+widthName > w {
 				t.add(nil, line)
 				line, n = []span{{strings.Repeat(" ", width), ""}, {"", wrapped + " "}}, width
 			} else if i > 0 {
 				line, n = append(line, span{" ", ""}), n+1
 			}
-			name, many := strings.CutSuffix(p, "+")
-			line, n = append(line, span{name, fg(252)}), n+cells(p)
+			line, n = append(line, span{name, fg(252)}), n+widthName
 			if many {
 				line = append(line, span{"+", bold + fg(221)})
 			}

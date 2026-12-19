@@ -15,7 +15,6 @@ type filter struct {
 	key    string
 	values []string
 	fold   func(string) string
-	also   func(*doc) bool
 }
 
 // matches reports whether d passes every filter: a string as itself, a list when an
@@ -37,7 +36,7 @@ func (d *doc) matches(filters []filter) bool {
 			have = []string{d.domain}
 		case f.key == "standing":
 			have = []string{d.standing}
-		case f.also != nil && f.also(d), d.folder == "knowledge" && slices.Contains(scopeKeys, f.key) && d.str(f.key) == "":
+		case d.folder == "knowledge" && slices.Contains(scopeKeys, f.key) && d.str(f.key) == "":
 			continue
 		case len(have) == 0:
 			have = []string{""}
@@ -164,8 +163,7 @@ func (c *command) query(folder string, filters []filter, text string, history bo
 }
 
 // fold has each filter compare values as their key's are spelled: a machine, a GPU or a project
-// in any of its spellings, and this place's project as every file of it. A value that is none
-// of the store's, but near one, is refused, naming that one.
+// in any of its spellings. A close miss reports the stored name.
 func (c *command) fold(filters []filter) error {
 	for i := range filters {
 		f := &filters[i]
@@ -177,14 +175,19 @@ func (c *command) fold(filters []filter) error {
 			f.fold, near = foldGPU, func(a, b string) bool { return loose(a) == loose(b) && (bracket(a) == "" || bracket(a) == bracket(b)) }
 		case "project":
 			f.fold, near = foldProject, nearProject
+			names, err := c.projectLabels()
+			if err != nil {
+				return err
+			}
+			if err := names.canonicalize(f.values); err != nil {
+				return err
+			}
 		case "contributor", "from":
 			f.fold = strings.ToLower
 		}
 		stored := c.stored(keys...)
 		for j, v := range f.values {
-			if f.key == "project" && c.ours(v, true) {
-				f.also = c.holds
-			} else if v != "" && !slices.ContainsFunc(stored, func(s string) bool { return f.fold(s) == f.fold(v) }) {
+			if v != "" && !slices.ContainsFunc(stored, func(s string) bool { return f.fold(s) == f.fold(v) }) {
 				if k := slices.IndexFunc(stored, func(s string) bool { return near(f.fold(v), f.fold(s)) }); k >= 0 {
 					return fmt.Errorf("%s %q is written %q here: query %s=%s", f.key, v, stored[k], f.key, word(stored[k]))
 				}

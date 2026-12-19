@@ -17,7 +17,7 @@ const noFollow = syscall.O_NOFOLLOW | syscall.O_NONBLOCK
 // stops are the signals from outside that end om memory view.
 var stops = []os.Signal{os.Interrupt, syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGTERM}
 
-var macTemp = regexp.MustCompile(`^/private/var/folders/[^/]+/[^/]+/T(/|$)`)
+var macTemp = regexp.MustCompile(`(?i)^/private/var/folders/[^/]+/[^/]+/T(/|$)`)
 
 // lockRoot takes the lock of the store's folder root, a flock of the folder itself, held
 // until the file it returns is closed.

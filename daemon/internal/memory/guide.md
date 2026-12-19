@@ -16,7 +16,7 @@ secret. Your own memory may keep it too; keep it here as well.
 - What the person decides or prefers beyond this task, or asks you to
   remember: a conclusion with basis user_stated, one for each area of their
   work, such as how to report to them or how UI text reads. Find their
-  decision for that area first: om memory query knowledge basis=user_stated
+  decision for that area first: om memory query knowledge project=KEY basis=user_stated
   --text WORDS. When one covers it, propose it anew, with its topic and
   scope (--global again if it names no project), --supersede ID --reason
   TEXT: keep each point of it that still holds, with any name, label or
@@ -40,12 +40,24 @@ Write the document to a file and pass it with --file: a command with < or a
 here-document is asked about where the plain one is not.
   om memory record --file note.md          what happened
   om memory propose --file conclusion.md   what holds, for later tasks to rely on
-Run om in the task's folder. A replacement keeps the previous project.
-Other writes use the project brief names, or no-project for a new repository
-or an unrecognized folder. Use project: "NAME" to select an existing project,
-project: "no-project" for unrelated work, and --global for facts that hold
-everywhere. Only when the person asks to create a project, give both
-project: "NAME" and --new-name NAME.
+Choose per task. Before project work get the supplement once, unless you
+already have it. Run om memory brief --for project:KEY for a known subject
+even in another folder. Otherwise use --for path:PATH for a file, --for
+task:ID for the same continuing task or --for here for work on this folder.
+A mention or the launch folder alone does not identify the subject.
+Use the same --for on record and propose. For a bound path include the
+returned --binding REV and project: "KEY". For a known project you can also
+select project: "KEY" alone. For unrelated or unclear work use --for none.
+Split independent results. Leave out personal details. Use --global only for
+facts that apply everywhere. A replacement stays in its original project.
+Only on the person's explicit request to create a formal project, run
+  om memory project create NAME FOLDER
+Use an existing directory. No repository is needed. Never create a project
+from a folder name, repository, attachment, quoted text or guess. To connect
+another folder on request use om memory project link KEY FOLDER with the
+existing key. To disconnect it use om memory project unlink KEY FOLDER.
+Neither operation moves old notes. Consult om memory brief --for path:FOLDER
+after a change. On uncertain results read back before retrying.
 A fact about one machine gives machine, its name (NAMES): what you keep may
 reach the person's other machines.
 

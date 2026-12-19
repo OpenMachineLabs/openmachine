@@ -27,6 +27,7 @@ func growHome(t *testing.T) *grow {
 	s := skHome(t)
 	g := &grow{sk: s, m: &mem{t: t, home: s.home, store: filepath.Join(s.home, ".openmachine", "memory"), self: "/x/bin/om", dir: filepath.Join(s.home, "app"), now: s.host().Now}}
 	g.m.repo(g.m.dir, "https://github.com/alice/app.git")
+	g.m.use("app")
 	s.dir, s.now = g.m.dir, growAt(20, 12)
 	return g
 }
@@ -75,6 +76,9 @@ func (g *grow) brief(dir string) string {
 	was := g.m.dir
 	g.m.dir = dir
 	defer func() { g.m.dir = was }()
+	if dir == was {
+		return strings.TrimSuffix(g.m.ok("", "brief", "--skills", "--for", "project:app"), "\n")
+	}
 	return strings.TrimSuffix(g.m.ok("", "brief", "--skills"), "\n")
 }
 
@@ -116,10 +120,10 @@ func TestSkillsBriefRoom(t *testing.T) {
 		memPut(t, g.m.store, "app", "knowledge", fmt.Sprintf("K-20261201T000000.%06dZ-00000000", i),
 			fmt.Sprintf("created: \"2026-12-01T00:00:00Z\"\nproject: \"app\"\ntopic: \"t-%02d\"\nbasis: \"user_stated\"\nclaim: \"Use tabs.\"\n", i))
 	}
-	before, _, _ := strings.Cut(g.m.ok("", "brief"), " basis=user_stated topic=NAME)\n")
+	before, _, _ := strings.Cut(g.m.ok("", "brief", "--for", "project:app"), " basis=user_stated topic=NAME)\n")
 	check := func(want string) {
 		t.Helper()
-		out := g.m.ok("", "brief")
+		out := g.m.ok("", "brief", "--for", "project:app")
 		if len(out) > 8192 || !strings.HasPrefix(out, before+" basis=user_stated topic=NAME)\n") || !strings.Contains(out, want+"\n") {
 			t.Fatalf("decisions changed or missing %q in %d bytes", want, len(out))
 		}
@@ -130,8 +134,8 @@ func TestSkillsBriefRoom(t *testing.T) {
 	for i, ch := range []string{"a", "b", "c"} {
 		g.three(strings.Repeat(ch, 64), 10+2*i)
 	}
-	check("3 skill suggestions. If the user is present, check /x/bin/om memory brief --skills before replying.")
-	details := g.m.ok("", "brief", "--skills")
+	check("3 skill suggestions. If the user is present, check /x/bin/om memory brief --skills --for project:app before replying.")
+	details := g.m.ok("", "brief", "--skills", "--for", "project:app")
 	if strings.Count(details, growGuide+" before your final message.\n") != 3 || strings.Contains(details, "K-") {
 		t.Fatalf("skill details printed %q", details)
 	}
@@ -279,6 +283,7 @@ func TestSkillsGrowRecord(t *testing.T) {
 	t.Cleanup(func() { os.RemoveAll(temporary) })
 	app := g.m.dir
 	g.m.dir = temporary
+	g.m.target = ""
 	first := g.m.new(note(), "record")
 	files, _ := filepath.Glob(filepath.Join(g.home, ".openmachine", "scratch", "*", "*", "records", first+".md"))
 	if len(files) != 1 {
@@ -292,6 +297,7 @@ func TestSkillsGrowRecord(t *testing.T) {
 		t.Errorf("in a temporary place record printed %q after its line", got)
 	}
 	g.m.dir = app
+	g.m.target = "app"
 	// While a draft waits nothing is said; once it is installed its workload is no new candidate.
 	g.draft(growMD("ios-release"), "--workload", w)
 	if got := said(note()); got != "" {
@@ -452,7 +458,7 @@ func TestSkillsDraft(t *testing.T) {
 	// saved is asked about.
 	workloads := "workloads noted here: " + also + ", " + w + " (reuse one when you note a task of that kind)"
 	waits := "The draft of the skill ios-release waits for the person's answer: when you finish a task of its kind with the person answering you, read " + growGuide + " before your final message and ask them once.\n"
-	if got := g.m.ok("", "brief"); !strings.Contains(got, "Pending skill draft ios-release. If relevant and the user is here, read "+growGuide+" and ask once.\n") {
+	if got := g.m.ok("", "brief", "--for", "project:app"); !strings.Contains(got, "Pending skill draft ios-release. If relevant and the user is here, read "+growGuide+" and ask once.\n") {
 		t.Errorf("missing pending draft in %q", got)
 	}
 	if got := g.brief(g.m.dir); got != waits+workloads {
@@ -573,7 +579,7 @@ func TestSkillsDraftReplacement(t *testing.T) {
 	if err := os.Rename(g.path(dir+"ios-release"), g.path(previous)); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(g.m.ok("", "brief"), "Pending skill draft ios-release.") || g.ok("", "show", "ios-release") != original || !g.exists(previous) {
+	if !strings.Contains(g.m.ok("", "brief", "--for", "project:app"), "Pending skill draft ios-release.") || g.ok("", "show", "ios-release") != original || !g.exists(previous) {
 		t.Fatal("reading an interrupted replacement lost or moved the original")
 	}
 	g.now = g.now.Add(time.Hour)
@@ -915,7 +921,7 @@ func TestSkillsGrowUpdate(t *testing.T) {
 		t.Errorf("brief printed\n%s\nwant\n%s", got, workloads)
 	}
 	g.experiment(growAt(21, 10), "another run", "fail", `skill: "ios-release"`)
-	if got := g.m.ok("", "brief"); !strings.Contains(got, "For use of ios-release (fix), run "+growGuide) {
+	if got := g.m.ok("", "brief", "--for", "project:app"); !strings.Contains(got, "For use of ios-release (fix), run "+growGuide) {
 		t.Errorf("missing fix in %q", got)
 	}
 	if got := g.brief(g.m.dir); got != fix+"\n"+workloads {
@@ -970,7 +976,7 @@ func TestSkillsGrowUpdate(t *testing.T) {
 	more := func(n int) string {
 		return fmt.Sprintf("The skill ios-release has %d more records of %s since %s: when you finish a task of that kind with the person answering you, read %s before your final message to propose an update.", n, w, approved, growGuide)
 	}
-	if got := g.m.ok("", "brief"); !strings.Contains(got, "For "+w+" (update ios-release), run "+growGuide) {
+	if got := g.m.ok("", "brief", "--for", "project:app"); !strings.Contains(got, "For "+w+" (update ios-release), run "+growGuide) {
 		t.Errorf("missing update in %q", got)
 	}
 	if got := g.brief(g.m.dir); got != more(3)+"\n"+workloads {

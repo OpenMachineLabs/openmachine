@@ -27,8 +27,15 @@ var exportText string
 // on stderr, and any that would stand otherwise in the zip than here. It writes nothing when it
 // fails.
 func (c *command) exportTo(projects []string, to, nickname string) error {
-	projects = unique(projects)
 	c.load(nil, io.Discard)
+	keys, err := c.projectLabels()
+	if err != nil {
+		return err
+	}
+	if err := keys.canonicalize(projects); err != nil {
+		return err
+	}
+	projects = unique(projects)
 	l := &Listing{root: c.root}
 	l.list()
 	// project is the index in projects of d's project or, for an event, of its file's; -1 for none.
@@ -220,6 +227,9 @@ func (c *command) importFrom(file string, projects []string, preview bool, pick 
 			}
 		}
 		slices.Sort(projects)
+	}
+	if err := zipped.labels(nil).canonicalize(projects); err != nil {
+		return err
 	}
 	if projects = unique(projects); len(projects) == 0 {
 		return fmt.Errorf("no memory of a project in %s", oneLine(file))

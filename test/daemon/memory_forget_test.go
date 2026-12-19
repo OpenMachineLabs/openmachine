@@ -52,6 +52,7 @@ func (m *mem) path(id string) string {
 func TestMemoryForget(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
+	m.use("inference")
 	note := m.new(strings.Replace(memDoc(memNote, `project: "inference"`), "The body.", "The cluster is moonbeam-4471.", 1), "record")
 	cited := m.new(memDoc(memConclusion, `evidence: ["`+note+`"]`), "propose")
 	mention := m.new(strings.Replace(memDoc(memNote), "The body.", "As "+note+" says.", 1), "record")
@@ -193,6 +194,7 @@ func TestMemoryForget(t *testing.T) {
 func TestMemoryForgetResume(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
+	m.use("inference")
 	// Stopped after its archive: no second one. Stopped before a write's own cleanup: its
 	// temporary name, another name of the text, goes too.
 	note := m.new(strings.Replace(memDoc(memNote), "The body.", "moonbeam-4471", 1), "record")
@@ -256,6 +258,7 @@ func TestMemoryForgetResume(t *testing.T) {
 func TestMemoryRestore(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
+	m.use("inference")
 	archive := func(id string) string { return m.new("", "mark", "archive", id, "--author", "person", "--reason", "r") }
 	restore := func(id, want string) string {
 		t.Helper()
