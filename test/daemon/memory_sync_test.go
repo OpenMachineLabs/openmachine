@@ -576,7 +576,7 @@ func TestMemorySyncSkipsHandWritten(t *testing.T) {
 	t.Parallel()
 	n := memNet(t, "dev_1", "dev_2")
 	a, b := n.machines[0], n.machines[1]
-	kept := a.mem().new(memDoc(memNote), "record")
+	kept := a.mem().new(memDoc(memNote, `project: "app"`), "record")
 	at := time.Now().Add(-time.Hour)
 	token := "gh" + "p_" + strings.Repeat("a1", 18)
 	a.write(".openmachine/memory/app/records/"+memNoteID(at, 1)+".md", memNoteText(memNoteID(at, 1), `title: "Set `+token+`"`))
@@ -744,7 +744,7 @@ func TestMemorySyncRemove(t *testing.T) {
 	a, b := n.machines[0], n.machines[1]
 	b.mem().new(memDoc(memNote, `title: "B's own"`), "record")
 	own := b.stored()
-	a.mem().new(memDoc(memNote, `title: "A's"`), "record")
+	a.mem().new(memDoc(memNote, `title: "A's"`, `project: "app"`), "record")
 	n.converge("both files on both", func() bool { return len(b.stored()) == 2 && n.alike(a, b) })
 	all := a.stored()
 	if got := b.mem().ok("", "sync", "off", "--remove"); got != "off\nremoved 1\n" {
@@ -852,7 +852,7 @@ func TestMemorySyncCommand(t *testing.T) {
 	if got := m.ok("", "sync"); got != "on\n" {
 		t.Errorf("sync on in a temporary folder left %q", got)
 	}
-	own := m.new(memDoc(memNote), "record")
+	own := m.new(memDoc(memNote, `project: "inference"`), "record")
 	export := func(dir, manifest string) (int, string, string) {
 		var out, errs bytes.Buffer
 		code := daemon.Memory("/x/bin/om", m.home, dir, []string{"export"}, m.now, strings.NewReader(manifest), &out, &errs)
@@ -1160,7 +1160,7 @@ func TestMemorySyncPartialChange(t *testing.T) {
 		b := n.machines[1]
 		b.mem().new(memDoc(memNote, `title: "local"`), "record")
 		own := b.stored()
-		id := n.a.mem().new(memDoc(memNote, `title: "peer"`), "record")
+		id := n.a.mem().new(memDoc(memNote, `title: "peer"`, `project: "app"`), "record")
 		n.converge("received", func() bool { return len(b.stored()) == 2 && n.alike(n.a, b) })
 		dir := b.path(".openmachine/memory/app/records")
 		if err := os.Chmod(dir, 0o500); err != nil {

@@ -225,54 +225,68 @@ func slug(s string, n int) string {
 	return s
 }
 
-// project is this place's project in a store: "" in a place of no project, and in one whose
-// name has no letter a-z or digit until a write gives it an English one.
+// project finds this place among projects already in the store. A repository or
+// path alone never starts a project. Prefer its current name to an older one.
 func (p *place) project(docs []*doc) string {
-	switch {
-	case p.none:
+	if p.none {
 		return ""
-	case p.coded != "":
-		project, first := "", ""
-		for _, d := range docs {
-			// An English name is its own slug, then the code.
-			name, ok := strings.CutSuffix(d.str("project"), "-"+p.coded)
-			if ok && name != "" && slug(name, len(name)) == name && (project == "" || d.stamp() < first) {
-				project, first = d.str("project"), d.stamp()
-			}
-		}
-		return project
-	case p.remote:
-		return p.name
 	}
-	return p.name + "-" + p.code
+	name := p.name
+	if !p.remote {
+		name += "-" + p.code
+	}
+	var first *doc
+	for _, d := range docs {
+		v := d.str("project")
+		if v == "" || d.folder == "events" || strings.EqualFold(v, noProject) {
+			continue
+		}
+		if p.coded == "" && strings.EqualFold(v, name) {
+			return v
+		}
+		_, newer := d.val["om_version"]
+		if p.alias(v, newer) && (first == nil || d.stamp() < first.stamp()) {
+			first = d
+		}
+	}
+	if first != nil {
+		return first.str("project")
+	}
+	return ""
 }
 
-// ours reports whether a project's value names this place: its project, the name an older om
-// gave it, unless newer, or a name that ends in one of its codes.
-func (c *command) ours(v string, newer bool) bool {
+// alias recognizes an older om's repository folder name and the codes for
+// this path or an English name shared by clones.
+func (p *place) alias(v string, newer bool) bool {
 	lower := strings.ToLower(v)
-	return v != "" && !c.place.none && (strings.EqualFold(v, c.project) || !newer && strings.EqualFold(v, c.place.legacy) ||
-		strings.HasSuffix(lower, "-"+c.place.code) || c.place.coded != "" && strings.HasSuffix(lower, "-"+c.place.coded))
+	return !newer && strings.EqualFold(v, p.legacy) ||
+		strings.HasSuffix(lower, "-"+p.code) || p.coded != "" && strings.HasSuffix(lower, "-"+p.coded)
 }
 
-// holds reports whether d is in this place's reading set: in a project, a file of it, wherever
-// it lies; in a place of no project, one that names none.
+func (c *command) ours(v string, newer bool) bool {
+	return c.project != "" && v != "" && !strings.EqualFold(v, noProject) &&
+		(strings.EqualFold(v, c.project) || c.place.alias(v, newer))
+}
+
+// holds reports whether d is in this place's reading set. Without a known
+// project only global memory applies. The shared no-project is query-only.
 func (c *command) holds(d *doc) bool {
-	if c.place.none {
+	if c.project == "" {
 		return d.str("project") == ""
 	}
 	_, newer := d.val["om_version"]
-	return c.ours(d.str("project"), newer)
+	// An incoming document has no ID or om_version yet. It uses today's names.
+	return c.ours(d.str("project"), newer || d.id == "")
 }
 
-// here is this place's project for a write. In a place whose name has no letter a-z or digit,
-// the first write names it in English.
+// here defaults to no-project. Only an explicit --english can give a
+// previously unnamed non-Latin place a project of its own.
 func (c *command) here(name string) (string, error) {
 	switch {
 	case c.project != "":
 		return c.project, nil
-	case name == "":
-		return "", fmt.Errorf("this folder's name %s has no letter a-z or digit. Run again with --english NAME: what it means, in lower-case English words joined by -, such as field-notes. It names this project from now on", c.place.name)
+	case name == "" || c.place.none || c.place.coded == "":
+		return noProject, nil
 	case !english.MatchString(name) || slug(name, 23) == "":
 		return "", errors.New("--english takes English words, such as field-notes")
 	}

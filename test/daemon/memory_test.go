@@ -64,7 +64,7 @@ func init() {
 }
 
 // A mem is one test's store, in a home of its own, which om memory is run on as self, in the
-// folder dir, at the time now: by default a repository whose project is inference. Unless
+// folder dir, at the time now: by default a clone of inference. Unless
 // strict, each write admits the GPU, machine and project its document names, as --new-name does.
 type mem struct {
 	t                      *testing.T
@@ -253,7 +253,7 @@ func TestMemoryRecord(t *testing.T) {
 	m := memHome(t)
 	store := m.store
 	body := "Why it was run.\n\n\ttabs, a --- line and no final newline:\n---\nend"
-	base := m.new(memDoc(memExperiment), "record")
+	base := m.new(memDoc(memExperiment, `project: "inference"`), "record")
 	doc := strings.Replace(memDoc(memExperiment, `change: "Decode in 8 processes"`, `value: 0.191`, `status: "adopted"`, `baseline: "`+base+`"`,
 		`commit: "0c5e0092"`, `memory_gb: 21.5`), "The body.\n", body, 1)
 	out := m.ok(doc, "record")
@@ -368,7 +368,7 @@ func TestMemoryRefusals(t *testing.T) {
 		t.Helper()
 		return m.new(memDoc(memExperiment, changes...), "record", "--domain", domain)
 	}
-	base := record("inference")
+	base := record("inference", `project: "inference"`)
 	unmeasured := record("inference", "value", `status: "failed"`)
 	note := m.new(memDoc(memNote), "record")
 	pending := m.new(memDoc(memConclusion, `topic: "waits"`, `basis: "inferred"`), "propose")
@@ -607,7 +607,7 @@ func TestMemoryStanding(t *testing.T) {
 			t.Errorf("standing %v, want %v", got, want)
 		}
 	}
-	first := propose("inference", nil)
+	first := propose("inference", nil, `project: "inference"`)
 	if out := m.ok("", "query", "knowledge"); out != first+"\tcurrent\tinference\tasr-batch-size gpu="+memGPU+" project=inference\tBatch 24 is the largest that fits; 32 runs out of memory.\n" {
 		t.Errorf("query knowledge printed %q", out)
 	}
@@ -699,7 +699,7 @@ func TestMemoryRetestAndEvidence(t *testing.T) {
 		t.Helper()
 		return m.new(memDoc(memExperiment, changes...), "record")
 	}
-	failed := record("value", `status: "failed"`, `change: "Batch 32"`, `software: ["torch 2.5.0"]`)
+	failed := record(`project: "inference"`, "value", `status: "failed"`, `change: "Batch 32"`, `software: ["torch 2.5.0"]`)
 	again := record("value", `status: "failed"`, `change: "Batch 32 again"`, `replaces: "`+failed+`"`, `software: ["torch 2.6.0"]`)
 	last := record(`change: "Batch 32, third time"`, `replaces: "`+again+`"`, `software: ["torch 2.7.0"]`)
 	if ids := memIDs(m.ok("", "query", "records")); !slices.Equal(ids, []string{last}) {
@@ -989,7 +989,7 @@ func TestMemoryScaleAndDomains(t *testing.T) {
 	store := m.store
 	// Records of training, inference and data work pass the same checks.
 	for _, changes := range [][]string{
-		{`workload: "training"`, `metric: "tokens_per_sec"`, `value: 3650`},
+		{`project: "inference"`, `workload: "training"`, `metric: "tokens_per_sec"`, `value: 3650`},
 		nil,
 		{`workload: "data_processing"`, `gpu: "none"`, `gpu_count: 0`, `direction: "lower"`, `metric: "wall_seconds"`},
 	} {
@@ -1072,10 +1072,12 @@ Write the document to a file and pass it with --file: a command with < or a
 here-document is asked about where the plain one is not.
   om memory record --file note.md          what happened
   om memory propose --file conclusion.md   what holds, for later tasks to rely on
-om fills in your tool, and the project of the folder it runs in: run it in the
-task's folder, wherever the file is. Write project: "NAME" only to keep it for
-another project, project: "no-project" for work of no project, such as a
-personal errand, and run with --global for what holds in every project.
+Run om in the task's folder. A replacement keeps the previous project.
+Other writes use the project brief names, or no-project for a new repository
+or an unrecognized folder. Use project: "NAME" to select an existing project,
+project: "no-project" for unrelated work, and --global for facts that hold
+everywhere. Only when the person asks to create a project, give both
+project: "NAME" and --new-name NAME.
 A fact about one machine gives machine, its name (NAMES): what you keep may
 reach the person's other machines.
 
@@ -1146,7 +1148,7 @@ om keeps one spelling for each name, and says which when yours differs:
   from system_profiler SPHardwareDataType SPDisplaysDataType. om stores it as
   NAME [SIZE] and takes that spelling from then on. gpu_count is how many the
   job used; for GPUs of two kinds, one line each, joined with " + ".
-- a project: the name brief prints there.
+- a project: use om memory groups to list existing names.
 
 CHANGING WHAT HOLDS
 Files are never edited but by forget; a change is a new file. Change only
@@ -1433,7 +1435,7 @@ func TestMemoryGuide(t *testing.T) {
 func TestMemoryDamagedAndLater(t *testing.T) {
 	m := memHome(t)
 	store := m.store
-	note := m.new(memDoc(memNote), "record")
+	note := m.new(memDoc(memNote, `project: "inference"`), "record")
 	current := m.new(memDoc(memConclusion), "propose")
 	archived := m.new(memDoc(memConclusion, `topic: "gone"`), "propose")
 	m.ok("", "mark", "archive", archived, "--author", "codex", "--reason", "r")
@@ -1630,7 +1632,7 @@ func TestMemoryBrief(t *testing.T) {
 
 	// With nothing kept: the first line and the last two, and no store is made.
 	m.dir = filepath.Join(inference, "src", "deep")
-	if out := m.ok("", "brief"); out != "om memory: nothing kept for project inference on mac-1.\n"+memLast {
+	if out := m.ok("", "brief"); out != "om memory: nothing kept for no project on mac-1.\n"+memLast {
 		t.Errorf("brief printed %q", out)
 	}
 	if _, err := os.Stat(filepath.Dir(m.store)); err == nil {
@@ -1640,7 +1642,7 @@ func TestMemoryBrief(t *testing.T) {
 	// Only what the person stated, and stands undisputed, is under the first head, to follow:
 	// what an agent concluded and what is in dispute are data. A head with no line is not printed.
 	plain := memHome(t)
-	stated := plain.new(memDoc(memConclusion, `topic: "x"`), "propose")
+	stated := plain.new(memDoc(memConclusion, `topic: "x"`, `project: "inference"`), "propose")
 	if out := plain.ok("", "brief"); out != "om memory: project inference, this computer mac-1.\n"+memDecided+plain.ok("", "query", "knowledge", "id="+stated)+memLast {
 		t.Errorf("with one decision brief printed\n%s", out)
 	}
@@ -1665,7 +1667,7 @@ func TestMemoryBrief(t *testing.T) {
 	}
 	none := []string{"--global"}
 	everywhere := propose(none, `topic: "a"`)
-	here := propose(nil, `topic: "b"`)
+	here := propose(nil, `topic: "b"`, `project: "inference"`)
 	propose(nil, `topic: "c"`, `project: "dungeon"`)
 	core := propose(nil, `topic: "c"`, `project: "core"`)
 	cloud := propose(nil, `topic: "c"`, `project: "cloud"`)
@@ -1784,7 +1786,7 @@ func TestMemoryBrief(t *testing.T) {
 	m.repo(spaced, "")
 	m.dir = spaced
 	project := "voice bench's-" + memCode(spaced)
-	m.new(memDoc(memNote), "record")
+	m.new(memDoc(memNote, `project: "`+project+`"`), "record")
 	m.ok("", "group", "bench", project, "core")
 	for i := range 20 {
 		propose(nil, fmt.Sprintf(`topic: "full-%02d"`, i), `task: "`+strings.Repeat("sweep-batch ", 75)+`"`)
@@ -2013,7 +2015,7 @@ func TestMemoryHook(t *testing.T) {
 	m.repo(m.dir, "")
 	start()
 	m.dir = home
-	m.new(memDoc(memConclusion), "propose")
+	m.new(memDoc(memConclusion, `project: "inference"`), "propose")
 	start()
 
 	// The line for each message names the om it was started as, as one shell word.
@@ -2033,7 +2035,7 @@ func TestMemoryHook(t *testing.T) {
 	repo := filepath.Join(m.home, "agy-repo")
 	m.repo(repo, "git@github.com:team/agy-repo.git")
 	m.dir = repo
-	m.new(memDoc(memConclusion), "propose")
+	m.new(memDoc(memConclusion, `project: "agy-repo"`), "propose")
 	_, wantRepo, _ := m.run("", "brief")
 	m.dir = m.home
 	_, wantNone, _ := m.run("", "brief")
@@ -2180,7 +2182,7 @@ func TestMemoryUsage(t *testing.T) {
 		t.Errorf("a command line om does not have made the store")
 	}
 	// record and propose take no --domain now, and one is accepted and ignored.
-	m.new(memDoc(memNote), "record")
+	m.new(memDoc(memNote, `project: "inference"`), "record")
 	m.new(memDoc(memNote), "record", "--domain", "_team")
 	if folders, _ := os.ReadDir(store); len(folders) != 1 || folders[0].Name() != "inference" {
 		t.Errorf("the store holds %v", folders)

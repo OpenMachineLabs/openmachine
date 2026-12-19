@@ -84,7 +84,7 @@ func TestMemoryExportZip(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
 	inference := m.dir
-	exp := m.new(memDoc(memExperiment), "record")
+	exp := m.new(memDoc(memExperiment, `project: "inference"`), "record")
 	note := m.new(memDoc(memNote), "record")
 	decided := m.new(memDoc(memConclusion), "propose")
 	m.ok("", "mark", "archive", note, "--author", "alice", "--reason", "done")
@@ -92,7 +92,7 @@ func TestMemoryExportZip(t *testing.T) {
 	m.new(memDoc(memNote, `replaces: "`+older+`"`), "record", "--global") // of no project: so older, which would stand in the zip, is left out
 	m.dir = filepath.Join(m.home, "train")
 	m.repo(m.dir, "https://github.com/alice/train.git")
-	train := m.new(memDoc(memNote), "record")
+	train := m.new(memDoc(memNote, `project: "train"`), "record")
 	m.ok("", "mark", "archive", train, "--author", "alice", "--reason", "done")
 	m.dir = inference
 	secret := "NOTE-20261201T000000.000000Z-0000000a"
@@ -154,7 +154,7 @@ func TestMemoryImportZip(t *testing.T) {
 	t.Parallel()
 	a := memHome(t)
 	confirm := func(id string) { a.ok("", "mark", "confirm", id, "--author", "alice", "--reason", "checked") }
-	exp := a.new(memDoc(memExperiment), "record")
+	exp := a.new(memDoc(memExperiment, `project: "inference"`), "record")
 	note := a.new(memDoc(memNote), "record")
 	a.ok("", "mark", "archive", note, "--author", "alice", "--reason", "done")
 	decided := a.new(memDoc(memConclusion, `claim: "The sharer decided this."`), "propose")
@@ -195,7 +195,7 @@ func TestMemoryImportZip(t *testing.T) {
 	inference := a.dir
 	a.dir = filepath.Join(a.home, "train")
 	a.repo(a.dir, "https://github.com/alice/train.git")
-	train := a.new(memDoc(memNote), "record")
+	train := a.new(memDoc(memNote, `project: "train"`), "record")
 	a.dir = inference
 	later := "EXP-20261201T000000.000000Z-0000000b"
 	memPut(t, a.store, "inference", "records", later, "kind: \"benchmark\"\nproject: \"inference\"\n")
@@ -260,7 +260,7 @@ func TestMemoryImportZip(t *testing.T) {
 
 	// Into a store that holds a conclusion of the topic and scope of two the sharer has in dispute.
 	h := memHome(t)
-	hers := h.new(memDoc(memConclusion, `topic: "asr-pair"`, `claim: "Her own view."`), "propose")
+	hers := h.new(memDoc(memConclusion, `project: "inference"`, `topic: "asr-pair"`, `claim: "Her own view."`), "propose")
 	if got := h.ok("", "import", zipped); got != printed(6, 0, 16, zipped) {
 		t.Errorf("an import beside her conclusion printed %q", got)
 	}
@@ -373,7 +373,7 @@ func TestMemorySharing(t *testing.T) {
 	p.write(lease)
 	p.applied(t, "r1")
 	waitFor(t, 5*time.Second, "personal device name", func() bool { return strings.Contains(a.ok("", "brief"), "on mac-1.") })
-	first := a.new(memDoc(memNote), "record")
+	first := a.new(memDoc(memNote, `project: "inference"`), "record")
 	outsider := "NOTE-20261201T100000.000000Z-0000000f"
 	memPut(t, a.store, "inference", "records", outsider, "kind: \"note\"\nproject: \"inference\"\ntitle: \"On a team\"\nom_tool: \"codex\"\nom_machine_id: \"dev_b\"\n")
 	dir := t.TempDir()
@@ -429,7 +429,7 @@ func TestMemorySharing(t *testing.T) {
 func TestMemoryImportPreview(t *testing.T) {
 	t.Parallel()
 	a, b := memHome(t), memHome(t)
-	exp := a.new(memDoc(memExperiment), "record")
+	exp := a.new(memDoc(memExperiment, `project: "inference"`), "record")
 	k := a.new(memDoc(memConclusion, `basis: "experiment"`, `evidence: ["`+exp+`"]`), "propose")
 	note := a.new(memDoc(memNote), "record")
 	dir := t.TempDir()
@@ -493,10 +493,10 @@ func testMemorySourceSync(t *testing.T, file, id string) {
 func TestMemoryRedactedOriginal(t *testing.T) {
 	t.Parallel()
 	a, b, c := memHome(t), memHome(t), memHome(t)
-	id := a.new(memDoc(memExperiment), "record")
+	id := a.new(memDoc(memExperiment, `project: "inference"`), "record")
 	z := filepath.Join(t.TempDir(), "original.zip")
 	a.ok("", "export", "inference", "--to", z)
-	b.new(memDoc(memExperiment, `source_record: "`+id+`"`, `source_created: `+a.stored(id, "created"), `contributor: "Robin"`), "record")
+	b.new(memDoc(memExperiment, `project: "inference"`, `source_record: "`+id+`"`, `source_created: `+a.stored(id, "created"), `contributor: "Robin"`), "record")
 	if out := b.ok("", "import", z); !strings.Contains(out, "conflict\t"+id+"\tlocal redacted copy") || !strings.Contains(out, "imported 0 files") {
 		t.Fatal(out)
 	}

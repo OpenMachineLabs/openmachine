@@ -25,7 +25,7 @@ func memStrict(t *testing.T, names string) *mem {
 	m := memHome(t)
 	m.strict = true
 	m.names(names)
-	m.new(memDoc(memExperiment), "record", "--new-name", memGPU)
+	m.new(memDoc(memExperiment, `project: "inference"`), "record", "--new-name", memGPU, "--new-name", "inference")
 	return m
 }
 
@@ -67,7 +67,7 @@ func TestMemoryThisComputer(t *testing.T) {
 		if c.names == "folder" {
 			os.Remove(filepath.Join(m.home, ".local", "state", "openmachine-om", "names.json"))
 		}
-		if got := m.ok("", "brief"); got != "om memory: nothing kept for project inference on "+c.want+".\n"+memLast {
+		if got := m.ok("", "brief"); got != "om memory: nothing kept for no project on "+c.want+".\n"+memLast {
 			t.Errorf("names %.40q: brief printed %q, want this computer %s", c.names, got, c.want)
 		}
 		// The name is unknown for writes too: no work on this computer can be named.
@@ -155,11 +155,11 @@ func TestMemoryProjectNames(t *testing.T) {
 	}
 	// --new-name naming this place's project names a project of the document.
 	m.new(memDoc(memNote, `project: "inference"`), "record", "--new-name", "inference")
-	m.refused(`project "In_ference" is written "inference" here: use that. If it is another project, run again with --new-name In_ference`, memDoc(memNote, `project: "In_ference"`), "record")
-	m.refused(`project "c-o-r-e" is written "core" here: use that. If it is another project, run again with --new-name c-o-r-e`, memDoc(memNote, `project: "c-o-r-e"`), "record")
-	m.refused(`project "foo" is new here. This place is inference; this store also names core. If the work belongs to another project, run again with --new-name foo`, memDoc(memNote, `project: "foo"`), "record")
+	m.refused(`project "In_ference" is written "inference" here: use that. Use --new-name In_ference only if the person requested a separate project`, memDoc(memNote, `project: "In_ference"`), "record")
+	m.refused(`project "c-o-r-e" is written "core" here: use that. Use --new-name c-o-r-e only if the person requested a separate project`, memDoc(memNote, `project: "c-o-r-e"`), "record")
+	m.refused(`project "foo" is new here. This place is inference; this store also names core. Use no-project or an existing project. Add --new-name foo only if the person asked to create it`, memDoc(memNote, `project: "foo"`), "record")
 	m.dir = m.home
-	m.refused(`project "foo" is new here. This place has no project; this store also names core, inference. If the work belongs to another project, run again with --new-name foo`, memDoc(memNote, `project: "foo"`), "record")
+	m.refused(`project "foo" is new here. This place has no project; this store also names core, inference. Use no-project or an existing project. Add --new-name foo only if the person asked to create it`, memDoc(memNote, `project: "foo"`), "record")
 	if got := m.stored(m.new(memDoc(memNote, `project: "foo"`), "record", "--new-name", "foo"), "project"); got != `"foo"` {
 		t.Errorf("a new project was written %s", got)
 	}
@@ -467,7 +467,7 @@ func TestMemoryNamesDaemon(t *testing.T) {
 		// It is the file om memory reads: this computer's team alias, and the hosts' aliases.
 		m := &mem{t: t, home: home, store: filepath.Join(home, ".openmachine", "memory"), self: "om", dir: filepath.Join(home, "inference"), now: time.Now, strict: true}
 		m.repo(m.dir, "")
-		if got := m.ok("", "brief"); !strings.HasPrefix(got, "om memory: nothing kept for project inference-") || !strings.HasSuffix(strings.SplitN(got, "\n", 2)[0], " on mac-1.acme.") {
+		if got := m.ok("", "brief"); !strings.HasPrefix(got, "om memory: nothing kept for no project on mac-1.acme.\n") {
 			t.Errorf("brief printed %q", got)
 		}
 		if got := m.stored(m.new(memDoc(memConclusion, `gpu: "none"`, `machine: "GPU-01.acme.om"`), "propose"), "machine"); got != `"gpu-01.acme"` {

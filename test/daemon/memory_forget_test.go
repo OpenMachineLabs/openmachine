@@ -52,7 +52,7 @@ func (m *mem) path(id string) string {
 func TestMemoryForget(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
-	note := m.new(strings.Replace(memDoc(memNote), "The body.", "The cluster is moonbeam-4471.", 1), "record")
+	note := m.new(strings.Replace(memDoc(memNote, `project: "inference"`), "The body.", "The cluster is moonbeam-4471.", 1), "record")
 	cited := m.new(memDoc(memConclusion, `evidence: ["`+note+`"]`), "propose")
 	mention := m.new(strings.Replace(memDoc(memNote), "The body.", "As "+note+" says.", 1), "record")
 	before := m.history()
@@ -265,7 +265,7 @@ func TestMemoryRestore(t *testing.T) {
 		}
 		return strings.Fields(out)[0]
 	}
-	record := m.new(memDoc(memNote), "record")
+	record := m.new(memDoc(memNote, `project: "inference"`), "record")
 	replaced := m.new(memDoc(memNote), "record")
 	m.new(memDoc(memNote, `replaces: "`+replaced+`"`), "record")
 	current := m.new(memDoc(memConclusion), "propose")

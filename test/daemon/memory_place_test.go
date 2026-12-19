@@ -125,6 +125,9 @@ func TestMemoryPlaceNames(t *testing.T) {
 	places[commented] = "repo"
 	for dir, want := range places {
 		m.dir = dir
+		if want != "" {
+			m.new(memDoc(memConclusion, `project: "`+want+`"`, `topic: "`+memCode(dir)+`"`), "propose")
+		}
 		if got := m.project(); got != want {
 			t.Errorf("in %s the project is %q, want %q", dir, got, want)
 		}
@@ -138,6 +141,14 @@ func TestMemoryPlaceNames(t *testing.T) {
 	}
 	if out := m.ok("", "brief"); !strings.Contains(out, "\tOlder.\n") || strings.Contains(out, "Newer.") {
 		t.Errorf("brief printed %q", out)
+	}
+	// An explicit project may share the clone's folder name. Only old files
+	// can use that name as an alias for the remote.
+	current := m.new(memDoc(memConclusion), "propose")
+	m.refused(current+` is a conclusion of project fish-speech, so this one cannot supersede it. To replace it, write yours with "project": "fish-speech"`,
+		memDoc(memConclusion, `project: "fish-speech-audit"`), "propose", "--supersede", current, "--reason", "r")
+	if out := m.ok("", "query", "knowledge", "project=fish-speech-audit", "--history"); strings.Contains(out, current) {
+		t.Errorf("the clone's name selected the remote's conclusion: %q", out)
 	}
 	// A credential in a remote is in no output or file.
 	m.dir = filepath.Join(home, "r", "n08")
@@ -161,13 +172,13 @@ func TestMemoryNoRemote(t *testing.T) {
 	m.repo(voicebench, "")
 	m.dir = voicebench
 	project := "voicebench-" + memCode(voicebench)
+	note := m.new(memDoc(memNote, `project: "`+project+`"`), "record")
 	if got := m.project(); got != project {
 		t.Errorf("without a remote the project is %q, want %q", got, project)
 	}
 	// An older om's note of the folder's name is read; this om's is another project's.
 	memPut(t, m.store, "coding", "records", "NOTE-20260101T000000.000000Z-00000001", "kind: \"note\"\ntitle: \"Older.\"\nproject: \"voicebench\"\n")
 	memPut(t, m.store, "coding", "records", "NOTE-20260101T000000.000000Z-00000002", "om_version: \"0.4.0\"\nkind: \"note\"\ntitle: \"Newer.\"\nproject: \"voicebench\"\n")
-	note := m.new(memDoc(memNote), "record")
 	if got := m.stored(note, "project"); got != `"`+project+`"` {
 		t.Errorf("a note was written in %s", got)
 	}
@@ -193,9 +204,9 @@ func TestMemoryNoRemote(t *testing.T) {
 	link := filepath.Join(m.home, "skyrim-data")
 	os.Symlink(skyrim, link)
 	m.dir = skyrim
-	first := m.new(memDoc(memNote, `title: "Skyrim's"`), "record")
+	first := m.new(memDoc(memNote, `project: "Data-`+memCode(skyrim)+`"`, `title: "Skyrim's"`), "record")
 	m.dir = fallout
-	second := m.new(memDoc(memNote, `title: "Fallout's"`), "record")
+	second := m.new(memDoc(memNote, `project: "Data-`+memCode(fallout)+`"`, `title: "Fallout's"`), "record")
 	if m.folderOf(first) != "data" || m.folderOf(second) != "data-"+memCode(fallout) {
 		t.Errorf("the two Data projects are in %s and %s", m.folderOf(first), m.folderOf(second))
 	}
@@ -212,6 +223,50 @@ func TestMemoryNoRemote(t *testing.T) {
 	}
 }
 
+func TestMemoryProjectSelection(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	m.strict = true // no automatic --new-name, even for an explicit project
+	repo := m.dir
+	work := filepath.Join(m.home, "runs", "pilot-20261217")
+	os.MkdirAll(work, 0o700)
+	task := func(changes ...string) string {
+		return memDoc(`kind: "task"
+author: "codex"
+title: "Pilot"`, changes...)
+	}
+	for _, dir := range []string{repo, work} {
+		m.dir = dir
+		if got := m.project(); got != "" {
+			t.Errorf("brief in a new folder named project %q", got)
+		}
+		if got := m.folderOf(m.new(task(), "record")); got != "no-project" {
+			t.Errorf("a new folder wrote in %s", got)
+		}
+	}
+	m.dir = repo
+	m.refused(`project "inference" is new here. This place has no project; this store also names no-project. Use no-project or an existing project. Add --new-name inference only if the person asked to create it`, task(`project: "inference"`), "record")
+	first := m.new(task(`project: "inference"`), "record", "--new-name", "inference")
+	k := m.new(memDoc(memConclusion, `gpu: "none"`), "propose")
+	if m.project() != "inference" || m.folderOf(k) != "inference" {
+		t.Fatal("a known repository lost its project")
+	}
+	m.dir = work
+	next := m.new(task(`replaces: "`+first+`"`), "record")
+	updated := m.new(memDoc(memConclusion, `gpu: "none"`), "propose", "--supersede", k, "--reason", "new measurements")
+	for _, id := range []string{next, updated} {
+		if m.folderOf(id) != "inference" || m.stored(id, "project") != `"inference"` {
+			t.Errorf("%s lost the previous project's scope", id)
+		}
+	}
+	if got := m.folderOf(m.new(task(`replaces: "`+next+`"`, `project: "no-project"`), "record")); got != "no-project" {
+		t.Errorf("an explicit project lost to the previous one: %s", got)
+	}
+	if got := m.folderOf(m.new(memDoc(memConclusion, `gpu: "none"`, `topic: "pilot"`), "propose")); got != "no-project" {
+		t.Errorf("an unrelated conclusion went into %s", got)
+	}
+}
+
 func TestMemoryNoProject(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
@@ -222,20 +277,18 @@ func TestMemoryNoProject(t *testing.T) {
 	for _, dir := range none[1:6] {
 		os.MkdirAll(dir, 0o700)
 	}
-	p1 := `this folder belongs to no project. Add "project": "NAME" for the project this work was for%s, or "project": "no-project" for work of no project, or run again with --global for a fact about a machine or one that holds in every project`
-	m.dir = m.home
-	m.refused(fmt.Sprintf(p1, ""), memDoc(memNote), "record")
 	m.dir = filepath.Join(m.home, "inference")
-	for _, p := range []string{"alpha", "bravo", "charlie", "delta", "echo", "foxtrot"} {
-		m.new(memDoc(memNote, `project: "`+p+`"`), "record")
-	}
+	m.new(memDoc(memNote, `project: "inference"`), "record")
+	m.new(memDoc(memNote, `project: "alpha"`), "record")
 	// A project's write fills in an empty project.
 	if got := m.stored(m.new(memDoc(memConclusion, `project: ""`), "propose"), "project"); got != `"inference"` {
 		t.Errorf(`project "" was written %s`, got)
 	}
 	for _, dir := range none {
 		m.dir = dir
-		m.refused(fmt.Sprintf(p1, " (recent: inference, foxtrot, echo, delta, charlie)"), memDoc(memNote), "record")
+		if id := m.new(memDoc(memNote), "record"); m.folderOf(id) != "no-project" || m.stored(id, "project") != `"no-project"` {
+			t.Errorf("in %s the default was not no-project", dir)
+		}
 		m.refused("--global keeps it for every project, but the document names project alpha. Remove one and run again", memDoc(memNote, `project: "alpha"`), "record", "--global")
 		if code, _, errs := m.run(memDoc(memNote), "record", "--global", "--english", "x"); code != 2 || !strings.HasPrefix(errs, "usage: ") {
 			t.Errorf("--global --english: exit %d, %q", code, errs)
@@ -272,7 +325,7 @@ func TestMemoryNoProject(t *testing.T) {
 		t.Errorf("no-sql's first write printed %q", out)
 	}
 	m.dir = m.home
-	if out := m.ok("", "brief"); strings.Contains(out, id) || !strings.Contains(out, "\n1 conclusions and notes of no project, unlisted (om memory query knowledge project=no-project --text WORDS, or query records, when your task may rely on one)\n") {
+	if out := m.ok("", "brief"); strings.Contains(out, id) || !strings.Contains(out, fmt.Sprintf("\n%d conclusions and notes of no project, unlisted (om memory query knowledge project=no-project --text WORDS, or query records, when your task may rely on one)\n", len(none)+1)) {
 		t.Errorf("a brief of no project printed %q", out)
 	}
 }
@@ -284,10 +337,12 @@ func TestMemoryEnglish(t *testing.T) {
 	os.MkdirAll(research, 0o700)
 	m.dir = research
 	code := memCode(research)
-	if out := m.ok("", "brief"); out != "om memory: nothing kept for project 研究-"+code+" on mac-1.\n"+memLast {
+	if out := m.ok("", "brief"); out != "om memory: nothing kept for no project on mac-1.\n"+memLast {
 		t.Errorf("before an English name brief printed %q", out)
 	}
-	m.refused("this folder's name 研究 has no letter a-z or digit. Run again with --english NAME: what it means, in lower-case English words joined by -, such as field-notes. It names this project from now on", memDoc(memNote), "record")
+	if got := m.folderOf(m.new(memDoc(memNote), "record")); got != "no-project" {
+		t.Errorf("an unnamed folder wrote in %s", got)
+	}
 	for _, name := range []string{"Research", "研究", "-", "field_notes"} {
 		m.refused("--english takes English words, such as field-notes", memDoc(memNote), "record", "--english", name)
 	}
@@ -305,8 +360,9 @@ func TestMemoryEnglish(t *testing.T) {
 	if got := m.project(); got != project {
 		t.Errorf("after an English name the project is %q", got)
 	}
-	// Elsewhere --english is ignored.
+	// In a known repository --english is ignored.
 	m.dir = filepath.Join(m.home, "inference")
+	m.new(memDoc(memNote, `project: "inference"`), "record")
 	if got := m.stored(m.new(memDoc(memNote), "record", "--english", "study"), "project"); got != `"inference"` {
 		t.Errorf("--english in a named place wrote %s", got)
 	}
@@ -327,7 +383,7 @@ func TestMemoryFolders(t *testing.T) {
 	m := memHome(t)
 	// A folder an older om made, founded by another project, is not chosen for a project of its name.
 	memPut(t, m.store, "coding", "records", "NOTE-20260101T000000.000000Z-00000001", "kind: \"note\"\ntitle: \"Older.\"\nproject: \"alpha\"\n")
-	for name, want := range map[string]string{"coding": "coding-" + memCode("coding"), "研究": "p-" + memCode("研究"), "Global": "global-" + memCode("Global"), "alpha": "alpha"} {
+	for name, want := range map[string]string{"coding": "coding-" + memCode("coding"), "研究": "p-" + memCode("研究"), "Global": "global-" + memCode("Global"), "alpha": "alpha", "inference": "inference"} {
 		if got := m.folderOf(m.new(memDoc(memNote, `project: "`+name+`"`), "record")); got != want {
 			t.Errorf("project %q was written in %s, want %s", name, got, want)
 		}
@@ -409,7 +465,7 @@ func TestMemoryLinksAndScope(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
 	// A baseline, and a note that is replaced, an older om kept in coding/.
-	base := m.new(memDoc(memExperiment), "record")
+	base := m.new(memDoc(memExperiment, `project: "inference"`), "record")
 	note := m.new(memDoc(memNote), "record")
 	os.MkdirAll(filepath.Join(m.store, "coding", "records"), 0o700)
 	for _, id := range []string{base, note} {
@@ -427,11 +483,11 @@ func TestMemoryLinksAndScope(t *testing.T) {
 	memPut(t, m.store, "coding", "knowledge", old, "topic: \"asr-batch-size\"\nclaim: \"Batch 16.\"\nbasis: \"user_stated\"\nproject: \"fish-speech-audit\"\ngpu: \""+memGPU+"\"\n")
 	m.refused(memStands(old), memDoc(memConclusion), "propose")
 	k := m.new(memDoc(memConclusion), "propose", "--supersede", old, "--reason", "measured again")
-	// Another project's cannot be superseded from here.
+	// A conclusion cannot be superseded into a different project.
 	other := "K-20260101T000000.000000Z-00000002"
 	memPut(t, m.store, "coding", "knowledge", other, "topic: \"other\"\nclaim: \"Other.\"\nbasis: \"user_stated\"\nproject: \"dungeon\"\ngpu: \""+memGPU+"\"\n")
 	m.refused(other+` is a conclusion of project dungeon, so this one cannot supersede it. To replace it, write yours with "project": "dungeon"`,
-		memDoc(memConclusion, `topic: "other"`), "propose", "--supersede", other, "--reason", "r")
+		memDoc(memConclusion, `topic: "other"`, `project: "inference"`), "propose", "--supersede", other, "--reason", "r")
 	if got := memLines(m.ok("", "query", "knowledge", "id="+old+","+k, "--history")); len(got) != 2 {
 		t.Errorf("after the supersede: %v", got)
 	}
@@ -457,8 +513,9 @@ func TestMemoryEmptyGit(t *testing.T) {
 	for _, dir := range cases {
 		os.Mkdir(dir, 0o700)
 		m.dir = dir
-		notes = append(notes, m.new(memDoc(memNote), "record"))
-		if got, want := m.project(), filepath.Base(dir)+"-"+memCode(dir); got != want {
+		project := filepath.Base(dir) + "-" + memCode(dir)
+		notes = append(notes, m.new(memDoc(memNote, `project: "`+project+`"`), "record"))
+		if got, want := m.project(), project; got != want {
 			t.Errorf("in %s the project is %q, want %q", dir, got, want)
 		}
 	}
@@ -485,6 +542,7 @@ func TestMemoryEmptyGit(t *testing.T) {
 	m.dir = filepath.Join(acme, "vendor", "lib")
 	os.MkdirAll(filepath.Join(acme, "vendor", ".git"), 0o700)
 	os.MkdirAll(m.dir, 0o700)
+	m.new(memDoc(memNote, `project: "acme"`), "record")
 	if got := m.project(); got != "acme" {
 		t.Errorf("under an empty .git in acme the project is %q", got)
 	}
@@ -513,7 +571,7 @@ func TestMemoryTemporary(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
 	fact := m.new(memDoc(memConclusion, `gpu: "none"`, `machine: "mac-1"`), "propose", "--global")
-	m.new(memDoc(memNote), "record")
+	m.new(memDoc(memNote, `project: "inference"`), "record")
 	files := func() []string {
 		var names []string
 		filepath.WalkDir(m.store, func(path string, _ fs.DirEntry, err error) error { names = append(names, path); return nil })
@@ -550,7 +608,7 @@ func TestMemoryTemporary(t *testing.T) {
 	first := filepath.Join(tmp, "case-1")
 	m.repo(first, "")
 	m.dir = first
-	note := m.new(memDoc(memNote, `title: "This case's"`), "record")
+	note := m.new(memDoc(memNote, `project: "case-1-`+memCode(first)+`"`, `title: "This case's"`), "record")
 	if after := files(); !slices.Equal(after, person) {
 		t.Errorf("a temporary folder's write changed the person's store: %v", after)
 	}
@@ -591,7 +649,7 @@ func TestMemoryTemporary(t *testing.T) {
 	os.RemoveAll(first)
 	m.repo(first, "")
 	held.Close()
-	if out := m.ok("", "brief"); out != "om memory: nothing kept for project case-1-"+memCode(first)+" on mac-1.\n"+memLast {
+	if out := m.ok("", "brief"); out != "om memory: nothing kept for no project on mac-1.\n"+memLast {
 		t.Errorf("in the folder made again brief printed %q", out)
 	}
 	m.new(memDoc(memNote), "record")

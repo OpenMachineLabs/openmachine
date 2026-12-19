@@ -198,7 +198,7 @@ func TestMemoryViewCopy(t *testing.T) {
 	chinese := "中文段落在这里被折行切开，接回的地方不能多出空格，也不能少任何一个字。"
 	item := "A list item long enough to wrap onto a second line under its bullet."
 	body := para + "\n\n" + chinese + "\n\n- " + item + "\n- Short.\n"
-	id := m.new(strings.TrimSuffix(memDoc(memConclusion), "The body.\n")+body, "propose")
+	id := m.new(strings.TrimSuffix(memDoc(memConclusion, `project: "inference"`), "The body.\n")+body, "propose")
 	created, err := time.Parse("20060102T150405.000000Z", strings.Split(id, "-")[1])
 	if err != nil {
 		t.Fatal(err)
@@ -525,10 +525,10 @@ func TestMemoryViewReadsAgain(t *testing.T) {
 func TestMemoryViewOldLink(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
-	old := m.new(memDoc(memConclusion), "propose")
+	old := m.new(memDoc(memConclusion, `project: "inference"`), "propose")
 	m.new(memDoc(memConclusion, `claim: "Batch 20 is the largest that fits."`), "propose", "--supersede", old, "--reason", "r")
 	m.in("scratch")
-	m.new("", "mark", "archive", m.new(memDoc(memConclusion, `topic: "t"`), "propose"), "--author", "a", "--reason", "r")
+	m.new("", "mark", "archive", m.new(memDoc(memConclusion, `topic: "t"`, `project: "scratch"`), "propose"), "--author", "a", "--reason", "r")
 	// The archive event keeps the project visible even with its conclusion hidden.
 	v := memView(t, m, 110, 30)
 	v.screen("~/.openmachine/memory", "1 in use · 4 in all · 2 projects", "▸ scratch", "!old shown")

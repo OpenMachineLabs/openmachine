@@ -127,7 +127,7 @@ type options struct {
 
 // settle gives a document's project, machines and GPUs their one spelling here, or refuses it
 // with each problem it has.
-func (c *command) settle(d *doc, o options) error {
+func (c *command) settle(d *doc, o options, old *doc) error {
 	var problems []string
 	say := func(format string, a ...any) { problems = append(problems, fmt.Sprintf(format, a...)) }
 	matched := make([]bool, len(o.newNames))
@@ -148,13 +148,9 @@ func (c *command) settle(d *doc, o options) error {
 		say("--global keeps it for every project, but the document names project %s. Remove one and run again", project)
 	case o.global:
 		d.set("project", nil)
-	case project == "" && c.place.none:
-		recent := ""
-		if projects := c.recent(5); len(projects) > 0 {
-			recent = " (recent: " + strings.Join(projects, ", ") + ")"
-		}
-		say(`this folder belongs to no project. Add "project": "NAME" for the project this work was for%s, or "project": "%s" for work of no project, or run again with --global for a fact about a machine or one that holds in every project`, recent, noProject)
-	case project == "" || c.ours(project, false):
+	case project == "" && old != nil && old.str("project") != "":
+		d.set("project", c.projectOf(old))
+	case project == "" || strings.EqualFold(project, c.project):
 		if p, err := c.here(o.english); err != nil {
 			problems = append(problems, err.Error())
 		} else {
@@ -204,19 +200,6 @@ func (c *command) settle(d *doc, o options) error {
 	return nil
 }
 
-// recent are the projects of the newest records and conclusions, at most n.
-func (c *command) recent(n int) []string {
-	files := slices.Clone(c.docs)
-	slices.SortFunc(files, func(a, b *doc) int { return strings.Compare(b.stamp(), a.stamp()) })
-	var projects []string
-	for _, d := range files {
-		if p := d.str("project"); p != "" && d.folder != "events" && len(projects) < n && !slices.Contains(projects, p) {
-			projects = append(projects, p)
-		}
-	}
-	return projects
-}
-
 // noProject is the one project of work that belongs to no project, such as a personal errand.
 // Only a query lists it.
 const noProject = "no-project"
@@ -224,7 +207,7 @@ const noProject = "no-project"
 // otherProject is a project a document names that is not this place's: as stored, in any case,
 // noProject, or a new one the person's --new-name admits.
 func (c *command) otherProject(v string, admitted bool) (string, string) {
-	others := slices.DeleteFunc(c.stored("project"), func(p string) bool { return strings.EqualFold(p, c.project) })
+	others := slices.DeleteFunc(c.projects(), func(p string) bool { return strings.EqualFold(p, c.project) })
 	if i := slices.IndexFunc(others, func(p string) bool { return strings.EqualFold(p, v) }); i >= 0 {
 		return others[i], ""
 	}
@@ -233,27 +216,17 @@ func (c *command) otherProject(v string, admitted bool) (string, string) {
 	}
 	for _, p := range append([]string{c.project}, others...) {
 		if p != "" && nearProject(p, v) {
-			return "", fmt.Sprintf("project %q is written %q here: use that. If it is another project, run again with --new-name %s", v, p, word(v))
+			return "", fmt.Sprintf("project %q is written %q here: use that. Use --new-name %s only if the person requested a separate project", v, p, word(v))
 		}
 	}
-	slices.Sort(others)
 	known := []string{"This place has no project"}
-	if !c.place.none {
-		known[0] = "This place is " + c.label()
+	if c.project != "" {
+		known[0] = "This place is " + c.project
 	}
 	if len(others) > 0 {
 		known = append(known, "this store also names "+strings.Join(others[:min(10, len(others))], ", "))
 	}
-	return "", fmt.Sprintf("project %q is new here. %s. If the work belongs to another project, run again with --new-name %s", v, strings.Join(known, "; "), word(v))
-}
-
-// label is this place's project as brief names it: NAME-CODE in a place that has no English
-// name yet.
-func (c *command) label() string {
-	if c.project == "" {
-		return c.place.name + "-" + c.place.code
-	}
-	return c.project
+	return "", fmt.Sprintf("project %q is new here. %s. Use no-project or an existing project. Add --new-name %s only if the person asked to create it", v, strings.Join(known, "; "), word(v))
 }
 
 // machine is a machine's name as om writes it, or why it cannot be: one name per machine, so
