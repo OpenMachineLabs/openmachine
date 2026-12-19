@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"slices"
@@ -14,8 +13,8 @@ import (
 )
 
 // A membership is a conclusion that om memory group writes in a project's folder: which
-// groups the person chose. An empty list keeps the project alone. With no
-// live membership, local repository evidence can supply a default.
+// groups the project is in, on the person's word. A project's groups are those of its newest
+// live membership; with none, it is in no group, and with [], the person kept it alone.
 func membership(d *doc) bool {
 	_, ok := d.val["groups"].([]string)
 	return ok && d.folder == "knowledge" && d.str("topic") == "group"
@@ -80,145 +79,71 @@ func (s *store) projects() []string {
 // byName orders projects by name, case ignored.
 func byName(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) }
 
-// A local default has no document to supersede. Its project key is also
-// its folder. Older, explicit memberships can live under another name.
-type groupMember struct {
-	project string
-	groups  []string
-	saved   *doc
-}
-
-// grouped is the same read-only index for brief, groups and view. Only an
-// explicit change creates a membership document or enters the sync history.
-func (s *store) grouped(home string, links []binding, warn io.Writer) (map[string][]string, map[string]groupMember) {
+// grouped indexes the same current memberships by group and by project.
+func (s *store) grouped() (map[string][]string, map[string]*doc) {
+	current := s.memberships()
+	delete(current, foldProject(noProject))
+	delete(current, "")
 	in := map[string][]string{}
-	byProject := map[string]groupMember{}
-	for key, m := range s.memberships() {
-		if key == "" || key == foldProject(noProject) {
-			continue
-		}
-		byProject[key] = groupMember{m.str("project"), groupsIn(m), m}
-		for _, g := range groupsIn(m) {
+	for _, m := range current {
+		for _, g := range m.list("groups") {
 			in[g] = append(in[g], m.str("project"))
 		}
 	}
 	for _, projects := range in {
 		slices.Sort(projects)
 	}
-	if s.root == storeRoot(home) && !s.unread && len(s.hidden) == 0 && s.later == 0 {
-		names := s.labels(nil)
-		owners, err := s.githubNamespaces(home, links, names)
-		if err != nil {
-			fmt.Fprintln(warn, "om: cannot verify automatic groups:", reason(err))
-		} else {
-			repositoryGroups(owners, names, in, byProject)
-		}
-	}
-	return in, byProject
+	return in, current
 }
 
-// Only a local full checkout or a personally synced source and note can
-// supply a peer. A source never selects a checkout or grants folder access.
-func (s *store) githubNamespaces(home string, links []binding, names labels) (map[string]string, error) {
-	owners := map[string]string{}
-	add := func(key, label, owner string) {
-		if owner == "" || names[key] != label || label == "" {
-			return
-		}
-		if prev, ok := owners[key]; ok && prev != owner {
-			owner = ""
-		}
-		owners[key] = owner
+// Only a project's first save can prompt. A reply uses the same synced
+// membership as a manual choice. Until then the projects stay separate.
+func (c *command) suggestGroup(fresh binding, links []binding) string {
+	if fresh.Repository == "" || fresh.Owner == "" || len(c.hidden) > 0 || c.later > 0 {
+		return ""
 	}
-	for _, b := range links {
-		add(b.Key, b.Label, b.githubNamespace())
-	}
-	if len(s.attachments) == 0 {
-		return owners, nil
-	}
-	ids, err := received(home)
-	if err != nil || len(ids) == 0 {
-		return owners, err
-	}
-	synced := map[string]bool{}
-	for _, d := range s.docs {
-		if ids[d.id] && d.str("project") == d.domain && d.str("om_project_label") == names[d.domain] {
-			synced[d.domain] = true
-		}
-	}
-	for d := range s.sourceFiles("github") {
-		if !ids[d.id] || !synced[d.domain] || !projectKey.MatchString(d.domain) {
-			continue
-		}
-		ns := d.str("namespace")
-		if len(ns) == 64 && strings.Trim(ns, "0123456789abcdef") == "" {
-			add(d.domain, d.str("label"), ns)
-		}
-	}
-	return owners, nil
-}
-
-// Multiple clones count once. Conflicting histories at one origin abstain.
-func repositoryGroups(owners map[string]string, names labels, in map[string][]string, byProject map[string]groupMember) {
+	// Match complete GitHub checkouts under one owner. Ignore duplicate
+	// clones and abstain on conflicting histories for the same name.
+	prefix := "github.com/" + strings.ToLower(fresh.Owner) + "/"
 	repos := map[string]string{}
-	for project, owner := range owners {
-		if owner == "" {
+	for _, b := range append(links, fresh) {
+		if b.Repository == "" || b.Origin != digest([]byte(prefix+b.Label)) {
 			continue
 		}
-		path := owner + "/" + names[project]
-		if key, ok := repos[path]; ok && key != project {
-			repos[path] = ""
+		if key, ok := repos[b.Label]; ok && key != b.Key {
+			repos[b.Label] = ""
 		} else {
-			repos[path] = project
+			repos[b.Label] = b.Key
 		}
 	}
-	// A group needs the exact base repository. Resolve from the whole set
-	// so the main checkout can be saved last. Never bridge owners through
-	// the shared group name or expand an unrelated explicit group.
-	eligible := func(key, g string) bool {
-		m, set := byProject[foldProject(key)]
-		return !set || slices.Contains(m.groups, g)
-	}
-	candidates := map[string][]string{}
-	for path, key := range repos {
-		if key == "" {
+	in, current := c.grouped()
+	var hints strings.Builder
+	for _, name := range slices.Sorted(maps.Keys(repos)) {
+		child := repos[name]
+		if child == "" || current[foldProject(child)] != nil {
 			continue
 		}
-		owner, name, _ := strings.Cut(path, "/")
 		for i := range name {
 			if name[i] != '-' || i == len(name)-1 {
 				continue
 			}
 			g := name[:i]
-			root := repos[owner+"/"+g]
-			if root == "" || g == "alone" || !domainName.MatchString(g) {
+			base := repos[g]
+			if base == "" || g == "alone" || !domainName.MatchString(g) {
 				continue
 			}
-			if !eligible(key, g) || !eligible(root, g) {
+			if fresh.Key != base && fresh.Key != child {
 				break
 			}
-			if peers, ok := candidates[g]; !ok {
-				candidates[g] = []string{root, key}
-			} else if len(peers) > 0 && peers[0] == root {
-				candidates[g] = append(peers, key)
-			} else {
-				candidates[g] = nil // multiple owners for this group name
+			if (current[foldProject(base)] != nil || len(in[g]) > 0) && !slices.Contains(in[g], base) {
+				break
 			}
+			fmt.Fprintf(&hints, "Ask once whether %s and %s should share conclusions in group %s. Only if yes: %s memory group %s %s %s --also\nIf no: %s memory group alone %s\n",
+				quote(name), quote(g), g, c.self, g, word(base), word(child), c.self, word(child))
 			break
 		}
 	}
-	for g, peers := range candidates {
-		if len(peers) == 0 || slices.ContainsFunc(in[g], func(p string) bool { return !slices.Contains(peers, p) }) {
-			continue
-		}
-		slices.SortFunc(peers, func(a, b string) int { return strings.Compare(names[a], names[b]) })
-		in[g] = peers
-		for _, p := range peers {
-			if k := foldProject(p); byProject[k].saved == nil {
-				byProject[k] = groupMember{project: p, groups: []string{g}}
-			}
-		}
-	}
+	return hints.String()
 }
 
 // and joins words as a sentence lists them: a, b and c.
@@ -259,11 +184,10 @@ func (c *command) groups(history bool) error {
 		return nil
 	}
 	projects := c.projects()
-	links, err := c.bindings()
+	names, err := c.projectLabels()
 	if err != nil {
 		return err
 	}
-	names := c.labels(links)
 	for key := range names {
 		if !slices.ContainsFunc(projects, func(p string) bool { return strings.EqualFold(p, key) }) {
 			projects = append(projects, key)
@@ -274,7 +198,7 @@ func (c *command) groups(history bool) error {
 		fmt.Fprintln(c.stdout, "om memory groups: no projects yet.")
 		return nil
 	}
-	in, current := c.grouped(c.home, links, c.stderr)
+	in, current := c.grouped()
 	rows, many := groupTable(projects, in, current)
 	width := 0
 	for _, row := range rows {
@@ -306,13 +230,13 @@ func (c *command) groups(history bool) error {
 // groupTable is what om memory groups lists, and view's Groups page: a row for each group, then one
 // for the projects in no group, each a name with a colon and its projects, a + after one in
 // two groups or more; and whether one is.
-func groupTable(projects []string, in map[string][]string, current map[string]groupMember) (rows [][]string, many bool) {
+func groupTable(projects []string, in map[string][]string, current map[string]*doc) (rows [][]string, many bool) {
 	for _, g := range slices.Sorted(maps.Keys(in)) {
 		rows = append(rows, append([]string{g + ":"}, in[g]...))
 	}
 	alone := []string{"no group:"}
 	for _, p := range projects {
-		if len(current[foldProject(p)].groups) == 0 {
+		if len(groupsIn(current[foldProject(p)])) == 0 {
 			alone = append(alone, p)
 		}
 	}
@@ -321,7 +245,7 @@ func groupTable(projects []string, in map[string][]string, current map[string]gr
 	}
 	for _, row := range rows {
 		for i, p := range row[1:] {
-			if len(current[foldProject(p)].groups) > 1 {
+			if len(groupsIn(current[foldProject(p)])) > 1 {
 				row[i+1], many = p+"+", true
 			}
 		}
@@ -394,11 +318,10 @@ func (c *command) group(name string, projects []string, also bool, newNames []st
 	}
 	defer unlock()
 	g, alone := strings.ToLower(name), name == "alone"
-	links, err := c.bindings()
-	if err != nil {
-		return err
+	known, current := c.grouped()
+	if alone { // allow removal of historical No Project memberships
+		current = c.memberships()
 	}
-	known, current := c.grouped(c.home, links, c.stderr)
 	switch {
 	case !alone && g == "alone":
 		return fmt.Errorf("alone cannot name a group. To take projects out of their groups: %s memory group alone PROJECT...", c.self)
@@ -412,7 +335,10 @@ func (c *command) group(name string, projects []string, also bool, newNames []st
 		}
 	}
 	stored := c.projects()
-	keys := c.labels(links)
+	keys, err := c.projectLabels()
+	if err != nil {
+		return err
+	}
 	if err := keys.canonicalize(projects); err != nil {
 		return err
 	}
@@ -426,14 +352,10 @@ func (c *command) group(name string, projects []string, also bool, newNames []st
 			return fmt.Errorf("%s is not a project here%s; %s memory groups lists them", p, nearest(p, stored), c.self)
 		}
 		p = stored[i]
-		member := current[foldProject(p)]
-		from, to := member.saved, []string{}
+		from, to := current[foldProject(p)], []string{}
 		switch {
-		case alone && strings.EqualFold(p, noProject):
-			// A historical No Project membership may only be removed.
-			from = c.memberships()[foldProject(p)]
 		case also:
-			to = append(slices.Clone(member.groups), g)
+			to = append(slices.Clone(groupsIn(from)), g)
 			slices.Sort(to)
 			to = slices.Compact(to)
 		case !alone:

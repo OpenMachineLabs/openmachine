@@ -414,17 +414,39 @@ func (c *command) discover(p *place, file bool, links []binding, names labels) (
 			b.Key, b.Label = b.Repository, label
 		}
 	}
+	if b.Key == "" && !c.unread {
+		if old := b.legacyKey(names, links); old != "" {
+			b.Key, b.Label = old, old
+		}
+	}
 	b.Revision = digest([]byte(fmt.Sprintf("%s\x00%d\x00%d\x00%s\x00%s", root, dev, ino, b.Origin, b.Repository)))[:16]
 	return b, nil
 }
 
-// The first scoped save can adopt a legacy key when the agent has
-// identified both the project and its checkout. A label alone cannot do it.
+// v0.3.29 used the exact path for local work and a short remote name for
+// repositories. Leave renamed, ambiguous and already claimed keys alone.
+func (b binding) legacyKey(names labels, links []binding) string {
+	key := b.Label
+	if b.Origin == "" {
+		key += "-" + hash8(b.Path)
+	} else if b.Repository == "" || !strings.EqualFold(filepath.Base(b.Path), key) {
+		return ""
+	}
+	if names[key] != key || slices.ContainsFunc(links, func(other binding) bool { return other.Key == key }) {
+		return ""
+	}
+	for k, label := range names {
+		if k != key && strings.EqualFold(label, key) {
+			return ""
+		}
+	}
+	return key
+}
+
 func (c *command) prepareProject(b *binding, named string, names labels, links []binding) error {
 	if c.unread {
 		return errors.New("cannot verify existing projects")
 	}
-	var namespace string
 	switch {
 	case b.Key != "": // Known clone, new local path.
 	case named != "":
@@ -448,28 +470,15 @@ func (c *command) prepareProject(b *binding, named string, names labels, links [
 			return errors.New("project key already in use")
 		}
 		names[b.Key] = b.Label
-		namespace = b.githubNamespace()
+		c.groupHint = c.suggestGroup(*b, links)
 	}
-	c.stageBinding(links, *b, namespace)
+	c.stageBinding(links, *b)
 	return nil
-}
-
-// A complete, automatically identified GitHub checkout can supply its
-// namespace to another machine without sharing the owner, URL or folder.
-func (b binding) githubNamespace() string {
-	if !b.Automatic || b.Key != b.Repository || b.Owner == "" {
-		return ""
-	}
-	parent := "github.com/" + strings.ToLower(b.Owner)
-	if b.Origin != digest([]byte(parent+"/"+b.Label)) {
-		return ""
-	}
-	return digest([]byte(parent))
 }
 
 // Run after validation, under the same store lock as the first note. No
 // failed validation, read, or unsuccessful file creation should enroll a root.
-func (c *command) stageBinding(links []binding, b binding, namespace string) {
+func (c *command) stageBinding(links []binding, b binding) {
 	ready := c.ready
 	c.ready = func() error {
 		if err := ready(); err != nil {
@@ -488,21 +497,6 @@ func (c *command) stageBinding(links []binding, b binding, namespace string) {
 			}
 			return saveState(c.root, projectFile, links)
 		}
-		if err := saveState(c.root, projectFile, append(links, b)); err != nil || namespace == "" {
-			return err
-		}
-		// Write the source once, before the first note. A peer needs
-		// both files, even when sync delivers them in separate passes.
-		id, _ := newID("SRC")
-		dir := filepath.Join(c.root, b.Key, "records")
-		text := "---\nid: " + quote(id) + "\nkind: \"github\"\nlabel: " + quote(b.Label) + "\nnamespace: " + quote(namespace) + "\n---\n"
-		if err := create(dir, id, text); err != nil {
-			return unwritable(dir, err)
-		}
-		rollback := c.rollbackLink
-		c.rollbackLink = func() error {
-			return errors.Join(os.Remove(filepath.Join(dir, id+".md")), rollback())
-		}
-		return nil
+		return saveState(c.root, projectFile, append(links, b))
 	}
 }

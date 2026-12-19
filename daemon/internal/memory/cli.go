@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-const usage = `usage: om memory brief [--for TARGET] [--skills]          common context or the selected work
+const usage = `usage: om memory brief [--for TARGET] [--skills]          this folder's memory or a selected project
        om memory project create|link|unlink NAME FOLDER   only on explicit request
        om memory guide [experiment|skill]                 how to keep what a task learned
        om memory record [--global | --for TARGET [--binding REV]] [--new-name NAME]... [--file FILE]
@@ -39,7 +39,7 @@ const usage = `usage: om memory brief [--for TARGET] [--skills]          common 
 
 // promptLine is what hook prompt prints, around om's name: an agent's program adds it to
 // each message.
-const promptLine = "om memory: first load the task’s project with %s memory brief --for here, path:PATH, project:KEY or task:ID unless loaded. Save with the same --for and any --binding. Personal or unclear: --for none.\n"
+const promptLine = "om memory: use the folder brief. For different work use %s memory brief --for project:KEY, path:PATH or task:ID. Save with the matching --for and any --binding. Personal work: --for none.\n"
 
 // errUsage is a command line om memory does not have; errSaid, a failure it already printed.
 var errUsage, errSaid = errors.New("usage"), errors.New("said")
@@ -62,6 +62,7 @@ type command struct {
 	sharer         func() (Sharer, error)
 	grown          func() Grown // what om skills holds, for brief's lines on skills
 	rollbackLink   func() error
+	groupHint      string       // shown only after the first successful project save
 	ready          func() error // validated first write, immediately before commit
 	*store
 }
@@ -141,6 +142,9 @@ func Main(self, home, dir, tool, version string, args []string, stdin io.Reader,
 	}
 	switch err := c.run(args); {
 	case err == nil:
+		if c.groupHint != "" {
+			fmt.Fprint(stdout, c.groupHint)
+		}
 		return 0
 	case err == errSaid:
 		return 1

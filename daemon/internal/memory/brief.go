@@ -9,69 +9,85 @@ import (
 	"unicode/utf8"
 )
 
-// briefBytes bounds all that brief prints: an agent's program puts it into the agent's
-// context at every start.
-const (
-	briefBytes   = 8192
-	projectBytes = 2048 // reserve part of one shared budget for a scoped supplement
-)
+// Keep a full brief for each scope. A busy project must not crowd out
+// the person's general preferences, or the other way round.
+const briefBytes = 8192
 
-// brief is om memory brief: what holds here, for an agent that starts a task. The person's
-// decisions and preferences come first, to follow; the rest is data. It ends with how to
-// keep and how to search, and asks for no other work but on a condition.
+// Startup reads the store once. An explicit target switches projects without
+// repeating the common instructions already in the conversation.
 func (c *command) brief(skillsOnly bool, selector string) error {
 	c.load(nil, c.stderr)
-	arg := " project="
-	var rev string
-	var links []binding
-	if selector != "" {
-		var err error
-		links, err = c.bindings()
-		if err != nil {
+	defer c.updates()
+	start := selector == ""
+	b := binding{Key: noProject}
+	links, err := c.bindings()
+	names := c.labels(links)
+	if err == nil && (!start || c.place.dir != "") {
+		b, err = c.target(cmp.Or(selector, "here"), links, names)
+	}
+	if err != nil {
+		if !start {
 			return err
 		}
-		names := c.labels(links)
-		selection, err := c.target(selector, links, names)
-		if err != nil {
-			return err
-		}
-		key, revision := selection.Key, selection.Revision
-		if key == "" && !skillsOnly {
-			fmt.Fprintf(c.stdout, "om memory: first save for %s. For work on this folder reuse the same --for target with --binding %s to file it automatically. For personal or reference-only work use --for none.\n", quote(selection.Label), revision)
-			if old, err := names.lookup(selection.Label); err == nil && old != "" && names[old] == old && selection.Repository != "" {
-				fmt.Fprintf(c.stdout, "A previous project has this name. Only if this is its checkout, read --for project:%s and include project: %s on that folder save. Otherwise do not assume a match.\n", word(old), quote(old))
-			}
-			return nil
-		}
-		if key == noProject && !skillsOnly {
-			fmt.Fprintln(c.stdout, "om memory: no project selected. Use --for none for unassigned work.")
-			return nil
-		}
-		c.project, rev = key, revision
-		arg += word(key)
+		// Never let a broken local link hide general preferences or
+		// select a different project.
+		fmt.Fprintln(c.stderr, "om:", err)
+		b = binding{Key: noProject}
 	}
 	if skillsOnly {
+		c.project = b.Key
 		c.grownLines(c.stdout)
-		c.updates()
 		return nil
 	}
-	header, members := c.briefGroups(c.project, links)
+	hint := ""
+	switch b.Key {
+	case "":
+		if start {
+			hint = "First save for work here: --for here --binding " + b.Revision
+		} else {
+			hint = "om memory: first save for " + quote(b.Label) + ". Reuse this --for target with --binding " + b.Revision
+		}
+		if old, err := names.lookup(b.Label); err == nil && old != "" && names[old] == old && b.Repository != "" {
+			hint += "\nOnly if this is the earlier project, read --for project:" + word(old) + " and include project: " + quote(old) + " on that folder save."
+		}
+	case noProject:
+		if !start {
+			hint = "om memory: no project selected. Use --for none for unassigned work."
+		}
+	default:
+		c.project = b.Key
+		header, members := c.briefGroups(b.Key)
+		first := "om memory: project " + b.Key + header + "."
+		if b.Revision != "" {
+			target := "the same --for target"
+			if start {
+				target = "--for here"
+			}
+			first += "\nFor writes use project: " + quote(b.Key) + " and " + target + " with --binding " + b.Revision
+		}
+		c.printBrief(first, members)
+	}
+	if start {
+		c.project = ""
+		first := "om memory: common context, this computer " + cmp.Or(c.names.self, "unknown") + "."
+		if hint != "" {
+			first += "\n" + hint
+		}
+		c.printBrief(first, nil)
+	} else if hint != "" {
+		fmt.Fprintln(c.stdout, hint)
+	}
+	return nil
+}
+
+func (c *command) printBrief(first string, members []string) {
+	arg := " project="
 	b := c.collectBrief(members)
-	first := "om memory: common context, this computer " + cmp.Or(c.names.self, "unknown") + "."
-	last := ""
+	last, skillRoom := "", 0
 	if c.project == "" {
-		first += "\nBefore project work run " + c.self + " memory brief --for here or --for path:PATH on the actual work folder or file. Reuse --for and any returned --binding on save. First project save is automatic. Use project:KEY for known work elsewhere, task:ID to resume, none for personal or unclear work. Limit queries to project=KEY."
 		last = b.whole("Save each outcome separately with " + c.self + " memory record --for TARGET --file FILE. Omit private details. Use this format:\n---\nkind: \"task\"\nauthor: " + quote(c.tool) + "\ntitle: \"Summary\"\n---\nOutcome\nFor decisions, GPU runs or project changes see " + c.self + " memory guide.")
 	} else {
-		first = "om memory: project " + c.project + header + "."
-		if rev != "" {
-			first = "om memory: project " + c.project + ". For writes use project: " + quote(c.project) + " and the same --for target with --binding " + rev + "." + header
-		}
-	}
-	// Reserve a skill reminder, including a 64-byte draft name, before listing
-	// decisions so a new candidate never displaces one.
-	skillRoom := 0
-	if c.project != "" {
+		arg += word(c.project)
 		skillRoom = b.reserve(160 + len(c.self))
 	}
 	first = b.fit(first)
@@ -91,10 +107,6 @@ func (c *command) brief(skillsOnly bool, selector string) error {
 		room = b.reserve(len(counted(b.total)) + 1)
 	}
 	follow := b.preferences(c.self, arg)
-	// With every conclusion listed there is no count, and its room is free.
-	if len(b.found) == 0 {
-		b.left, room = b.left+room, 0
-	}
 	b.left += skillRoom
 	if skillRoom > 0 {
 		last = b.whole(c.skillHint(b.left)) + last
@@ -116,18 +128,13 @@ func (c *command) brief(skillsOnly bool, selector string) error {
 		head = ""
 	}
 	fmt.Fprint(c.stdout, first, follow, head, data, after, last)
-	c.updates()
-	return nil
 }
 
 // briefGroups names a project's groups in the heading and collects the other
 // projects once, in the order used in the query for further results.
-func (c *command) briefGroups(p string, links []binding) (header string, members []string) {
-	if p == "" {
-		return "", nil
-	}
-	grouped, current := c.grouped(c.home, links, c.stderr)
-	groups := current[foldProject(p)].groups
+func (c *command) briefGroups(p string) (header string, members []string) {
+	grouped, current := c.grouped()
+	groups := groupsIn(current[foldProject(p)])
 	if len(groups) == 0 {
 		return "", nil
 	}
@@ -165,10 +172,7 @@ type brief struct {
 
 // collectBrief ranks a conclusion once, even when the store spans many projects.
 func (c *command) collectBrief(members []string) brief {
-	b := brief{kinds: map[string]int{}, others: map[string]int{}, left: briefBytes - projectBytes}
-	if c.project != "" {
-		b.left = projectBytes
-	}
+	b := brief{kinds: map[string]int{}, others: map[string]int{}, left: briefBytes}
 	var knowledge []*doc
 	const (
 		here = iota

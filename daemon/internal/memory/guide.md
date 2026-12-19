@@ -40,18 +40,15 @@ Write the document to a file and pass it with --file: a command with < or a
 here-document is asked about where the plain one is not.
   om memory record --file note.md          what happened
   om memory propose --file conclusion.md   what holds, for later tasks to rely on
-Choose per task. For work on a file or folder, run
+The opening brief already includes this folder's project when known.
+For work here use --for here with the --binding REV and project key
+shown. The first successful save starts a project. If the folder changed,
+read the brief again. For work elsewhere, select its actual target once:
   om memory brief --for path:PATH
-or use --for here for this working folder. Reuse the same --for and the
-returned --binding REV on record and propose. Include project: "KEY" if
-returned. Your first valid project save files it automatically. Re-read
-after a conflict. Use a stable work folder for documents, never an
-attachment, temporary chat directory or reference material alone.
-Use --for project:KEY for a known project elsewhere, --for task:ID to resume
-the same task and --for none for personal or unclear work. Load the project
-once before working. Never infer it from a mention or the launch folder.
-A known project can also be named in the document alone. A replacement
-stays in its original project. Split independent results, omit private
+Use --for project:KEY for a known project or --for task:ID to resume.
+Reuse the selection on record and propose. A replacement stays in its
+original project. A mention or attachment alone does not switch projects.
+Keep personal or unclear work separate with --for none. Omit private
 details and reserve --global for facts that apply everywhere.
 Only when the person requests a particular name or folder change, use
   om memory project create NAME FOLDER
@@ -161,11 +158,10 @@ Fewer words find more. --history adds what was replaced or archived. A line
 marked "(later om)" was written by a newer om and may be incomplete.
 
 GROUPS
-Projects in a group keep separate notes. Their briefs show peers' conclusions
-as data. Memory can group related GitHub repositories like team/app and
-team/app-web automatically, including across personal sync. A single full
-clone can use the group. Never group by name alone. Keep no-project separate.
-Only run group on the person's word and report the change.
+Projects in a group keep separate notes and share conclusions as data.
+If a save suggests related projects, ask once about each proposed addition.
+Use the printed group command only for a yes, group alone for a no, and
+do nothing without an answer. Keep no-project separate. Report any change.
   om memory groups                     how projects are grouped (--history: changes)
   om memory group G PROJECT...         put projects in group G (--also: keep their others)
   om memory group alone PROJECT...     take projects out of their groups

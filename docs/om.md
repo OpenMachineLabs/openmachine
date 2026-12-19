@@ -278,11 +278,11 @@ while `om memory sync` is on ([Sync](#sync)).
   specific work folder starts its project. Opening a folder creates nothing.
   A book or other document project needs no Git repository or account.
   Personal work stays separate, even during a project task.
-- `om memory brief` starts with common context. Before project work the
-  agent reads `om memory brief --for TARGET` once, then saves with the same
-  `--for` on `record` or `propose`. Use the returned `--binding REV` and
-  include `project: "KEY"` when supplied. If the selection changed, read
-  again. Restrict related searches with `project=KEY`.
+- `om memory brief` automatically loads the current folder's project and
+  general preferences. For work here the agent saves with `--for here`.
+  Only to switch tasks, run `om memory brief --for TARGET` and save with
+  that target. Use the returned `--binding REV` and include `project: "KEY"`
+  when supplied. Read again if the selection changed.
   - `here` targets this work folder. `path:PATH` follows a real folder or
     file to its closest linked root. For a new document project, select
     the work folder or a file in it. A loose attachment outside it, a
@@ -299,8 +299,9 @@ while `om memory sync` is on ([Sync](#sync)).
   reuse an automatic project locally or after personal sync when Git can
   verify both the origin (host and full repository path) and the root of
   the first-parent history locally. A name or URL alone is insufficient.
-  Without this evidence use a local project. For a known older project,
-  follow the scoped brief to associate the checkout on its next save.
+  For older name-only projects, a full checkout can reuse an unclaimed
+  key when both its folder and remote repository match. If in doubt,
+  select the old project explicitly. Opening a folder never writes a link.
 - For a specific name or correction the person can ask the agent to run
   `om memory project create NAME FOLDER`, `om memory project link KEY FOLDER`
   or `om memory project unlink KEY FOLDER`. Unlinking stops automatic
@@ -421,23 +422,20 @@ while `om memory sync` is on ([Sync](#sync)).
 - A conclusion with `basis: "inferred"` waits for the person's yes: `propose`
   prints the question to ask them, with the `mark confirm` and `mark archive`
   that record their answer.
-- Memory groups related GitHub projects. After the first save in each full
-  checkout, `team/app`, `team/app-web` and `team/app-infra` form the group
-  `app` in any order. Each keeps its own notes. This requires a recognized
-  base repository and at least one sibling under the same owner.
-  After [personal sync](#sync), a full clone of just `team/app-infra` can
-  use the entire group's conclusions on its first project brief.
+- On the first save in a related GitHub checkout such as `team/app-web`
+  alongside `team/app`, the agent asks once before grouping them. Each
+  later addition needs its own yes. A no keeps that project separate.
+  After [personal sync](#sync), a full clone of just `team/app-web` can
+  use the confirmed group's conclusions on the first read.
 - `om memory groups` lists the current groups. Your choices take precedence.
   `om memory group GROUP PROJECT...` sets a group, `group alone PROJECT`
   keeps a project apart, `groups --history` lists explicit changes and
   `group --undo CHANGE` reverses one. Keep `no-project` out of groups.
-- The common brief and one project supplement share a limit of 8,192
-  UTF-8 bytes. The common 6 KiB includes global preferences and applicable
-  machine facts. It counts unassigned items without listing their text.
-  The 2 KiB supplement includes the selected project's decisions and
-  findings, followed by other group members' conclusions as data. Tasks
-  outside that group contribute no project context. Explicit searches and
-  ID lookups remain available.
+- The project and general sections each have up to 8 KiB. The project
+  section includes its decisions and findings, then conclusions from
+  its groups as reference. The general section includes preferences and
+  applicable machine facts. It counts unassigned items without listing
+  their text. An explicit project switch prints just that project section.
 - Current, undisputed `user_stated` conclusions come first. Workload-specific
   decisions are counted by kind and overflow decisions listed by topic with
   lookup commands. As space allows, the brief also points to pending
@@ -564,7 +562,7 @@ Where an agent's program can inject a hook's output into the model's context,
 `setup` also adds hooks, so that the agent reads memory without running a
 command. At the start of a session, and after a resume, a clear or a
 compaction, plain-output hooks run `<om> memory hook start || true`, which
-prints the common brief. With each message they run
+prints the folder brief. With each message they run
 `<om> memory hook prompt || true`, a short reminder to select the subject
 and keep outcomes separately. Neither hook reads the prompt or transcript. `om memory hook` always exits 0, so it never stops a
 message. The other agents have the line alone.

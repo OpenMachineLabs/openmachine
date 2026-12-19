@@ -214,22 +214,23 @@ func TestMemorySyncRepositoryGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 	main := src.saveRepo("atlas", "https://github.com/team/atlas.git")
-	infra := src.saveRepo("atlas-infra", "https://github.com/team/atlas-infra.git")
-	internal := src.saveRepo("atlas-internal", "git@github.com:Team/atlas-internal.git")
+	infra := src.saveRepo("atlas-infra", "https://github.com/team/atlas-infra.git", "atlas-infra")
+	internal := src.saveRepo("atlas-internal", "git@github.com:Team/atlas-internal.git", "atlas-internal")
 	src.saveRepo("unrelated", "https://github.com/other/atlas-ui.git")
+	src.ok("", "group", "atlas", main, infra, internal, "--also")
 	dst.dir = filepath.Join(dst.home, "only-checkout")
 	memoryGit(t, dst.home, "clone", "-q", filepath.Join(src.home, "atlas-infra"), dst.dir)
 	memoryGit(t, dst.dir, "remote", "set-url", "origin", "git@github.com:team/atlas-infra.git")
 	dst.ok("", "sync", "on")
 	n.converge("project group", func() bool { return n.alike(a, b) })
-	checkMemoryBrief(t, dst.ok("", "brief", "--for", "here"),
+	checkMemoryBrief(t, dst.ok("", "brief"),
 		[]string{infra, "group atlas, with " + main + ", " + internal, "Decision for atlas-infra.", memFound, "Decision for atlas-internal.", "Decision for atlas."},
 		[]string{"unrelated"})
 	if _, err := os.Stat(links); !os.IsNotExist(err) {
 		t.Fatal("a synced group created checkout links")
 	}
-	if out := dst.ok("", "groups"); !strings.Contains(out, "4 projects, 1 group\n") || dst.ok("", "groups", "--history") != "" || strings.Contains(dst.ok("", "brief"), "Decision for") {
-		t.Fatal("missing group, invented a user decision or leaked context", out)
+	if out := dst.ok("", "groups"); !strings.Contains(out, "4 projects, 1 group\n") || dst.ok("", "groups", "--history") == "" {
+		t.Fatal("confirmed membership did not sync", out)
 	}
 	for path, text := range b.stored() {
 		if strings.Contains(text, src.home) || strings.Contains(text, "github.com") || strings.Contains(text, "team/") {
@@ -254,7 +255,7 @@ func TestMemorySyncRepositoryGroup(t *testing.T) {
 	checkMemoryBrief(t, src.ok("", "brief", "--for", "project:"+main), []string{internal}, []string{infra})
 	src.ok("", "group", "--undo", undo)
 	n.converge("undo opt-out", func() bool { return n.alike(a, b) })
-	checkMemoryBrief(t, dst.ok("", "brief", "--for", "here"), []string{main, internal}, nil)
+	checkMemoryBrief(t, dst.ok("", "brief"), []string{main, internal}, nil)
 }
 
 // memMachine gives the account one more machine, with memory and sync on and syncing memory

@@ -476,12 +476,13 @@ func (v *viewer) folder(t *text, r row, w int) {
 	t.add(nil, []span{{heading, bold + fg(255)}}, []span{{inUseOf(r.use, r.all), fg(246)}})
 	if r.depth == 0 && len(v.in) > 0 && r.key != "global" {
 		m := v.member[r.key]
-		if len(m.groups) == 0 {
-			t.add(nil, []span{{shownGroups(m.groups), fg(243)}})
+		groups := groupsIn(m)
+		if len(groups) == 0 {
+			t.add(nil, []span{{shownGroups(groups), fg(243)}})
 		}
-		for _, g := range m.groups {
+		for _, g := range groups {
 			line := []span{{"group ", fg(246)}, {g, bold + fg(110)}}
-			if others := slices.DeleteFunc(slices.Clone(v.in[g]), func(q string) bool { return strings.EqualFold(q, m.project) }); len(others) > 0 {
+			if others := slices.DeleteFunc(slices.Clone(v.in[g]), func(q string) bool { return strings.EqualFold(q, m.str("project")) }); len(others) > 0 {
 				for i, p := range others {
 					others[i] = v.name(p)
 				}

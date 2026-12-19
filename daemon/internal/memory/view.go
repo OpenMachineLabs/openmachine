@@ -185,7 +185,7 @@ type shelf struct {
 	table  [][]string
 	many   bool
 	in     map[string][]string
-	member map[string]groupMember
+	member map[string]*doc
 }
 
 // A viewer is what view shows and where the person is in it.
@@ -314,10 +314,10 @@ func (c *command) newShelf() shelf {
 	var warn strings.Builder
 	s := load(c.root, func(string) bool { return true }, &warn)
 	s.attachSources(true)
-	v := shelf{store: s, labels: s.labels(nil), domains: s.domains, byID: s.byID, folders: map[string][]*doc{}, lower: map[*doc]string{}, back: map[string][]link{}}
+	v := shelf{store: s, labels: s.labels(nil), said: warn.String(), domains: s.domains, byID: s.byID, folders: map[string][]*doc{}, lower: map[*doc]string{}, back: map[string][]link{}}
 	links, err := c.bindings()
 	if err != nil {
-		fmt.Fprintln(&warn, err)
+		v.said += err.Error() + "\n"
 	}
 	v.display = v.labels.forView(links, c.home)
 	// Group commands also embed the keys in the generated text. Render those
@@ -364,16 +364,11 @@ func (c *command) newShelf() shelf {
 	}
 	// [since] is a property only when a file has it. Bare since: is always a filter.
 	v.isKey["since"] = true
-	in, current := s.grouped(c.home, links, &warn)
-	v.said = warn.String()
+	in, current := s.grouped()
 	v.table, v.many = groupTable(s.projects(), in, current)
-	v.in, v.member = in, map[string]groupMember{}
+	v.in, v.member = in, map[string]*doc{}
 	for _, m := range current {
-		domain := m.project
-		if m.saved != nil {
-			domain = m.saved.domain
-		}
-		v.member[domain] = m
+		v.member[m.domain] = m
 	}
 	slices.Sort(v.keyList)
 	return v

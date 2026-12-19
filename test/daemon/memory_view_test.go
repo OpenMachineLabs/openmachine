@@ -269,8 +269,9 @@ func TestMemoryViewRepositoryGroup(t *testing.T) {
 	m := memHome(t)
 	m.strict = true
 	main := m.saveRepo("app", "https://github.com/north/atlas.git")
-	infra := m.saveRepo("ops", "https://github.com/north/atlas-infra.git")
-	internal := m.saveRepo("team", "https://github.com/north/atlas-internal.git")
+	infra := m.saveRepo("ops", "https://github.com/north/atlas-infra.git", "atlas-infra")
+	internal := m.saveRepo("team", "https://github.com/north/atlas-internal.git", "atlas-internal")
+	m.ok("", "group", "atlas", main, infra, internal, "--also")
 	v := memView(t, m, 80, 20)
 	defer v.quit()
 	v.screen("3 projects · 1 group", "atlas  3 projects", "├─ atlas", "├─ atlas-infra", "└─ atlas-internal", "!"+main, "!"+infra, "!"+internal)

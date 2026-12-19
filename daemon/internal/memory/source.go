@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"iter"
 	"os"
 	"slices"
 	"strings"
@@ -76,39 +75,28 @@ type sources map[string]map[string]source // ID, then digest
 
 func digest(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
 
-// Source attachments travel by personal sync. They stay outside the note
-// index and project ZIPs. Read them under the same rules as the sync writer.
-func (s *store) sourceFiles(kind string) iter.Seq[*doc] {
-	return func(yield func(*doc) bool) {
-		if len(s.attachments) == 0 {
-			return
-		}
-		r, err := os.OpenRoot(s.root)
-		if err != nil {
-			return
-		}
-		defer r.Close()
-		for _, path := range s.attachments {
-			b, err := readRegular(r, path)
-			if err != nil {
-				continue
-			}
-			d, unsafe, err := synced(path, b)
-			if err != nil || unsafe || d.str("kind") != kind {
-				continue
-			}
-			if !yield(d) {
-				return
-			}
-		}
-	}
-}
-
-// Each line names the digest of the complete file (including its ID) and
-// its original contributor.
+// Source attachments use the same immutable files and personal sync as the
+// records they accompany. They never enter the index. Each line names the
+// digest of the complete file (including its ID) and its original contributor.
 func (s *store) sources() sources {
 	names := sources{}
-	for d := range s.sourceFiles("sources") {
+	if len(s.attachments) == 0 {
+		return names
+	}
+	r, err := os.OpenRoot(s.root)
+	if err != nil {
+		return names
+	}
+	defer r.Close()
+	for _, path := range s.attachments {
+		b, err := readRegular(r, path)
+		if err != nil {
+			continue
+		}
+		d, unsafe, err := synced(path, b)
+		if err != nil || unsafe || d.str("kind") != "sources" {
+			continue
+		}
 		from := d.str("from")
 		if from != "" && !shareName(from) {
 			continue

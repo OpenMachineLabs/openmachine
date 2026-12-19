@@ -118,7 +118,7 @@ func TestSkillsBriefRoom(t *testing.T) {
 		"created: \"2026-11-30T00:00:00Z\"\nproject: \"app\"\ntopic: \"fact\"\nbasis: \"experiment\"\nclaim: \"A result.\"\n")
 	for i := range 120 {
 		memPut(t, g.m.store, "app", "knowledge", fmt.Sprintf("K-20261201T000000.%06dZ-00000000", i),
-			fmt.Sprintf("created: \"2026-12-01T00:00:00Z\"\nproject: \"app\"\ntopic: \"t-%02d\"\nbasis: \"user_stated\"\nclaim: \"Use tabs.\"\n", i))
+			fmt.Sprintf("created: \"2026-12-01T00:00:00Z\"\nproject: \"app\"\ntopic: \"t-%02d\"\nbasis: \"user_stated\"\nclaim: \"Use tabs for indentation and preserve the alignment of continuation lines.\"\n", i))
 	}
 	before, _, _ := strings.Cut(g.m.ok("", "brief", "--for", "project:app"), " basis=user_stated topic=NAME)\n")
 	check := func(want string) {

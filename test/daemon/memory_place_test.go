@@ -103,7 +103,7 @@ func TestMemoryPlaceNames(t *testing.T) {
 	if m.stored(id, "om_project_label") != `"研究"` || m.folderOf(id) != key || strings.Contains(m.ok("", "get", id), root) {
 		t.Fatal("label, path or key", id)
 	}
-	if !strings.Contains(m.ok("", "brief", "--for", "project:研究"), id) || strings.Contains(m.ok("", "brief"), id) {
+	if !strings.Contains(m.ok("", "brief", "--for", "project:研究"), id) || !strings.Contains(m.ok("", "brief"), id) {
 		t.Fatal("wrong brief")
 	}
 	m.ok("", "project", "link", key, root)
@@ -932,6 +932,48 @@ func memoryGit(t *testing.T, dir string, args ...string) {
 
 // An old project has its name as its key. Confirm the work target once
 // without copying its history or using the same label to admit a fork.
+// A normal v0.3.29 checkout has no link file. The very first startup
+// should carry full project decisions alongside the common instructions.
+func TestMemoryFolderBrief(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	m.strict = true
+	m.dir = filepath.Join(m.home, "atlas")
+	memoryGit(t, m.home, "init", "-q", m.dir)
+	memoryGit(t, m.dir, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "root", "--allow-empty")
+	memoryGit(t, m.dir, "remote", "add", "origin", "https://github.com/team/atlas.git")
+	for i := range 20 {
+		for n, key := range []string{"atlas", "global", "unrelated"} {
+			id := fmt.Sprintf("K-20260101T00000%d.%06dZ-00000000", n, i)
+			front := fmt.Sprintf("topic: \"rule-%02d\"\nclaim: \"%s %s.\"\nbasis: \"user_stated\"\n", i, key, strings.Repeat("x", 140))
+			if key != "global" {
+				front += fmt.Sprintf("project: %q\n", key)
+			}
+			memPut(t, m.store, key, "knowledge", id, front)
+		}
+	}
+	before := m.tree()
+	for _, out := range []string{m.ok("", "brief"), m.ok("", "hook", "start")} {
+		if strings.Count(out, ": atlas ") != 20 || strings.Count(out, ": global ") != 20 || strings.Contains(out, "unrelated") {
+			t.Fatal(out)
+		}
+	}
+	if fmt.Sprint(before) != fmt.Sprint(m.tree()) {
+		t.Fatal("reading changed the store")
+	}
+	// The first save keeps the old history. Opening a subdirectory finds it too.
+	key, rev := m.selection("here")
+	id := m.new(memDoc(memNote), "record", "--for", "here", "--binding", rev)
+	if key != "atlas" || m.folderOf(id) != key {
+		t.Fatal("split existing history", key)
+	}
+	m.dir = filepath.Join(m.dir, "src")
+	if err := os.Mkdir(m.dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	checkMemoryBrief(t, m.ok("", "brief"), []string{"project atlas.", id, "common context"}, []string{"unrelated"})
+}
+
 func TestMemoryAutomaticLegacy(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
@@ -949,7 +991,7 @@ func TestMemoryAutomaticLegacy(t *testing.T) {
 	m.refused("an older project has this name; identify the project before saving", memDoc(memNote), "record", "--for", "here", "--binding", r)
 	note := memDoc(memNote, `project: "widget"`)
 	id := m.new(note, "record", "--for", "here", "--binding", r)
-	if m.folderOf(id) != "widget" || !strings.Contains(m.ok("", "brief", "--for", "here"), "Keep this choice.") {
+	if m.folderOf(id) != "widget" || !strings.Contains(m.ok("", "brief"), "Keep this choice.") {
 		t.Fatal("lost the old project")
 	}
 	for _, team := range []string{"team", "other"} {
@@ -1000,7 +1042,7 @@ func TestMemoryAutomaticClones(t *testing.T) {
 	}
 	peer := b.mem()
 	checkClone(peer)
-	if k, _ := peer.selection("here"); k != key {
+	if k, _ := peer.selection("here"); k != key || !strings.Contains(peer.ok("", "brief"), "Batch 24") {
 		t.Fatal("did not reuse personally synced project", k, key)
 	}
 	_, revision := m.selection("here")

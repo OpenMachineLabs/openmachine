@@ -8,8 +8,7 @@ import (
 	"strings"
 )
 
-// target resolves just this operation. An empty selector is the neutral brief,
-// whereas "none" is an explicit personal task. Neither loads No Project.
+// target resolves one operation. Personal work never loads No Project.
 func (c *command) target(selector string, links []binding, names labels) (binding, error) {
 	kind, value, _ := strings.Cut(selector, ":")
 	switch {

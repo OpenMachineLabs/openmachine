@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-// Only the launch directory selects the store. It never grants a project.
+// The launch directory selects the store and the default brief target.
 type place struct {
 	dir, repo, top string // physical directory, nearest Git boundary and shared worktree root
 	temp, key      string
@@ -164,7 +164,7 @@ func slug(s string, n int) string {
 	return s
 }
 
-// A neutral brief includes global facts only. No Project stays query-only.
+// An empty scope selects global facts. No Project stays query-only.
 func (c *command) holds(d *doc) bool {
 	return c.project != noProject && strings.EqualFold(d.str("project"), c.project)
 }

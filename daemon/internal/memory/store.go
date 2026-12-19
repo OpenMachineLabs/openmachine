@@ -38,7 +38,7 @@ type store struct {
 	unread  bool            // an I/O error may have hidden part of the history
 	later   int             // how many files a later om wrote
 
-	attachments []string // source files for attribution and repository grouping
+	attachments []string // source files, read only for attribution
 }
 
 // load reads the store under root once: each document's front matter, and all of a file

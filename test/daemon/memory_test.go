@@ -1126,18 +1126,15 @@ Write the document to a file and pass it with --file: a command with < or a
 here-document is asked about where the plain one is not.
   om memory record --file note.md          what happened
   om memory propose --file conclusion.md   what holds, for later tasks to rely on
-Choose per task. For work on a file or folder, run
+The opening brief already includes this folder's project when known.
+For work here use --for here with the --binding REV and project key
+shown. The first successful save starts a project. If the folder changed,
+read the brief again. For work elsewhere, select its actual target once:
   om memory brief --for path:PATH
-or use --for here for this working folder. Reuse the same --for and the
-returned --binding REV on record and propose. Include project: "KEY" if
-returned. Your first valid project save files it automatically. Re-read
-after a conflict. Use a stable work folder for documents, never an
-attachment, temporary chat directory or reference material alone.
-Use --for project:KEY for a known project elsewhere, --for task:ID to resume
-the same task and --for none for personal or unclear work. Load the project
-once before working. Never infer it from a mention or the launch folder.
-A known project can also be named in the document alone. A replacement
-stays in its original project. Split independent results, omit private
+Use --for project:KEY for a known project or --for task:ID to resume.
+Reuse the selection on record and propose. A replacement stays in its
+original project. A mention or attachment alone does not switch projects.
+Keep personal or unclear work separate with --for none. Omit private
 details and reserve --global for facts that apply everywhere.
 Only when the person requests a particular name or folder change, use
   om memory project create NAME FOLDER
@@ -1247,11 +1244,10 @@ Fewer words find more. --history adds what was replaced or archived. A line
 marked "(later om)" was written by a newer om and may be incomplete.
 
 GROUPS
-Projects in a group keep separate notes. Their briefs show peers' conclusions
-as data. Memory can group related GitHub repositories like team/app and
-team/app-web automatically, including across personal sync. A single full
-clone can use the group. Never group by name alone. Keep no-project separate.
-Only run group on the person's word and report the change.
+Projects in a group keep separate notes and share conclusions as data.
+If a save suggests related projects, ask once about each proposed addition.
+Use the printed group command only for a yes, group alone for a no, and
+do nothing without an answer. Keep no-project separate. Report any change.
   om memory groups                     how projects are grouped (--history: changes)
   om memory group G PROJECT...         put projects in group G (--also: keep their others)
   om memory group alone PROJECT...     take projects out of their groups
@@ -1725,7 +1721,7 @@ func TestMemoryBrief(t *testing.T) {
 	propose("never", nil, `project: "another"`)
 	propose("personal", nil, `project: "no-project"`)
 	propose("peer", nil, `project: "cloud"`)
-	propose("wide", nil, `task: "`+strings.Repeat("a", 3200)+`"`)
+	propose("wide", nil, `task: "`+strings.Repeat("a", 8200)+`"`)
 	propose("pending", nil, `basis: "inferred"`)
 	release := propose("deployment", nil, `workload: "release"`)
 	concluded := propose("deduced", nil, `basis: "inferred"`)
@@ -1781,7 +1777,7 @@ func TestMemoryBriefKinds(t *testing.T) {
 	}
 }
 
-// Common instructions and one supplement share the original 8 KiB budget,
+// Each section keeps its own 8 KiB at startup,
 // even with long Unicode notes, quoted commands and very large groups.
 func TestMemoryBriefBound(t *testing.T) {
 	t.Parallel()
@@ -1799,6 +1795,7 @@ func TestMemoryBriefBound(t *testing.T) {
 		group = append(group, fmt.Sprintf("p%02d", i))
 	}
 	m.ok("", group...)
+	m.ok("", "project", "link", "inference", m.dir)
 	for i := range 120 {
 		if i > 0 {
 			topic := fmt.Sprintf("%064d", i)
@@ -1813,10 +1810,13 @@ func TestMemoryBriefBound(t *testing.T) {
 		if i%10 != 0 && i != 119 {
 			continue
 		}
-		common, scoped := m.ok("", "brief"), m.ok("", "brief", "--for", "project:inference")
-		combined := common + scoped
-		if len(common) > 6144 || len(scoped) > 2048 || len(combined) > 8192 || !utf8.ValidString(combined) || !strings.HasSuffix(common, strings.ReplaceAll(memLast, "om memory", "'/Users/a/Library/Application Support/om' memory")) {
+		combined := m.ok("", "brief")
+		scoped, common, ok := strings.Cut(combined, "om memory: common context")
+		if !ok || len(scoped) > 8192 || len(combined)-len(scoped) > 8192 || !utf8.ValidString(combined) || !strings.HasSuffix(common, strings.ReplaceAll(memLast, "om memory", "'/Users/a/Library/Application Support/om' memory")) {
 			t.Fatal(len(common), len(scoped), combined)
+		}
+		if selected := m.ok("", "brief", "--for", "project:inference"); len(selected) > 8192 || !utf8.ValidString(selected) {
+			t.Fatal(selected)
 		}
 		if !strings.Contains(scoped, "p07 and 12 more") || !strings.Contains(scoped, "more here: '/Users/a/Library/Application Support/om' memory query knowledge project=inference,p00") || i == 0 && !strings.Contains(scoped, "\nNOTE-") {
 			t.Fatal(scoped)
@@ -1860,7 +1860,7 @@ func TestMemoryHook(t *testing.T) {
 
 	// The line for each message names the om it was started as, as one shell word.
 	m.self = "/Users/a/Library/Application Support/om"
-	if out, errs := hook("prompt"); errs != "" || out != "om memory: first load the task’s project with '/Users/a/Library/Application Support/om' memory brief --for here, path:PATH, project:KEY or task:ID unless loaded. Save with the same --for and any --binding. Personal or unclear: --for none.\n" {
+	if out, errs := hook("prompt"); errs != "" || out != "om memory: use the folder brief. For different work use '/Users/a/Library/Application Support/om' memory brief --for project:KEY, path:PATH or task:ID. Save with the matching --for and any --binding. Personal work: --for none.\n" {
 		t.Errorf("hook prompt printed %q, %q", out, errs)
 	}
 	// Any other word, or none, prints nothing an agent would read.
@@ -2033,7 +2033,7 @@ func TestMemoryUsage(t *testing.T) {
 }
 
 // memUsage is what om memory prints for a command line it does not have.
-const memUsage = `usage: om memory brief [--for TARGET] [--skills]          common context or the selected work
+const memUsage = `usage: om memory brief [--for TARGET] [--skills]          this folder's memory or a selected project
        om memory project create|link|unlink NAME FOLDER   only on explicit request
        om memory guide [experiment|skill]                 how to keep what a task learned
        om memory record [--global | --for TARGET [--binding REV]] [--new-name NAME]... [--file FILE]
