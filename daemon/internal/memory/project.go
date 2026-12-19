@@ -31,6 +31,7 @@ type binding struct {
 	Owner      string `json:"owner,omitempty"`
 	Origin     string `json:"origin,omitempty"`
 	Repository string `json:"repository,omitempty"`
+	LocalRoot  string `json:"local_root,omitempty"` // first commit before publication
 	Automatic  bool   `json:"automatic,omitempty"`
 	Revision   string `json:"revision"`
 	Dev        uint64 `json:"dev"`
@@ -202,10 +203,23 @@ func (p *place) bound(links []binding) (*binding, error) {
 			if dev != b.Dev || ino != b.Ino {
 				return nil, errors.New("project folder changed; link it again in Memory")
 			}
-			if b.Automatic && dir == p.top && (p.repo != "" || b.Origin != "") {
-				origin, _, name := gitOrigin(dir)
-				if origin != b.Origin || b.Repository != "" && repositoryKey(dir, origin, name) != b.Repository {
+			if dir == p.top && (b.Origin != "" || b.Automatic && p.repo != "") {
+				origin, owner, name := gitOrigin(dir)
+				first := firstCommit(dir)
+				repo := repositoryKey(first, origin, name)
+				if b.Origin != "" && origin != b.Origin ||
+					b.Repository != "" && repo != b.Repository ||
+					b.LocalRoot != "" && b.LocalRoot != first {
 					return nil, errors.New("repository changed; check its Memory association")
+				}
+				// Publishing the same local checkout preserves its key. Keep
+				// reads side-effect free until its next successful save.
+				if b.Origin == "" && repo != "" {
+					updated := *b
+					updated.Origin, updated.Owner, updated.Repository = origin, owner, repo
+					updated.LocalRoot = ""
+					updated.Revision = digest([]byte(b.Revision + repo))[:16]
+					b = &updated
 				}
 			}
 			// A registered worktree shares the checkout's root. A different
@@ -334,8 +348,15 @@ func (c *command) projectFolder(action, name, path string) error {
 		}
 		if p := locate(root, c.home); p.repo == root && p.top == root {
 			origin, owner, repo := gitOrigin(root)
-			b.Repository = repositoryKey(root, origin, repo)
+			b.Repository = repositoryKey(firstCommit(root), origin, repo)
 			b.Owner = owner
+			if action == "link" && strings.EqualFold(b.Key, repo) && b.Repository != "" {
+				b.Origin = origin
+				// A sibling may have been saved before the old base was identified.
+				if !slices.ContainsFunc(links, func(other binding) bool { return other.Key == b.Key }) {
+					c.groupHint = c.suggestGroup(b, links)
+				}
+			}
 		}
 		b.Revision = nonce()
 		links = append(links, b)
@@ -383,7 +404,9 @@ func (c *command) discover(p *place, file bool, links []binding, names labels) (
 		b.Origin, b.Owner, name = gitOrigin(root)
 		if b.Origin != "" {
 			b.Label = name
-			b.Repository = repositoryKey(root, b.Origin, name)
+			b.Repository = repositoryKey(firstCommit(root), b.Origin, name)
+		} else {
+			b.LocalRoot = firstCommit(root)
 		}
 	}
 	if !validLabel(b.Label) {
@@ -414,71 +437,72 @@ func (c *command) discover(p *place, file bool, links []binding, names labels) (
 			b.Key, b.Label = b.Repository, label
 		}
 	}
-	if b.Key == "" && !c.unread {
-		if old := b.legacyKey(names, links); old != "" {
-			b.Key, b.Label = old, old
+	// A v0.3.29 local project has a path code. A remote's short name
+	// carried no owner or history, so it needs an explicit link.
+	if b.Key == "" && b.Origin == "" && !c.unread {
+		key := b.Label + "-" + hash8(b.Path)
+		if names[key] == key && !slices.ContainsFunc(links, func(other binding) bool { return other.Key == key }) {
+			b.Key, b.Label = key, key
 		}
 	}
-	b.Revision = digest([]byte(fmt.Sprintf("%s\x00%d\x00%d\x00%s\x00%s", root, dev, ino, b.Origin, b.Repository)))[:16]
+	b.Revision = digest([]byte(fmt.Sprintf("%s\x00%d\x00%d\x00%s\x00%s", root, dev, ino, b.Origin, cmp.Or(b.Repository, b.LocalRoot))))[:16]
 	return b, nil
 }
 
-// v0.3.29 used the exact path for local work and a short remote name for
-// repositories. Leave renamed, ambiguous and already claimed keys alone.
-func (b binding) legacyKey(names labels, links []binding) string {
-	key := b.Label
-	if b.Origin == "" {
-		key += "-" + hash8(b.Path)
-	} else if b.Repository == "" || !strings.EqualFold(filepath.Base(b.Path), key) {
-		return ""
-	}
-	if names[key] != key || slices.ContainsFunc(links, func(other binding) bool { return other.Key == key }) {
-		return ""
-	}
-	for k, label := range names {
-		if k != key && strings.EqualFold(label, key) {
+// A verified link to a different repository resolves the name collision:
+// this checkout can start its own project without claiming the old key.
+func (b binding) olderProject(names labels, links []binding) string {
+	for key := range names {
+		if !strings.EqualFold(key, b.Label) {
+			continue
+		}
+		if b.Repository != "" && slices.ContainsFunc(links, func(other binding) bool {
+			return other.Key == key && other.Repository != "" && other.Repository != b.Repository
+		}) {
 			return ""
 		}
+		return key
 	}
-	return key
+	return ""
 }
 
 func (c *command) prepareProject(b *binding, named string, names labels, links []binding) error {
+	i := bindingAt(links, b.Path)
+	if i >= 0 && links[i].Revision == b.Revision {
+		return nil
+	}
 	if c.unread {
 		return errors.New("cannot verify existing projects")
 	}
-	switch {
-	case b.Key != "": // Known clone, new local path.
-	case named != "":
-		if !strings.EqualFold(named, b.Label) || names[named] != named || b.Repository == "" {
+	fresh := b.Key == ""
+	if i >= 0 {
+		// Publishing cannot merge two independently established histories.
+		if names[b.Repository] != "" || slices.ContainsFunc(links, func(other binding) bool { return other.Repository == b.Repository }) {
+			return errors.New("repository already belongs to another project; check its Memory association")
+		}
+	} else if fresh {
+		if named != "" {
 			return errors.New("target and project disagree")
 		}
-		for _, other := range links {
-			if other.Key == named && other.Repository != "" && other.Repository != b.Repository {
-				return errors.New("target and project disagree")
-			}
-		}
-		b.Key, b.Label = named, named
-	default:
-		for key := range names {
-			if strings.EqualFold(key, b.Label) {
-				return errors.New("an older project has this name; identify the project before saving")
-			}
+		if b.olderProject(names, links) != "" {
+			return errors.New("an older project has this name; identify the project before saving")
 		}
 		b.Key = cmp.Or(b.Repository, slugKey(b.Label, nonce()))
 		if _, ok := names[b.Key]; ok || slices.Contains(c.domains, b.Key) {
 			return errors.New("project key already in use")
 		}
 		names[b.Key] = b.Label
+	}
+	if fresh || i >= 0 {
 		c.groupHint = c.suggestGroup(*b, links)
 	}
-	c.stageBinding(links, *b)
+	c.stageBinding(links, i, *b)
 	return nil
 }
 
 // Run after validation, under the same store lock as the first note. No
 // failed validation, read, or unsuccessful file creation should enroll a root.
-func (c *command) stageBinding(links []binding, b binding) {
+func (c *command) stageBinding(links []binding, i int, b binding) {
 	ready := c.ready
 	c.ready = func() error {
 		if err := ready(); err != nil {
@@ -497,6 +521,11 @@ func (c *command) stageBinding(links []binding, b binding) {
 			}
 			return saveState(c.root, projectFile, links)
 		}
-		return saveState(c.root, projectFile, append(links, b))
+		if i < 0 {
+			return saveState(c.root, projectFile, append(links, b))
+		}
+		updated := slices.Clone(links)
+		updated[i] = b
+		return saveState(c.root, projectFile, updated)
 	}
 }

@@ -62,7 +62,7 @@ type command struct {
 	sharer         func() (Sharer, error)
 	grown          func() Grown // what om skills holds, for brief's lines on skills
 	rollbackLink   func() error
-	groupHint      string       // shown only after the first successful project save
+	groupHint      string       // shown only after a successful association
 	ready          func() error // validated first write, immediately before commit
 	*store
 }

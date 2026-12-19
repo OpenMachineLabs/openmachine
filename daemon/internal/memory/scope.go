@@ -113,7 +113,7 @@ func (c *command) assign(d *doc, o options, old *doc) error {
 		if b.Revision != o.binding || (b.Revision != "" && !b.Automatic && named != b.Key) {
 			return errors.New("missing or stale folder selection; repeat the scoped brief and supply its project key and --binding")
 		}
-		if b.Automatic && bindingAt(links, b.Path) < 0 {
+		if b.Automatic {
 			if err := c.prepareProject(&b, key, names, links); err != nil {
 				return err
 			}

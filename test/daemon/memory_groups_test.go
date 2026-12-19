@@ -33,13 +33,20 @@ func memChange(out string) string {
 	return strings.TrimSpace(token)
 }
 
-// Check the question on the first save, before any group command.
-func (m *mem) saveRepo(dir, origin string, ask ...string) string {
+func (m *mem) initRepo(dir, origin string) {
 	m.t.Helper()
 	m.dir = filepath.Join(m.home, dir)
 	memoryGit(m.t, m.home, "init", "-q", m.dir)
 	memoryGit(m.t, m.dir, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", dir, "--allow-empty")
-	memoryGit(m.t, m.dir, "remote", "add", "origin", origin)
+	if origin != "" {
+		memoryGit(m.t, m.dir, "remote", "add", "origin", origin)
+	}
+}
+
+// Check the question on the first save, before any group command.
+func (m *mem) saveRepo(dir, origin string, ask ...string) string {
+	m.t.Helper()
+	m.initRepo(dir, origin)
 	_, rev := m.selection("here")
 	out := m.ok(memDoc(memConclusion, "gpu", `claim: "Decision for `+dir+`."`), "propose", "--for", "here", "--binding", rev)
 	if strings.Count(out, "Ask once whether") != len(ask) {
@@ -83,6 +90,40 @@ func TestMemoryRepositoryGroups(t *testing.T) {
 	checkMemoryBrief(t, m.ok("", "brief", "--for", "project:"+infra), []string{"atlas, with", web, "operations"}, []string{internal})
 	m.ok("", "group", "--undo", also)
 	checkMemoryBrief(t, m.ok("", "brief", "--for", "project:"+internal), []string{"Decision for team."}, []string{"group atlas", main})
+}
+
+func TestMemoryLegacyGroupSuggestion(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	m.strict = true
+	for i, p := range []string{"atlas", "atlas-infra"} {
+		memPut(t, m.store, p, "knowledge", fmt.Sprintf("K-20260101T000000.000000Z-%08d", i),
+			"topic: \"policy\"\nclaim: \"Old decision.\"\nbasis: \"user_stated\"\nproject: "+strconv.Quote(p)+"\n")
+	}
+	m.ok("", "group", "atlas", "atlas", "atlas-infra")
+	// No checkout of the base has been linked on this machine yet.
+	child := m.saveRepo("team", "https://github.com/north/atlas-internal", "atlas-internal")
+	checkMemoryBrief(t, m.ok("", "brief"), []string{child}, []string{"Old decision.", "group atlas"})
+	m.ok("", "group", "atlas", child, "--also")
+	checkMemoryBrief(t, m.ok("", "brief"), []string{"group atlas", "Old decision."}, nil)
+	m.initRepo("base", "https://github.com/north/atlas")
+	m.ok("", "project", "link", "atlas", ".")
+	m.saveRepo("other", "https://github.com/south/atlas-tools")
+	m.saveRepo("same", "https://github.com/north/atlas-web", "atlas-web")
+}
+
+func TestMemoryLinkAfterSibling(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	m.strict = true
+	memPut(t, m.store, "atlas", "knowledge", "K-20260101T000000.000000Z-00000001",
+		"topic: \"policy\"\nclaim: \"Old decision.\"\nbasis: \"user_stated\"\nproject: \"atlas\"\n")
+	m.saveRepo("ops", "https://github.com/team/atlas-infra")
+	m.initRepo("base", "https://github.com/team/atlas")
+	if out := m.ok("", "project", "link", "atlas", "."); !strings.Contains(out, `Ask once whether "atlas-infra"`) {
+		t.Fatal(out)
+	}
+	checkMemoryBrief(t, m.ok("", "brief"), []string{"Old decision."}, []string{"Decision for ops."})
 }
 
 func TestMemoryRepositoryGroupBoundaries(t *testing.T) {

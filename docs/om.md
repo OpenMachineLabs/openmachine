@@ -299,9 +299,10 @@ while `om memory sync` is on ([Sync](#sync)).
   reuse an automatic project locally or after personal sync when Git can
   verify both the origin (host and full repository path) and the root of
   the first-parent history locally. A name or URL alone is insufficient.
-  For older name-only projects, a full checkout can reuse an unclaimed
-  key when both its folder and remote repository match. If in doubt,
-  select the old project explicitly. Opening a folder never writes a link.
+  If an older project has only a repository name, confirm the checkout
+  once before using its history. A first remote on the same local checkout
+  keeps its memory. The next successful save records the association.
+  Opening a folder never writes a link.
 - For a specific name or correction the person can ask the agent to run
   `om memory project create NAME FOLDER`, `om memory project link KEY FOLDER`
   or `om memory project unlink KEY FOLDER`. Unlinking stops automatic
@@ -423,8 +424,10 @@ while `om memory sync` is on ([Sync](#sync)).
   prints the question to ask them, with the `mark confirm` and `mark archive`
   that record their answer.
 - On the first save in a related GitHub checkout such as `team/app-web`
-  alongside `team/app`, the agent asks once before grouping them. Each
-  later addition needs its own yes. A no keeps that project separate.
+  alongside `team/app`, the agent asks once before grouping them. An
+  existing group with its original `app` member can be suggested before
+  that checkout is linked. Each addition needs its own yes. A no keeps
+  that project separate.
   After [personal sync](#sync), a full clone of just `team/app-web` can
   use the confirmed group's conclusions on the first read.
 - `om memory groups` lists the current groups. Your choices take precedence.

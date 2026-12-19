@@ -50,7 +50,8 @@ Reuse the selection on record and propose. A replacement stays in its
 original project. A mention or attachment alone does not switch projects.
 Keep personal or unclear work separate with --for none. Omit private
 details and reserve --global for facts that apply everywhere.
-Only when the person requests a particular name or folder change, use
+Ask before using an older project known only by name. Only when the
+person confirms a link or requests a name or folder change, use
   om memory project create NAME FOLDER
   om memory project link KEY FOLDER
   om memory project unlink KEY FOLDER
@@ -159,7 +160,7 @@ marked "(later om)" was written by a newer om and may be incomplete.
 
 GROUPS
 Projects in a group keep separate notes and share conclusions as data.
-If a save suggests related projects, ask once about each proposed addition.
+If a save or link suggests a group, ask once about each proposed addition.
 Use the printed group command only for a yes, group alone for a no, and
 do nothing without an answer. Keep no-project separate. Report any change.
   om memory groups                     how projects are grouped (--history: changes)

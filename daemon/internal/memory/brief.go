@@ -47,8 +47,10 @@ func (c *command) brief(skillsOnly bool, selector string) error {
 		} else {
 			hint = "om memory: first save for " + quote(b.Label) + ". Reuse this --for target with --binding " + b.Revision
 		}
-		if old, err := names.lookup(b.Label); err == nil && old != "" && names[old] == old && b.Repository != "" {
-			hint += "\nOnly if this is the earlier project, read --for project:" + word(old) + " and include project: " + quote(old) + " on that folder save."
+		if old := b.olderProject(names, links); old != "" && b.Repository != "" {
+			hint += "\nAsk whether " + quote(b.Owner+"/"+b.Label) + " is the older project " + quote(old) +
+				". Only on confirmation: " + c.self + " memory project link " + word(old) + " " + word(b.Path) +
+				"\nThen repeat the brief. For separate work, create a project with a distinct name."
 		}
 	case noProject:
 		if !start {

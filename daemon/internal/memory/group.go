@@ -96,8 +96,7 @@ func (s *store) grouped() (map[string][]string, map[string]*doc) {
 	return in, current
 }
 
-// Only a project's first save can prompt. A reply uses the same synced
-// membership as a manual choice. Until then the projects stay separate.
+// Suggest on the first association. Only a confirmed group command shares context.
 func (c *command) suggestGroup(fresh binding, links []binding) string {
 	if fresh.Repository == "" || fresh.Owner == "" || len(c.hidden) > 0 || c.later > 0 {
 		return ""
@@ -117,6 +116,9 @@ func (c *command) suggestGroup(fresh binding, links []binding) string {
 		}
 	}
 	in, current := c.grouped()
+	if repos[fresh.Label] != fresh.Key || fresh.Label == fresh.Key && current[foldProject(fresh.Key)] != nil {
+		return ""
+	}
 	var hints strings.Builder
 	for _, name := range slices.Sorted(maps.Keys(repos)) {
 		child := repos[name]
@@ -128,7 +130,12 @@ func (c *command) suggestGroup(fresh binding, links []binding) string {
 				continue
 			}
 			g := name[:i]
-			base := repos[g]
+			base, known := repos[g]
+			// A confirmed legacy group may predate local checkout links.
+			// Offer it by name, never override evidence of a different owner.
+			if !known && slices.Contains(in[g], g) && !slices.ContainsFunc(links, func(b binding) bool { return b.Key == g }) {
+				base = g
+			}
 			if base == "" || g == "alone" || !domainName.MatchString(g) {
 				continue
 			}

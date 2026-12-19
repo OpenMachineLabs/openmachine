@@ -930,18 +930,13 @@ func memoryGit(t *testing.T, dir string, args ...string) {
 	}
 }
 
-// An old project has its name as its key. Confirm the work target once
-// without copying its history or using the same label to admit a fork.
-// A normal v0.3.29 checkout has no link file. The very first startup
-// should carry full project decisions alongside the common instructions.
+// An old short name cannot distinguish two owners. After one confirmation
+// an ordinary startup includes all project and general decisions.
 func TestMemoryFolderBrief(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
 	m.strict = true
-	m.dir = filepath.Join(m.home, "atlas")
-	memoryGit(t, m.home, "init", "-q", m.dir)
-	memoryGit(t, m.dir, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "root", "--allow-empty")
-	memoryGit(t, m.dir, "remote", "add", "origin", "https://github.com/team/atlas.git")
+	m.initRepo("atlas", "https://github.com/team/atlas.git")
 	for i := range 20 {
 		for n, key := range []string{"atlas", "global", "unrelated"} {
 			id := fmt.Sprintf("K-20260101T00000%d.%06dZ-00000000", n, i)
@@ -952,6 +947,16 @@ func TestMemoryFolderBrief(t *testing.T) {
 			memPut(t, m.store, key, "knowledge", id, front)
 		}
 	}
+	original := m.dir
+	m.initRepo("other/atlas", "https://github.com/other/atlas.git")
+	for _, out := range []string{m.ok("", "brief"), m.ok("", "hook", "start")} {
+		checkMemoryBrief(t, out, []string{`Ask whether "other/atlas"`, "project link atlas", ": global "}, []string{": atlas ", "unrelated"})
+	}
+	other := m.dir
+	_, rev := m.selection("here")
+	m.refused("an older project has this name; identify the project before saving", memDoc(memNote), "record", "--for", "here", "--binding", rev)
+	m.dir = original
+	m.ok("", "project", "link", "atlas", ".")
 	before := m.tree()
 	for _, out := range []string{m.ok("", "brief"), m.ok("", "hook", "start")} {
 		if strings.Count(out, ": atlas ") != 20 || strings.Count(out, ": global ") != 20 || strings.Contains(out, "unrelated") {
@@ -963,7 +968,7 @@ func TestMemoryFolderBrief(t *testing.T) {
 	}
 	// The first save keeps the old history. Opening a subdirectory finds it too.
 	key, rev := m.selection("here")
-	id := m.new(memDoc(memNote), "record", "--for", "here", "--binding", rev)
+	id := m.new(memDoc(memNote, `project: "atlas"`), "record", "--for", "here", "--binding", rev)
 	if key != "atlas" || m.folderOf(id) != key {
 		t.Fatal("split existing history", key)
 	}
@@ -972,6 +977,48 @@ func TestMemoryFolderBrief(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkMemoryBrief(t, m.ok("", "brief"), []string{"project atlas.", id, "common context"}, []string{"unrelated"})
+	// Once the owner is known, the other repository can start independently.
+	m.dir = other
+	checkMemoryBrief(t, m.ok("", "brief"), nil, []string{"project link atlas", ": atlas "})
+	_, rev = m.selection("here")
+	if m.folderOf(m.new(memDoc(memNote), "record", "--for", "here", "--binding", rev)) == "atlas" {
+		t.Fatal("the other owner claimed the old project")
+	}
+}
+
+func TestMemoryPublishLocalProject(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	m.strict = true
+	m.initRepo("draft", "")
+	_, rev := m.selection("here")
+	id := m.new(memDoc(memNote), "record", "--for", "here", "--binding", rev)
+	key := m.folderOf(id)
+	memoryGit(t, m.dir, "remote", "add", "origin", "https://github.com/team/atlas.git")
+	memoryGit(t, m.dir, "tag", "local-root")
+	memoryGit(t, m.dir, "checkout", "-q", "--orphan", "replacement")
+	memoryGit(t, m.dir, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "unrelated", "--allow-empty")
+	m.refused("repository changed; check its Memory association", "", "brief", "--for", "here")
+	memoryGit(t, m.dir, "checkout", "-q", "local-root")
+	before := m.tree()
+	checkMemoryBrief(t, m.ok("", "brief"), []string{key, id}, nil)
+	got, updated := m.selection("here")
+	if got != key || updated == rev || fmt.Sprint(before) != fmt.Sprint(m.tree()) {
+		t.Fatal("publishing changed the project, reused the old selection or wrote during a read")
+	}
+	m.refused("missing or stale folder selection; repeat the scoped brief and supply its project key and --binding",
+		memDoc(memNote), "record", "--for", "here", "--binding", rev)
+	next := m.new(memDoc(memNote), "record", "--for", "here", "--binding", updated)
+	if m.folderOf(next) != key {
+		t.Fatal("split local history")
+	}
+	memoryGit(t, m.home, "clone", "-q", m.dir, "copy")
+	memoryGit(t, filepath.Join(m.home, "copy"), "remote", "set-url", "origin", "git@github.com:team/atlas.git")
+	if copyKey, _ := m.selection("path:" + filepath.Join(m.home, "copy")); copyKey != key {
+		t.Fatal("a verified clone lost the published project")
+	}
+	memoryGit(t, m.dir, "remote", "set-url", "origin", "https://github.com/other/atlas.git")
+	m.refused("repository changed; check its Memory association", "", "brief", "--for", "here")
 }
 
 func TestMemoryAutomaticLegacy(t *testing.T) {
@@ -980,16 +1027,16 @@ func TestMemoryAutomaticLegacy(t *testing.T) {
 	m.strict = true
 	const old = "K-20260101T000000.000000Z-00000001"
 	memPut(t, m.store, "widget", "knowledge", old, "topic: \"design\"\nclaim: \"Keep this choice.\"\nbasis: \"user_stated\"\nproject: \"widget\"\n")
-	m.dir = filepath.Join(m.home, "checkout")
-	memoryGit(t, m.home, "init", "-q", m.dir)
-	memoryGit(t, m.dir, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "first", "--allow-empty")
-	memoryGit(t, m.dir, "remote", "add", "origin", "https://example.org/team/widget.git")
+	m.initRepo("checkout", "https://example.org/team/widget.git")
 	k, r := m.selection("here")
 	if k != "" || r == "" || strings.Contains(m.ok("", "brief", "--for", "here"), "Keep this choice.") {
 		t.Fatal("a name alone selected old context")
 	}
 	m.refused("an older project has this name; identify the project before saving", memDoc(memNote), "record", "--for", "here", "--binding", r)
 	note := memDoc(memNote, `project: "widget"`)
+	m.refused("target and project disagree", note, "record", "--for", "here", "--binding", r)
+	m.ok("", "project", "link", "widget", ".")
+	_, r = m.selection("here")
 	id := m.new(note, "record", "--for", "here", "--binding", r)
 	if m.folderOf(id) != "widget" || !strings.Contains(m.ok("", "brief"), "Keep this choice.") {
 		t.Fatal("lost the old project")

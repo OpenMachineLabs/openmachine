@@ -325,10 +325,8 @@ func gitOrigin(root string) (string, string, string) {
 	return remoteProject(localGit(root, "config", "--local", "--no-includes", "--get-all", "remote.origin.url"))
 }
 
-// Neither a URL alone nor a shared commit alone identifies a repository.
-// The resulting project key can be reconstructed in another full clone.
-func repositoryKey(root, source, name string) string {
-	if source == "" || localGit(root, "rev-parse", "--is-shallow-repository") != "false" {
+func firstCommit(root string) string {
+	if localGit(root, "rev-parse", "--is-shallow-repository") != "false" {
 		return ""
 	}
 	first := localGit(root, "rev-list", "--first-parent", "--max-parents=0", "HEAD")
@@ -336,6 +334,14 @@ func repositoryKey(root, source, name string) string {
 		return ""
 	}
 	if _, err := hex.DecodeString(first); err != nil {
+		return ""
+	}
+	return first
+}
+
+// Neither a URL alone nor a shared commit alone identifies a repository.
+func repositoryKey(first, source, name string) string {
+	if first == "" || source == "" {
 		return ""
 	}
 	return slugKey(name, digest([]byte(source + first))[:16])
