@@ -207,6 +207,13 @@ no group:   blog dotfiles fib-1c2d3e4f notes-site pixel-farm splitter starfall
 		if code != 1 || out != "p-one: no group -> trio\n" || !strings.HasSuffix(errs, fmt.Sprintf(". 1 of 3 projects changed (change %s): run the same command again to finish, or om memory group --undo %s\n", token, token)) {
 			t.Errorf("a change that fails part way: exit %d, %q, %q", code, out, errs)
 		}
+		// Cleanup cannot be undone if it would put no-project back in a group.
+		memPut(t, m.store, "no-project", "knowledge", "K-20260101T000000.000000Z-0000000f",
+			"topic: \"group\"\nproject: \"no-project\"\nbasis: \"user_stated\"\ngroups: [\"red\"]\n")
+		code, _, errs = m.run("", "group", "alone", "no-project", "p-two")
+		if code != 1 || !strings.Contains(errs, "1 of 2 projects changed") || strings.Contains(errs, "--undo") {
+			t.Errorf("partial cleanup: exit %d, %q", code, errs)
+		}
 		os.Chmod(filepath.Join(m.store, "p-two", "knowledge"), 0o700)
 		if out := m.ok("", "group", "trio", "p-one", "p-two", "p-three"); !strings.HasPrefix(out, "p-two: no group -> trio\np-three: no group -> trio\nChanged 2 projects") {
 			t.Errorf("the same command again printed %q", out)

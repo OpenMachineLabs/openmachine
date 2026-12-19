@@ -366,13 +366,9 @@ func (c *command) undo(token, author string) error {
 // project changed, then how to take the change back. If a file cannot be written, it says how
 // many projects changed, and how to finish or undo.
 func (c *command) apply(changes []change, author, why string) error {
-	canUndo := true
 	for _, ch := range changes {
-		if strings.EqualFold(ch.project, noProject) {
-			if len(ch.to) > 0 {
-				return errors.New("no-project cannot join a group")
-			}
-			canUndo = false
+		if strings.EqualFold(ch.project, noProject) && len(ch.to) > 0 {
+			return errors.New("no-project cannot join a group")
 		}
 		if err := c.unknown(ch.project); err != nil {
 			return err
@@ -380,15 +376,23 @@ func (c *command) apply(changes []change, author, why string) error {
 	}
 	id, _ := newID("K")
 	token := strings.TrimPrefix(id, "K-")
+	undo := c.self + " memory group --undo " + token
 	for k, ch := range changes {
 		if err := c.member(ch, author, why, token); err != nil {
-			return fmt.Errorf("%v. %d of %d projects changed (change %s): run the same command again to finish, or %s memory group --undo %s", err, k, len(changes), token, c.self, token)
+			retry := "run the same command again to finish"
+			if k > 0 && undo != "" {
+				retry += ", or " + undo
+			}
+			return fmt.Errorf("%v. %d of %d projects changed (change %s): %s", err, k, len(changes), token, retry)
+		}
+		if strings.EqualFold(ch.project, noProject) && len(groupsIn(ch.from)) > 0 {
+			undo = ""
 		}
 		fmt.Fprintf(c.stdout, "%s: %s -> %s\n", ch.project, shownGroups(groupsIn(ch.from)), shownGroups(ch.to))
 	}
 	fmt.Fprintf(c.stdout, "Changed %s (change %s).", plural(len(changes), "project"), token)
-	if canUndo {
-		fmt.Fprintf(c.stdout, " To take it back: %s memory group --undo %s", c.self, token)
+	if undo != "" {
+		fmt.Fprintf(c.stdout, " To take it back: %s", undo)
 	}
 	fmt.Fprintln(c.stdout)
 	return nil
