@@ -697,7 +697,47 @@ func TestMemoryViewProjectLabel(t *testing.T) {
 	v.screen("▸ Paper notes", "!"+key)
 	v.send("h")
 	v.screen("▸ Paper notes", "old shown", "!"+key)
+	v.send("h")
+	v.send(`/project:"Paper notes"` + "\r")
+	v.screen("Paper notes › records", "!"+key, "!om_project_label")
+	v.send("\x1b")
+	v.screen("!search “", "Paper notes")
+	v.send(`/folder:"Paper notes"` + "\r")
+	v.screen("Paper notes › records", "!"+key)
+
 	if code := v.quit(); code != 0 {
 		t.Fatal(code)
 	}
+}
+
+func TestMemoryViewSameName(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	m.strict = true
+	var keys []string
+	for _, client := range []string{"North", "South"} {
+		path := filepath.Join(m.home, client, "Website")
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		key := strings.TrimSpace(m.ok("", "project", "create", "Website", path))
+		keys = append(keys, key)
+		m.new(memDoc(memNote, `title: "`+client+` site"`), "record", "--for", "project:"+key)
+	}
+	m.ok("", "group", "clients", keys[0], keys[1])
+	v := memView(t, m, 110, 20)
+	defer v.quit()
+	v.screen("▸ Website · North", "▸ Website · South", "clients:", "!"+keys[0], "!"+keys[1])
+	v.send("j")
+	v.screen("group clients, with Website ·", "!"+keys[0], "!"+keys[1])
+	v.send(`/project:"Website · North"` + "\r")
+	v.screen("North site", "!South site", "!"+keys[0])
+	v.send("\x1b")
+	v.screen("!search “")
+	v.send(`/project:"Website"` + "\r")
+	v.screen("North site", "South site")
+	v.send("\x1b")
+	v.screen("!search “")
+	v.send(`/"Website · South"` + "\r")
+	v.screen("South site", "!North site")
 }

@@ -1,16 +1,20 @@
 package memory
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Only the launch directory selects the store. It never grants a project.
@@ -244,4 +248,95 @@ func (c *command) claim() error {
 		return unwritable(c.root, err)
 	}
 	return nil
+}
+
+func persistentFolder(root, home string) bool {
+	if root == "" || filepath.Dir(root) == root || samePath(root, home) || within(root, filepath.Join(home, ".openmachine")) || tempRoot(root, home) != "" || control(root) {
+		return false
+	}
+	for _, dir := range []string{"Desktop", "Documents", "Downloads"} {
+		if samePath(root, filepath.Join(home, dir)) {
+			return false
+		}
+	}
+	return true
+}
+
+// A registered worktree is checked at the main checkout, even when the
+// client launched it in a disposable workspace.
+func automaticFolder(root, home string) bool {
+	if !persistentFolder(root, home) {
+		return false
+	}
+	for _, dir := range []string{"Documents/Codex", ".codex", ".claude", "Library/Application Support/Claude", "AppData/Roaming/Claude", ".config/Claude", "Downloads"} {
+		if within(root, filepath.Join(home, filepath.FromSlash(dir))) {
+			return false
+		}
+	}
+	return true
+}
+
+// A host, namespace and repository together distinguish forks. Only use
+// conventional network remotes. Never return credentials or URL parameters.
+func remoteProject(raw string) (source, owner, name string) {
+	if strings.HasPrefix(raw, "git@") && !strings.Contains(raw, "://") {
+		server, path, ok := strings.Cut(raw, ":")
+		if !ok {
+			return
+		}
+		raw = "ssh://" + server + "/" + path
+	}
+	u, err := url.Parse(raw)
+	if err != nil || !oneOf("https|ssh", u.Scheme) || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || u.RawPath != "" || control(raw) {
+		return
+	}
+	path := strings.TrimSuffix(strings.TrimSuffix(u.Path, "/"), ".git")
+	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	if len(parts) < 2 {
+		return
+	}
+	for _, part := range parts {
+		if !validLabel(part) || part == "." || part == ".." {
+			return
+		}
+	}
+	if strings.EqualFold(u.Host, "github.com") {
+		path = strings.ToLower(path)
+	}
+	return digest([]byte(strings.ToLower(u.Host) + path)), parts[len(parts)-2], strings.ToLower(parts[len(parts)-1])
+}
+
+// Consult only local Git metadata, including packed history. Do not let a
+// partial clone fetch missing objects or inherit a caller's Git directory.
+func localGit(root string, args ...string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = root
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=", "GIT_TERMINAL_PROMPT=0"}
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func gitOrigin(root string) (string, string, string) {
+	return remoteProject(localGit(root, "config", "--local", "--no-includes", "--get-all", "remote.origin.url"))
+}
+
+// Neither a URL alone nor a shared commit alone identifies a repository.
+// The resulting project key can be reconstructed in another full clone.
+func repositoryKey(root, source, name string) string {
+	if source == "" || localGit(root, "rev-parse", "--is-shallow-repository") != "false" {
+		return ""
+	}
+	first := localGit(root, "rev-list", "--first-parent", "--max-parents=0", "HEAD")
+	if len(first) != 40 && len(first) != 64 {
+		return ""
+	}
+	if _, err := hex.DecodeString(first); err != nil {
+		return ""
+	}
+	return slugKey(name, digest([]byte(source + first))[:16])
 }

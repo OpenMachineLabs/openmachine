@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"math/rand/v2"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -51,10 +52,17 @@ func memWorktree(t *testing.T, common, dir string) {
 	os.WriteFile(filepath.Join(dir, ".git"), []byte("gitdir: "+gitdir+"\n"), 0o600)
 }
 
-// selection returns the project key and the opaque revision, empty for an unlinked folder.
+// selection returns a key for known projects and a revision for an eligible target.
 func (m *mem) selection(target string) (string, string) {
 	m.t.Helper()
 	out := m.ok("", "brief", "--for", target)
+	if strings.HasPrefix(out, "om memory: first save") {
+		_, rev, ok := strings.Cut(out, "--binding ")
+		if !ok {
+			m.t.Fatalf("missing first save instructions: %s", out)
+		}
+		return "", strings.Fields(rev)[0]
+	}
 	if strings.HasPrefix(out, "om memory: no project selected.") {
 		return "", ""
 	}
@@ -851,5 +859,180 @@ func TestMemoryProjectPhysicalPath(t *testing.T) {
 	m.ok("", "project", "unlink", second, nested)
 	if k, _ := m.selection("path:" + filepath.Dir(nested)); k != second {
 		t.Fatal("unlinked the destination")
+	}
+}
+
+// The user just works in a stable folder. Only an actual, valid outcome
+// should establish the project. A personal detour leaves the binding alone.
+func TestMemoryAutomaticProject(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	m.strict = true
+	book := filepath.Join(m.home, "Documents", "星海")
+	file := filepath.Join(book, "Chapters", "one.md")
+	if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	m.dir = book
+	target := "path:" + file
+	key, rev := m.selection(target)
+	if key != "" || rev == "" {
+		t.Fatal("expected an uncommitted folder", key, rev)
+	}
+	if code, _, _ := m.run(memDoc(memNote, `machine: "unknown"`), "record", "--for", target, "--binding", rev); code == 0 {
+		t.Fatal("invalid record accepted")
+	}
+	if _, err := os.Stat(m.store); !os.IsNotExist(err) {
+		t.Fatal("an empty project was created", err)
+	}
+	id := m.new(memDoc(memNote), "record", "--for", target, "--binding", rev)
+	key, rev = m.selection("here")
+	if key == "" || m.folderOf(id) != key || m.stored(id, "om_project_label") != `"星海"` {
+		t.Fatal("first note did not establish the book", key)
+	}
+	m.dir = filepath.Dir(file)
+	if child, r := m.selection("here"); child != key || r != rev {
+		t.Fatal("split the book at a chapter")
+	}
+	personal := m.new(memDoc(memNote), "record", "--for", "none")
+	if m.folderOf(personal) != "no-project" || strings.Contains(m.ok("", "brief", "--for", "here"), personal) {
+		t.Fatal("personal detour in project")
+	}
+	m.ok("", "project", "unlink", key, book)
+	if k, r := m.selection(target); k != "" || r != "" {
+		t.Fatal("undid an explicit unlink")
+	}
+	m.ok("", "project", "link", key, book)
+	if k, _ := m.selection(target); k != key {
+		t.Fatal("could not restore the link")
+	}
+	for _, rel := range []string{"Documents/Codex/2026-12-19/test-chat", "Library/Application Support/Claude/scratch-workspaces/tmp", ".codex/worktrees/tmp", "Downloads", "Desktop", "Documents"} {
+		m.dir = filepath.Join(m.home, rel)
+		if err := os.MkdirAll(m.dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if k, r := m.selection("here"); k != "" || r != "" {
+			t.Fatal("automatic project in", rel)
+		}
+	}
+}
+
+func TestMemoryAutomaticClones(t *testing.T) {
+	t.Parallel()
+	n := memNet(t, "dev_1", "dev_2")
+	a, b := n.machines[0], n.machines[1]
+	m := a.mem()
+	m.strict = true
+	git := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_TERMINAL_PROMPT=0")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	main := filepath.Join(m.home, "main-checkout")
+	git(m.home, "init", "-q", main)
+	git(main, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "first", "--allow-empty")
+	git(main, "remote", "add", "origin", "https://example.org/team/widget.git")
+	m.dir = main
+	_, r := m.selection("here")
+	if r == "" {
+		t.Fatal("no first save for repo")
+	}
+	id := m.new(memDoc(memConclusion, "gpu"), "propose", "--for", "here", "--binding", r)
+	key := m.folderOf(id)
+	if m.stored(id, "om_project_label") != `"widget"` {
+		t.Fatal("wrong name", key)
+	}
+	n.converge("automatic project after personal sync", func() bool { return len(a.stored()) == 1 && n.alike(a, b) })
+	checkClone := func(peer *mem) {
+		peer.strict = true
+		peer.dir = filepath.Join(peer.home, "second")
+		git(peer.home, "clone", "-q", main, peer.dir)
+		git(peer.dir, "remote", "set-url", "origin", "https://example.org/team/widget.git")
+	}
+	peer := b.mem()
+	checkClone(peer)
+	if k, _ := peer.selection("here"); k != key {
+		t.Fatal("did not reuse personally synced project", k, key)
+	}
+	_, revision := m.selection("here")
+	m.new(memDoc(memNote), "record", "--for", "here", "--binding", revision)
+	z := filepath.Join(m.home, "widget.zip")
+	m.ok("", "export", key, "--to", z)
+	for path, text := range memUnzip(t, z) {
+		if strings.Contains(text, m.home) || strings.Contains(text, "example.org") || strings.Contains(path+text, ".projects.json") {
+			t.Fatal("exported a local association", path)
+		}
+	}
+	imported := memHome(t)
+	checkClone(imported)
+	imported.ok("", "import", z)
+	imported.refused("cannot confirm this repository's project; select it explicitly", "", "brief", "--for", "here")
+	for _, tc := range []struct {
+		folder, url string
+		same        bool
+	}{
+		{"copy", "git@example.org:team/widget.git", true},
+		{"other", "https://example.org/other/widget.git", false},
+		{"new", "https://example.org/team/widget.git", false},
+	} {
+		m.dir = filepath.Join(m.home, tc.folder)
+		if tc.folder == "new" {
+			git(m.home, "init", "-q", m.dir)
+			git(m.dir, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "different", "--allow-empty")
+			git(m.dir, "remote", "add", "origin", tc.url)
+		} else {
+			git(m.home, "clone", "-q", main, m.dir)
+			git(m.dir, "remote", "set-url", "origin", tc.url)
+		}
+		k, rev := m.selection("here")
+		if (k == key) != tc.same || strings.Contains(m.ok("", "brief", "--for", "here"), "Batch 24") != tc.same {
+			t.Fatalf("%s selected %s", tc.folder, k)
+		}
+		note := m.new(memDoc(memNote), "record", "--for", "here", "--binding", rev)
+		if (m.folderOf(note) == key) != tc.same || m.folderOf(note) == "no-project" {
+			t.Fatalf("misfiled %s", tc.folder)
+		}
+	}
+	m.dir = main
+	git(main, "remote", "set-url", "origin", "https://example.org/other/widget.git")
+	if code, _, _ := m.run("", "brief", "--for", "here"); code == 0 {
+		t.Fatal("changed origin reused auto link")
+	}
+}
+
+func TestMemoryAutomaticFirstWriters(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	m.strict = true
+	// The Memory store already exists, but this is a new project.
+	m.new(memDoc(memNote), "record", "--for", "none")
+	m.dir = filepath.Join(m.home, "Articles")
+	if err := os.Mkdir(m.dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	_, rev := m.selection("here")
+	out := make(chan string, 4)
+	for range 4 {
+		go func() {
+			code, reply, err := m.run(memDoc(memNote), "record", "--for", "here", "--binding", rev)
+			if code != 0 {
+				t.Errorf("concurrent save: %s", err)
+			}
+			out <- reply
+		}()
+	}
+	for range 4 {
+		<-out
+	}
+	key, _ := m.selection("here")
+	if key == "" || len(memIDs(m.ok("", "query", "records", "project="+key))) != 4 {
+		t.Fatal("concurrent saves split the project")
 	}
 }

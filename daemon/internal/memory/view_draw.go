@@ -251,7 +251,7 @@ func (v *viewer) drawList(s *screen, w int) {
 		}
 		if r.doc == nil {
 			arrow := map[bool]string{true: "▾ ", false: "▸ "}[v.isOpen(r.key)]
-			name, style := v.labels.display(r.key), bold+fg(253)
+			name, style := v.name(r.key), bold+fg(253)
 			if r.key == groupsKey {
 				arrow, name, style = "◆ ", "Groups", bold+fg(110)
 			} else if r.depth > 0 {
@@ -334,7 +334,7 @@ func (t *text) gap() {
 // page is d as Obsidian shows a note: its title and how it stands, its properties, its body, then its links.
 func (v *viewer) page(t *text, d *doc, w int) {
 	t.add(nil, wrap([]span{{title(d), bold + fg(255)}}, w)...)
-	facts := about(d)
+	facts := v.about(d)
 	meta := []span{{"● " + facts[0], fg(hue(d))}}
 	for i, m := range facts[1:] {
 		color := fg(246)
@@ -378,7 +378,7 @@ func (v *viewer) page(t *text, d *doc, w int) {
 // copyText is d's page as Markdown, to copy: its title, how it stands, its lead, all its
 // properties, its body and its links.
 func (v *viewer) copyText(d *doc) string {
-	parts := []string{"# " + title(d), strings.Join(about(d), " · "), d.id, lead(d)}
+	parts := []string{"# " + title(d), strings.Join(v.about(d), " · "), d.id, lead(d)}
 	if keys := shownKeys(d); len(keys) > 0 {
 		props := "**Properties**"
 		for _, k := range keys {
@@ -403,12 +403,16 @@ func (v *viewer) copyText(d *doc) string {
 
 // about is what a page says under a file's title: how it stands, what became of its evidence,
 // then where, when, by whom, on which machine and for which project.
-func about(d *doc) []string {
+func (v *viewer) about(d *doc) []string {
 	facts := []string{status(d)}
 	if d.mark != "" {
 		facts = append(facts, "evidence "+d.mark)
 	}
-	for _, m := range []string{d.domain + " › " + folderOf(d), when(d, true), d.str("author"), d.str("om_machine"), d.str("project")} {
+	project := d.str("project")
+	if project == d.domain && v.name(project) != project {
+		project = ""
+	}
+	for _, m := range []string{v.name(d.domain) + " › " + folderOf(d), when(d, true), d.str("author"), d.str("om_machine"), v.name(project)} {
 		if m != "" {
 			facts = append(facts, m)
 		}
@@ -451,7 +455,7 @@ func lead(d *doc) string {
 func shownKeys(d *doc) []string {
 	var keys []string
 	for _, k := range d.keys {
-		if !slices.Contains(naming, k) && !oneOf("id|created|kind|author|om_machine|om_machine_id|project|title|topic|claim|change|status|type|metric|value|direction|correctness", k) {
+		if !slices.Contains(naming, k) && !oneOf("id|created|kind|author|om_machine|om_machine_id|project|om_project_label|title|topic|claim|change|status|type|metric|value|direction|correctness", k) {
 			keys = append(keys, k)
 		}
 	}
@@ -464,7 +468,12 @@ func (v *viewer) folder(t *text, r row, w int) {
 		v.groups(t, w)
 		return
 	}
-	t.add(nil, []span{{strings.ReplaceAll(v.labels.display(r.key), "/", " › "), bold + fg(255)}}, []span{{inUseOf(r.use, r.all), fg(246)}})
+	key, sub, _ := strings.Cut(r.key, "/")
+	heading := v.name(key)
+	if sub != "" {
+		heading += " › " + sub
+	}
+	t.add(nil, []span{{heading, bold + fg(255)}}, []span{{inUseOf(r.use, r.all), fg(246)}})
 	if r.depth == 0 && len(v.in) > 0 && r.key != "global" {
 		m := v.member[r.key]
 		if len(groupsIn(m)) == 0 {
@@ -473,6 +482,9 @@ func (v *viewer) folder(t *text, r row, w int) {
 		for _, g := range groupsIn(m) {
 			line := []span{{"group ", fg(246)}, {g, bold + fg(110)}}
 			if others := slices.DeleteFunc(slices.Clone(v.in[g]), func(q string) bool { return strings.EqualFold(q, m.str("project")) }); len(others) > 0 {
+				for i, p := range others {
+					others[i] = v.name(p)
+				}
 				line = append(line, span{", with " + strings.Join(others, ", "), fg(246)})
 			}
 			t.add(nil, wrap(line, w)...)
@@ -509,7 +521,7 @@ func (v *viewer) groups(t *text, w int) {
 		line, n := []span{{fmt.Sprintf("%-*s", width, row[0]), style}}, width
 		for i, p := range row[1:] {
 			key, many := strings.CutSuffix(p, "+")
-			name := v.labels.display(key)
+			name := v.name(key)
 			widthName := cells(name)
 			if many {
 				widthName++

@@ -1,11 +1,13 @@
 package memory
 
 import (
+	"cmp"
 	"encoding/base64"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -30,7 +32,7 @@ func (c *command) view() error {
 	// The stamp is taken before the read, so a file written during it is read again.
 	last := stamp(c.root)
 	v := &viewer{open: map[string]bool{}, folded: map[string]bool{}, props: true, hideOld: true}
-	v.take(newShelf(c.root))
+	v.take(c.newShelf())
 	// What the last read says on standard error is said once the terminal is set back.
 	defer func() {
 		io.WriteString(c.stderr, v.said)
@@ -86,7 +88,7 @@ func (c *command) view() error {
 			if now := stamp(c.root); now != last {
 				last = now
 				select {
-				case fresh <- newShelf(c.root):
+				case fresh <- c.newShelf():
 				case <-done:
 					return
 				}
@@ -169,6 +171,7 @@ type shelf struct {
 	said    string // what the read said on standard error, a line for each file or folder it skipped
 	domains []string
 	labels  labels
+	display map[string]string // local, human-readable names, including any disambiguation
 	byID    map[string]*doc
 	folders map[string][]*doc // each domain/folder's files, newest first
 	lower   map[*doc]string   // each file's text in lower case, for search
@@ -264,16 +267,81 @@ func (l link) file(style string) []span {
 // kinds are the folders view shows under a project: experiments are records on disk, shown apart.
 var kinds = []string{"knowledge", "experiments", "records", "events"}
 
+// Only homonyms need a qualifier. Prefer the local repository owner or
+// folder, then a short ordinal for copies with no distinct local hint.
+func (names labels) forView(links []binding, home string) map[string]string {
+	hints := map[string]string{}
+	for _, b := range links {
+		if b.Key == "" || hints[b.Key] != "" {
+			continue
+		}
+		hint := cmp.Or(b.Owner, filepath.Base(b.Path))
+		if strings.EqualFold(hint, b.Label) && filepath.Dir(b.Path) != home {
+			hint = filepath.Base(filepath.Dir(b.Path))
+		}
+		if validLabel(hint) && !strings.EqualFold(hint, b.Label) {
+			hints[b.Key] = hint
+		}
+	}
+	byName := map[string][]string{}
+	for key, name := range names {
+		if name != "" {
+			byName[foldProject(name)] = append(byName[foldProject(name)], key)
+		}
+	}
+	display := map[string]string{}
+	for _, keys := range byName {
+		slices.Sort(keys)
+		for i, key := range keys {
+			label := names[key]
+			if len(keys) > 1 {
+				hint := hints[key]
+				if hint == "" || slices.ContainsFunc(keys, func(other string) bool { return other != key && strings.EqualFold(hints[other], hint) }) {
+					hint = fmt.Sprintf("#%d", i+1)
+				}
+				label += " · " + hint
+			}
+			display[key] = label
+		}
+	}
+	return display
+}
+
+func (v *shelf) name(key string) string { return cmp.Or(v.display[key], key) }
+
 // newShelf reads the store under root, and works out what view shows of it.
-func newShelf(root string) shelf {
+func (c *command) newShelf() shelf {
 	var warn strings.Builder
-	s := load(root, func(string) bool { return true }, &warn)
+	s := load(c.root, func(string) bool { return true }, &warn)
 	s.attachSources(true)
 	v := shelf{store: s, labels: s.labels(nil), said: warn.String(), domains: s.domains, byID: s.byID, folders: map[string][]*doc{}, lower: map[*doc]string{}, back: map[string][]link{}}
+	links, err := c.bindings()
+	if err != nil {
+		v.said += err.Error() + "\n"
+	}
+	v.display = v.labels.forView(links, c.home)
+	// Group commands also embed the keys in the generated text. Render those
+	// with the same names as the tree, leaving authored notes untouched.
+	var pairs []string
+	for key, name := range v.display {
+		if key != name {
+			pairs = append(pairs, key, name)
+		}
+	}
+	friendly := strings.NewReplacer(pairs...)
 	docs := slices.DeleteFunc(slices.Clone(s.docs), func(d *doc) bool { return d.bare })
 	slices.SortFunc(docs, func(a, b *doc) int { return strings.Compare(b.stamp(), a.stamp()) })
 	v.all, v.isKey = docs, map[string]bool{"kind": true, "status": true, "folder": true, "id": true, "contributor": true, "from": true}
 	for _, d := range docs {
+		if membership(d) {
+			d.val["claim"] = claimOf(v.name(d.str("project")), d.list("groups"))
+			if strings.TrimSpace(d.body) == "Written by "+d.str("reason")+"." {
+				d.val["reason"] = friendly.Replace(d.str("reason"))
+			}
+			if strings.HasPrefix(d.body, "Written by ") {
+				d.body = friendly.Replace(d.body)
+			}
+		}
 		for _, key := range d.keys {
 			if !v.isKey[key] {
 				v.keyList = append(v.keyList, key)
@@ -282,6 +350,9 @@ func newShelf(root string) shelf {
 		}
 		v.folders[d.domain+"/"+folderOf(d)] = append(v.folders[d.domain+"/"+folderOf(d)], d)
 		v.lower[d] = strings.ToLower(d.text)
+		if label := v.name(d.domain); label != d.domain {
+			v.lower[d] += "\n" + strings.ToLower(label)
+		}
 		for _, key := range naming {
 			for _, id := range d.names(key) {
 				v.back[id] = append(v.back[id], link{backName[key], d, d.id})

@@ -118,7 +118,17 @@ func (v *viewer) matches(d *doc, terms []term) bool {
 		case t.key != "":
 			// A key alone is any file with it, also one whose list is empty.
 			_, has := d.raw[t.key]
-			in = t.value == "" && !t.exact && has || slices.ContainsFunc(held(d, t.key), func(val string) bool {
+			values := v.held(d, t.key)
+			if t.key == "folder" || t.key == "project" {
+				k := d.str("project")
+				if t.key == "folder" {
+					k = d.domain
+				}
+				if k != "" && v.name(k) != k {
+					values = append(values, k, v.labels[k])
+				}
+			}
+			in = t.value == "" && !t.exact && has || slices.ContainsFunc(values, func(val string) bool {
 				val = strings.ToLower(val)
 				return val == t.value || !t.exact && strings.Contains(val, t.value)
 			})
@@ -199,13 +209,15 @@ func (v *viewer) parseSince(val string) *cutoff {
 
 // held are the values d holds under key as a search reads them: how it stands, its kind,
 // top folder or ID, or a property's.
-func held(d *doc, key string) []string {
+func (v *viewer) held(d *doc, key string) []string {
 	s := ""
 	switch key {
 	case "status":
 		s = status(d)
 	case "folder":
-		s = d.domain
+		s = v.name(d.domain)
+	case "project":
+		s = v.name(d.str("project"))
 	case "id":
 		s = d.id
 	case "kind":
@@ -336,7 +348,7 @@ func (v *viewer) hints() (string, []hint) {
 	var found []string
 	for _, d := range eligible {
 		seen := map[string]bool{}
-		for _, val := range held(d, key) {
+		for _, val := range v.held(d, key) {
 			// A value with a quote cannot be written as one, so it is left out.
 			low := strings.ToLower(val)
 			if seen[low] || strings.Contains(val, `"`) || !strings.Contains(low, part) {

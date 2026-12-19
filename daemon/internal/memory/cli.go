@@ -39,7 +39,7 @@ const usage = `usage: om memory brief [--for TARGET] [--skills]          common 
 
 // promptLine is what hook prompt prints, around om's name: an agent's program adds it to
 // each message.
-const promptLine = "om memory: first load the task’s project with %s memory brief --for project:KEY, path:FILE, task:ID or here unless loaded. Save by subject. Personal or unclear: --for none.\n"
+const promptLine = "om memory: first load the task’s project with %s memory brief --for here, path:PATH, project:KEY or task:ID unless loaded. Save with the same --for and any --binding. Personal or unclear: --for none.\n"
 
 // errUsage is a command line om memory does not have; errSaid, a failure it already printed.
 var errUsage, errSaid = errors.New("usage"), errors.New("said")
@@ -61,6 +61,7 @@ type command struct {
 	tty            *Terminal // standard input and output, when they are a terminal, for view
 	sharer         func() (Sharer, error)
 	grown          func() Grown // what om skills holds, for brief's lines on skills
+	rollbackLink   func() error
 	ready          func() error // validated first write, immediately before commit
 	*store
 }
@@ -327,7 +328,11 @@ func (c *command) write(folder, prefix, front, body string) (*doc, error) {
 	if c.names.id != "" {
 		by += "om_machine_id: " + quote(c.names.id) + "\n"
 	}
-	return c.store.write(folder, prefix, by+front, body, c.ready)
+	d, err := c.store.write(folder, prefix, by+front, body, c.ready)
+	if err != nil && c.rollbackLink != nil {
+		return nil, errors.Join(err, c.rollbackLink())
+	}
+	return d, err
 }
 
 // how says how to update Open Machine on this computer.

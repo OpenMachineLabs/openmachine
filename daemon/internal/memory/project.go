@@ -25,13 +25,19 @@ const projectFile = ".projects.json"
 var projectKey = regexp.MustCompile(`^[a-z0-9-]{1,15}-[0-9a-f]{16}$`)
 
 type binding struct {
-	Path     string `json:"path"`
-	Key      string `json:"key"`
-	Label    string `json:"label"`
-	Revision string `json:"revision"`
-	Dev      uint64 `json:"dev"`
-	Ino      uint64 `json:"ino"`
+	Path       string `json:"path"`
+	Key        string `json:"key"`
+	Label      string `json:"label"`
+	Owner      string `json:"owner,omitempty"`
+	Origin     string `json:"origin,omitempty"`
+	Repository string `json:"repository,omitempty"`
+	Automatic  bool   `json:"automatic,omitempty"`
+	Revision   string `json:"revision"`
+	Dev        uint64 `json:"dev"`
+	Ino        uint64 `json:"ino"`
 }
+
+func slugKey(name, suffix string) string { return cmp.Or(slug(name, 15), "p") + "-" + suffix }
 
 func nonce() string {
 	var b [8]byte
@@ -69,7 +75,11 @@ func (c *command) bindings() ([]binding, error) {
 	seen := map[string]bool{}
 	for _, b := range list {
 		if !filepath.IsAbs(b.Path) || seen[b.Path] || b.Revision == "" || control(b.Path+b.Revision) ||
-			!validLabel(b.Key) || !validLabel(b.Label) || !projectKey.MatchString(b.Key) && b.Key != b.Label {
+			b.Owner != "" && !validLabel(b.Owner) || b.Repository != "" && !projectKey.MatchString(b.Repository) ||
+			b.Key == "" && (b.Label != "" || b.Repository != "" || b.Automatic) {
+			return nil, bad
+		}
+		if b.Key != "" && (!validLabel(b.Key) || !validLabel(b.Label) || !projectKey.MatchString(b.Key) && b.Key != b.Label) {
 			return nil, bad
 		}
 		seen[b.Path] = true
@@ -171,17 +181,6 @@ func (names labels) canonicalize(projects []string) error {
 	return nil
 }
 
-func (names labels) display(key string) string {
-	label := names[key]
-	if label == "" || label == key {
-		return key
-	}
-	if match, err := names.resolve(label); err != nil || match != key {
-		return label + " (" + key + ")"
-	}
-	return label
-}
-
 func bindingAt(links []binding, path string) int {
 	return slices.IndexFunc(links, func(b binding) bool { return samePath(b.Path, path) })
 }
@@ -197,8 +196,17 @@ func (p *place) bound(links []binding) (*binding, error) {
 		}
 		if i := bindingAt(links, dir); i >= 0 {
 			b := &links[i]
+			if b.Key == "" {
+				return b, nil
+			}
 			if dev != b.Dev || ino != b.Ino {
 				return nil, errors.New("project folder changed; link it again in Memory")
+			}
+			if b.Automatic && dir == p.top && (p.repo != "" || b.Origin != "") {
+				origin, _, name := gitOrigin(dir)
+				if origin != b.Origin || b.Repository != "" && repositoryKey(dir, origin, name) != b.Repository {
+					return nil, errors.New("repository changed; check its Memory association")
+				}
 			}
 			// A registered worktree shares the checkout's root. A different
 			// project nested there does not extend to this worktree by name.
@@ -216,7 +224,7 @@ func (p *place) bound(links []binding) (*binding, error) {
 			return b, nil
 		}
 		// A moved nested root must never inherit the parent project.
-		if slices.ContainsFunc(links, func(b binding) bool { return b.Dev == dev && b.Ino == ino }) {
+		if slices.ContainsFunc(links, func(b binding) bool { return b.Key != "" && b.Dev == dev && b.Ino == ino }) {
 			return nil, errors.New("project folder moved; check its association")
 		}
 		switch {
@@ -251,13 +259,8 @@ func (c *command) projectFolder(action, name, path string) error {
 	} else if err != nil {
 		return err
 	}
-	if filepath.Dir(root) == root || samePath(root, c.home) || within(root, filepath.Join(c.home, ".openmachine")) || tempRoot(root, c.home) != "" || control(root) {
+	if !persistentFolder(root, c.home) {
 		return errors.New("choose a persistent project folder")
-	}
-	for _, dir := range []string{"Desktop", "Documents", "Downloads"} {
-		if samePath(root, filepath.Join(c.home, dir)) {
-			return errors.New("choose a persistent project folder")
-		}
 	}
 	b := binding{Path: root}
 	if action != "unlink" {
@@ -280,7 +283,13 @@ func (c *command) projectFolder(action, name, path string) error {
 			if i < 0 || links[i].Key != name {
 				return errors.New("project and folder do not match; unlink the recorded physical path")
 			}
-			return saveState(c.root, projectFile, slices.Delete(links, i, i+1))
+			// Remember the opt-out, including below a linked parent.
+			links[i] = binding{Path: root, Revision: nonce()}
+			return saveState(c.root, projectFile, links)
+		}
+		if i >= 0 && links[i].Key == "" {
+			links = slices.Delete(links, i, i+1)
+			i = -1
 		}
 		c.load(nil, io.Discard)
 		if c.unread {
@@ -300,7 +309,7 @@ func (c *command) projectFolder(action, name, path string) error {
 				}
 			}
 			b.Label = name
-			b.Key = cmp.Or(slug(name, 15), "p") + "-" + nonce()
+			b.Key = slugKey(name, nonce())
 			if _, ok := names[b.Key]; ok || slices.Contains(c.domains, b.Key) {
 				return errors.New("project key already in use")
 			}
@@ -323,6 +332,11 @@ func (c *command) projectFolder(action, name, path string) error {
 			}
 			return nil
 		}
+		if p := locate(root, c.home); p.repo == root && p.top == root {
+			origin, owner, repo := gitOrigin(root)
+			b.Repository = repositoryKey(root, origin, repo)
+			b.Owner = owner
+		}
 		b.Revision = nonce()
 		links = append(links, b)
 		return saveState(c.root, projectFile, links)
@@ -336,4 +350,129 @@ func (c *command) projectFolder(action, name, path string) error {
 		fmt.Fprintln(c.stdout, b.Key)
 	}
 	return nil
+}
+
+// discover is read-only. A file can use an established root, a repository,
+// or the actual working folder containing it. An arbitrary attachment alone
+// does not establish its parent as a project.
+func (c *command) discover(p *place, file bool, links []binding, names labels) (binding, error) {
+	none := binding{Key: noProject}
+	root := p.top
+	if p.key != "" {
+		return none, nil
+	}
+	if p.repo == "" && file {
+		if c.place.dir == "" || !within(p.dir, c.place.dir) {
+			return none, nil
+		}
+		root = c.place.dir
+	}
+	if !automaticFolder(root, c.home) {
+		return none, nil
+	}
+	dev, ino, _, err := fileID(root)
+	if err != nil {
+		return binding{}, err
+	}
+	b := binding{Path: root, Dev: dev, Ino: ino, Automatic: true, Label: filepath.Base(root)}
+	if p.repo != "" {
+		if info, err := os.Lstat(filepath.Join(root, ".git")); err != nil || !info.IsDir() {
+			return none, nil
+		}
+		var name string
+		b.Origin, b.Owner, name = gitOrigin(root)
+		if b.Origin != "" {
+			b.Label = name
+			b.Repository = repositoryKey(root, b.Origin, name)
+		}
+	}
+	if !validLabel(b.Label) {
+		return none, nil
+	}
+	if b.Repository != "" {
+		for _, other := range links {
+			if other.Repository != b.Repository {
+				continue
+			}
+			if names[other.Key] != other.Label || b.Key != "" && b.Key != other.Key {
+				return binding{}, errors.New("several projects for this repository; select one explicitly")
+			}
+			b.Key, b.Label = other.Key, other.Label
+		}
+		// Reuse a portable project on a second machine only when there
+		// is personal sync evidence. A ZIP alone cannot link a checkout.
+		if label, exists := names[b.Repository]; exists && b.Key != b.Repository {
+			ids, err := received(c.home)
+			if err != nil {
+				return binding{}, err
+			}
+			if b.Key != "" || !strings.EqualFold(label, b.Label) || !slices.ContainsFunc(c.docs, func(d *doc) bool {
+				return ids[d.id] && d.str("project") == b.Repository && d.str("om_project_label") == label
+			}) {
+				return binding{}, errors.New("cannot confirm this repository's project; select it explicitly")
+			}
+			b.Key, b.Label = b.Repository, label
+		}
+	}
+	b.Revision = digest([]byte(fmt.Sprintf("%s\x00%d\x00%d\x00%s\x00%s", root, dev, ino, b.Origin, b.Repository)))[:16]
+	return b, nil
+}
+
+// The first scoped save can adopt a legacy key when the agent has
+// identified both the project and its checkout. A label alone cannot do it.
+func (c *command) prepareProject(b *binding, named string, names labels, links []binding) error {
+	if c.unread {
+		return errors.New("cannot verify existing projects")
+	}
+	switch {
+	case b.Key != "": // Known clone, new local path.
+	case named != "":
+		if !strings.EqualFold(named, b.Label) || names[named] != named || b.Repository == "" {
+			return errors.New("target and project disagree")
+		}
+		for _, other := range links {
+			if other.Key == named && other.Repository != "" && other.Repository != b.Repository {
+				return errors.New("target and project disagree")
+			}
+		}
+		b.Key, b.Label = named, named
+	default:
+		for key := range names {
+			if strings.EqualFold(key, b.Label) {
+				return errors.New("an older project has this name; identify the project before saving")
+			}
+		}
+		b.Key = cmp.Or(b.Repository, slugKey(b.Label, nonce()))
+		if _, ok := names[b.Key]; ok || slices.Contains(c.domains, b.Key) {
+			return errors.New("project key already in use")
+		}
+		names[b.Key] = b.Label
+	}
+	c.stageBinding(links, *b)
+	return nil
+}
+
+// Run after validation, under the same store lock as the first note. No
+// failed validation, read, or unsuccessful file creation should enroll a root.
+func (c *command) stageBinding(links []binding, b binding) {
+	ready := c.ready
+	c.ready = func() error {
+		if err := ready(); err != nil {
+			return err
+		}
+		if dev, ino, _, err := fileID(b.Path); err != nil || dev != b.Dev || ino != b.Ino {
+			return errors.New("project folder changed during selection")
+		}
+		c.rollbackLink = func() error {
+			if links == nil {
+				err := os.Remove(filepath.Join(c.root, projectFile))
+				if errors.Is(err, fs.ErrNotExist) {
+					return nil
+				}
+				return err
+			}
+			return saveState(c.root, projectFile, links)
+		}
+		return saveState(c.root, projectFile, append(links, b))
+	}
 }

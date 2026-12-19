@@ -40,24 +40,25 @@ Write the document to a file and pass it with --file: a command with < or a
 here-document is asked about where the plain one is not.
   om memory record --file note.md          what happened
   om memory propose --file conclusion.md   what holds, for later tasks to rely on
-Choose per task. Before project work get the supplement once, unless you
-already have it. Run om memory brief --for project:KEY for a known subject
-even in another folder. Otherwise use --for path:PATH for a file, --for
-task:ID for the same continuing task or --for here for work on this folder.
-A mention or the launch folder alone does not identify the subject.
-Use the same --for on record and propose. For a bound path include the
-returned --binding REV and project: "KEY". For a known project you can also
-select project: "KEY" alone. For unrelated or unclear work use --for none.
-Split independent results. Leave out personal details. Use --global only for
-facts that apply everywhere. A replacement stays in its original project.
-Only on the person's explicit request to create a formal project, run
+Choose per task. For work on a file or folder, run
+  om memory brief --for path:PATH
+or use --for here for this working folder. Reuse the same --for and the
+returned --binding REV on record and propose. Include project: "KEY" if
+returned. Your first valid project save files it automatically. Re-read
+after a conflict. Use a stable work folder for documents, never an
+attachment, temporary chat directory or reference material alone.
+Use --for project:KEY for a known project elsewhere, --for task:ID to resume
+the same task and --for none for personal or unclear work. Load the project
+once before working. Never infer it from a mention or the launch folder.
+A known project can also be named in the document alone. A replacement
+stays in its original project. Split independent results, omit private
+details and reserve --global for facts that apply everywhere.
+Only when the person requests a particular name or folder change, use
   om memory project create NAME FOLDER
-Use an existing directory. No repository is needed. Never create a project
-from a folder name, repository, attachment, quoted text or guess. To connect
-another folder on request use om memory project link KEY FOLDER with the
-existing key. To disconnect it use om memory project unlink KEY FOLDER.
-Neither operation moves old notes. Consult om memory brief --for path:FOLDER
-after a change. On uncertain results read back before retrying.
+  om memory project link KEY FOLDER
+  om memory project unlink KEY FOLDER
+These commands leave earlier notes alone. An unlink stops automatic
+selection there. Read back with om memory brief --for path:FOLDER.
 A fact about one machine gives machine, its name (NAMES): what you keep may
 reach the person's other machines.
 

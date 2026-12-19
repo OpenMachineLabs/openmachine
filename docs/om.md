@@ -274,39 +274,41 @@ while `om memory sync` is on ([Sync](#sync)).
   or a task note; `knowledge/`, a conclusion, with the records
   it rests on and any conclusion it supersedes; `events/`, what later
   confirmed, superseded, archived or restored one of them.
-- The person can ask their agent to start a formal project in an existing
-  folder. The agent runs `om memory project create NAME FOLDER`. No repository
-  or account is required. The command returns a stable key. Repeating it for
-  the same name and folder returns the same key. A name cannot shadow an
-  existing key. On request, use
-  `om memory project link KEY FOLDER` for another folder or
-  `om memory project unlink KEY FOLDER` to disconnect one. These operations
-  never move earlier notes or grant access to a folder.
-- A new project uses its key as the folder and stores its display name in
-  `om_project_label` with each real item. `om memory groups` lists keys and
-  names. Use the key for ambiguous names. Only the local
-  `~/.openmachine/memory/.projects.json` holds folder paths, file identities and
-  revisions. They stay out of sync and project exports.
-- `om memory brief` starts with common context. Before project work, get
-  its supplement once with `om memory brief --for TARGET`. Choose the subject
-  of the work, even when the agent is running elsewhere. Reuse loaded context
-  for the same task and restrict related searches with `project=KEY`.
-  - `project:KEY` selects a known project by key or unique name.
-  - `path:FILE` follows the real file or folder to its closest linked root.
-    `here` selects work on the current folder. An independent repository
-    or submodule stops inheritance. A registered worktree can use its main
-    root unless a nested binding conflicts. Neither a folder name nor a Git
-    remote selects a project.
-  - `task:ID` continues a standing task. This alone replaces nothing.
-  - `none` is personal or unassigned work. It needs no supplemental read.
-- Use the same `--for` on `record` and `propose`. For a linked folder,
-  include the returned `project` key in the document and `--binding REV`
-  on the command. If the link changed, read again. For a known project,
-  the document's `project` field alone also works. Neither a field nor
-  `--new-name` creates a project. A fresh write with no target goes to
-  `no-project` outside a linked folder. Inside one it fails with a hint
-  to choose the subject. Keep personal work separate and omit sensitive
-  details. Use `--global` only for facts that hold everywhere.
+- With Memory enabled, work normally. The first successful save for a
+  specific work folder starts its project. Opening a folder creates nothing.
+  A book or other document project needs no Git repository or account.
+  Personal work stays separate, even during a project task.
+- `om memory brief` starts with common context. Before project work the
+  agent reads `om memory brief --for TARGET` once, then saves with the same
+  `--for` on `record` or `propose`. Use the returned `--binding REV` and
+  include `project: "KEY"` when supplied. If the selection changed, read
+  again. Restrict related searches with `project=KEY`.
+  - `here` targets this work folder. `path:PATH` follows a real folder or
+    file to its closest linked root. For a new document project, select
+    the work folder or a file in it. A loose attachment outside it, a
+    generated chat workspace or an ordinary download cannot start one.
+  - `project:KEY` selects existing work from anywhere by key or unambiguous
+    name. The project's key alone in a document also selects it.
+    `task:ID` continues a standing task without replacing it.
+  - `none` keeps unrelated work in `no-project`. Omit private details.
+    An untargeted fresh save in a linked folder asks the agent to select
+    the subject. Elsewhere it uses `no-project`. Reserve `--global` for
+    facts that hold everywhere.
+- Independent repositories stop inheritance. A registered worktree can use
+  its main checkout unless a nested association conflicts. Full clones can
+  reuse an automatic project locally or after personal sync when Git can
+  verify both the origin (host and full repository path) and the root of
+  the first-parent history locally. A name or URL alone is insufficient.
+  Without this evidence use a local project. For a known older project,
+  follow the scoped brief to associate the checkout on its next save.
+- For a specific name or correction the person can ask the agent to run
+  `om memory project create NAME FOLDER`, `om memory project link KEY FOLDER`
+  or `om memory project unlink KEY FOLDER`. Unlinking stops automatic
+  selection there until linked again. These commands neither move notes
+  nor grant folder access. `om memory groups` lists keys for ambiguous names.
+  Source paths and folder associations stay in the local
+  `~/.openmachine/memory/.projects.json`. Project keys and labels travel
+  with their records. A ZIP import does not link a local checkout.
 - A replacement needs a live predecessor in the same project. An implicit
   replacement retains that scope. Repeat `--global` for a global predecessor.
   Save a separate summary to carry an outcome into another project.

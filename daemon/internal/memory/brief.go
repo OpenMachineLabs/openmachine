@@ -28,9 +28,18 @@ func (c *command) brief(skillsOnly bool, selector string) error {
 		if err != nil {
 			return err
 		}
-		key, revision, err := c.target(selector, links, c.labels(links))
+		names := c.labels(links)
+		selection, err := c.target(selector, links, names)
 		if err != nil {
 			return err
+		}
+		key, revision := selection.Key, selection.Revision
+		if key == "" && !skillsOnly {
+			fmt.Fprintf(c.stdout, "om memory: first save for %s. For work on this folder reuse the same --for target with --binding %s to file it automatically. For personal or reference-only work use --for none.\n", quote(selection.Label), revision)
+			if old, err := names.lookup(selection.Label); err == nil && old != "" && names[old] == old && selection.Repository != "" {
+				fmt.Fprintf(c.stdout, "A previous project has this name. Only if this is its checkout, read --for project:%s and include project: %s on that folder save. Otherwise do not assume a match.\n", word(old), quote(old))
+			}
+			return nil
 		}
 		if key == noProject && !skillsOnly {
 			fmt.Fprintln(c.stdout, "om memory: no project selected. Use --for none for unassigned work.")
@@ -49,8 +58,8 @@ func (c *command) brief(skillsOnly bool, selector string) error {
 	first := "om memory: common context, this computer " + cmp.Or(c.names.self, "unknown") + "."
 	last := ""
 	if c.project == "" {
-		first += "\nBefore project work run " + c.self + " memory brief --for project:KEY for a named subject even elsewhere. Otherwise choose --for path:FILE, task:ID to resume, or here for local work. Never guess from folder names. Reuse loaded context. Limit queries to project=KEY. Personal or unclear: --for none."
-		last = b.whole("Save each outcome separately with " + c.self + " memory record --for TARGET --file FILE. Omit private details. Use this format:\n---\nkind: \"task\"\nauthor: " + quote(c.tool) + "\ntitle: \"Summary\"\n---\nOutcome\nFor decisions, GPU runs or an explicit project request see " + c.self + " memory guide.")
+		first += "\nBefore project work run " + c.self + " memory brief --for here or --for path:PATH on the actual work folder or file. Reuse --for and any returned --binding on save. First project save is automatic. Use project:KEY for known work elsewhere, task:ID to resume, none for personal or unclear work. Limit queries to project=KEY."
+		last = b.whole("Save each outcome separately with " + c.self + " memory record --for TARGET --file FILE. Omit private details. Use this format:\n---\nkind: \"task\"\nauthor: " + quote(c.tool) + "\ntitle: \"Summary\"\n---\nOutcome\nFor decisions, GPU runs or project changes see " + c.self + " memory guide.")
 	} else {
 		first = "om memory: project " + c.project + header + "."
 		if rev != "" {
