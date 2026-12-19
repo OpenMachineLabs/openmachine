@@ -510,61 +510,40 @@ func (v *viewer) folder(t *text, r row, w int) {
 	}
 }
 
-// groups is the Groups page: each group and its projects as om memory groups lists them,
-// wrapped at w.
 func (v *viewer) groups(t *text, w int) {
-	t.add(nil, []span{{"Groups", bold + fg(255)}}, []span{{plural(len(v.in), "group") + " · to change one, tell your agent", fg(246)}}, nil)
-	width := 0
-	for _, row := range v.table {
-		width = max(width, cells(row[0])+1)
-	}
-	for _, row := range v.table {
-		// Give the group its own heading when a project shares its name.
-		g := strings.TrimSuffix(row[0], ":")
-		if slices.ContainsFunc(v.in[g], func(p string) bool { return strings.EqualFold(v.labels[p], g) }) {
-			t.add(nil, []span{{g, bold + fg(110)}, {"  " + plural(len(row)-1, "project"), fg(246)}})
-			for i, p := range row[1:] {
-				branch := "├─ "
-				if i == len(row)-2 {
-					branch = "└─ "
-				}
-				key := strings.TrimSuffix(p, "+")
-				line := []span{{branch, fg(243)}, {v.name(key), fg(252)}}
-				if key != p {
-					line = append(line, span{"+", bold + fg(221)})
-				}
-				t.add(nil, wrap(line, w)...)
-			}
-			continue
-		}
-		style := bold + fg(110)
-		if row[0] == "no group:" {
-			style = bold + fg(245)
-		}
-		line, n := []span{{fmt.Sprintf("%-*s", width, row[0]), style}}, width
-		for i, p := range row[1:] {
-			key, many := strings.CutSuffix(p, "+")
-			name := v.name(key)
-			widthName := cells(name)
-			if many {
-				widthName++
-			}
-			if i > 0 && n+1+widthName > w {
-				t.add(nil, line)
-				line, n = []span{{strings.Repeat(" ", width), ""}, {"", wrapped + " "}}, width
-			} else if i > 0 {
-				line, n = append(line, span{" ", ""}), n+1
-			}
-			line, n = append(line, span{name, fg(252)}), n+widthName
-			if many {
-				line = append(line, span{"+", bold + fg(221)})
-			}
-		}
-		t.add(nil, line)
-	}
+	t.add(nil, []span{{"Groups", bold + fg(255)}})
+	t.add(nil, wrap([]span{{plural(len(v.in), "group") + " · to change one, tell your agent", fg(246)}}, w)...)
 	if v.many {
+		t.add(nil, []span{{"+", bold + fg(221)}, {" in more than one group", fg(246)}})
+	}
+	for _, row := range v.table {
 		t.gap()
-		t.add(nil, []span{{"+", bold + fg(221)}, {" in more than one group", fg(243)}})
+		name, style := strings.TrimSuffix(row[0], ":"), bold+fg(110)
+		if name == "no group" {
+			name, style = "Ungrouped", bold+fg(249)
+		}
+		projects := row[1:]
+		t.add(nil, wrap([]span{{name, style}, {"  " + plural(len(projects), "project"), fg(246)}}, w)...)
+		for i, p := range projects {
+			branch, continuation := "├─ ", "│  "
+			if i == len(projects)-1 {
+				branch, continuation = "└─ ", "   "
+			}
+			key, shared := strings.CutSuffix(p, "+")
+			width := w - 3
+			if shared {
+				width-- // Keep the + with the name, even at the right edge.
+			}
+			lines := wrap([]span{{v.name(key), fg(252)}}, width)
+			if shared {
+				last := len(lines) - 1
+				lines[last] = append(lines[last], span{"+", bold + fg(221)})
+			}
+			for _, line := range lines {
+				t.add(nil, append([]span{{branch, fg(243)}}, line...))
+				branch = continuation
+			}
+		}
 	}
 }
 

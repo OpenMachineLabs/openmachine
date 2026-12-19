@@ -334,11 +334,11 @@ while `om memory sync` is on ([Sync](#sync)).
   file that is missing says `missing`. A click or `l` follows a link and
   backspace comes back. `?` lists the keys. The view shows files in use and
   events by default. Press `h` to include replaced, superseded or archived
-  files. Events count toward the total only. While a
-  project is in a group, the first row, `Groups`, opens a page that lists each
-  group and its projects. A group named after a member shows its projects
-  as a tree. Each project's page lists its groups and the other members,
-  or says `no group` or `alone`. A
+  files. Events count toward the total only. When any group exists, the
+  first row, `Groups`, shows a tree for each group, followed by any
+  `Ungrouped` projects. A `+` marks a project in multiple groups.
+  Each project's page lists its groups and the other members, or says
+  `no group` or `alone`. A
   drag on the right copies the text it selects, and `c` the whole file as
   Markdown: on a Mac's own screen with `pbcopy`; else in tmux through tmux
   3.2 or later (`load-buffer -w`), which passes it on to the terminal; and
