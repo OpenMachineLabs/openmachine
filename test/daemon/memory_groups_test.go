@@ -23,7 +23,7 @@ func (m *mem) in(p string) {
 func (m *mem) conclude(p, topic string) string {
 	m.t.Helper()
 	m.in(p)
-	return m.ok(memDoc(memConclusion, `topic: "`+topic+`"`, `gpu: "none"`), "propose")
+	return m.ok(memDoc(memConclusion, `topic: "`+topic+`"`, `gpu: "none"`, `project: "`+p+`"`), "propose")
 }
 
 // memChange is the change a group command printed, as --undo takes it.
@@ -100,7 +100,7 @@ func TestMemoryGroups(t *testing.T) {
 	local := filepath.Join(m.home, "acme-local")
 	m.repo(local, "")
 	m.dir = local
-	if out := m.ok(memDoc(memNote), "record"); strings.Count(out, "\n") != 2 {
+	if out := m.ok(memDoc(memNote, `project: "acme-local-`+memCode(local)+`"`), "record"); strings.Count(out, "\n") != 2 {
 		t.Errorf("a project named by its path printed %q", out)
 	}
 	// A join that cannot be written leaves the write, and says why on stderr. Windows keeps a
@@ -109,7 +109,7 @@ func TestMemoryGroups(t *testing.T) {
 		os.MkdirAll(filepath.Join(m.store, "acme-x"), 0o700)
 		os.Mkdir(filepath.Join(m.store, "acme-x", "knowledge"), 0o500)
 		m.in("acme-x")
-		code, out, errs := m.run(memDoc(memNote), "record")
+		code, out, errs := m.run(memDoc(memNote, `project: "acme-x"`), "record")
 		if code != 0 || strings.Count(out, "\n") != 2 || !strings.HasPrefix(errs, "om: cannot write ") || strings.Count(errs, "\n") != 1 {
 			t.Errorf("a join that fails: exit %d, %q, %q", code, out, errs)
 		}

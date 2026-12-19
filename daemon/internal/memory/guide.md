@@ -40,10 +40,12 @@ Write the document to a file and pass it with --file: a command with < or a
 here-document is asked about where the plain one is not.
   om memory record --file note.md          what happened
   om memory propose --file conclusion.md   what holds, for later tasks to rely on
-om fills in your tool, and the project of the folder it runs in: run it in the
-task's folder, wherever the file is. Write project: "NAME" only to keep it for
-another project, project: "no-project" for work of no project, such as a
-personal errand, and run with --global for what holds in every project.
+Run om in the task's folder. A replacement keeps the previous project.
+Other writes use the project brief names, or no-project for a new repository
+or an unrecognized folder. Use project: "NAME" to select an existing project,
+project: "no-project" for unrelated work, and --global for facts that hold
+everywhere. Only when the person asks to create a project, give both
+project: "NAME" and --new-name NAME.
 A fact about one machine gives machine, its name (NAMES): what you keep may
 reach the person's other machines.
 
@@ -114,7 +116,7 @@ om keeps one spelling for each name, and says which when yours differs:
   from system_profiler SPHardwareDataType SPDisplaysDataType. om stores it as
   NAME [SIZE] and takes that spelling from then on. gpu_count is how many the
   job used; for GPUs of two kinds, one line each, joined with " + ".
-- a project: the name brief prints there.
+- a project: use om memory groups to list existing names.
 
 CHANGING WHAT HOLDS
 Files are never edited but by forget; a change is a new file. Change only

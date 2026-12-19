@@ -182,7 +182,7 @@ func (c *command) fold(filters []filter) error {
 		}
 		stored := c.stored(keys...)
 		for j, v := range f.values {
-			if f.key == "project" && c.ours(v, false) {
+			if f.key == "project" && c.ours(v, true) {
 				f.also = c.holds
 			} else if v != "" && !slices.ContainsFunc(stored, func(s string) bool { return f.fold(s) == f.fold(v) }) {
 				if k := slices.IndexFunc(stored, func(s string) bool { return near(f.fold(v), f.fold(s)) }); k >= 0 {

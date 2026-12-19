@@ -274,19 +274,19 @@ while `om memory sync` is on ([Sync](#sync)).
   or a task note; `knowledge/`, a conclusion, with the records
   it rests on and any conclusion it supersedes; `events/`, what later
   confirmed, superseded, archived or restored one of them.
-- The project is worked out from the folder an agent runs in. In a git
-  repository it is the last part of `origin`'s URL, such as `fish-speech`, and
-  the same in every clone and worktree; with no remote, and outside git, it is
-  the folder's name with a code of its path, such as `Data-246f448e`, so a
-  moved folder is another project. The name an older `om` gave a repository's
-  folder is read too. A folder whose name has no letter a-z or digit is named
-  once, in English, by the first write's `--english`. The home, its Desktop,
-  Documents and Downloads, `/` and the Claude app's own folders, such as the
-  scratch workspace of a session without a folder or the notes its sessions
-  keep, belong to no project: a write there names
-  its project, or keeps a fact for every project with `--global`. Work of no
-  project, such as a personal errand, names `no-project` from any folder: one
-  project that no brief lists and a query searches.
+- `brief` recognizes existing projects. Git clones and worktrees use the
+  last part of the `origin` URL, such as `fish-speech`. Older repository names
+  and local projects identified by a path code such as `Data-246f448e` still
+  work. A new repository or unrecognized folder has no project.
+- `record` and `propose` use the project named in the document. If omitted,
+  they keep the project of the record being replaced or the conclusion being
+  superseded, then fall back to the project in `brief`, then to `no-project`.
+  A query can find these shared notes. A brief without a project counts them
+  without listing them. Use `--global` for facts that hold everywhere.
+- To start a separate project on request, write `project: "fish-speech"`
+  and pass `--new-name fish-speech` on the first write. For a folder or
+  repository whose name has no letter a-z or digit, `--english NAME` can
+  explicitly give it an English name.
 - A folder in `/tmp`, `/var/tmp`, `/dev/shm` or a Mac's temporary folder,
   outside the home, keeps its memory apart, under `~/.openmachine/scratch`, and
   reads nothing of the person's: a benchmark case or a scratch clone. A task's

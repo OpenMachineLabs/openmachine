@@ -23,8 +23,8 @@ func (c *command) brief(skillsOnly bool) error {
 		c.updates()
 		return nil
 	}
-	p, label, arg := c.label(), "no project", " project="
-	if !c.place.none {
+	p, label, arg := c.project, "no project", " project="
+	if p != "" {
 		label, arg = "project "+p, " project="+word(p)
 	}
 	computer := cmp.Or(c.names.self, "(its Open Machine name cannot be read here)")
@@ -81,7 +81,7 @@ func (c *command) brief(skillsOnly bool) error {
 // briefGroups names a project's groups in the heading and collects the other
 // projects once, in the order used in the query for further results.
 func (c *command) briefGroups(p string) (header string, members []string) {
-	if c.place.none {
+	if p == "" {
 		return "", nil
 	}
 	grouped, current := c.grouped()
@@ -139,7 +139,7 @@ func (c *command) collectBrief(members []string) brief {
 		case d.folder == "knowledge" && d.standing == "pending" && (project == "" || c.holds(d)):
 			b.waiting++
 		case membership(d), !shown(d):
-		case c.place.none && project == noProject:
+		case c.project == "" && project == noProject:
 			b.unplaced++
 		case d.folder == "knowledge":
 			switch {

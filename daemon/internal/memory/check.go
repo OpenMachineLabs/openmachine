@@ -239,7 +239,16 @@ func (c *command) record(o options) error {
 	c.load(nil, io.Discard)
 	if err := c.taskChecked(d); err != nil {
 		return err
-	} else if err := c.settle(d, o); err != nil {
+	}
+	var old *doc
+	if id := d.str("replaces"); id != "" {
+		if old, err = c.ref(id); err != nil {
+			return err
+		} else if old.folder != "records" || old.str("kind") != d.str("kind") {
+			return fmt.Errorf("replaces %s is not %s", id, a)
+		}
+	}
+	if err := c.settle(d, o, old); err != nil {
 		return err
 	}
 	front := d.front
@@ -249,13 +258,6 @@ func (c *command) record(o options) error {
 			return err
 		}
 		front += computed
-	}
-	if id := d.str("replaces"); id != "" {
-		if old, err := c.ref(id); err != nil {
-			return err
-		} else if old.folder != "records" || old.str("kind") != d.str("kind") {
-			return fmt.Errorf("replaces %s is not %s", id, a)
-		}
 	}
 	written, err := c.write(c.folder(d.str("project")), prefix, front, d.body)
 	if err != nil {
@@ -431,7 +433,15 @@ func (c *command) propose(o options, supersede, why string, dispute bool) error 
 		return errors.New("an inferred conclusion waits for its person. Propose it without --supersede; after their yes, mark confirm, then mark supersede")
 	}
 	c.load(nil, io.Discard)
-	if err := c.settle(d, o); err != nil {
+	var old *doc
+	if supersede != "" {
+		if old, err = c.conclusion(supersede); err != nil {
+			return err
+		} else if !live(old) {
+			return fmt.Errorf("%s is %s; only a standing conclusion can be superseded", old.id, old.standing)
+		}
+	}
+	if err := c.settle(d, o, old); err != nil {
 		return err
 	}
 	var newest *doc // the newest experiment in evidence
@@ -450,13 +460,8 @@ func (c *command) propose(o options, supersede, why string, dispute bool) error 
 	if d.str("basis") == "experiment" && newest == nil {
 		return errors.New(`basis "experiment" needs an experiment record in evidence`)
 	}
-	var old *doc
-	if supersede != "" {
-		if old, err = c.conclusion(supersede); err != nil {
-			return err
-		} else if !live(old) {
-			return fmt.Errorf("%s is %s; only a standing conclusion can be superseded", old.id, old.standing)
-		} else if p := c.projectOf(old); p != "" && p != c.projectOf(d) {
+	if old != nil {
+		if p := c.projectOf(old); p != "" && p != c.projectOf(d) {
 			return fmt.Errorf(`%s is a conclusion of project %s, so this one cannot supersede it. To replace it, write yours with "project": %s`, old.id, p, quote(p))
 		} else if err := c.sameScope(old, d, "this one"); err != nil && !c.resized(old, d) {
 			return err
