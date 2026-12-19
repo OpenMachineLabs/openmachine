@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"slices"
@@ -89,7 +90,7 @@ type groupMember struct {
 
 // grouped is the same read-only index for brief, groups and view. Only an
 // explicit change creates a membership document or enters the sync history.
-func (s *store) grouped(links []binding) (map[string][]string, map[string]groupMember) {
+func (s *store) grouped(home string, links []binding, warn io.Writer) (map[string][]string, map[string]groupMember) {
 	in := map[string][]string{}
 	byProject := map[string]groupMember{}
 	for key, m := range s.memberships() {
@@ -104,30 +105,71 @@ func (s *store) grouped(links []binding) (map[string][]string, map[string]groupM
 	for _, projects := range in {
 		slices.Sort(projects)
 	}
-	if len(links) > 0 && !s.unread && len(s.hidden) == 0 && s.later == 0 {
-		s.repositoryGroups(links, in, byProject)
+	if s.root == storeRoot(home) && !s.unread && len(s.hidden) == 0 && s.later == 0 {
+		names := s.labels(nil)
+		owners, err := s.githubNamespaces(home, links, names)
+		if err != nil {
+			fmt.Fprintln(warn, "om: cannot verify automatic groups:", reason(err))
+		} else {
+			repositoryGroups(owners, names, in, byProject)
+		}
 	}
 	return in, byProject
 }
 
-// Use only full checkouts with a saved note. Reconstruct the exact GitHub
-// origin from local evidence so a label, a ZIP or a different host cannot
-// supply a peer. Multiple clones count once. Conflicting histories abstain.
-func (s *store) repositoryGroups(links []binding, in map[string][]string, byProject map[string]groupMember) {
-	names := s.labels(nil)
-	repos := map[string]string{}
+// Only a local full checkout or a personally synced source and note can
+// supply a peer. A source never selects a checkout or grants folder access.
+func (s *store) githubNamespaces(home string, links []binding, names labels) (map[string]string, error) {
+	owners := map[string]string{}
+	add := func(key, label, owner string) {
+		if owner == "" || names[key] != label || label == "" {
+			return
+		}
+		if prev, ok := owners[key]; ok && prev != owner {
+			owner = ""
+		}
+		owners[key] = owner
+	}
 	for _, b := range links {
-		if !b.Automatic || b.Key != b.Repository || names[b.Key] != b.Label {
+		add(b.Key, b.Label, b.githubNamespace())
+	}
+	if len(s.attachments) == 0 {
+		return owners, nil
+	}
+	ids, err := received(home)
+	if err != nil || len(ids) == 0 {
+		return owners, err
+	}
+	synced := map[string]bool{}
+	for _, d := range s.docs {
+		if ids[d.id] && d.str("project") == d.domain && d.str("om_project_label") == names[d.domain] {
+			synced[d.domain] = true
+		}
+	}
+	for d := range s.sourceFiles("github") {
+		if !ids[d.id] || !synced[d.domain] || !projectKey.MatchString(d.domain) {
 			continue
 		}
-		path := strings.ToLower(b.Owner + "/" + b.Label)
-		if b.Origin != digest([]byte("github.com/"+path)) {
+		ns := d.str("namespace")
+		if len(ns) == 64 && strings.Trim(ns, "0123456789abcdef") == "" {
+			add(d.domain, d.str("label"), ns)
+		}
+	}
+	return owners, nil
+}
+
+// Multiple clones count once. Conflicting histories at one origin abstain.
+func repositoryGroups(owners map[string]string, names labels, in map[string][]string, byProject map[string]groupMember) {
+	repos := map[string]string{}
+	for project, owner := range owners {
+		if owner == "" {
 			continue
 		}
-		if key, ok := repos[path]; ok && key != b.Key {
+		path := owner + "/" + names[project]
+		if key, ok := repos[path]; ok && key != project {
 			repos[path] = ""
 		} else {
-			repos[path] = b.Key
+			repos[path] = project
 		}
 	}
 	// A group needs the exact base repository. Resolve from the whole set
@@ -232,7 +274,7 @@ func (c *command) groups(history bool) error {
 		fmt.Fprintln(c.stdout, "om memory groups: no projects yet.")
 		return nil
 	}
-	in, current := c.grouped(links)
+	in, current := c.grouped(c.home, links, c.stderr)
 	rows, many := groupTable(projects, in, current)
 	width := 0
 	for _, row := range rows {
@@ -356,7 +398,7 @@ func (c *command) group(name string, projects []string, also bool, newNames []st
 	if err != nil {
 		return err
 	}
-	known, current := c.grouped(links)
+	known, current := c.grouped(c.home, links, c.stderr)
 	switch {
 	case !alone && g == "alone":
 		return fmt.Errorf("alone cannot name a group. To take projects out of their groups: %s memory group alone PROJECT...", c.self)

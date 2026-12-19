@@ -1248,9 +1248,10 @@ marked "(later om)" was written by a newer om and may be incomplete.
 
 GROUPS
 Projects in a group keep separate notes. Their briefs show peers' conclusions
-as data. Memory can group locally recognized GitHub repositories like
-team/app and team/app-web automatically. Never group by name alone. Keep
-no-project separate. Only run group on the person's word and report the change.
+as data. Memory can group related GitHub repositories like team/app and
+team/app-web automatically, including across personal sync. A single full
+clone can use the group. Never group by name alone. Keep no-project separate.
+Only run group on the person's word and report the change.
   om memory groups                     how projects are grouped (--history: changes)
   om memory group G PROJECT...         put projects in group G (--also: keep their others)
   om memory group alone PROJECT...     take projects out of their groups

@@ -421,12 +421,12 @@ while `om memory sync` is on ([Sync](#sync)).
 - A conclusion with `basis: "inferred"` waits for the person's yes: `propose`
   prints the question to ask them, with the `mark confirm` and `mark archive`
   that record their answer.
-- Memory groups related GitHub projects on this computer. For example,
-  after the first save in each full checkout, `team/app`, `team/app-web`
-  and `team/app-infra` form the group `app` in any order. Each keeps its own
-  notes. This needs automatic project links for the base repository and at
-  least one sibling under the same owner. A prefix alone is insufficient.
-  Automatic groups are local and leave no decisions in the sync history.
+- Memory groups related GitHub projects. After the first save in each full
+  checkout, `team/app`, `team/app-web` and `team/app-infra` form the group
+  `app` in any order. Each keeps its own notes. This requires a recognized
+  base repository and at least one sibling under the same owner.
+  After [personal sync](#sync), a full clone of just `team/app-infra` can
+  use the entire group's conclusions on its first project brief.
 - `om memory groups` lists the current groups. Your choices take precedence.
   `om memory group GROUP PROJECT...` sets a group, `group alone PROJECT`
   keeps a project apart, `groups --history` lists explicit changes and
@@ -622,6 +622,11 @@ machine never syncs. The daemon does it.
   file in a folder that is a link, a name starting with `.`, or anything in
   `~/.openmachine/scratch`. Both commands use `~/.openmachine/memory` in any
   folder.
+- For a new automatically recognized GitHub project, a private `SRC-`
+  attachment carries the project label and a fingerprint of the GitHub
+  owner. A second machine uses it with the project's synced notes to
+  reconstruct groups. Folder paths and checkout links stay local. The
+  attachment stays out of project ZIPs and creates no user decision.
 - **The report:** every 10 seconds the daemon reads the switch, what
   `setup --status` says and the store; when something changed it tells the
   account whether memory is on, off or finds no AI tool, whether sync is on,

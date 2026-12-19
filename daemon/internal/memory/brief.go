@@ -126,7 +126,7 @@ func (c *command) briefGroups(p string, links []binding) (header string, members
 	if p == "" {
 		return "", nil
 	}
-	grouped, current := c.grouped(links)
+	grouped, current := c.grouped(c.home, links, c.stderr)
 	groups := current[foldProject(p)].groups
 	if len(groups) == 0 {
 		return "", nil
