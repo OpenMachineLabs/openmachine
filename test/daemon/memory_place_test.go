@@ -920,25 +920,67 @@ func TestMemoryAutomaticProject(t *testing.T) {
 	}
 }
 
+func memoryGit(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_TERMINAL_PROMPT=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v %s", args, err, out)
+	}
+}
+
+// An old project has its name as its key. Confirm the work target once
+// without copying its history or using the same label to admit a fork.
+func TestMemoryAutomaticLegacy(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	m.strict = true
+	const old = "K-20260101T000000.000000Z-00000001"
+	memPut(t, m.store, "widget", "knowledge", old, "topic: \"design\"\nclaim: \"Keep this choice.\"\nbasis: \"user_stated\"\nproject: \"widget\"\n")
+	m.dir = filepath.Join(m.home, "checkout")
+	memoryGit(t, m.home, "init", "-q", m.dir)
+	memoryGit(t, m.dir, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "first", "--allow-empty")
+	memoryGit(t, m.dir, "remote", "add", "origin", "https://example.org/team/widget.git")
+	k, r := m.selection("here")
+	if k != "" || r == "" || strings.Contains(m.ok("", "brief", "--for", "here"), "Keep this choice.") {
+		t.Fatal("a name alone selected old context")
+	}
+	m.refused("an older project has this name; identify the project before saving", memDoc(memNote), "record", "--for", "here", "--binding", r)
+	note := memDoc(memNote, `project: "widget"`)
+	id := m.new(note, "record", "--for", "here", "--binding", r)
+	if m.folderOf(id) != "widget" || !strings.Contains(m.ok("", "brief", "--for", "here"), "Keep this choice.") {
+		t.Fatal("lost the old project")
+	}
+	for _, team := range []string{"team", "other"} {
+		dir := filepath.Join(m.home, team)
+		memoryGit(t, m.home, "clone", "-q", filepath.Join(m.home, "checkout"), dir)
+		memoryGit(t, dir, "remote", "set-url", "origin", "git@example.org:"+team+"/widget.git")
+		m.dir = dir
+		k, r = m.selection("here")
+		if team == "team" {
+			if k != "widget" {
+				t.Fatal("another clone lost the legacy key")
+			}
+		} else {
+			if k != "" {
+				t.Fatal("fork inherited old history")
+			}
+			m.refused("target and project disagree", note, "record", "--for", "here", "--binding", r)
+		}
+	}
+}
+
 func TestMemoryAutomaticClones(t *testing.T) {
 	t.Parallel()
 	n := memNet(t, "dev_1", "dev_2")
 	a, b := n.machines[0], n.machines[1]
 	m := a.mem()
 	m.strict = true
-	git := func(dir string, args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_TERMINAL_PROMPT=0")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v %s", args, err, out)
-		}
-	}
 	main := filepath.Join(m.home, "main-checkout")
-	git(m.home, "init", "-q", main)
-	git(main, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "first", "--allow-empty")
-	git(main, "remote", "add", "origin", "https://example.org/team/widget.git")
+	memoryGit(t, m.home, "init", "-q", main)
+	memoryGit(t, main, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "first", "--allow-empty")
+	memoryGit(t, main, "remote", "add", "origin", "https://example.org/team/widget.git")
 	m.dir = main
 	_, r := m.selection("here")
 	if r == "" {
@@ -953,8 +995,8 @@ func TestMemoryAutomaticClones(t *testing.T) {
 	checkClone := func(peer *mem) {
 		peer.strict = true
 		peer.dir = filepath.Join(peer.home, "second")
-		git(peer.home, "clone", "-q", main, peer.dir)
-		git(peer.dir, "remote", "set-url", "origin", "https://example.org/team/widget.git")
+		memoryGit(t, peer.home, "clone", "-q", main, peer.dir)
+		memoryGit(t, peer.dir, "remote", "set-url", "origin", "https://example.org/team/widget.git")
 	}
 	peer := b.mem()
 	checkClone(peer)
@@ -984,12 +1026,12 @@ func TestMemoryAutomaticClones(t *testing.T) {
 	} {
 		m.dir = filepath.Join(m.home, tc.folder)
 		if tc.folder == "new" {
-			git(m.home, "init", "-q", m.dir)
-			git(m.dir, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "different", "--allow-empty")
-			git(m.dir, "remote", "add", "origin", tc.url)
+			memoryGit(t, m.home, "init", "-q", m.dir)
+			memoryGit(t, m.dir, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "different", "--allow-empty")
+			memoryGit(t, m.dir, "remote", "add", "origin", tc.url)
 		} else {
-			git(m.home, "clone", "-q", main, m.dir)
-			git(m.dir, "remote", "set-url", "origin", tc.url)
+			memoryGit(t, m.home, "clone", "-q", main, m.dir)
+			memoryGit(t, m.dir, "remote", "set-url", "origin", tc.url)
 		}
 		k, rev := m.selection("here")
 		if (k == key) != tc.same || strings.Contains(m.ok("", "brief", "--for", "here"), "Batch 24") != tc.same {
@@ -1001,7 +1043,7 @@ func TestMemoryAutomaticClones(t *testing.T) {
 		}
 	}
 	m.dir = main
-	git(main, "remote", "set-url", "origin", "https://example.org/other/widget.git")
+	memoryGit(t, main, "remote", "set-url", "origin", "https://example.org/other/widget.git")
 	if code, _, _ := m.run("", "brief", "--for", "here"); code == 0 {
 		t.Fatal("changed origin reused auto link")
 	}
