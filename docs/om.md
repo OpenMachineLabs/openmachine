@@ -281,6 +281,8 @@ while `om memory sync` is on ([Sync](#sync)).
 - `record` and `propose` use the project named in the document. If omitted,
   they keep the project of the record being replaced or the conclusion being
   superseded, then fall back to the project in `brief`, then to `no-project`.
+  A replacement needs a live predecessor in the same project. Save a
+  separate record to carry an outcome into another project.
   A query can find these shared notes. A brief without a project counts them
   without listing them. Use `--global` for facts that hold everywhere.
 - To start a separate project on request, write `project: "fish-speech"`
@@ -299,6 +301,8 @@ while `om memory sync` is on ([Sync](#sync)).
   them but the IDs [sync](#sync) brought: read, edit, move or delete any of
   them, and back them up as any other file. The folder opens in Obsidian to
   read; editing a property there can save the file in a form `om` skips.
+  If a write cannot verify an ID, check `om memory get ID` for duplicate
+  files or unreadable history before retrying.
 - `om memory view` reads the store in a terminal: its folders on the left,
   closed at first, experiments shown apart from the other records; on the
   right the chosen file's title, how it stands in color (green holds, yellow
@@ -397,8 +401,8 @@ while `om memory sync` is on ([Sync](#sync)).
 - The projects of one product share their conclusions as a group, on the
   person's word: `om memory group GROUP PROJECT...` sets one, `group alone`
   keeps a project apart, `groups` lists them, and `group --undo` takes a change
-  back. A project's first write asks once when its name starts like others',
-  and a later project named `GROUP-…` joins the group by itself.
+  back. A name prefix never creates a membership. Keep `no-project` out of
+  groups. Historical memberships remain available in `groups --history`.
 - `om memory brief` prints at most 8,192 bytes for the project it is run in.
   First, under a head that says to follow them, the person's decisions and
   preferences: the conclusions with `basis: "user_stated"` that stand

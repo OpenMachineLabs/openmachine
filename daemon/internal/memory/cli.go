@@ -60,6 +60,7 @@ type command struct {
 	tty            *Terminal // standard input and output, when they are a terminal, for view
 	sharer         func() (Sharer, error)
 	grown          func() Grown // what om skills holds, for brief's lines on skills
+	ready          func() error // validated first write, immediately before commit
 	*store
 }
 
@@ -269,6 +270,48 @@ func (c *command) load(whole func(name string) bool, warn io.Writer) {
 	c.names = readComputer(c.home)
 }
 
+// Serialize each mutation with replacements, imports and sync. Wait for
+// input before taking the lock. A refused first write must make no store.
+func (c *command) loadForWrite(whole func(string) bool) (func(), error) {
+	lock, err := lockRoot(c.root)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, unwritable(c.root, err)
+	}
+	c.load(whole, io.Discard)
+	c.ready = func() error {
+		if lock != nil {
+			return nil
+		}
+		// The store did not exist at validation. Lock it before committing
+		// and refuse a stale decision if another writer got here first.
+		if err := c.claim(); err != nil {
+			return err
+		}
+		if err := os.MkdirAll(c.root, 0700); err != nil {
+			return unwritable(c.root, err)
+		}
+		lock, err = lockRoot(c.root)
+		if err != nil {
+			return unwritable(c.root, err)
+		}
+		items, err := os.ReadDir(c.root)
+		if err != nil {
+			return unwritable(c.root, err)
+		}
+		for _, item := range items {
+			if !strings.HasPrefix(item.Name(), ".") {
+				return errors.New("memory changed during the first write; check the current records and try again")
+			}
+		}
+		return nil
+	}
+	return func() {
+		if lock != nil {
+			lock.Close()
+		}
+	}, nil
+}
+
 // write creates one file in folder, as the store's write does, and says in it what wrote it:
 // the agent, the om and this computer, by its name in Console for the person and its device ID,
 // which never changes, for agents; each that cannot be read is left out. The first write of a
@@ -281,7 +324,7 @@ func (c *command) write(folder, prefix, front, body string) (*doc, error) {
 	if c.names.id != "" {
 		by += "om_machine_id: " + quote(c.names.id) + "\n"
 	}
-	return c.store.write(folder, prefix, by+front, body, c.claim)
+	return c.store.write(folder, prefix, by+front, body, c.ready)
 }
 
 // how says how to update Open Machine on this computer.

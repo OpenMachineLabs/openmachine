@@ -176,7 +176,7 @@ func (c *command) fold(filters []filter) error {
 		case "gpu":
 			f.fold, near = foldGPU, func(a, b string) bool { return loose(a) == loose(b) && (bracket(a) == "" || bracket(a) == bracket(b)) }
 		case "project":
-			f.fold, near = strings.ToLower, nearProject
+			f.fold, near = foldProject, nearProject
 		case "contributor", "from":
 			f.fold = strings.ToLower
 		}

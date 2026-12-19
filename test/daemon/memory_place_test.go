@@ -145,7 +145,7 @@ func TestMemoryPlaceNames(t *testing.T) {
 	// An explicit project may share the clone's folder name. Only old files
 	// can use that name as an alias for the remote.
 	current := m.new(memDoc(memConclusion), "propose")
-	m.refused(current+` is a conclusion of project fish-speech, so this one cannot supersede it. To replace it, write yours with "project": "fish-speech"`,
+	m.refused("project fish-speech-audit cannot replace work in fish-speech; save a separate item",
 		memDoc(memConclusion, `project: "fish-speech-audit"`), "propose", "--supersede", current, "--reason", "r")
 	if out := m.ok("", "query", "knowledge", "project=fish-speech-audit", "--history"); strings.Contains(out, current) {
 		t.Errorf("the clone's name selected the remote's conclusion: %q", out)
@@ -259,8 +259,11 @@ title: "Pilot"`, changes...)
 			t.Errorf("%s lost the previous project's scope", id)
 		}
 	}
-	if got := m.folderOf(m.new(task(`replaces: "`+next+`"`, `project: "no-project"`), "record")); got != "no-project" {
-		t.Errorf("an explicit project lost to the previous one: %s", got)
+	m.refused("project no-project cannot replace work in inference; save a separate item", task(`replaces: "`+next+`"`, `project: "no-project"`), "record")
+	m.refused("a global item cannot replace project work", task(`replaces: "`+next+`"`), "record", "--global")
+	m.refused("replaces "+first+" is replaced; choose a standing record", task(`replaces: "`+first+`"`), "record")
+	if !strings.Contains(m.ok("", "query", "records", "project=inference"), next) {
+		t.Fatal("refused write hid its predecessor")
 	}
 	if got := m.folderOf(m.new(memDoc(memConclusion, `gpu: "none"`, `topic: "pilot"`), "propose")); got != "no-project" {
 		t.Errorf("an unrelated conclusion went into %s", got)
@@ -475,18 +478,18 @@ func TestMemoryLinksAndScope(t *testing.T) {
 	m.new(memDoc(memNote, `replaces: "`+note+`"`), "record")
 	m.refused("replaces "+base+" is not a note", memDoc(memNote, `replaces: "`+base+`"`), "record")
 
-	// A conclusion of the name an older om gave this folder is this project's, for its scope.
+	// Historical spellings stay separate even after a checkout is renamed.
 	audit := filepath.Join(m.home, "fish-speech-audit")
 	m.repo(audit, "https://github.com/o/fish-speech.git")
 	m.dir = audit
 	old := "K-20260101T000000.000000Z-00000001"
 	memPut(t, m.store, "coding", "knowledge", old, "topic: \"asr-batch-size\"\nclaim: \"Batch 16.\"\nbasis: \"user_stated\"\nproject: \"fish-speech-audit\"\ngpu: \""+memGPU+"\"\n")
-	m.refused(memStands(old), memDoc(memConclusion), "propose")
+	m.refused(memStands(old), memDoc(memConclusion, `project: "fish-speech-audit"`), "propose")
 	k := m.new(memDoc(memConclusion), "propose", "--supersede", old, "--reason", "measured again")
 	// A conclusion cannot be superseded into a different project.
 	other := "K-20260101T000000.000000Z-00000002"
 	memPut(t, m.store, "coding", "knowledge", other, "topic: \"other\"\nclaim: \"Other.\"\nbasis: \"user_stated\"\nproject: \"dungeon\"\ngpu: \""+memGPU+"\"\n")
-	m.refused(other+` is a conclusion of project dungeon, so this one cannot supersede it. To replace it, write yours with "project": "dungeon"`,
+	m.refused("project inference cannot replace work in dungeon; save a separate item",
 		memDoc(memConclusion, `topic: "other"`, `project: "inference"`), "propose", "--supersede", other, "--reason", "r")
 	if got := memLines(m.ok("", "query", "knowledge", "id="+old+","+k, "--history")); len(got) != 2 {
 		t.Errorf("after the supersede: %v", got)
@@ -733,5 +736,111 @@ func TestMemoryTemporary(t *testing.T) {
 	defer mu.Unlock()
 	if strings.Contains(screen.String(), "case-1") {
 		t.Errorf("view showed the temporary store")
+	}
+}
+
+// Four independent clients finish the same task at once. Only the first
+// replacement may hide its predecessor. A fresh promotion never hides it.
+func TestMemoryConcurrentReplacements(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	first := m.new(memDoc(memNote, `project: "no-project"`), "record")
+	next := memDoc(memNote, `replaces: "`+first+`"`)
+	start := make(chan struct{})
+	results := make(chan int, 4)
+	for range 4 {
+		go func() {
+			<-start
+			code, _, why := m.run(next, "record")
+			if code != 0 && !strings.HasPrefix(why, "om: replaces "+first+" is replaced") {
+				t.Errorf("unexpected refusal: %s", why)
+			}
+			results <- code
+		}()
+	}
+	close(start)
+	winners := 0
+	for range 4 {
+		if <-results == 0 {
+			winners++
+		}
+	}
+	ids := memIDs(m.ok("", "query", "records"))
+	if winners != 1 || len(ids) != 1 || ids[0] == first {
+		t.Fatalf("%d replacements, standing %v", winners, ids)
+	}
+	m.new(memDoc(memNote, `project: "inference"`), "record")
+	m.refused("project inference cannot replace work in no-project; save a separate item", memDoc(memNote, `project: "inference"`, `replaces: "`+ids[0]+`"`), "record")
+	if !slices.Equal(memIDs(m.ok("", "query", "records", "project=no-project")), ids) {
+		t.Fatal("original hidden")
+	}
+}
+
+func TestMemoryUncertainPredecessor(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	old := m.new(memDoc(memNote, `project: "alpha"`), "record")
+	next := memDoc(memNote, `replaces: "`+old+`"`)
+	// Two copies disagree about which project owns the same ID.
+	memPut(t, m.store, "beta", "records", old, "kind: \"note\"\nproject: \"beta\"\n")
+	ambiguous := old + " has more than one file. Resolve the duplicate before writing"
+	m.refused(ambiguous, next, "record")
+	m.refused(ambiguous, "", "forget", old, "--author", "owner", "--reason", "test")
+
+	// An inaccessible archive must not turn an inactive conclusion back into a live one.
+	m = memHome(t)
+	k := m.new(memDoc(memConclusion, `project: "alpha"`), "propose")
+	event := m.new("", "mark", "archive", k, "--author", "owner", "--reason", "old")
+	dir := filepath.Join(m.store, "alpha", "events")
+	args := []string{"propose", "--supersede", k, "--reason", "changed"}
+	unreadable := "cannot verify " + k + " while part of the memory store is unreadable"
+	if os.Geteuid() != 0 {
+		reopen := memShut(t, dir)
+		m.refused(unreadable, memDoc(memConclusion), args...)
+		reopen()
+	}
+	m.refused(k+" is archived; only a standing conclusion can be superseded", memDoc(memConclusion), args...)
+	path := filepath.Join(dir, event+".md")
+	if err := os.Rename(path, path+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(path+".missing", path); err != nil {
+		t.Fatal(err)
+	}
+	m.refused(unreadable, memDoc(memConclusion), args...)
+}
+
+func TestMemoryDistinctProjectKeys(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	a := m.new(memDoc(memConclusion, `project: "İcra"`), "propose")
+	b := m.new(memDoc(memConclusion, `project: "icra"`), "propose")
+	m.refused(b+" is not of the topic and scope of "+a+", so it cannot supersede it. A conclusion of a narrower scope stands beside it; archive one that no longer holds", "", "mark", "supersede", a, "--by", b, "--author", "owner", "--reason", "test")
+	if got := memIDs(m.ok("", "query", "knowledge", "project=icra")); !slices.Equal(got, []string{b}) {
+		t.Fatal(got)
+	}
+}
+
+func TestMemoryConcurrentFirstDecision(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	start := make(chan struct{})
+	results := make(chan int, 8)
+	for range 8 {
+		go func() {
+			<-start
+			code, _, _ := m.run(memDoc(memConclusion, "gpu"), "propose", "--global")
+			results <- code
+		}()
+	}
+	close(start)
+	winners := 0
+	for range 8 {
+		if <-results == 0 {
+			winners++
+		}
+	}
+	if got := memIDs(m.ok("", "query", "knowledge", "--history")); winners != 1 || len(got) != 1 {
+		t.Fatalf("%d writes, %v", winners, got)
 	}
 }

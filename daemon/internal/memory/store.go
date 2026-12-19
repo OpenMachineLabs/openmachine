@@ -35,7 +35,7 @@ type store struct {
 	byID    map[string]*doc
 	skipped map[string]bool // the names, less .md, of files this om could not read
 	hidden  []string        // the knowledge folders and <id>.md files in them this om could not read
-	unread  bool            // a folder could not be listed, so a file not read may still exist
+	unread  bool            // an I/O error may have hidden part of the history
 	later   int             // how many files a later om wrote
 
 	attachments []string // source files, read only for attribution
@@ -58,7 +58,11 @@ func load(root string, whole func(name string) bool, warn io.Writer) *store {
 	for _, domain := range domains {
 		if !domainName.MatchString(domain.Name()) {
 			continue
-		} else if info, err := os.Stat(filepath.Join(root, domain.Name())); err != nil || !info.IsDir() {
+		} else if info, err := os.Stat(filepath.Join(root, domain.Name())); err != nil {
+			s.unread = true
+			skip(filepath.Join(root, domain.Name()), err)
+			continue
+		} else if !info.IsDir() {
 			continue
 		}
 		s.domains = append(s.domains, domain.Name())
@@ -88,6 +92,9 @@ func load(root string, whole func(name string) bool, warn io.Writer) *store {
 					err = s.admit(d, name)
 				}
 				if err != nil {
+					if _, failed := err.(*fs.PathError); failed && idForm.MatchString(name) {
+						s.unread = true
+					}
 					s.skipped[name] = true
 					if folder == "knowledge" && idForm.MatchString(name) {
 						s.hidden = append(s.hidden, path)

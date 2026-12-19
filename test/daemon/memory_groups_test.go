@@ -35,33 +35,14 @@ func memChange(out string) string {
 func TestMemoryGroups(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
-	ask := "In your final message, ask the person once whether to keep their memory together as group acme; later projects named acme-… then join it by themselves."
-	if out := m.conclude("acme", "a"); strings.Count(out, "\n") != 1 {
-		t.Errorf("the first project printed %q", out)
-	}
-	if out := m.conclude("acme-cloud", "b"); !strings.HasSuffix(out, "\nacme-cloud's name starts like acme. "+ask+" For yes: om memory group acme acme acme-cloud; for no: om memory group alone acme-cloud\n") {
-		t.Errorf("the first write in acme-cloud printed %q", out)
-	}
-	if out := m.conclude("acme-cloud", "b2"); strings.Count(out, "\n") != 1 {
-		t.Errorf("a second write printed %q", out)
-	}
-	m.conclude("kernel-opt", "tile")
-	unrelated := m.ok("", "brief")
-	same := func(after string) {
-		t.Helper()
-		m.in("kernel-opt")
-		if out := m.ok("", "brief"); out != unrelated {
-			t.Errorf("after %s kernel-opt's brief is\n%s\nwas\n%s", after, out, unrelated)
+	for _, item := range [][2]string{{"acme", "a"}, {"acme-cloud", "b"}, {"acme-cloud", "b2"}, {"acme-desktop", "c"}, {"kernel-opt", "tile"}} {
+		if out := m.conclude(item[0], item[1]); strings.Count(out, "\n") != 1 {
+			t.Errorf("unexpected group suggestion: %q", out)
 		}
 	}
-	out := m.conclude("acme-desktop", "c")
-	if !strings.HasSuffix(out, "\nacme-desktop's name starts like acme and acme-cloud. "+ask+" For yes: om memory group acme acme acme-cloud acme-desktop; for no: om memory group alone acme-desktop\n") {
-		t.Errorf("the first write in acme-desktop printed %q", out)
-	}
-	desktop := strings.Fields(out)[0]
-
+	unrelated := m.ok("", "brief")
 	// The person's yes: three memberships, of one change.
-	out = m.ok("", "group", "acme", "acme", "acme-cloud", "acme-desktop")
+	out := m.ok("", "group", "acme", "acme", "acme-cloud", "acme-desktop")
 	token := memChange(out)
 	if out != "acme: no group -> acme\nacme-cloud: no group -> acme\nacme-desktop: no group -> acme\nChanged 3 projects (change "+token+"). To take it back: om memory group --undo "+token+"\n" {
 		t.Errorf("the yes printed %q", out)
@@ -75,72 +56,41 @@ func TestMemoryGroups(t *testing.T) {
 	if len(members) != 3 || members[0][4] != "acme is in group acme." {
 		t.Errorf("the memberships: %v", members)
 	}
-	same("the yes")
-
-	// Desktop's brief names its group, and lists its own under the first head, then the group's
-	// under the second, never a membership.
+	// Members are data. Another project receives no part of this group.
+	m.in("kernel-opt")
+	if m.ok("", "brief") != unrelated {
+		t.Fatal("group leaked")
+	}
 	m.in("acme-desktop")
 	brief := m.ok("", "brief")
-	var ids []string
-	for _, line := range memLines(brief)[1:] {
-		ids = append(ids, line[0])
-	}
 	cloud := memIDs(m.ok("", "query", "knowledge", "project=acme-cloud", "topic=b,b2"))
-	want := slices.Concat(memIDs(memDecided), []string{desktop}, memIDs(memFound), []string{cloud[1], cloud[0]}, memIDs(m.ok("", "query", "knowledge", "project=acme", "topic=a")))
-	if !strings.HasPrefix(brief, "om memory: project acme-desktop (group acme, with acme, acme-cloud), this computer mac-1.\n") ||
-		strings.Contains(brief, "\tgroup ") || len(ids) != 8 || !slices.Equal(ids[:6], want) {
-		t.Errorf("brief in acme-desktop printed\n%s\nwant %v", brief, want)
+	want := slices.Concat([]string{cloud[1], cloud[0]}, memIDs(m.ok("", "query", "knowledge", "project=acme", "topic=a")))
+	_, data, ok := strings.Cut(brief, memFound)
+	if !ok || !strings.Contains(brief, "project acme-desktop (group acme, with acme, acme-cloud)") || !strings.Contains(brief, memDecided) || !slices.Equal(memIDs(strings.TrimSuffix(data, memLast)), want) {
+		t.Fatal(brief)
 	}
-
-	// A later project named after the group joins it; one named by its path, never.
-	if out := m.conclude("acme-admin", "d"); !strings.HasSuffix(out, "\nacme-admin joined group acme by its name. If it does not belong there, on the person's word: om memory group alone acme-admin\n") {
-		t.Errorf("the first write in acme-admin printed %q", out)
+	m.conclude("acme-admin", "d")
+	if out := m.ok("", "brief"); strings.Contains(out, memFound) || strings.Contains(out, "group acme") {
+		t.Fatal("joined by prefix", out)
 	}
-	same("a join")
-	local := filepath.Join(m.home, "acme-local")
-	m.repo(local, "")
-	m.dir = local
-	if out := m.ok(memDoc(memNote, `project: "acme-local-`+memCode(local)+`"`), "record"); strings.Count(out, "\n") != 2 {
-		t.Errorf("a project named by its path printed %q", out)
+	m.conclude("no-project", "private")
+	m.refused("no-project cannot join a group", "", "group", "acme", "kernel-opt", "no-project")
+	memPut(t, m.store, "no-project", "knowledge", "K-20260101T000000.000000Z-0000000f", "topic: \"group\"\nclaim: \"Old\"\nproject: \"no-project\"\nbasis: \"user_stated\"\ngroups: [\"acme\"]\n")
+	m.in("acme-desktop")
+	if out := m.ok("", "brief"); out != brief {
+		t.Fatal("old no-project membership leaked", out)
 	}
-	// A join that cannot be written leaves the write, and says why on stderr. Windows keeps a
-	// folder writable whatever its mode.
-	if os.Getuid() != 0 && runtime.GOOS != "windows" {
-		os.MkdirAll(filepath.Join(m.store, "acme-x"), 0o700)
-		os.Mkdir(filepath.Join(m.store, "acme-x", "knowledge"), 0o500)
-		m.in("acme-x")
-		code, out, errs := m.run(memDoc(memNote, `project: "acme-x"`), "record")
-		if code != 0 || strings.Count(out, "\n") != 2 || !strings.HasPrefix(errs, "om: cannot write ") || strings.Count(errs, "\n") != 1 {
-			t.Errorf("a join that fails: exit %d, %q, %q", code, out, errs)
-		}
-		os.Chmod(filepath.Join(m.store, "acme-x", "knowledge"), 0o700)
+	m.refused("no-project cannot join a group", "", "group", "acme", "kernel-opt", "no-project")
+	if out := m.ok("", "groups"); !strings.Contains(out, "no-project") {
+		t.Fatal(out)
 	}
-
-	// No hint where the other project of the name is this place's older one.
-	audit := filepath.Join(m.home, "fish-speech-audit")
-	m.repo(audit, "https://github.com/o/fish-speech.git")
-	memPut(t, m.store, "coding", "records", "NOTE-20260101T000000.000000Z-00000001", "kind: \"note\"\ntitle: \"Older.\"\nproject: \"fish-speech-audit\"\n")
-	m.dir = audit
-	if out := m.ok(memDoc(memNote), "record"); strings.Count(out, "\n") != 2 {
-		t.Errorf("in fish-speech-audit a first write printed %q", out)
+	out = m.ok("", "group", "alone", "no-project")
+	if strings.Contains(out, "--undo") {
+		t.Fatal("offered to restore a prohibited membership", out)
 	}
-
-	// Projects named alike, some in a group: ask to add this one and those in none. One the
-	// person kept alone is never asked about again.
-	for _, p := range []string{"shop-api", "shop-web", "shop-mobile", "shop-old"} {
-		m.conclude(p, "x")
-	}
-	m.ok("", "group", "storefront", "shop-api", "shop-web")
-	m.ok("", "group", "alone", "shop-old")
-	same("more changes")
-	if out := m.conclude("shop-cart", "x"); !strings.HasSuffix(out, "\nshop-cart's name starts like shop-api and shop-web, of group storefront. In your final message, ask the person once whether to add shop-cart and shop-mobile to group storefront. For yes: om memory group storefront shop-cart shop-mobile; for no: om memory group alone shop-cart\n") {
-		t.Errorf("the first write in shop-cart printed %q", out)
-	}
-	// Nothing when the projects named alike are in two groups.
-	m.ok("", "group", "mobile", "shop-mobile")
-	if out := m.conclude("shop-new", "x"); strings.Count(out, "\n") != 1 {
-		t.Errorf("beside two groups shop-new printed %q", out)
-	}
+	_, tail, _ := strings.Cut(out, "(change ")
+	token, _, _ = strings.Cut(tail, ")")
+	m.refused("no-project cannot join a group", "", "group", "--undo", token)
 }
 
 func TestMemoryGroupChanges(t *testing.T) {
@@ -256,6 +206,13 @@ no group:   blog dotfiles fib-1c2d3e4f notes-site pixel-farm splitter starfall
 		token := memChange(errs)
 		if code != 1 || out != "p-one: no group -> trio\n" || !strings.HasSuffix(errs, fmt.Sprintf(". 1 of 3 projects changed (change %s): run the same command again to finish, or om memory group --undo %s\n", token, token)) {
 			t.Errorf("a change that fails part way: exit %d, %q, %q", code, out, errs)
+		}
+		// Cleanup cannot be undone if it would put no-project back in a group.
+		memPut(t, m.store, "no-project", "knowledge", "K-20260101T000000.000000Z-0000000f",
+			"topic: \"group\"\nproject: \"no-project\"\nbasis: \"user_stated\"\ngroups: [\"red\"]\n")
+		code, _, errs = m.run("", "group", "alone", "no-project", "p-two")
+		if code != 1 || !strings.Contains(errs, "1 of 2 projects changed") || strings.Contains(errs, "--undo") {
+			t.Errorf("partial cleanup: exit %d, %q", code, errs)
 		}
 		os.Chmod(filepath.Join(m.store, "p-two", "knowledge"), 0o700)
 		if out := m.ok("", "group", "trio", "p-one", "p-two", "p-three"); !strings.HasPrefix(out, "p-two: no group -> trio\np-three: no group -> trio\nChanged 2 projects") {
@@ -393,9 +350,17 @@ func TestMemoryGroupSkipped(t *testing.T) {
 	if out := m.conclude("shop-cart", "x"); strings.Count(out, "\n") != 1 {
 		t.Errorf("beside a damaged membership shop-cart's first write printed %q", out)
 	}
-	if out := m.conclude("shop-web", "x"); !strings.Contains(out, "\nshop-web joined group shop by its name.") {
+	if out := m.conclude("shop-web", "x"); strings.Count(out, "\n") != 1 {
 		t.Errorf("shop-web's first write printed %q", out)
 	}
+
+	// A second file in another project must not let a group change retire both.
+	m = memHome(t)
+	id := "K-20260101T000000.000000Z-00000003"
+	for _, p := range []string{"alpha", "beta"} {
+		memPut(t, m.store, p, "knowledge", id, "topic: \"group\"\nproject: \""+p+"\"\nbasis: \"user_stated\"\ngroups: [\"red\"]\n")
+	}
+	m.refused(id+" has more than one file. Resolve the duplicate before writing", "", "group", "alone", "alpha")
 }
 
 // A group's member counts in brief whatever the case its files spell it in, as a query finds it.

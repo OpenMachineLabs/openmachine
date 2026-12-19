@@ -2,13 +2,14 @@ package memory
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // A membership is a conclusion that om memory group writes in a project's folder: which
@@ -19,11 +20,23 @@ func membership(d *doc) bool {
 	return ok && d.folder == "knowledge" && d.str("topic") == "group"
 }
 
-// memberships are each project's newest live membership, by its project in lower case.
+// foldProject gives strings.EqualFold-equivalent names one map key. Lowercasing
+// alone can merge distinct names, for example İ and i.
+func foldProject(name string) string {
+	return strings.Map(func(r rune) rune {
+		next := unicode.SimpleFold(r)
+		for next > r {
+			next = unicode.SimpleFold(next)
+		}
+		return next
+	}, name)
+}
+
+// memberships are each project's newest live membership, by folded project key.
 func (s *store) memberships() map[string]*doc {
 	newest := map[string]*doc{}
 	for _, d := range s.docs {
-		p := strings.ToLower(d.str("project"))
+		p := foldProject(d.str("project"))
 		if membership(d) && live(d) && (newest[p] == nil || d.stamp() > newest[p].stamp()) {
 			newest[p] = d
 		}
@@ -69,6 +82,8 @@ func byName(a, b string) int { return strings.Compare(strings.ToLower(a), string
 // grouped indexes the same current memberships by group and by project.
 func (s *store) grouped() (map[string][]string, map[string]*doc) {
 	current := s.memberships()
+	delete(current, foldProject(noProject))
+	delete(current, "")
 	in := map[string][]string{}
 	for _, m := range current {
 		for _, g := range m.list("groups") {
@@ -80,9 +95,6 @@ func (s *store) grouped() (map[string][]string, map[string]*doc) {
 	}
 	return in, current
 }
-
-// nameKey is a project's name as a group's name is matched with it.
-func nameKey(p string) string { return slug(p, len(p)) }
 
 // and joins words as a sentence lists them: a, b and c.
 func and(words []string) string {
@@ -159,7 +171,7 @@ func groupTable(projects []string, in map[string][]string, current map[string]*d
 	}
 	alone := []string{"no group:"}
 	for _, p := range projects {
-		if len(groupsIn(current[strings.ToLower(p)])) == 0 {
+		if len(groupsIn(current[foldProject(p)])) == 0 {
 			alone = append(alone, p)
 		}
 	}
@@ -168,7 +180,7 @@ func groupTable(projects []string, in map[string][]string, current map[string]*d
 	}
 	for _, row := range rows {
 		for i, p := range row[1:] {
-			if len(groupsIn(current[strings.ToLower(p)])) > 1 {
+			if len(groupsIn(current[foldProject(p)])) > 1 {
 				row[i+1], many = p+"+", true
 			}
 		}
@@ -235,9 +247,16 @@ func (c *command) group(name string, projects []string, also bool, newNames []st
 			return err
 		}
 	}
-	c.load(nil, io.Discard)
+	unlock, err := c.loadForWrite(nil)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	g, alone := strings.ToLower(name), name == "alone"
 	known, current := c.grouped()
+	if alone { // allow removal of historical No Project memberships
+		current = c.memberships()
+	}
 	switch {
 	case !alone && g == "alone":
 		return fmt.Errorf("alone cannot name a group. To take projects out of their groups: %s memory group alone PROJECT...", c.self)
@@ -258,7 +277,7 @@ func (c *command) group(name string, projects []string, also bool, newNames []st
 			return fmt.Errorf("%s is not a project here%s; %s memory groups lists them", p, nearest(p, stored), c.self)
 		}
 		p = stored[i]
-		from, to := current[strings.ToLower(p)], []string{}
+		from, to := current[foldProject(p)], []string{}
 		switch {
 		case also:
 			to = append(slices.Clone(groupsIn(from)), g)
@@ -314,7 +333,11 @@ func (c *command) undo(token, author string) error {
 	if err := plain("--author", author); err != nil {
 		return err
 	}
-	c.load(nil, io.Discard)
+	unlock, err := c.loadForWrite(nil)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	current, found := c.memberships(), false
 	var changes []change
 	for _, d := range c.docs {
@@ -324,7 +347,7 @@ func (c *command) undo(token, author string) error {
 		found = true
 		switch project, left, before, _, ok := c.changed(d); {
 		case !ok:
-		case current[strings.ToLower(project)] == left:
+		case current[foldProject(project)] == left:
 			changes = append(changes, change{project, left, before})
 		default:
 			fmt.Fprintf(c.stdout, "%s: changed since: left as it is\n", project)
@@ -344,19 +367,34 @@ func (c *command) undo(token, author string) error {
 // many projects changed, and how to finish or undo.
 func (c *command) apply(changes []change, author, why string) error {
 	for _, ch := range changes {
+		if strings.EqualFold(ch.project, noProject) && len(ch.to) > 0 {
+			return errors.New("no-project cannot join a group")
+		}
 		if err := c.unknown(ch.project); err != nil {
 			return err
 		}
 	}
 	id, _ := newID("K")
 	token := strings.TrimPrefix(id, "K-")
+	undo := c.self + " memory group --undo " + token
 	for k, ch := range changes {
 		if err := c.member(ch, author, why, token); err != nil {
-			return fmt.Errorf("%v. %d of %d projects changed (change %s): run the same command again to finish, or %s memory group --undo %s", err, k, len(changes), token, c.self, token)
+			retry := "run the same command again to finish"
+			if k > 0 && undo != "" {
+				retry += ", or " + undo
+			}
+			return fmt.Errorf("%v. %d of %d projects changed (change %s): %s", err, k, len(changes), token, retry)
+		}
+		if strings.EqualFold(ch.project, noProject) && len(groupsIn(ch.from)) > 0 {
+			undo = ""
 		}
 		fmt.Fprintf(c.stdout, "%s: %s -> %s\n", ch.project, shownGroups(groupsIn(ch.from)), shownGroups(ch.to))
 	}
-	fmt.Fprintf(c.stdout, "Changed %s (change %s). To take it back: %s memory group --undo %s\n", plural(len(changes), "project"), token, c.self, token)
+	fmt.Fprintf(c.stdout, "Changed %s (change %s).", plural(len(changes), "project"), token)
+	if undo != "" {
+		fmt.Fprintf(c.stdout, " To take it back: %s", undo)
+	}
+	fmt.Fprintln(c.stdout)
 	return nil
 }
 
@@ -375,7 +413,7 @@ func (c *command) unknown(p string) error {
 			newest = d
 		}
 	}
-	if newest == nil || live(newest) {
+	if newest == nil {
 		return nil
 	}
 	_, err := c.ref(newest.id)
@@ -446,72 +484,4 @@ func claimOf(p string, groups []string) string {
 		return p + " is in group " + groups[0] + "."
 	}
 	return p + " is in groups " + and(groups) + "."
-}
-
-// join follows a project's first write by this om: it puts the project in the group its name
-// starts with, or, once, asks the agent to ask the person whether to group it with the
-// projects named like it. A project named by its path, or noProject, is never matched by its
-// name, and one whose membership a file this om could not read may hold is left as it is.
-func (c *command) join(written *doc) {
-	p := written.str("project")
-	if p == "" || p == noProject || codedName.MatchString(p) {
-		return
-	}
-	for _, d := range c.docs {
-		if _, newer := d.val["om_version"]; d != written && strings.EqualFold(d.str("project"), p) && (newer || membership(d)) {
-			return
-		}
-	}
-	if c.hides(p) != "" {
-		return
-	}
-	k, best := nameKey(p), ""
-	grouped, current := c.grouped()
-	for g := range grouped {
-		if (k == g || strings.HasPrefix(k, g+"-")) && len(g) > len(best) {
-			best = g
-		}
-	}
-	if best != "" {
-		id, _ := newID("K")
-		if err := c.member(change{p, nil, []string{best}}, c.author(""), p+" joined group "+best+" by its name", strings.TrimPrefix(id, "K-")); err != nil {
-			fmt.Fprintf(c.stderr, "om: %v\n", err)
-			return
-		}
-		fmt.Fprintf(c.stdout, "%s joined group %s by its name. If it does not belong there, on the person's word: %s memory group alone %s\n", p, best, c.self, word(p))
-		return
-	}
-	// The other projects named like it: those of its first word, but those named by a path,
-	// this place's older names and those the person kept alone.
-	w, _, _ := strings.Cut(k, "-")
-	var like, free []string
-	in := map[string][]string{}
-	for _, q := range c.projects() {
-		m := current[strings.ToLower(q)]
-		if strings.EqualFold(q, p) || q == noProject || codedName.MatchString(q) || c.ours(q, false) || m != nil && len(groupsIn(m)) == 0 || nameKey(q) != w && !strings.HasPrefix(nameKey(q), w+"-") {
-			continue
-		}
-		like = append(like, q)
-		if m == nil {
-			free = append(free, q)
-		}
-		for _, g := range groupsIn(m) {
-			in[g] = append(in[g], q)
-		}
-	}
-	switch {
-	case len(like) == 0:
-	case len(in) == 1:
-		for h, members := range in {
-			add := append([]string{p}, free...)
-			slices.SortFunc(add, byName)
-			fmt.Fprintf(c.stdout, "%s's name starts like %s, of group %s. In your final message, ask the person once whether to add %s to group %s. For yes: %s memory group %s %s; for no: %s memory group alone %s\n",
-				p, and(members), h, and(add), h, c.self, h, asWords(add), c.self, word(p))
-		}
-	case len(in) == 0 && domainName.MatchString(w) && w != "alone":
-		all := append([]string{p}, like...)
-		slices.SortFunc(all, byName)
-		fmt.Fprintf(c.stdout, "%s's name starts like %s. In your final message, ask the person once whether to keep their memory together as group %s; later projects named %s-… then join it by themselves. For yes: %s memory group %s %s; for no: %s memory group alone %s\n",
-			p, and(like), w, w, c.self, w, asWords(all), c.self, word(p))
-	}
 }

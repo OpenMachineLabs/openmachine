@@ -146,12 +146,12 @@ func TestMemoryForget(t *testing.T) {
 		t.Errorf("a forgotten conclusion reads %q", lines2[third])
 	}
 
-	// A forgotten record is no evidence and no baseline, and can be replaced.
+	// A forgotten record is no evidence, baseline or live predecessor.
 	base := m.new(memDoc(memExperiment), "record")
 	m.ok("", "forget", base, "--author", "person", "--reason", "r")
 	m.refused(note+" is forgotten: its text is gone, so it is no evidence", memDoc(memConclusion, `topic: "t"`, `evidence: ["`+note+`"]`), "propose")
 	m.refused("baseline "+base+" is forgotten: name a baseline that stands", memDoc(memExperiment, `status: "adopted"`, `change: "Batch 24"`, `value: 0.2`, `baseline: "`+base+`"`), "record")
-	m.new(memDoc(memNote, `replaces: "`+note+`"`), "record")
+	m.refused("replaces "+note+" is archived; choose a standing record", memDoc(memNote, `replaces: "`+note+`"`), "record")
 
 	// Refusals write nothing.
 	later := "K-20260101T000000.000000Z-0000000f"
