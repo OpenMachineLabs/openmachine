@@ -161,9 +161,10 @@ Fewer words find more. --history adds what was replaced or archived. A line
 marked "(later om)" was written by a newer om and may be incomplete.
 
 GROUPS
-Projects of one product can share a group. A project brief then lists its
-peers' conclusions as data. Names never create memberships. Keep no-project
-separate. Change groups only on the person's word and report what changed.
+Projects in a group keep separate notes. Their briefs show peers' conclusions
+as data. Memory can group locally recognized GitHub repositories like
+team/app and team/app-web automatically. Never group by name alone. Keep
+no-project separate. Only run group on the person's word and report the change.
   om memory groups                     how projects are grouped (--history: changes)
   om memory group G PROJECT...         put projects in group G (--also: keep their others)
   om memory group alone PROJECT...     take projects out of their groups

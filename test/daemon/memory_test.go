@@ -1247,9 +1247,10 @@ Fewer words find more. --history adds what was replaced or archived. A line
 marked "(later om)" was written by a newer om and may be incomplete.
 
 GROUPS
-Projects of one product can share a group. A project brief then lists its
-peers' conclusions as data. Names never create memberships. Keep no-project
-separate. Change groups only on the person's word and report what changed.
+Projects in a group keep separate notes. Their briefs show peers' conclusions
+as data. Memory can group locally recognized GitHub repositories like
+team/app and team/app-web automatically. Never group by name alone. Keep
+no-project separate. Only run group on the person's word and report the change.
   om memory groups                     how projects are grouped (--history: changes)
   om memory group G PROJECT...         put projects in group G (--also: keep their others)
   om memory group alone PROJECT...     take projects out of their groups
@@ -1685,6 +1686,23 @@ func TestMemoryDamagedAndLater(t *testing.T) {
 	m.refused(refusal(format), "", "mark", "archive", format, "--author", "a", "--reason", "r")
 }
 
+func checkMemoryBrief(t *testing.T, out string, want, absent []string) {
+	t.Helper()
+	rest := out
+	for _, w := range want {
+		_, tail, ok := strings.Cut(rest, w)
+		if !ok {
+			t.Fatalf("missing or out of order %q in %s", w, out)
+		}
+		rest = tail
+	}
+	for _, w := range absent {
+		if strings.Contains(out, w) {
+			t.Fatalf("unexpected %q in %s", w, out)
+		}
+	}
+}
+
 func TestMemoryBrief(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
@@ -1720,24 +1738,8 @@ func TestMemoryBrief(t *testing.T) {
 	m.new(memDoc(memExperiment), "record")
 	m.new(memDoc(memExperiment, "value", `status: "failed"`), "record")
 	common, scoped := m.ok("", "brief"), m.ok("", "brief", "--for", "project:inference")
-	check := func(out string, want, absent []string) {
-		t.Helper()
-		rest := out
-		for _, w := range want {
-			_, tail, ok := strings.Cut(rest, w)
-			if !ok {
-				t.Fatalf("missing or out of order %q in %s", w, out)
-			}
-			rest = tail
-		}
-		for _, w := range absent {
-			if strings.Contains(out, w) {
-				t.Fatalf("unexpected %q in %s", w, out)
-			}
-		}
-	}
-	check(common, []string{memDecided, "- everywhere: everywhere decision", "- local machine=mac-1: local decision", "facts about other machines: gpu-a 1", "1 conclusions here wait", memLast}, []string{"inference", "cloud", "home decision", "release", "personal decision", "elsewhere decision", "waiting decision", "never decision", note})
-	check(scoped, []string{"project inference (group team, with cloud).", memDecided, "- home: home decision", "release 1", "Other decisions: wide", "basis=user_stated topic=NAME)", memFound, last, first, concluded, "peer decision", "1 conclusions here wait", "Reuse workload names: batch_inference", "2 runs here, 6.0 GPU-hours", "1 run here rejected or failed", note}, []string{"everywhere decision", "local decision", "personal decision", "pending decision", "never decision", "TASK-", "wide decision", "deployment decision", memLast})
+	checkMemoryBrief(t, common, []string{memDecided, "- everywhere: everywhere decision", "- local machine=mac-1: local decision", "facts about other machines: gpu-a 1", "1 conclusions here wait", memLast}, []string{"inference", "cloud", "home decision", "release", "personal decision", "elsewhere decision", "waiting decision", "never decision", note})
+	checkMemoryBrief(t, scoped, []string{"project inference (group team, with cloud).", memDecided, "- home: home decision", "release 1", "Other decisions: wide", "basis=user_stated topic=NAME)", memFound, last, first, concluded, "peer decision", "1 conclusions here wait", "Reuse workload names: batch_inference", "2 runs here, 6.0 GPU-hours", "1 run here rejected or failed", note}, []string{"everywhere decision", "local decision", "personal decision", "pending decision", "never decision", "TASK-", "wide decision", "deployment decision", memLast})
 	if ids := memIDs(m.ok("", "query", "knowledge", "project=inference", "basis=user_stated", "workload=release")); !slices.Contains(ids, release) || !slices.Contains(ids, everywhere) {
 		t.Fatal(ids)
 	}
@@ -1748,7 +1750,7 @@ func TestMemoryBrief(t *testing.T) {
 		t.Fatal(ids)
 	}
 	m.names("{}")
-	check(m.ok("", "brief"), []string{"this computer unknown.", "gpu-a 1, mac-1 1"}, []string{"local decision"})
+	checkMemoryBrief(t, m.ok("", "brief"), []string{"this computer unknown.", "gpu-a 1, mac-1 1"}, []string{"local decision"})
 	m.names(memNames)
 	for range 5 {
 		m.new(memDoc(memNote), "record")

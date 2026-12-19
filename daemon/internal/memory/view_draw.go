@@ -476,16 +476,21 @@ func (v *viewer) folder(t *text, r row, w int) {
 	t.add(nil, []span{{heading, bold + fg(255)}}, []span{{inUseOf(r.use, r.all), fg(246)}})
 	if r.depth == 0 && len(v.in) > 0 && r.key != "global" {
 		m := v.member[r.key]
-		if len(groupsIn(m)) == 0 {
-			t.add(nil, []span{{shownGroups(groupsIn(m)), fg(243)}})
+		if len(m.groups) == 0 {
+			t.add(nil, []span{{shownGroups(m.groups), fg(243)}})
 		}
-		for _, g := range groupsIn(m) {
+		for _, g := range m.groups {
 			line := []span{{"group ", fg(246)}, {g, bold + fg(110)}}
-			if others := slices.DeleteFunc(slices.Clone(v.in[g]), func(q string) bool { return strings.EqualFold(q, m.str("project")) }); len(others) > 0 {
+			if others := slices.DeleteFunc(slices.Clone(v.in[g]), func(q string) bool { return strings.EqualFold(q, m.project) }); len(others) > 0 {
 				for i, p := range others {
 					others[i] = v.name(p)
 				}
-				line = append(line, span{", with " + strings.Join(others, ", "), fg(246)})
+				if slices.Contains(others, g) {
+					t.add(nil, line)
+					line = []span{{"Other projects  " + strings.Join(others, ", "), fg(246)}}
+				} else {
+					line = append(line, span{", with " + strings.Join(others, ", "), fg(246)})
+				}
 			}
 			t.add(nil, wrap(line, w)...)
 		}
@@ -514,6 +519,24 @@ func (v *viewer) groups(t *text, w int) {
 		width = max(width, cells(row[0])+1)
 	}
 	for _, row := range v.table {
+		// Give the group its own heading when a project shares its name.
+		g := strings.TrimSuffix(row[0], ":")
+		if slices.ContainsFunc(v.in[g], func(p string) bool { return strings.EqualFold(v.labels[p], g) }) {
+			t.add(nil, []span{{g, bold + fg(110)}, {"  " + plural(len(row)-1, "project"), fg(246)}})
+			for i, p := range row[1:] {
+				branch := "├─ "
+				if i == len(row)-2 {
+					branch = "└─ "
+				}
+				key := strings.TrimSuffix(p, "+")
+				line := []span{{branch, fg(243)}, {v.name(key), fg(252)}}
+				if key != p {
+					line = append(line, span{"+", bold + fg(221)})
+				}
+				t.add(nil, wrap(line, w)...)
+			}
+			continue
+		}
 		style := bold + fg(110)
 		if row[0] == "no group:" {
 			style = bold + fg(245)

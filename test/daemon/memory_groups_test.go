@@ -32,6 +32,92 @@ func memChange(out string) string {
 	return strings.TrimSpace(token)
 }
 
+// Use real first saves, without group commands or pre-existing project keys.
+func (m *mem) saveRepo(dir, origin string) string {
+	m.t.Helper()
+	m.dir = filepath.Join(m.home, dir)
+	memoryGit(m.t, m.home, "init", "-q", m.dir)
+	memoryGit(m.t, m.dir, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", dir, "--allow-empty")
+	memoryGit(m.t, m.dir, "remote", "add", "origin", origin)
+	_, rev := m.selection("here")
+	id := m.new(memDoc(memConclusion, "gpu", `claim: "Decision for `+dir+`."`), "propose", "--for", "here", "--binding", rev)
+	return m.folderOf(id)
+}
+
+func TestMemoryRepositoryGroups(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	m.strict = true
+	infra := m.saveRepo("ops", "git@github.com:North/atlas-infra.git")
+	internal := m.saveRepo("team", "https://github.com/north/atlas-internal")
+	if out := m.ok("", "groups"); !strings.Contains(out, "2 projects, 0 groups") {
+		t.Fatal("two prefixes without a main repository", out)
+	}
+	main := m.saveRepo("app", "https://github.com/north/atlas.git")
+	if out := m.ok("", "groups"); !strings.Contains(out, "3 projects, 1 group\n") || strings.Contains(out, "no group:") {
+		t.Fatal("the three repositories did not form a group", out)
+	}
+	check := func(project string, want, absent []string) {
+		t.Helper()
+		checkMemoryBrief(t, m.ok("", "brief", "--for", "project:"+project), want, absent)
+	}
+	check(infra, []string{"group atlas,", main, internal, "Decision for ops.", memFound, "Decision for team."}, nil)
+	if strings.Contains(m.ok("", "brief"), "Decision for") || m.ok("", "groups", "--history") != "" || m.ok("", "query", "knowledge", "topic=group") != "" {
+		t.Fatal("automatic groups must not write decisions or enter the common brief")
+	}
+	alone := memChange(m.ok("", "group", "alone", "atlas-infra"))
+	check(main, []string{internal}, []string{infra, "Decision for ops."})
+	check(infra, []string{"Decision for ops."}, []string{"group atlas", main})
+	m.ok("", "group", "--undo", alone)
+	check(main, []string{infra, internal}, nil)
+	also := memChange(m.ok("", "group", "operations", "atlas-infra", "--also"))
+	check(infra, []string{"atlas, with", internal, "operations"}, nil)
+	m.ok("", "group", "--undo", also)
+	m.ok("", "group", "alone", "atlas")
+	check(internal, nil, []string{"group atlas", infra, main})
+}
+
+func TestMemoryRepositoryGroupBoundaries(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	m.strict = true
+	main := m.saveRepo("main", "https://github.com/north/atlas.git")
+	other := m.saveRepo("other", "https://github.com/south/atlas-api.git")
+	m.saveRepo("host", "https://example.org/north/atlas-cloud.git")
+	m.saveRepo("prefix", "https://github.com/north/atlasweb.git")
+	m.saveRepo("nested", "https://github.com/other/north/atlas-internal.git")
+	if out := m.ok("", "groups"); !strings.Contains(out, "5 projects, 0 groups") {
+		t.Fatal(out)
+	}
+	web := m.saveRepo("web", "git@github.com:north/atlas-web.git")
+	out := m.ok("", "brief", "--for", "here")
+	if !strings.Contains(out, "group atlas, with "+main+")") || !strings.Contains(out, "Decision for main.") || strings.Count(out, "Decision for ") != 2 {
+		t.Fatal(out)
+	}
+	change := memChange(m.ok("", "group", "atlas", other))
+	if out := m.ok("", "brief", "--for", "here"); strings.Contains(out, "Decision for other.") {
+		t.Fatal("expanded an unrelated group", out)
+	}
+	m.ok("", "group", "--undo", change)
+	move := memChange(m.ok("", "group", "manual", web))
+	if out := m.ok("", "brief", "--for", "project:"+main); strings.Contains(out, "Decision for web.") {
+		t.Fatal("manual move lost", out)
+	}
+	m.ok("", "group", "--undo", move)
+	south := m.saveRepo("south", "https://github.com/south/atlas")
+	if out := m.ok("", "groups"); !strings.Contains(out, "7 projects, 0 groups") {
+		t.Fatal("two owners competing for one group", out)
+	}
+	m.ok("", "project", "unlink", south, m.dir)
+	if out := m.ok("", "brief", "--for", "project:"+web); !strings.Contains(out, "group atlas, with "+main+")") {
+		t.Fatal("the unlinked root still competed", out)
+	}
+	m.saveRepo("replacement", "https://github.com/north/atlas")
+	if out := m.ok("", "groups"); !strings.Contains(out, "8 projects, 0 groups") {
+		t.Fatal("two histories at the same origin", out)
+	}
+}
+
 func TestMemoryGroups(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)

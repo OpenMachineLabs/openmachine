@@ -185,7 +185,7 @@ type shelf struct {
 	table  [][]string
 	many   bool
 	in     map[string][]string
-	member map[string]*doc
+	member map[string]groupMember
 }
 
 // A viewer is what view shows and where the person is in it.
@@ -364,11 +364,15 @@ func (c *command) newShelf() shelf {
 	}
 	// [since] is a property only when a file has it. Bare since: is always a filter.
 	v.isKey["since"] = true
-	in, current := s.grouped()
+	in, current := s.grouped(links)
 	v.table, v.many = groupTable(s.projects(), in, current)
-	v.in, v.member = in, map[string]*doc{}
+	v.in, v.member = in, map[string]groupMember{}
 	for _, m := range current {
-		v.member[m.domain] = m
+		domain := m.project
+		if m.saved != nil {
+			domain = m.saved.domain
+		}
+		v.member[domain] = m
 	}
 	slices.Sort(v.keyList)
 	return v

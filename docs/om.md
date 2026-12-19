@@ -336,8 +336,9 @@ while `om memory sync` is on ([Sync](#sync)).
   events by default. Press `h` to include replaced, superseded or archived
   files. Events count toward the total only. While a
   project is in a group, the first row, `Groups`, opens a page that lists each
-  group and its projects as `groups` does, and the page of a project's folder
-  names its groups with their other projects, or says `no group` or `alone`. A
+  group and its projects. A group named after a member shows its projects
+  as a tree. Each project's page lists its groups and the other members,
+  or says `no group` or `alone`. A
   drag on the right copies the text it selects, and `c` the whole file as
   Markdown: on a Mac's own screen with `pbcopy`; else in tmux through tmux
   3.2 or later (`load-buffer -w`), which passes it on to the terminal; and
@@ -420,11 +421,16 @@ while `om memory sync` is on ([Sync](#sync)).
 - A conclusion with `basis: "inferred"` waits for the person's yes: `propose`
   prints the question to ask them, with the `mark confirm` and `mark archive`
   that record their answer.
-- The projects of one product share their conclusions as a group, on the
-  person's word: `om memory group GROUP PROJECT...` sets one, `group alone`
-  keeps a project apart, `groups` lists them, and `group --undo` takes a change
-  back. A name prefix never creates a membership. Keep `no-project` out of
-  groups. Historical memberships remain available in `groups --history`.
+- Memory groups related GitHub projects on this computer. For example,
+  after the first save in each full checkout, `team/app`, `team/app-web`
+  and `team/app-infra` form the group `app` in any order. Each keeps its own
+  notes. This needs automatic project links for the base repository and at
+  least one sibling under the same owner. A prefix alone is insufficient.
+  Automatic groups are local and leave no decisions in the sync history.
+- `om memory groups` lists the current groups. Your choices take precedence.
+  `om memory group GROUP PROJECT...` sets a group, `group alone PROJECT`
+  keeps a project apart, `groups --history` lists explicit changes and
+  `group --undo CHANGE` reverses one. Keep `no-project` out of groups.
 - The common brief and one project supplement share a limit of 8,192
   UTF-8 bytes. The common 6 KiB includes global preferences and applicable
   machine facts. It counts unassigned items without listing their text.

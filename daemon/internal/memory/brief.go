@@ -23,8 +23,10 @@ func (c *command) brief(skillsOnly bool, selector string) error {
 	c.load(nil, c.stderr)
 	arg := " project="
 	var rev string
+	var links []binding
 	if selector != "" {
-		links, err := c.bindings()
+		var err error
+		links, err = c.bindings()
 		if err != nil {
 			return err
 		}
@@ -53,7 +55,7 @@ func (c *command) brief(skillsOnly bool, selector string) error {
 		c.updates()
 		return nil
 	}
-	header, members := c.briefGroups(c.project)
+	header, members := c.briefGroups(c.project, links)
 	b := c.collectBrief(members)
 	first := "om memory: common context, this computer " + cmp.Or(c.names.self, "unknown") + "."
 	last := ""
@@ -120,12 +122,12 @@ func (c *command) brief(skillsOnly bool, selector string) error {
 
 // briefGroups names a project's groups in the heading and collects the other
 // projects once, in the order used in the query for further results.
-func (c *command) briefGroups(p string) (header string, members []string) {
+func (c *command) briefGroups(p string, links []binding) (header string, members []string) {
 	if p == "" {
 		return "", nil
 	}
-	grouped, current := c.grouped()
-	groups := groupsIn(current[foldProject(p)])
+	grouped, current := c.grouped(links)
+	groups := current[foldProject(p)].groups
 	if len(groups) == 0 {
 		return "", nil
 	}

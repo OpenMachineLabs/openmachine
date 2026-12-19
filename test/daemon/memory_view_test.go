@@ -264,6 +264,24 @@ func TestMemoryViewNeedsATerminal(t *testing.T) {
 	}
 }
 
+func TestMemoryViewRepositoryGroup(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	m.strict = true
+	main := m.saveRepo("app", "https://github.com/north/atlas.git")
+	infra := m.saveRepo("ops", "https://github.com/north/atlas-infra.git")
+	internal := m.saveRepo("team", "https://github.com/north/atlas-internal.git")
+	v := memView(t, m, 80, 20)
+	defer v.quit()
+	v.screen("3 projects · 1 group", "atlas  3 projects", "├─ atlas", "├─ atlas-infra", "└─ atlas-internal", "!"+main, "!"+infra, "!"+internal)
+	v.send("jj")
+	v.screen("group atlas", "Other projects  atlas, atlas-internal", "!"+main, "!"+internal)
+	v.send("k")
+	v.screen("group atlas, with atlas-infra", "!"+infra, "!"+internal)
+	m.ok("", "group", "alone", infra)
+	v.screen("group atlas, with atlas-internal", "!with atlas-infra")
+}
+
 // The Groups row comes first and is chosen at start; its page is the rows om memory groups
 // prints, wrapped at the page's width, and read as a file's page. A project's page names its
 // groups with their other projects; global's names none. A search hides the row.
