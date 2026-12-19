@@ -170,6 +170,10 @@ func (c *command) ref(id string) (*doc, error) {
 		return nil, fmt.Errorf("%s is in ~/.openmachine/memory, which om does not use in a temporary folder: run this write in the task's folder, giving --file the document's full path", id)
 	case d == nil:
 		return nil, fmt.Errorf("%s does not exist", id)
+	case c.skipped[id]:
+		return nil, fmt.Errorf("%s has more than one file. Resolve the duplicate before writing", id)
+	case c.unread:
+		return nil, fmt.Errorf("cannot verify %s while part of the memory store is unreadable", id)
 	case d.later || d.standing == "unknown":
 		return nil, fmt.Errorf("%s is from a later om, or was changed by one; this om writes nothing about it. The person can update Open Machine: %s", id, c.how())
 	}

@@ -42,9 +42,8 @@ func (c *command) forget(id, author, why string) error {
 		return err
 	}
 	defer unlock()
-	d := c.byID[id]
-	if d == nil || d.later || d.standing == "unknown" {
-		_, err := c.ref(id)
+	d, err := c.ref(id)
+	if err != nil {
 		return err
 	}
 	dir := filepath.Join(c.root, d.domain, d.folder)

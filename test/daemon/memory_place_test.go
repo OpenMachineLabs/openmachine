@@ -776,6 +776,33 @@ func TestMemoryConcurrentReplacements(t *testing.T) {
 	}
 }
 
+func TestMemoryUncertainPredecessor(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	old := m.new(memDoc(memNote, `project: "alpha"`), "record")
+	next := memDoc(memNote, `replaces: "`+old+`"`)
+	// Two copies disagree about which project owns the same ID.
+	memPut(t, m.store, "beta", "records", old, "kind: \"note\"\nproject: \"beta\"\n")
+	ambiguous := old + " has more than one file. Resolve the duplicate before writing"
+	m.refused(ambiguous, next, "record")
+	m.refused(ambiguous, "", "forget", old, "--author", "owner", "--reason", "test")
+
+	if os.Geteuid() != 0 {
+		// A locked archive must not turn an inactive conclusion back into a live one.
+		m := memHome(t)
+		k := m.new(memDoc(memConclusion, `project: "alpha"`), "propose")
+		event := m.new("", "mark", "archive", k, "--author", "owner", "--reason", "old")
+		dir := filepath.Join(m.store, "alpha", "events")
+		args := []string{"propose", "--supersede", k, "--reason", "changed"}
+		for _, path := range []string{dir, filepath.Join(dir, event+".md")} {
+			reopen := memShut(t, path)
+			m.refused("cannot verify "+k+" while part of the memory store is unreadable", memDoc(memConclusion), args...)
+			reopen()
+		}
+		m.refused(k+" is archived; only a standing conclusion can be superseded", memDoc(memConclusion), args...)
+	}
+}
+
 func TestMemoryDistinctProjectKeys(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)

@@ -346,6 +346,14 @@ func TestMemoryGroupSkipped(t *testing.T) {
 	if out := m.conclude("shop-web", "x"); strings.Count(out, "\n") != 1 {
 		t.Errorf("shop-web's first write printed %q", out)
 	}
+
+	// A second file in another project must not let a group change retire both.
+	m = memHome(t)
+	id := "K-20260101T000000.000000Z-00000003"
+	for _, p := range []string{"alpha", "beta"} {
+		memPut(t, m.store, p, "knowledge", id, "topic: \"group\"\nproject: \""+p+"\"\nbasis: \"user_stated\"\ngroups: [\"red\"]\n")
+	}
+	m.refused(id+" has more than one file. Resolve the duplicate before writing", "", "group", "alone", "alpha")
 }
 
 // A group's member counts in brief whatever the case its files spell it in, as a query finds it.

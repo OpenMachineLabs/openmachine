@@ -409,7 +409,7 @@ func (c *command) unknown(p string) error {
 			newest = d
 		}
 	}
-	if newest == nil || live(newest) {
+	if newest == nil {
 		return nil
 	}
 	_, err := c.ref(newest.id)

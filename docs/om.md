@@ -301,6 +301,8 @@ while `om memory sync` is on ([Sync](#sync)).
   them but the IDs [sync](#sync) brought: read, edit, move or delete any of
   them, and back them up as any other file. The folder opens in Obsidian to
   read; editing a property there can save the file in a form `om` skips.
+  If a write cannot verify an ID, check `om memory get ID` for duplicate
+  files or unreadable history before retrying.
 - `om memory view` reads the store in a terminal: its folders on the left,
   closed at first, experiments shown apart from the other records; on the
   right the chosen file's title, how it stands in color (green holds, yellow
