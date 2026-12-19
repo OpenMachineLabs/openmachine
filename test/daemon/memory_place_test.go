@@ -787,20 +787,27 @@ func TestMemoryUncertainPredecessor(t *testing.T) {
 	m.refused(ambiguous, next, "record")
 	m.refused(ambiguous, "", "forget", old, "--author", "owner", "--reason", "test")
 
+	// An inaccessible archive must not turn an inactive conclusion back into a live one.
+	m = memHome(t)
+	k := m.new(memDoc(memConclusion, `project: "alpha"`), "propose")
+	event := m.new("", "mark", "archive", k, "--author", "owner", "--reason", "old")
+	dir := filepath.Join(m.store, "alpha", "events")
+	args := []string{"propose", "--supersede", k, "--reason", "changed"}
+	unreadable := "cannot verify " + k + " while part of the memory store is unreadable"
 	if os.Geteuid() != 0 {
-		// A locked archive must not turn an inactive conclusion back into a live one.
-		m := memHome(t)
-		k := m.new(memDoc(memConclusion, `project: "alpha"`), "propose")
-		event := m.new("", "mark", "archive", k, "--author", "owner", "--reason", "old")
-		dir := filepath.Join(m.store, "alpha", "events")
-		args := []string{"propose", "--supersede", k, "--reason", "changed"}
-		for _, path := range []string{dir, filepath.Join(dir, event+".md")} {
-			reopen := memShut(t, path)
-			m.refused("cannot verify "+k+" while part of the memory store is unreadable", memDoc(memConclusion), args...)
-			reopen()
-		}
-		m.refused(k+" is archived; only a standing conclusion can be superseded", memDoc(memConclusion), args...)
+		reopen := memShut(t, dir)
+		m.refused(unreadable, memDoc(memConclusion), args...)
+		reopen()
 	}
+	m.refused(k+" is archived; only a standing conclusion can be superseded", memDoc(memConclusion), args...)
+	path := filepath.Join(dir, event+".md")
+	if err := os.Rename(path, path+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(path+".missing", path); err != nil {
+		t.Fatal(err)
+	}
+	m.refused(unreadable, memDoc(memConclusion), args...)
 }
 
 func TestMemoryDistinctProjectKeys(t *testing.T) {
