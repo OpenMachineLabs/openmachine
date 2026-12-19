@@ -284,9 +284,12 @@ while `om memory sync` is on ([Sync](#sync)).
   that target. Use the returned `--binding REV` and include `project: "KEY"`
   when supplied. Read again if the selection changed.
   - `here` targets this work folder. `path:PATH` follows a real folder or
-    file to its closest linked root. For a new document project, select
-    the work folder or a file in it. A loose attachment outside it, a
-    generated chat workspace or an ordinary download cannot start one.
+    file to its closest linked root. Automatic projects in ordinary folders
+    keep subfolders separate. If the first save targets a document below
+    the working folder, its containing folder shares the project. Explicitly
+    linking the parent includes its unassigned subfolders. A loose attachment
+    outside the working folder, a generated chat workspace or an ordinary
+    download cannot start a project.
   - `project:KEY` selects existing work from anywhere by key or unambiguous
     name. The project's key alone in a document also selects it.
     `task:ID` continues a standing task without replacing it.
@@ -301,9 +304,10 @@ while `om memory sync` is on ([Sync](#sync)).
   the first-parent history locally. A name or URL alone is insufficient.
   The same checks apply after moving, renaming or cloning the checkout
   again. If an older project has only a repository name, confirm the checkout
-  once before using its history. Adding a first remote keeps the local
-  project's history. The next successful save for that folder records
-  the association. Opening a folder never writes a link.
+  once before using its history. After adding a remote, making the first
+  commit or fetching full history, save in the original checkout to make
+  its project recognizable in other clones. Opening a folder never writes
+  a link.
 - For a specific name or correction the person can ask the agent to run
   `om memory project create NAME FOLDER`, `om memory project link KEY FOLDER`
   or `om memory project unlink KEY FOLDER`. Unlinking stops automatic
@@ -624,9 +628,9 @@ machine never syncs. The daemon does it.
   file in a folder that is a link, a name starting with `.`, or anything in
   `~/.openmachine/scratch`. Both commands use `~/.openmachine/memory` in any
   folder.
-- When a local project gets its first verified remote, a private `SRC-`
-  attachment carries a repository fingerprint. A second machine uses it
-  with the project's synced notes to recognize the original project.
+- A private `SRC-` attachment can flag an incomplete checkout on another
+  machine to prevent duplicate projects. Only a verified repository
+  fingerprint and synced notes can identify a project started locally.
   Folder paths and checkout links stay local. Project ZIPs omit the attachment.
 - **The report:** every 10 seconds the daemon reads the switch, what
   `setup --status` says and the store; when something changed it tells the

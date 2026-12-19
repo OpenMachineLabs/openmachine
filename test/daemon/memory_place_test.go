@@ -925,6 +925,34 @@ func TestMemoryAutomaticProject(t *testing.T) {
 	}
 }
 
+func TestMemoryAutomaticSiblings(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	m.strict = true
+	root := filepath.Join(m.home, "Clients")
+	for _, name := range []string{"", "Alpha", "Beta"} {
+		m.dir = filepath.Join(root, name)
+		if err := os.Mkdir(m.dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		k, rev := m.selection("here")
+		if k != "" {
+			t.Fatal("inherited a project in", name, k)
+		}
+		m.new(memDoc(memConclusion, "gpu", `claim: "Only for `+name+`."`), "propose", "--for", "here", "--binding", rev)
+	}
+	checkMemoryBrief(t, m.ok("", "hook", "start"), []string{"Only for Beta."}, []string{"Only for Alpha."})
+	m.dir = filepath.Join(root, "Alpha")
+	checkMemoryBrief(t, m.ok("", "brief"), []string{"Only for Alpha."}, []string{"Only for Beta."})
+	key, _ := m.selection("here")
+	m.ok("", "project", "link", key, ".")
+	m.dir = filepath.Join(m.dir, "Reports")
+	if err := os.Mkdir(m.dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	checkMemoryBrief(t, m.ok("", "brief"), []string{"Only for Alpha."}, []string{"Only for Beta."})
+}
+
 func memoryGit(t *testing.T, dir string, args ...string) {
 	t.Helper()
 	cmd := exec.Command("git", args...)
@@ -1049,6 +1077,53 @@ func TestMemoryPublishLocalProject(t *testing.T) {
 	}
 	memoryGit(t, m.dir, "remote", "set-url", "origin", "https://github.com/other/atlas.git")
 	m.refused("repository changed; check its Memory association", "", "brief", "--for", "here")
+}
+
+const unverifiedRepo = "cannot verify this repository yet. Save in the original checkout with full history or use --for project:KEY"
+
+func TestMemoryFirstCommitAfterSave(t *testing.T) {
+	t.Parallel()
+	n := memNet(t, "dev_1", "dev_2")
+	a, b := n.machines[0], n.machines[1]
+	m, peer := a.mem(), b.mem()
+	m.strict, peer.strict = true, true
+	const origin = "https://github.com/team/atlas.git"
+	m.dir = filepath.Join(m.home, "empty")
+	memoryGit(t, m.home, "init", "-q", m.dir)
+	memoryGit(t, m.dir, "remote", "add", "origin", origin)
+	_, rev := m.selection("here")
+	first := m.new(memDoc(memNote), "record", "--for", "here", "--binding", rev)
+	memoryGit(t, m.dir, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "first", "--allow-empty")
+	n.converge("before the original checkout saves again", func() bool { return n.alike(a, b) })
+	peer.dir = filepath.Join(peer.home, "copy")
+	memoryGit(t, peer.home, "clone", "-q", m.dir, peer.dir)
+	memoryGit(t, peer.dir, "remote", "set-url", "origin", origin)
+	_, pending := peer.selection("here")
+	peer.refused(unverifiedRepo, memDoc(memNote), "record", "--for", "here", "--binding", pending)
+	_, rev = m.selection("here")
+	next := m.new(memDoc(memNote), "record", "--for", "here", "--binding", rev)
+	n.converge("first commit", func() bool { return n.alike(a, b) })
+	checkMemoryBrief(t, peer.ok("", "brief"), []string{next, first}, nil)
+	_, rev = peer.selection("here")
+	if peer.folderOf(peer.new(memDoc(memNote), "record", "--for", "here", "--binding", rev)) != m.folderOf(first) {
+		t.Fatal("split project after first commit")
+	}
+}
+
+func TestMemoryShallowCheckout(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	m.strict = true
+	const origin = "https://github.com/team/atlas.git"
+	key := m.saveRepo("main", origin)
+	source := m.dir
+	m.dir = filepath.Join(m.home, "shallow")
+	memoryGit(t, m.home, "clone", "-q", "--no-local", "--depth=1", source, m.dir)
+	memoryGit(t, m.dir, "remote", "set-url", "origin", origin)
+	_, rev := m.selection("here")
+	m.refused(unverifiedRepo, memDoc(memNote), "record", "--for", "here", "--binding", rev)
+	memoryGit(t, m.dir, "fetch", "-q", "--unshallow", source)
+	checkMemoryBrief(t, m.ok("", "brief"), []string{key, "Decision for main."}, nil)
 }
 
 func TestMemoryCheckoutRelocation(t *testing.T) {

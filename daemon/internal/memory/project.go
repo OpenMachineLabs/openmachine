@@ -32,6 +32,7 @@ type binding struct {
 	Origin     string `json:"origin,omitempty"`
 	Repository string `json:"repository,omitempty"`
 	LocalRoot  string `json:"local_root,omitempty"` // first commit before publication
+	FileDir    string `json:"file_dir,omitempty"`   // nested folder selected by the first file
 	Automatic  bool   `json:"automatic,omitempty"`
 	Revision   string `json:"revision"`
 	Dev        uint64 `json:"dev"`
@@ -194,6 +195,11 @@ func bindingFor(links []binding, dir string, dev, ino uint64) int {
 	return slices.IndexFunc(links, func(b binding) bool { return b.Key != "" && b.Dev == dev && b.Ino == ino })
 }
 
+func documentDirID(path string) (string, error) {
+	dev, ino, _, err := fileID(path)
+	return digest([]byte(fmt.Sprintf("%s\x00%d\x00%d", path, dev, ino)))[:16], err
+}
+
 func (c *command) bound(p *place, links []binding, names labels) (*binding, error) {
 	if p.key != "" || p.dir == "" || len(links) == 0 {
 		return nil, nil
@@ -207,6 +213,12 @@ func (c *command) bound(p *place, links []binding, names labels) (*binding, erro
 			b := &links[i]
 			if b.Key == "" {
 				return b, nil
+			}
+			// An automatic folder doesn't claim unrelated work below it.
+			if b.Automatic && dir != p.dir && dir != p.top {
+				if id, err := documentDirID(p.dir); err != nil || id != b.FileDir {
+					return nil, err
+				}
 			}
 			moved := !samePath(dir, b.Path)
 			if moved || dev != b.Dev || ino != b.Ino {
@@ -235,9 +247,8 @@ func (c *command) bound(p *place, links []binding, names labels) (*binding, erro
 					b.LocalRoot != "" && b.LocalRoot != first {
 					return nil, errors.New("repository changed; check its Memory association")
 				}
-				// Publishing the same local checkout preserves its key. Keep
-				// reads side-effect free until its next successful save.
-				if b.Origin == "" && repo != "" {
+				// A first remote, first commit or full fetch can complete the identity.
+				if b.Repository == "" && repo != "" {
 					updated := *b
 					updated.Origin, updated.Owner, updated.Repository = origin, owner, repo
 					updated.LocalRoot = ""
@@ -359,13 +370,19 @@ func (c *command) projectFolder(action, name, path string) error {
 		if dev, ino, _, err := fileID(root); err != nil || dev != b.Dev || ino != b.Ino {
 			return errors.New("folder changed during selection")
 		}
+		p := locate(root, c.home)
 		if i >= 0 {
-			if prev := links[i]; prev.Key != b.Key || prev.Dev != b.Dev || prev.Ino != b.Ino {
+			prev := &links[i]
+			if prev.Key != b.Key || prev.Dev != b.Dev || prev.Ino != b.Ino {
 				return errors.New("check the existing folder association before changing it")
+			}
+			if prev.Automatic && p.repo == "" {
+				prev.Automatic, prev.FileDir, prev.Revision = false, "", nonce()
+				return saveState(c.root, projectFile, links)
 			}
 			return nil
 		}
-		if p := locate(root, c.home); p.repo == root && p.top == root {
+		if p.repo == root && p.top == root {
 			origin, owner, repo := gitOrigin(root)
 			b.Repository = repositoryKey(firstCommit(root), origin, repo)
 			b.Owner = owner
@@ -405,7 +422,9 @@ func (c *command) discover(p *place, file bool, links []binding, names labels) (
 		if c.place.dir == "" || !within(p.dir, c.place.dir) {
 			return none, nil
 		}
-		root = c.place.dir
+		if bindingAt(links, c.place.dir) < 0 {
+			root = c.place.dir
+		}
 	}
 	if !automaticFolder(root, c.home) {
 		return none, nil
@@ -426,6 +445,11 @@ func (c *command) discover(p *place, file bool, links []binding, names labels) (
 			b.Repository = repositoryKey(firstCommit(root), b.Origin, name)
 		} else {
 			b.LocalRoot = firstCommit(root)
+		}
+	} else if root != p.dir {
+		b.FileDir, err = documentDirID(p.dir)
+		if err != nil {
+			return binding{}, err
 		}
 	}
 	if !validLabel(b.Label) {
@@ -462,7 +486,7 @@ func (c *command) discover(p *place, file bool, links []binding, names labels) (
 			b.Key, b.Label = key, key
 		}
 	}
-	b.Revision = digest([]byte(fmt.Sprintf("%s\x00%d\x00%d\x00%s\x00%s", root, dev, ino, b.Origin, cmp.Or(b.Repository, b.LocalRoot))))[:16]
+	b.Revision = digest([]byte(fmt.Sprintf("%s\x00%d\x00%d\x00%s\x00%s", root, dev, ino, b.Origin, cmp.Or(b.Repository, b.LocalRoot, b.FileDir))))[:16]
 	return b, nil
 }
 
@@ -524,6 +548,7 @@ func (c *command) prepareProject(b *binding, named string, names labels, links [
 	}
 	fresh := b.Key == ""
 	publishing := i >= 0 && links[i].Repository == ""
+	var source string
 	if publishing {
 		// Publishing cannot merge two independently established histories.
 		key, err := c.syncedProject(b.Repository, names)
@@ -533,9 +558,31 @@ func (c *command) prepareProject(b *binding, named string, names labels, links [
 		if key != "" && key != b.Key || slices.ContainsFunc(links, func(other binding) bool { return other.Repository == b.Repository }) {
 			return errors.New("repository already belongs to another project; check its Memory association")
 		}
+		source = b.Repository
 	} else if fresh {
 		if named != "" {
 			return errors.New("target and project disagree")
+		}
+		// An incomplete checkout can signal a conflict but cannot prove a match.
+		if b.Origin != "" {
+			pending, err := c.syncedProject(b.Origin, names)
+			if err != nil {
+				return err
+			}
+			conflict := pending != "" || slices.ContainsFunc(links, func(other binding) bool {
+				return other.Origin == b.Origin && (other.Repository == "" || b.Repository == "")
+			})
+			if b.Repository == "" {
+				source = b.Origin
+				key, err := names.lookup(b.Label)
+				if err != nil {
+					return err
+				}
+				conflict = conflict || key != ""
+			}
+			if conflict {
+				return errors.New("cannot verify this repository yet. Save in the original checkout with full history or use --for project:KEY")
+			}
 		}
 		if b.olderProject(names, links) != "" {
 			return errors.New("an older project has this name; identify the project before saving")
@@ -549,13 +596,13 @@ func (c *command) prepareProject(b *binding, named string, names labels, links [
 	if fresh || publishing {
 		c.groupHint = c.suggestGroup(*b, links)
 	}
-	c.stageBinding(links, i, *b, publishing)
+	c.stageBinding(links, i, *b, source)
 	return nil
 }
 
 // Run after validation, under the same store lock as the first note. No
 // failed validation, read, or unsuccessful file creation should enroll a root.
-func (c *command) stageBinding(links []binding, i int, b binding, publishing bool) {
+func (c *command) stageBinding(links []binding, i int, b binding, source string) {
 	ready := c.ready
 	c.ready = func() error {
 		if err := ready(); err != nil {
@@ -574,17 +621,18 @@ func (c *command) stageBinding(links []binding, i int, b binding, publishing boo
 			}
 			return saveState(c.root, projectFile, links)
 		}
-		if i < 0 {
-			return saveState(c.root, projectFile, append(links, b))
-		}
 		updated := slices.Clone(links)
-		updated[i] = b
-		if err := saveState(c.root, projectFile, updated); err != nil || !publishing || !projectKey.MatchString(b.Key) {
+		if i < 0 {
+			updated = append(updated, b)
+		} else {
+			updated[i] = b
+		}
+		if err := saveState(c.root, projectFile, updated); err != nil || source == "" || !projectKey.MatchString(b.Key) {
 			return err
 		}
 		id, _ := newID("SRC")
 		dir := filepath.Join(c.root, b.Key, "records")
-		text := "---\nid: " + quote(id) + "\nkind: \"repository\"\nrepository: " + quote(digest([]byte(b.Repository))) + "\n---\n"
+		text := "---\nid: " + quote(id) + "\nkind: \"repository\"\nrepository: " + quote(digest([]byte(source))) + "\n---\n"
 		if err := create(dir, id, text); err != nil {
 			return unwritable(dir, err)
 		}
