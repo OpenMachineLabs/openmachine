@@ -14,7 +14,7 @@ Entièrement local. Conçu pour le code et le ML.
 
 <a href="https://github.com/OpenMachineLabs/openmachine/releases/latest"><img src="https://img.shields.io/github/v/release/OpenMachineLabs/openmachine?style=flat-square&amp;color=141414&amp;label=release" alt="Latest release"></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-43A047?style=flat-square" alt="Apache-2.0 License"></a>
-<a href="https://discord.gg/SPz5v4Qf86"><img src="https://img.shields.io/badge/Discord-Join-5865F2?style=flat-square&amp;logo=discord&amp;logoColor=white" alt="Join Discord"></a>
+<a href="https://discord.gg/boubou"><img src="https://img.shields.io/badge/Discord-Join-5865F2?style=flat-square&amp;logo=discord&amp;logoColor=white" alt="Join Discord"></a>
 <a href="https://x.com/OpenMachineAI"><img src="https://img.shields.io/badge/X-Follow-181717?style=flat-square&amp;logo=x&amp;logoColor=white" alt="Follow on X"></a>
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · [Deutsch](README.de.md) · Français
@@ -99,7 +99,7 @@ Chaque compte démarre avec des règles intégrées ; modifiez-les dans la Conso
 
 ## Contribuer
 
-Pour proposer une modification, consultez [CONTRIBUTING.md](CONTRIBUTING.md). Posez vos questions sur [Discord](https://discord.gg/SPz5v4Qf86).
+Pour proposer une modification, consultez [CONTRIBUTING.md](CONTRIBUTING.md). Posez vos questions sur [Discord](https://discord.gg/boubou).
 
 Merci à toutes celles et ceux qui contribuent à OpenMachine.
 
