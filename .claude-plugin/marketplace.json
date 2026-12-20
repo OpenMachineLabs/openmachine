@@ -4,12 +4,12 @@
     "name": "OpenMachine",
     "url": "https://openmachine.app"
   },
-  "description": "The OpenMachine plugin: one memory for all your AI agents, on all your machines.",
+  "description": "Use OpenMachine to share memory and skills across the machines you choose.",
   "plugins": [
     {
       "name": "openmachine",
       "source": "./plugin",
-      "description": "Lets Claude Code use OpenMachine: one memory for all your agents, your machines by name, and the same skills everywhere."
+      "description": "Claude Code can use what your other agents learned, connect to your machines by name and reuse skills you install."
     }
   ]
 }

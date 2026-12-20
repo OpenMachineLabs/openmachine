@@ -2,7 +2,7 @@
   "name": "openmachine",
   "displayName": "OpenMachine",
   "version": "0.1.2",
-  "description": "One memory for Claude Code, Codex and your other AI agents, on all your machines.",
+  "description": "Help Claude Code build on past work with shared memory, reusable skills and access to your other machines.",
   "author": {
     "name": "OpenMachine"
   },

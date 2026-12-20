@@ -4,10 +4,10 @@
 
 # OpenMachine
 
-### すべての仕事が、あなたの AI を賢くする
+### 自ら成長する、あなたの AI エージェント
 
-OpenMachine は、あなたのすべての AI エージェントが共有する 1 つのメモリです。<br />
-完全にローカル。コードと ML のために作られています。
+タスクをこなすたびに学び、成長します。<br />
+世界で最もクリエイティブな人たちへ。
 
 <a href="https://openmachine.app/download"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/button-download-dark.svg" /><img src="assets/button-download-light.svg" height="36" alt="Download OpenMachine" /></picture></a>
 <a href="https://console.openmachine.app"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/button-console-dark.svg" /><img src="assets/button-console-light.svg" height="36" alt="Open the Console" /></picture></a>

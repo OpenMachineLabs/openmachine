@@ -4,10 +4,10 @@
 
 # OpenMachine
 
-### Cada trabalho deixa sua IA mais inteligente
+### Seus agentes de IA evoluem por conta própria
 
-OpenMachine é uma única memória para todos os seus agentes de IA.<br />
-Totalmente local. Feito para código e ML.
+Aprendem e crescem a cada tarefa.<br />
+Para as pessoas mais criativas do mundo.
 
 <a href="https://openmachine.app/download"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/button-download-dark.svg" /><img src="assets/button-download-light.svg" height="36" alt="Download OpenMachine" /></picture></a>
 <a href="https://console.openmachine.app"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/button-console-dark.svg" /><img src="assets/button-console-light.svg" height="36" alt="Open the Console" /></picture></a>
