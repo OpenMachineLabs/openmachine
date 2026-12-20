@@ -4,10 +4,10 @@
 
 # OpenMachine
 
-### Jede Aufgabe macht deine KI klüger
+### Deine KI-Agenten entwickeln sich selbst weiter
 
-OpenMachine ist ein gemeinsames Gedächtnis für alle deine KI-Agenten.<br />
-Vollständig lokal. Gebaut für Code und ML.
+Mit jeder Aufgabe lernen sie dazu.<br />
+Für die kreativsten Menschen der Welt.
 
 <a href="https://openmachine.app/download"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/button-download-dark.svg" /><img src="assets/button-download-light.svg" height="36" alt="Download OpenMachine" /></picture></a>
 <a href="https://console.openmachine.app"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/button-console-dark.svg" /><img src="assets/button-console-light.svg" height="36" alt="Open the Console" /></picture></a>

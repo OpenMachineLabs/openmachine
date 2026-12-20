@@ -4,10 +4,10 @@
 
 # OpenMachine
 
-### 모든 작업이 AI를 더 똑똑하게 만듭니다
+### 스스로 발전하는 나만의 AI 에이전트
 
-OpenMachine은 모든 AI 에이전트를 위한 하나의 메모리입니다.<br />
-완전히 로컬에서 실행됩니다. 코드와 ML을 위해 만들었습니다.
+작업을 할 때마다 배우고 성장합니다.<br />
+세상에서 가장 창의적인 사람들을 위해.
 
 <a href="https://openmachine.app/download"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/button-download-dark.svg" /><img src="assets/button-download-light.svg" height="36" alt="Download OpenMachine" /></picture></a>
 <a href="https://console.openmachine.app"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/button-console-dark.svg" /><img src="assets/button-console-light.svg" height="36" alt="Open the Console" /></picture></a>

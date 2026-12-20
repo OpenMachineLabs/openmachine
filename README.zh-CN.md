@@ -4,10 +4,10 @@
 
 # OpenMachine
 
-### 每一次任务，都让你的 AI 更聪明
+### 你的 AI 智能体，会自己进步
 
-OpenMachine 是你所有 AI 智能体共用的一份记忆。<br />
-完全本地。为代码和机器学习而生。
+每完成一次任务，它们都在学习和成长。<br />
+为世界上最有创造力的人而生。
 
 <a href="https://openmachine.app/download"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/button-download-dark.svg" /><img src="assets/button-download-light.svg" height="36" alt="Download OpenMachine" /></picture></a>
 <a href="https://console.openmachine.app"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/button-console-dark.svg" /><img src="assets/button-console-light.svg" height="36" alt="Open the Console" /></picture></a>
