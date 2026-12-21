@@ -481,7 +481,7 @@ while `om memory sync` is on ([Sync](#sync)).
   `/Applications/OpenMachine.app/Contents/Resources/runtime/connector.app/Contents/Resources/bundle/om`.
 
 ```text
-At the start of every task and after your context is compacted, run om memory brief and follow it, unless its output is in your context now. Before you end a turn, keep in om memory what the person decided or prefers beyond this task or asked you to remember, and what your work found or did.
+At the start of every task and after your context is compacted, run om memory brief and follow it, unless its output is in your context now. Before a project decision, search the selected project's knowledge and records by component or error unless the answer is already in context. Before you end a turn, keep in om memory what the person decided or prefers beyond this task or asked you to remember, and what your work found or did. For fixes, name the symptom, conditions and what worked.
 ```
 
 `om memory setup` turns memory on for each agent below whose folder is on the
@@ -571,8 +571,10 @@ Where an agent's program can inject a hook's output into the model's context,
 command. At the start of a session, and after a resume, a clear or a
 compaction, plain-output hooks run `<om> memory hook start || true`, which
 prints the folder brief. With each message they run
-`<om> memory hook prompt || true`, a short reminder to select the subject
-and keep outcomes separately. Neither hook reads the prompt or transcript. `om memory hook` always exits 0, so it never stops a
+`<om> memory hook prompt || true`. It reminds the agent to select the
+project and check both conclusions and records before making a decision.
+The agent chooses the search term and checks whether the result applies.
+Neither hook reads the prompt or transcript. `om memory hook` always exits 0, so it never stops a
 message. The other agents have the line alone.
 
 | Agent | The hooks go in |

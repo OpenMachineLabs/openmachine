@@ -36,10 +36,11 @@ var memAgents = [][3]string{
 	{"Crush", ".config/crush", ".config/crush/CRUSH.md"}, {"Zed", ".config/zed", ".config/zed/AGENTS.md"}, {"Kiro", ".kiro", ".kiro/steering/om-memory.md"}, {"Auggie", ".augment", ".augment/rules/om-memory.md"},
 }
 
-// The line setup writes for an om started as memOM, the line an older om wrote, and what
+// The line setup writes for an om started as memOM, earlier lines, and what
 // has that om run unasked, or ask first.
 const (
-	memLine = "At the start of every task and after your context is compacted, run " + memWord + " memory brief and follow it, unless its output is in your context now. Before you end a turn, keep in om memory what the person decided or prefers beyond this task or asked you to remember, and what your work found or did."
+	memLine = "At the start of every task and after your context is compacted, run " + memWord + " memory brief and follow it, unless its output is in your context now. Before a project decision, search the selected project's knowledge and records by component or error unless the answer is already in context. Before you end a turn, keep in om memory what the person decided or prefers beyond this task or asked you to remember, and what your work found or did. For fixes, name the symptom, conditions and what worked."
+	memPrev = "At the start of every task and after your context is compacted, run " + memWord + " memory brief and follow it, unless its output is in your context now. Before you end a turn, keep in om memory what the person decided or prefers beyond this task or asked you to remember, and what your work found or did."
 	memOld  = "At the start of every task, and when I ask you to remember something, run " + memWord + " memory brief and follow it."
 	memRule = `prefix_rule(pattern = ["` + memOM + `", "memory", ["brief", "guide", "get", "query", "record", "propose", "mark", "groups", "group"]], decision = "allow", justification = "Open Machine memory: reads and writes only ~/.openmachine")
 prefix_rule(pattern = ["` + memOM + `", "skills", ["draft", "list", "show", "reject"]], decision = "allow", justification = "Open Machine skills: reads skills and writes only drafts in ~/.openmachine/drafts")
@@ -464,7 +465,8 @@ func TestMemorySetupLine(t *testing.T) {
 		{"a\r\n" + other + "\r\n", "a\r\n" + memLine + "\r\n", "a\r\n"},
 		{strings.Replace(memLine, memWord, "om", 1) + "\n", memLine + "\n", ""},
 		{"a\n" + spaced, "a\n" + memLine, "a"},
-		// So is the line an older om wrote, whatever om it names; --remove takes out either.
+		// Earlier lines are replaced in place and removed on request.
+		{"a\n\n" + memPrev + "\nb\n", "a\n\n" + memLine + "\nb\n", "a\nb\n"},
 		{"a\n\n" + memOld + "\nb\n", "a\n\n" + memLine + "\nb\n", "a\nb\n"},
 		// With more than one, the first becomes the line and the others come out.
 		{other + "\n" + other + "\n", memLine + "\n", ""},

@@ -16,7 +16,9 @@ Use `om` from the `PATH`, or else `~/.local/bin/om`, where the Mac app keeps
 it, and run it by that path:
 
 - At the start of a task, run `om memory brief` and follow it.
-- `om memory guide` says how to keep what a task learned.
+- Before a project decision, check both conclusions and records for the
+  component or error if the brief has not answered it. Use `om memory guide`
+  for the scoped queries and how to record what you verified.
 
 `om memory setup --status` shows which agents have the OpenMachine line in
 their instructions. If this agent has none yet, ask the person, then run
