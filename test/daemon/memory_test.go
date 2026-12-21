@@ -1792,8 +1792,8 @@ func TestMemoryBriefKinds(t *testing.T) {
 	}
 }
 
-// Each section keeps its own 8 KiB at startup,
-// even with long Unicode notes, quoted commands and very large groups.
+// Startup's two sections fit in what agents show of a hook's output in full, and a project
+// switch in 8 KiB, even with long Unicode notes, quoted commands and very large groups.
 func TestMemoryBriefBound(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
@@ -1827,7 +1827,7 @@ func TestMemoryBriefBound(t *testing.T) {
 		}
 		combined := m.ok("", "brief")
 		scoped, common, ok := strings.Cut(combined, "om memory: common context")
-		if !ok || len(scoped) > 8192 || len(combined)-len(scoped) > 8192 || !utf8.ValidString(combined) || !strings.HasSuffix(common, strings.ReplaceAll(memLast, "om memory", "'/Users/a/Library/Application Support/om' memory")) {
+		if !ok || len(combined) > 9500 || !utf8.ValidString(combined) || !strings.HasSuffix(common, strings.ReplaceAll(memLast, "om memory", "'/Users/a/Library/Application Support/om' memory")) {
 			t.Fatal(len(common), len(scoped), combined)
 		}
 		if selected := m.ok("", "brief", "--for", "project:inference"); len(selected) > 8192 || !utf8.ValidString(selected) {
@@ -1838,6 +1838,34 @@ func TestMemoryBriefBound(t *testing.T) {
 		}
 		if i > 70 && strings.Count(combined, " basis=user_stated topic=NAME)\n") != 2 {
 			t.Fatal(combined)
+		}
+	}
+}
+
+// A small project keeps every line at startup beside many general preferences.
+func TestMemoryBriefShare(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	put := func(i int, topic, project string, size int) {
+		claim := strings.Repeat("Keep this rule. ", size/16)
+		memPut(t, m.store, "coding", "knowledge", fmt.Sprintf("K-20260105T000000.%06dZ-00000000", i),
+			fmt.Sprintf("created: \"2026-01-01T00:00:00Z\"\ntopic: %q\nclaim: %q\nbasis: \"user_stated\"\n%s", topic, claim, project))
+	}
+	for i := range 7 {
+		put(i, fmt.Sprintf("p%d", i), "project: \"inference\"\n", 250)
+	}
+	m.ok("", "project", "link", "inference", m.dir)
+	for i := range 40 {
+		put(100+i, fmt.Sprintf("g%02d", i), "", 200)
+	}
+	out := m.ok("", "brief")
+	scoped, common, _ := strings.Cut(out, "om memory: common context")
+	if len(out) > 9500 || !strings.Contains(common, "Other decisions: ") {
+		t.Fatal(len(out), out)
+	}
+	for i := range 7 {
+		if !strings.Contains(scoped, fmt.Sprintf("\n- p%d: ", i)) {
+			t.Fatalf("p%d left out:\n%s", i, scoped)
 		}
 	}
 }
