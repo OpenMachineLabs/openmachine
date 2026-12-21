@@ -39,7 +39,11 @@ const usage = `usage: om memory brief [--for TARGET] [--skills]          this fo
 
 // promptLine is what hook prompt prints, around om's name: an agent's program adds it to
 // each message.
-const promptLine = "om memory: use the folder brief. For different work use %s memory brief --for project:KEY, path:PATH or task:ID. Save with the matching --for and any --binding. Personal work: --for none.\n"
+const promptLine = "om memory: use the folder brief. For different work use %[1]s memory brief --for project:KEY, path:PATH or task:ID. " +
+	"After reading any relevant files and before deciding, run both commands separately from here using KEY from the selected project brief. " +
+	"%[1]s memory query knowledge project=KEY --text TERM and %[1]s memory query records project=KEY --text TERM. " +
+	"Use the same TERM for both, a component or error in the language of the notes (often English). If nothing fits, retry both with another term. Read relevant records with %[1]s memory get ID. Check that the conditions match. " +
+	"Skip lookup for self-contained tasks, missing project keys or answers already in context. Save with the matching --for and any --binding. Personal work: --for none.\n"
 
 // errUsage is a command line om memory does not have; errSaid, a failure it already printed.
 var errUsage, errSaid = errors.New("usage"), errors.New("said")

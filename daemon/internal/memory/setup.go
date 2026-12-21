@@ -16,9 +16,9 @@ import (
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
 )
 
-// The line that has an agent use the store is these two around om's name, as one shell word:
-// the first as setup writes it, the second as it wrote it before, which it replaces.
+// Setup writes the first line around om's name and recognizes older lines on upgrade and removal.
 var lineTexts = [][2]string{
+	{"At the start of every task and after your context is compacted, run ", " memory brief and follow it, unless its output is in your context now. Before a project decision, search the selected project's knowledge and records by component or error unless the answer is already in context. Before you end a turn, keep in om memory what the person decided or prefers beyond this task or asked you to remember, and what your work found or did. For fixes, name the symptom, conditions and what worked."},
 	{"At the start of every task and after your context is compacted, run ", " memory brief and follow it, unless its output is in your context now. Before you end a turn, keep in om memory what the person decided or prefers beyond this task or asked you to remember, and what your work found or did."},
 	{"At the start of every task, and when I ask you to remember something, run ", " memory brief and follow it."},
 }
@@ -495,7 +495,7 @@ func spelled(om string) (string, bool) {
 }
 
 // lined returns a person's text with the line in it once: setup's first line there, of any
-// om and either text, becomes the line where it is, and any later one comes out as with
+// om and any version, becomes the line where it is, and any later one comes out as with
 // unlined; with none, the line is added at the end after an empty line. Every other byte
 // stays, and the text ends in a line break only if it did.
 func lined(text, line string) string {
@@ -515,7 +515,7 @@ func lined(text, line string) string {
 	return text + end + end + line
 }
 
-// holdsLine reports whether text holds one of setup's lines, of any om and either text.
+// holdsLine reports whether text holds any version of setup's line for any om.
 func holdsLine(text string) bool {
 	return slices.ContainsFunc(strings.SplitAfter(text, "\n"), func(piece string) bool { return setups(unbroken(piece)) })
 }

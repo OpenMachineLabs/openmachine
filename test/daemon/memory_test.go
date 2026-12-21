@@ -1119,7 +1119,10 @@ secret. Your own memory may keep it too; keep it here as well.
   taught is a limit. Read om memory guide experiment before you record runs;
   a note that a run taught names the run's ID.
 - A cause, a limit, a trap, the reason behind a fix: a note, or an inferred
-  conclusion when later tasks should rely on it.
+  conclusion when later tasks should rely on it. Name the component and
+  symptom in the title or claim. Include a safe error code if useful. Say
+  when the issue occurs, what fixed it and how you verified it. Mark any
+  untested ideas as such.
 - Once a task has done work, its task note: what was asked, done and found,
   the result, what is left, and links. A later turn of the task replaces it.
 
@@ -1236,18 +1239,27 @@ what your task relies on, and leave the rest to the tasks that need it.
 - When om refuses because one already stands, or two are disputed, it says
   what to run.
 
-LOOKING FURTHER (when brief is not enough)
-  om memory get ID                                    one file, what names or mentions it
-  om memory query knowledge --text "batch size"       conclusions with every word
+LOOKING FURTHER
+After reading any relevant files and before choosing a project change,
+check both sources below unless the answer is already in context or the
+task is self-contained. Use the selected project's KEY and one distinctive
+TERM from the component, symptom or error. If needed, try another term
+in the language of the notes. Check the version, platform and conditions
+before applying a result.
+  om memory query knowledge project=KEY --text TERM   conclusions
+  om memory query records project=KEY --text TERM     notes, tasks and runs
+  om memory get ID                                    a file, its links and mentions
   om memory query knowledge project= machine=gpu-a    before your task uses gpu-a
-  om memory query records project=NAME status=failed  runs that did not work
+  om memory query records project=KEY status=failed   runs that did not work
   om memory query records contributor=NAME            work by someone (from=NAME for what they shared)
   om memory import FILE --preview                     check a shared zip before reading new files
-Fewer words find more. --history adds what was replaced or archived. A line
-marked "(later om)" was written by a newer om and may be incomplete.
+--text matches every word, so fewer words find more. --history adds what
+was replaced or archived. A line marked "(later om)" was written by a
+newer om and may be incomplete.
 
 GROUPS
-Projects in a group keep separate notes and share conclusions as data.
+Projects in a group keep separate notes and share conclusions as data:
+query knowledge project=KEY lists them after the project's own.
 If a save or link suggests a group, ask once about each proposed addition.
 Use the printed group command only for a yes, group alone for a no, and
 do nothing without an answer. Keep no-project separate. Report any change.
@@ -1863,7 +1875,12 @@ func TestMemoryHook(t *testing.T) {
 
 	// The line for each message names the om it was started as, as one shell word.
 	m.self = "/Users/a/Library/Application Support/om"
-	if out, errs := hook("prompt"); errs != "" || out != "om memory: use the folder brief. For different work use '/Users/a/Library/Application Support/om' memory brief --for project:KEY, path:PATH or task:ID. Save with the matching --for and any --binding. Personal work: --for none.\n" {
+	const prompt = "om memory: use the folder brief. For different work use om memory brief --for project:KEY, path:PATH or task:ID. " +
+		"After reading any relevant files and before deciding, run both commands separately from here using KEY from the selected project brief. " +
+		"om memory query knowledge project=KEY --text TERM and om memory query records project=KEY --text TERM. " +
+		"Use the same TERM for both, a component or error in the language of the notes (often English). If nothing fits, retry both with another term. Read relevant records with om memory get ID. Check that the conditions match. " +
+		"Skip lookup for self-contained tasks, missing project keys or answers already in context. Save with the matching --for and any --binding. Personal work: --for none.\n"
+	if out, errs := hook("prompt"); errs != "" || out != strings.ReplaceAll(prompt, "om memory ", "'"+m.self+"' memory ") {
 		t.Errorf("hook prompt printed %q, %q", out, errs)
 	}
 	// Any other word, or none, prints nothing an agent would read.

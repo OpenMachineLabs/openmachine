@@ -125,10 +125,32 @@ func (c *command) query(folder string, filters []filter, text string, history bo
 	if err := c.fold(filters); err != nil {
 		return err
 	}
+	// One project's conclusions include, as data after its own, those its groups share, as
+	// brief lists them, but not their memberships or what awaits a yes there; a list of
+	// projects is just those.
+	shared := map[string]bool{}
+	if i := slices.IndexFunc(filters, func(f filter) bool { return f.key == "project" }); folder == "knowledge" && i >= 0 && len(filters[i].values) == 1 &&
+		!slices.ContainsFunc(filters[i+1:], func(f filter) bool { return f.key == "project" }) {
+		grouped, current := c.grouped()
+		for _, g := range groupsIn(current[filters[i].values[0]]) {
+			for _, q := range grouped[g] {
+				if q = foldProject(q); !slices.Contains(filters[i].values, q) {
+					filters[i].values = append(filters[i].values, q)
+					shared[q] = true
+				}
+			}
+		}
+	}
+	away := func(d *doc) int {
+		if shared[foldProject(d.str("project"))] {
+			return 1
+		}
+		return 0
+	}
 	history = history || slices.ContainsFunc(filters, func(f filter) bool { return f.key == "standing" })
 	var found []*doc
 	for _, d := range c.docs {
-		if d.folder == folder && (history || shown(d)) && d.matches(filters) && (len(words) == 0 || d.holds(words)) {
+		if d.folder == folder && (history || shown(d)) && d.matches(filters) && (len(words) == 0 || d.holds(words)) && !(away(d) == 1 && (membership(d) || d.standing == "pending")) {
 			found = append(found, d)
 		}
 	}
@@ -147,7 +169,7 @@ func (c *command) query(folder string, filters []filter, text string, history bo
 			return cmp.Compare(b.stamp(), a.stamp()) // newest first
 		}
 		// By domain, topic, then age; a topic's scopes apart, so that two in dispute in one domain are on adjacent lines.
-		return cmp.Or(cmp.Compare(named(b), named(a)), cmp.Compare(a.domain, b.domain), cmp.Compare(a.scope(), b.scope()), cmp.Compare(a.stamp(), b.stamp()))
+		return cmp.Or(cmp.Compare(away(a), away(b)), cmp.Compare(named(b), named(a)), cmp.Compare(a.domain, b.domain), cmp.Compare(a.scope(), b.scope()), cmp.Compare(a.stamp(), b.stamp()))
 	})
 	for _, d := range found[:min(50, len(found))] {
 		fmt.Fprintln(c.stdout, line(d))

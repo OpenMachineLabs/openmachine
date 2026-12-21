@@ -189,6 +189,19 @@ func TestMemoryGroups(t *testing.T) {
 	if strings.Contains(m.ok("", "brief"), "acme") || m.ok("", "brief", "--for", "project:kernel-opt") != unrelated {
 		t.Fatal("group leaked")
 	}
+	// A project's query lists the conclusions its groups share after its own, but not another
+	// member's membership; a project in no group gets only its own.
+	topics := "topic=a,b,b2,c,tile"
+	shared := slices.Concat(memIDs(m.ok("", "query", "knowledge", "project=acme-desktop", "topic=c")), memIDs(m.ok("", "query", "knowledge", "project=acme", "topic=a")), cloud)
+	if got := memIDs(m.ok("", "query", "knowledge", "project=acme-desktop", topics)); len(got) != 4 || !slices.Equal(got, shared) {
+		t.Errorf("acme-desktop's conclusions: %v, want %v", got, shared)
+	}
+	if lines := memLines(m.ok("", "query", "knowledge", "project=acme-desktop", "topic=group")); len(lines) != 1 || lines[0][4] != "acme-desktop is in group acme." {
+		t.Errorf("acme-desktop's memberships: %v", lines)
+	}
+	if got := memLines(m.ok("", "query", "knowledge", "project=kernel-opt", topics)); len(got) != 1 || !strings.HasPrefix(got[0][3], "tile ") {
+		t.Errorf("kernel-opt's conclusions: %v", got)
+	}
 	m.conclude("acme-admin", "d")
 	if out := m.ok("", "brief", "--for", "project:acme-admin"); strings.Contains(out, memFound) || strings.Contains(out, "group acme") {
 		t.Fatal("joined by prefix", out)
@@ -210,6 +223,22 @@ func TestMemoryGroups(t *testing.T) {
 	_, tail, _ := strings.Cut(out, "(change ")
 	token, _, _ = strings.Cut(tail, ")")
 	m.refused("no-project cannot join a group", "", "group", "--undo", token)
+	// Shared conclusions follow the project's own even when they name the asked scope, and
+	// leave out what waits for a yes there and a member's other groups.
+	m.ok("", "group", "ops", "acme-cloud", "kernel-opt", "--also")
+	m.in("acme-cloud")
+	m.ok(memDoc(memConclusion, `topic: "bw"`, `gpu: "none"`, `project: "acme-cloud"`, `workload: "w"`), "propose")
+	m.ok(memDoc(memConclusion, `topic: "pend"`, `basis: "inferred"`, `gpu: "none"`, `project: "acme-cloud"`), "propose")
+	if got := memLines(m.ok("", "query", "knowledge", "project=acme-desktop", "workload=w", "topic=bw,c")); len(got) != 2 || !strings.HasPrefix(got[0][3], "c ") || !strings.HasPrefix(got[1][3], "bw ") {
+		t.Errorf("acme-desktop's conclusions for w: %v", got)
+	}
+	if out := m.ok("", "query", "knowledge", "project=acme-desktop", "standing=pending"); out != "" || len(memLines(m.ok("", "query", "knowledge", "project=acme-cloud", "standing=pending"))) != 1 {
+		t.Errorf("pending conclusions shared: %q", out)
+	}
+	if m.ok("", "query", "knowledge", "project=acme-desktop", "topic=tile") != "" || m.ok("", "query", "knowledge", "project=acme-desktop,acme,acme-cloud", "topic=tile") != "" ||
+		len(memLines(m.ok("", "query", "knowledge", "project=acme-cloud", "topic=tile"))) != 1 {
+		t.Error("a member's other group leaked")
+	}
 }
 
 func TestMemoryGroupChanges(t *testing.T) {
