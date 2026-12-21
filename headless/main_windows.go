@@ -41,6 +41,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	server := flags.String("server", "", "")
 	channel := flags.String("channel", "", "")
 	downloads := flags.String("downloads", "", "")
+	fromDaemon := flags.Bool("from-daemon", false, "")
 	fromUninstaller := flags.Bool("from-uninstaller", false, "")
 	result := flags.String("result", "", "")
 	if flags.Parse(args[1:]) != nil {
@@ -48,7 +49,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 	// Each command takes only its own options.
 	allowed := map[string]string{"up": "key key-file name no-wait", "logout": "pending", "status": "json", "install": "check server channel downloads",
-		"uninstall": "from-uninstaller result"}[args[0]]
+		"update": "from-daemon", "uninstall": "from-uninstaller result"}[args[0]]
 	known := true
 	flags.Visit(func(f *flag.Flag) {
 		known = known && slices.Contains(strings.Fields(allowed), f.Name) && (f.Name != "pending" || *pending != "")
@@ -120,7 +121,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 		return errUsage
 	case "update":
-		return m.update()
+		return m.update(*fromDaemon)
 	case "status", "version":
 		if err := m.load(); err != nil {
 			return err

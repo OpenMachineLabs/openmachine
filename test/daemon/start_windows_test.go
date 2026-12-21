@@ -53,7 +53,11 @@ func TestStartOutsideTheJob(t *testing.T) {
 			return err == nil
 		})
 		lines := strings.Split(string(b), "\n")
-		if !strings.HasSuffix(lines[0], " "+command) || lines[1] != input || lines[2] != "in the tests' job: false" {
+		want := command
+		if command == "update" {
+			want += " -from-daemon"
+		}
+		if !strings.HasSuffix(lines[0], " "+want) || lines[1] != input || lines[2] != "in the tests' job: false" {
 			t.Errorf("om %s ran as %q", command, lines)
 		}
 	}
