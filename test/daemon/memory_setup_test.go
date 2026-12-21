@@ -466,7 +466,7 @@ func TestMemorySetupLine(t *testing.T) {
 		{strings.Replace(memLine, memWord, "om", 1) + "\n", memLine + "\n", ""},
 		{"a\n" + spaced, "a\n" + memLine, "a"},
 		// Earlier lines are replaced in place and removed on request.
-		{"a\n\n" + memPrev + "\nb\n", "a\n\n" + memLine + "\nb\n", "a\nb\n"},
+		{"a\r\n\r\n" + strings.Replace(memPrev, memWord, `'/old path/om'`, 1) + "\r\nb\r\n", "a\r\n\r\n" + memLine + "\r\nb\r\n", "a\r\nb\r\n"},
 		{"a\n\n" + memOld + "\nb\n", "a\n\n" + memLine + "\nb\n", "a\nb\n"},
 		// With more than one, the first becomes the line and the others come out.
 		{other + "\n" + other + "\n", memLine + "\n", ""},

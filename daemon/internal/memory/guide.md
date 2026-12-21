@@ -152,7 +152,7 @@ what your task relies on, and leave the rest to the tasks that need it.
   what to run.
 
 LOOKING FURTHER
-After reading the relevant files and before choosing a project change,
+After reading any relevant files and before choosing a project change,
 check both sources below unless the answer is already in context or the
 task is self-contained. Use the selected project's KEY and one distinctive
 TERM from the component, symptom or error. If needed, try another term
@@ -160,9 +160,9 @@ in the language of the notes. Check the version, platform and conditions
 before applying a result.
   om memory query knowledge project=KEY --text TERM   conclusions
   om memory query records project=KEY --text TERM     notes, tasks and runs
-  om memory get ID                                    read a matching file and its links
+  om memory get ID                                    a file, its links and mentions
   om memory query knowledge project= machine=gpu-a    before your task uses gpu-a
-  om memory query records project=NAME status=failed  runs that did not work
+  om memory query records project=KEY status=failed   runs that did not work
   om memory query records contributor=NAME            work by someone (from=NAME for what they shared)
   om memory import FILE --preview                     check a shared zip before reading new files
 --text matches every word, so fewer words find more. --history adds what
