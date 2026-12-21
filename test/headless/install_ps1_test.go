@@ -45,7 +45,8 @@ func TestMain(m *testing.M) {
 	}
 	name := fmt.Sprintf(`Local\om-headless-test-%d`, os.Getpid())
 	job, err := windows.CreateJobObject(nil, windows.StringToUTF16Ptr(name))
-	if err == nil {
+	// The update worker test instead models Task Scheduler's outer job.
+	if err == nil && os.Getenv("OM_TEST_SCHEDULER") == "" {
 		limit := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
 		limit.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_BREAKAWAY_OK
 		_, err = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limit)), uint32(unsafe.Sizeof(limit)))

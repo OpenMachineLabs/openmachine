@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -383,6 +384,22 @@ func TestWindowsUpdate(t *testing.T) {
 		t.Skip("NOT RUN: om update installs only elevated")
 	}
 	self, _ := os.Executable()
+	// Exercise both the direct command and a detached daemon worker in
+	// Task Scheduler's outer job, which does not allow another breakaway.
+	scheduled := os.Getenv("OM_TEST_SCHEDULER") != ""
+	args := []string{"update"}
+	if scheduled {
+		args = append(args, "-from-daemon")
+	} else {
+		t.Run("scheduled worker", func(t *testing.T) {
+			cmd := exec.Command(self, "-test.run=^TestWindowsUpdate$")
+			cmd.Env = append(os.Environ(), "OM_TEST_SCHEDULER=1")
+			cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_BREAKAWAY_FROM_JOB}
+			if b, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("scheduled update: %v\n%s", err, b)
+			}
+		})
+	}
 	installer, err := os.ReadFile(self)
 	if err != nil {
 		t.Fatal(err)
@@ -423,7 +440,7 @@ func TestWindowsUpdate(t *testing.T) {
 		t.Helper()
 		os.Remove(filepath.Join(stubs, "setup"))
 		t.Setenv("OM_STUB_FAIL", fail)
-		out, errOut, _ := p.om("update")
+		out, errOut, _ := p.om(args...)
 		if out != wantOut || errOut != wantErr {
 			t.Fatalf("om update printed %q, %q; want %q, %q", out, errOut, wantOut, wantErr)
 		}
@@ -444,10 +461,10 @@ func TestWindowsUpdate(t *testing.T) {
 		t.Fatalf("installer failure readback: %q", line)
 	}
 	run("", installing, "")
-	args, _ := os.ReadFile(filepath.Join(stubs, "setup"))
+	setup, _ := os.ReadFile(filepath.Join(stubs, "setup"))
 	job, _ := os.ReadFile(filepath.Join(stubs, "setup-job"))
-	if string(args) != "/S\n/NS\n/R" || string(job) != "false" {
-		t.Fatalf("the installer ran with %q, in om's job: %s", args, job)
+	if string(setup) != "/S\n/NS\n/R" || string(job) != strconv.FormatBool(scheduled) {
+		t.Fatalf("the installer ran with %q, in the test job: %s", setup, job)
 	}
 	if _, err := os.Stat(filepath.Join(p.state(), `updates\last.json`)); err == nil {
 		t.Fatal("a successful update kept the failed one's record")

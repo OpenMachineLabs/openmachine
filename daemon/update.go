@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"time"
 
@@ -85,6 +86,9 @@ func startOM(command, input string) bool {
 		return false
 	}
 	cmd := exec.Command(self, command)
+	if runtime.GOOS == "windows" && command == "update" {
+		cmd.Args = append(cmd.Args, "-from-daemon")
+	}
 	if input != "" {
 		cmd.Stdin = strings.NewReader(input)
 	}

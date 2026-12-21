@@ -44,11 +44,15 @@ func Offered() (string, error) {
 
 // update is om update. Elevated, it verifies the release as on Linux,
 // downloads its installer and checks its SHA-256, then runs it silently
-// outside every job and waits; the installer's om install restarts om.
-// Not elevated, or in a job it cannot leave, as an Open Machine session's,
-// it asks the daemon, which runs elevated, to start it.
-func (m *machine) update() error {
-	if !elevated() || !canLeaveJob() {
+// outside the supervisor's job and waits. The installer restarts om.
+// A terminal may need to ask the daemon to start the update. Its worker
+// has already left the supervisor's job, but Task Scheduler can still
+// have it in an outer job that forbids breakaway. Never delegate twice.
+func (m *machine) update(fromDaemon bool) error {
+	if fromDaemon && !elevated() {
+		return fail("the update worker needs administrator privileges.")
+	}
+	if !fromDaemon && (!elevated() || !canLeaveJob()) {
 		return m.askUpdate()
 	}
 	if err := m.take(); err != nil {
@@ -93,7 +97,9 @@ func (m *machine) update() error {
 	m.lock = nil
 	cmd := exec.Command(installer, "/S", "/NS", "/R")
 	cmd.Env = append(os.Environ(), "TMP="+dir, "TEMP="+dir) // what the installer unpacks stays where only administrators write
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_BREAKAWAY_FROM_JOB}
+	if !fromDaemon {
+		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_BREAKAWAY_FROM_JOB}
+	}
 	err = cmd.Run()
 	if exit := (*exec.ExitError)(nil); errors.As(err, &exit) {
 		b, _ := json.Marshal(lastUpdate{Version: version, Code: exit.ExitCode()})
