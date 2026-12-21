@@ -26,11 +26,11 @@ func (d *daemon) serveNetwork(ctx context.Context, e *enrollment) error {
 	var node *connector.Node
 	var last string // the failure logged last, so one that repeats is logged once
 	failed := func(step string, err error) {
-		d.authority.Joining(joinReason(err))
 		if line := fmt.Sprintf("native: %s: %v", step, err); line != last {
 			log.Print(line)
 			last = line
 		}
+		d.authority.Joining(joinReason(err)) // after the log, so a status reason's detail is already there
 	}
 	for wait := JoinRetry; ; wait = min(2*wait, 30*time.Second) {
 		if node, err = d.join(ctx, e); err == nil {
