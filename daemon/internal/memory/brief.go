@@ -9,9 +9,13 @@ import (
 	"unicode/utf8"
 )
 
-// Keep a full brief for each scope. A busy project must not crowd out
-// the person's general preferences, or the other way round.
+// A busy project must not crowd out the person's general preferences, or
+// the other way round: each scope has its own room.
 const briefBytes = 8192
+
+// Startup prints both scopes through a hook, which Claude Code shows in full up to 10,000
+// characters and Codex up to about 10 KB; past that the person's preferences are cut.
+const startBytes = 9500
 
 // Startup reads the store once. An explicit target switches projects without
 // repeating the common instructions already in the conversation.
@@ -40,6 +44,7 @@ func (c *command) brief(skillsOnly bool, selector string) error {
 		return nil
 	}
 	hint := ""
+	var project func(room int) string
 	switch b.Key {
 	case "":
 		if start {
@@ -67,24 +72,50 @@ func (c *command) brief(skillsOnly bool, selector string) error {
 			}
 			first += "\nFor writes use project: " + quote(b.Key) + " and " + target + " with --binding " + b.Revision
 		}
-		c.printBrief(first, members)
-	}
-	if start {
-		c.project = ""
-		first := "om memory: common context, this computer " + cmp.Or(c.names.self, "unknown") + "."
-		if hint != "" {
-			first += "\n" + hint
+		project = func(room int) string {
+			c.project = b.Key
+			return c.briefText(first, members, room)
 		}
-		c.printBrief(first, nil)
-	} else if hint != "" {
-		fmt.Fprintln(c.stdout, hint)
+		if !start {
+			fmt.Fprint(c.stdout, project(briefBytes))
+		}
 	}
+	if !start {
+		if hint != "" {
+			fmt.Fprintln(c.stdout, hint)
+		}
+		return nil
+	}
+	first := "om memory: common context, this computer " + cmp.Or(c.names.self, "unknown") + "."
+	if hint != "" {
+		first += "\n" + hint
+	}
+	common := func(room int) string {
+		c.project = ""
+		return c.briefText(first, nil, room)
+	}
+	if project == nil {
+		fmt.Fprint(c.stdout, common(briefBytes))
+		return nil
+	}
+	scoped, general := project(briefBytes), common(briefBytes)
+	if len(scoped)+len(general) > startBytes {
+		// Each scope is sure of half and takes what the other leaves. A brief keeps room for
+		// lines it may not need, so a second try with little more room can list less.
+		scoped = project(startBytes / 2)
+		general = common(min(briefBytes, startBytes-len(scoped)))
+		if again := project(min(briefBytes, startBytes-len(general))); len(again) > len(scoped) {
+			scoped = again
+		}
+	}
+	c.project = ""
+	fmt.Fprint(c.stdout, scoped, general)
 	return nil
 }
 
-func (c *command) printBrief(first string, members []string) {
+func (c *command) briefText(first string, members []string, room int) string {
 	arg := " project="
-	b := c.collectBrief(members)
+	b := c.collectBrief(members, room)
 	last, skillRoom := "", 0
 	if c.project == "" {
 		last = b.whole("Save each outcome separately with " + c.self + " memory record --for TARGET --file FILE. Omit private details. Use this format:\n---\nkind: \"task\"\nauthor: " + quote(c.tool) + "\ntitle: \"Summary\"\n---\nOutcome\nFor decisions, GPU runs or project changes see " + c.self + " memory guide.")
@@ -129,7 +160,7 @@ func (c *command) printBrief(first string, members []string) {
 	if data == "" && after == "" {
 		head = ""
 	}
-	fmt.Fprint(c.stdout, first, follow, head, data, after, last)
+	return first + follow + head + data + after + last
 }
 
 // briefGroups names a project's groups in the heading and collects the other
@@ -173,8 +204,8 @@ type brief struct {
 }
 
 // collectBrief ranks a conclusion once, even when the store spans many projects.
-func (c *command) collectBrief(members []string) brief {
-	b := brief{kinds: map[string]int{}, others: map[string]int{}, left: briefBytes}
+func (c *command) collectBrief(members []string, room int) brief {
+	b := brief{kinds: map[string]int{}, others: map[string]int{}, left: room}
 	var knowledge []*doc
 	const (
 		here = iota

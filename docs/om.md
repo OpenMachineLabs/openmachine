@@ -439,11 +439,14 @@ while `om memory sync` is on ([Sync](#sync)).
   `om memory group GROUP PROJECT...` sets a group, `group alone PROJECT`
   keeps a project apart, `groups --history` lists explicit changes and
   `group --undo CHANGE` reverses one. Keep `no-project` out of groups.
-- The project and general sections each have up to 8 KiB. The project
-  section includes its decisions and findings, then conclusions from
-  its groups as reference. The general section includes preferences and
-  applicable machine facts. It counts unassigned items without listing
-  their text. An explicit project switch prints just that project section.
+- Each section has up to 8 KiB. When the project and general sections
+  together would pass 9,500 bytes at startup, past which Claude Code and
+  Codex cut a hook's output, each has at least half and takes what the
+  other leaves. The project section includes its
+  decisions and findings, then conclusions from its groups as reference.
+  The general section includes preferences and applicable machine facts.
+  It counts unassigned items without listing their text. An explicit
+  project switch prints just that project section.
 - Current, undisputed `user_stated` conclusions come first. Workload-specific
   decisions are counted by kind and overflow decisions listed by topic with
   lookup commands. As space allows, the brief also points to pending
