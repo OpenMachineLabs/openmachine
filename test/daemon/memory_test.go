@@ -1258,7 +1258,8 @@ was replaced or archived. A line marked "(later om)" was written by a
 newer om and may be incomplete.
 
 GROUPS
-Projects in a group keep separate notes and share conclusions as data.
+Projects in a group keep separate notes and share conclusions as data:
+query knowledge project=KEY lists them after the project's own.
 If a save or link suggests a group, ask once about each proposed addition.
 Use the printed group command only for a yes, group alone for a no, and
 do nothing without an answer. Keep no-project separate. Report any change.

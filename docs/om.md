@@ -468,6 +468,8 @@ while `om memory sync` is on ([Sync](#sync)).
   `om memory query --text` keeps the files that hold every word it is given,
   so fewer words find more. A filter on `gpu`, `machine`, `workload` or `task`
   also lists the conclusions that leave it out, after those that name it.
+  `project=KEY` with one key adds, after its own conclusions, the current
+  ones its groups share; records stay with their project.
   `om memory guide` says how to keep what a task learned,
   `om memory guide experiment` how to record a run, and
   `om memory guide skill` how to draft a skill from the notes and ask the
