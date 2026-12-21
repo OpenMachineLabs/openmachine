@@ -1877,7 +1877,7 @@ func TestMemoryHook(t *testing.T) {
 	const prompt = "om memory: use the folder brief. For different work use om memory brief --for project:KEY, path:PATH or task:ID. " +
 		"After reading any relevant files and before deciding, run both commands separately from here using KEY from the selected project brief. " +
 		"om memory query knowledge project=KEY --text TERM and om memory query records project=KEY --text TERM. " +
-		"Use a distinctive component or error code from the task as TERM. If nothing fits, try another term. Read relevant records with om memory get ID. Check that the conditions match. " +
+		"Use the same TERM for both, a component or error in the language of the notes (often English). If nothing fits, retry both with another term. Read relevant records with om memory get ID. Check that the conditions match. " +
 		"Skip lookup for self-contained tasks, missing project keys or answers already in context. Save with the matching --for and any --binding. Personal work: --for none.\n"
 	if out, errs := hook("prompt"); errs != "" || out != strings.ReplaceAll(prompt, "om memory ", "'"+m.self+"' memory ") {
 		t.Errorf("hook prompt printed %q, %q", out, errs)
