@@ -120,26 +120,23 @@ func TestJoinStatus(t *testing.T) {
 		saved := daemon.JoinTimeout
 		daemon.JoinTimeout = 2 * time.Second
 		t.Cleanup(func() { daemon.JoinTimeout = saved })
-		closed, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		control := "http://" + closed.Addr().String()
-		closed.Close()
+		// A control that hangs up on every request: a closed port can be taken
+		// by another test's listener before the node dials it.
+		control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if c, _, err := w.(http.Hijacker).Hijack(); err == nil {
+				c.Close()
+			}
+		}))
+		t.Cleanup(control.Close)
 		logs := logged(t)
 		const key = "planted0bootstrap0key0e1b2c3d4"
 		cloud, _ := enrollCloud(t, func(w http.ResponseWriter) {
-			json.NewEncoder(w).Encode(map[string]any{"state": "pending", "bootstrap_key": key, "expires_at": time.Now().Unix() + 600, "control_url": control})
+			json.NewEncoder(w).Encode(map[string]any{"state": "pending", "bootstrap_key": key, "expires_at": time.Now().Unix() + 600, "control_url": control.URL})
 		})
 		home := runDaemon(t, cloud.URL, "dev_join", "exit 1")
 		waitFor(t, 20*time.Second, "network_unreachable", func() bool { return status(t, home) == "network_unreachable" })
 		line := logs.String()
-		refused := "connection refused"
-		if runtime.GOOS == "windows" {
-			refused = "actively refused" // Windows' words for it
-		}
-		if !strings.Contains(line, "the private network's control cannot be reached within 2s: fetch control key") ||
-			!strings.Contains(line, refused) {
+		if !strings.Contains(line, "the private network's control cannot be reached within 2s: fetch control key") {
 			t.Errorf("the log does not say why: %s", line)
 		}
 		// The node's own log is there too, with no secret and no home.
