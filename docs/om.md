@@ -448,11 +448,14 @@ while `om memory sync` is on ([Sync](#sync)).
   Codex and Claude Code receive up to four blocks automatically. Only
   decisions and scope lookups overflow into the extra 8 KiB blocks.
   A decision too large to fit with its scope gets a `get` command.
-- Manual briefs, project switches and other clients get one block.
-  If any output ends in `--more`, run the printed command in the same
-  folder until `End of decisions.` If the remaining entries changed,
-  restart the brief. A project switch prints just the selected project.
-- The brief names each kind of work. For example, run
+- Plain `om memory brief` and other clients' startup hooks return one
+  block. A project switch or workload read returns up to four 8 KiB
+  blocks together. A switch omits the general instructions already in
+  the conversation. When a brief ends with `--more`, run the printed
+  command in the same folder until `End of decisions.` If the remaining
+  entries changed, restart the brief.
+- The brief lists each kind of work once with the combined number of
+  applicable global and project decisions. For example, run
   `om memory brief --workload release` for the release decisions that
   apply globally and in the selected project. On a project switch use
   `om memory brief --for project:KEY --workload release`. For global
@@ -497,7 +500,7 @@ while `om memory sync` is on ([Sync](#sync)).
   `/Applications/OpenMachine.app/Contents/Resources/runtime/connector.app/Contents/Resources/bundle/om`.
 
 ```text
-At the start of every task and after your context is compacted, run om memory brief and follow it, unless its output is in your context now. Before a project decision, search the selected project's knowledge and records by component or error unless the answer is already in context. Before you end a turn, keep in om memory what the person decided or prefers beyond this task or asked you to remember, and what your work found or did. For fixes, name the symptom, conditions and what worked.
+At the start of every task, reuse the current folder's memory brief. If missing or stale, run om memory brief. Use that executable for all memory commands. For another project use memory brief --for project:KEY, path:PATH or task:ID. Follow the decisions. Run any --more and matching --workload commands before work. Before a project decision, unless self-contained or already answered, run memory query knowledge project=KEY --text TERM and memory query records project=KEY --text TERM separately for the same component or error. Try another term if needed. Check relevant results with memory get ID. Save to the requested target. Omit --binding for project:KEY. Use it only with the here or path target that supplied it. Before ending a turn keep lasting preferences, requested memories and what you found or did. For fixes include the symptom, conditions and solution.
 ```
 
 `om memory setup` turns memory on for each agent below whose folder is on the
@@ -582,32 +585,38 @@ than one, the others come out as with `--remove`. On Linux, run
 - An agent too old to read the file named here prints `on` all the same;
   Crush and Zed read theirs only in recent versions.
 
-At startup and on supported resume and compaction events, Codex receives
-one `SessionStart` response with `additionalContextLimit: 0`. OpenMachine
-bounds that response itself. Claude Code runs four independent handlers.
-Each returns a single block or nothing. These reads share no state and
-assume the same folder and a stable store. A concurrent update can change
-which entries land in each block. Rerun the brief if the selection changed.
+Codex and Claude Code load the brief on `startup`, `clear` and `compact`.
+A resumed or forked session reuses its history. It does not automatically
+pick up later changes. Run `om memory brief` if the brief is missing or
+stale, or use `--for` to switch projects. Existing copies in old sessions
+remain until the client drops them.
 
-The other plain-output hooks run `om memory hook start`. The prompt hook
-reminds the agent to check relevant decisions and history. Hooks never
-read the conversation and always exit 0. Clients control hook execution,
-and the model can still overlook a decision.
+Codex receives one `SessionStart` response with `additionalContextLimit: 0`.
+OpenMachine bounds the response itself. Claude Code runs four independent
+handlers. Each returns one block or nothing. They assume a stable folder
+and store. A concurrent change or failed handler can leave gaps.
+The clients control hook execution and the model can overlook a decision.
+
+Both clients keep lookup instructions in their instructions file. Setup
+removes earlier OpenMachine prompt hooks from these clients. Other clients
+with prompt hooks get a short reminder. Hooks never read the conversation
+and always exit 0.
 
 | Agent | The hooks go in |
 | --- | --- |
-| Claude Code | `settings.json`: one group under `hooks.SessionStart` and one under `hooks.UserPromptSubmit` |
-| Codex | `hooks.json`: the same two groups |
-| Factory Droid | `settings.json`: the same two groups |
-| Qwen Code | `settings.json`: the same two groups |
+| Claude Code | `settings.json`, one group under `hooks.SessionStart` |
+| Codex | `hooks.json`, one group under `hooks.SessionStart` |
+| Factory Droid | `settings.json`, one group each under `hooks.SessionStart` and `hooks.UserPromptSubmit` |
+| Qwen Code | `settings.json`, the same two groups as Factory Droid |
 | Kiro | `om`'s own `hooks/om-memory.json`, for Kiro CLI: `SessionStart`, `PostCompact` and `UserPromptSubmit` |
 | Antigravity, Antigravity IDE, Antigravity CLI | `~/.gemini/config/hooks.json` for `SessionStart`, `~/.gemini/config/plugins/openmachine-memory/` for `UserPromptSubmit` on supported clients |
 
 - Each group is added last in its list, and every other hook, group and key
   stays as it is. A group that names another `om` is replaced where it is.
   `--remove` takes out `om`'s groups and any list or object left empty.
+  A group mixing OpenMachine and custom handlers is left intact.
 - On Windows `setup` adds Claude Code's hooks only; the other agents get their
-  line, and `--remove` still takes out every hook of `om`'s.
+  line, and `--remove` still takes out `om`'s managed groups.
 - Codex runs the hooks only once the person approves them in Codex, which
   asks at its next start, and again when the command or its path changes. Until then, and
   where an agent's hooks are turned off, the line alone works. `setup` never

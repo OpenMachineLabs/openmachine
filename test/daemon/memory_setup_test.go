@@ -40,10 +40,11 @@ var memAgents = [][3]string{
 // The line setup writes for an om started as memOM, earlier lines, and what
 // has that om run unasked, or ask first.
 const (
-	memLine = "At the start of every task and after your context is compacted, run " + memWord + " memory brief and follow it, unless its output is in your context now. Before a project decision, search the selected project's knowledge and records by component or error unless the answer is already in context. Before you end a turn, keep in om memory what the person decided or prefers beyond this task or asked you to remember, and what your work found or did. For fixes, name the symptom, conditions and what worked."
-	memPrev = "At the start of every task and after your context is compacted, run " + memWord + " memory brief and follow it, unless its output is in your context now. Before you end a turn, keep in om memory what the person decided or prefers beyond this task or asked you to remember, and what your work found or did."
-	memOld  = "At the start of every task, and when I ask you to remember something, run " + memWord + " memory brief and follow it."
-	memRule = `prefix_rule(pattern = ["` + memOM + `", "memory", ["brief", "guide", "get", "query", "record", "propose", "mark", "groups", "group"]], decision = "allow", justification = "Open Machine memory: reads and writes only ~/.openmachine")
+	memLine   = "At the start of every task, reuse the current folder's memory brief. If missing or stale, run " + memWord + " memory brief. Use that executable for all memory commands. For another project use memory brief --for project:KEY, path:PATH or task:ID. Follow the decisions. Run any --more and matching --workload commands before work. Before a project decision, unless self-contained or already answered, run memory query knowledge project=KEY --text TERM and memory query records project=KEY --text TERM separately for the same component or error. Try another term if needed. Check relevant results with memory get ID. Save to the requested target. Omit --binding for project:KEY. Use it only with the here or path target that supplied it. Before ending a turn keep lasting preferences, requested memories and what you found or did. For fixes include the symptom, conditions and solution."
+	memBefore = "At the start of every task and after your context is compacted, run " + memWord + " memory brief and follow it, unless its output is in your context now. Before a project decision, search the selected project's knowledge and records by component or error unless the answer is already in context. Before you end a turn, keep in om memory what the person decided or prefers beyond this task or asked you to remember, and what your work found or did. For fixes, name the symptom, conditions and what worked."
+	memPrev   = "At the start of every task and after your context is compacted, run " + memWord + " memory brief and follow it, unless its output is in your context now. Before you end a turn, keep in om memory what the person decided or prefers beyond this task or asked you to remember, and what your work found or did."
+	memOld    = "At the start of every task, and when I ask you to remember something, run " + memWord + " memory brief and follow it."
+	memRule   = `prefix_rule(pattern = ["` + memOM + `", "memory", ["brief", "guide", "get", "query", "record", "propose", "mark", "groups", "group"]], decision = "allow", justification = "Open Machine memory: reads and writes only ~/.openmachine")
 prefix_rule(pattern = ["` + memOM + `", "skills", ["draft", "list", "show", "reject"]], decision = "allow", justification = "Open Machine skills: reads skills and writes only drafts in ~/.openmachine/drafts")
 prefix_rule(pattern = ["` + memOM + `", "memory", ["forget", "restore", "sync", "project"]], decision = "prompt", justification = "Open Machine memory: ask before erasing or restoring memory, sharing it with other machines or changing project folders")
 prefix_rule(pattern = ["om", "memory", ["forget", "restore", "sync", "project"]], decision = "prompt", justification = "Open Machine memory: ask before erasing or restoring memory, sharing it with other machines or changing project folders")
@@ -85,16 +86,20 @@ priority = 200
 	memWrite = `"~/.openmachine/memory",
         "~/.openmachine/scratch",
         "~/.openmachine/drafts"`
-	// The prompt hook is shared. Only the two native clients change startup.
+	// Clients that retain the brief need neither a resume event nor a per-turn reminder.
 	hookHead = `"hooks": {
     "SessionStart": [
       {
+`
+	nativeHead = hookHead + `        "matcher": "^(startup|clear|compact)$",
         "hooks": [
 `
 	hookTail = `
         ]
       }
-    ],
+    ]`
+	nativeTail = hookTail + "\n  }"
+	promptTail = hookTail + `,
     "UserPromptSubmit": [
       {
         "hooks": [
@@ -107,19 +112,20 @@ priority = 200
       }
     ]
   }`
-	singleHooks = hookHead + `          {
+	singleHooks = hookHead + `        "hooks": [
+          {
             "type": "command",
             "command": "` + memWord + ` memory hook start || true",
             "timeout": 10
-          }` + hookTail
+          }` + promptTail
 	memHooked = "{\n  " + singleHooks + "\n}\n"
-	memCodex  = "{\n  " + hookHead + `          {
+	memCodex  = "{\n  " + nativeHead + `          {
             "type": "command",
             "command": "` + memWord + ` memory hook codex || true",
             "timeout": 10,
             "additionalContextLimit": 0
-          }` + hookTail + "\n}\n"
-	memHooks = hookHead + `          {
+          }` + nativeTail + "\n}\n"
+	memHooks = nativeHead + `          {
             "type": "command",
             "command": "` + memWord + ` memory hook claude-1 || true",
             "timeout": 10
@@ -138,7 +144,7 @@ priority = 200
             "type": "command",
             "command": "` + memWord + ` memory hook claude-4 || true",
             "timeout": 10
-          }` + hookTail
+          }` + nativeTail
 	memMade = "{\n  \"permissions\": {\n    \"allow\": [\n      " + memAllow + "\n    ],\n    \"ask\": [\n      " + memAsk + "\n    ]\n  },\n  \"sandbox\": {\n    \"filesystem\": {\n      \"allowWrite\": [\n        " + memWrite + "\n      ]\n    }\n  },\n  " + memHooks + "\n}\n"
 
 	memKiro = `{
@@ -489,6 +495,7 @@ func TestMemorySetupLine(t *testing.T) {
 		{"a\n" + memLine + "\nb\n", "a\n" + memLine + "\nb\n", "a\nb\n"},
 		{"a\r\n\r\n" + memLine + "\r\nb\r\n", "a\r\n\r\n" + memLine + "\r\nb\r\n", "a\r\nb\r\n"},
 		{memLine, memLine, ""},
+		{memBefore, memLine, ""},
 		// It is replaced where it is when it names another om, or om by no path, or a path that is quoted.
 		{"a\n\n" + other + "\nb\n", "a\n\n" + memLine + "\nb\n", "a\nb\n"},
 		{"a\r\n" + other + "\r\n", "a\r\n" + memLine + "\r\n", "a\r\n"},
@@ -726,12 +733,12 @@ func memHook(want string) string {
 	return want
 }
 
-// An agent's settings gain om's two hook groups and lose only those: each last in its event's
-// list, or where the first of om's was, once. Every other group, key and value stays, in its order.
+// Codex gains one startup group in the previous slot and loses om's old
+// prompt group. Every other group, key and value stays in order.
 func TestMemorySetupHooks(t *testing.T) {
 	t.Parallel()
 	const (
-		start  = `{"hooks":[{"type":"command","command":"` + memWord + ` memory hook codex || true","timeout":10,"additionalContextLimit":0}]}`
+		start  = `{"matcher":"^(startup|clear|compact)$","hooks":[{"type":"command","command":"` + memWord + ` memory hook codex || true","timeout":10,"additionalContextLimit":0}]}`
 		prompt = `{"hooks":[{"type":"command","command":"` + memWord + ` memory hook prompt || true","timeout":10}]}`
 		lint   = `"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"lint"}]}]`
 		before = `{"hooks":[{"type":"command","command":"echo before"}]}`
@@ -755,15 +762,15 @@ func TestMemorySetupHooks(t *testing.T) {
 		// The person's hooks before and after om's stay where they are. Another om's group, with
 		// its own timeout and matcher, is replaced where it is, and a second one of om's goes.
 		{`{"description":"mine","hooks":{` + lint + `,"SessionStart":[` + before + `,{"matcher":"startup","hooks":[{"type":"command","command":"/y/bin/om memory hook start || true","timeout":5}]},` + after +
-			`,{"hooks":[{"type":"command","command":"'/a b/om' memory hook start || true","timeout":10}]}],"UserPromptSubmit":[` + each + `]},"model":"x"}`,
-			`{"description":"mine","hooks":{` + lint + `,"SessionStart":[` + before + `,` + start + `,` + after + `],"UserPromptSubmit":[` + each + `,` + prompt + `]},"model":"x"}`,
+			`,{"hooks":[{"type":"command","command":"'/a b/om' memory hook start || true","timeout":10}]}],"UserPromptSubmit":[` + each + `,` + prompt + `]},"model":"x"}`,
+			`{"description":"mine","hooks":{` + lint + `,"SessionStart":[` + before + `,` + start + `,` + after + `],"UserPromptSubmit":[` + each + `]},"model":"x"}`,
 			`{"description":"mine","hooks":{` + lint + `,"SessionStart":[` + before + `,` + after + `],"UserPromptSubmit":[` + each + `]},"model":"x"}`},
 		// What only looks like om's group is the person's.
-		{`{"hooks":{"SessionStart":[` + theirs + `]}}`, `{"hooks":{"SessionStart":[` + theirs + `,` + start + `],"UserPromptSubmit":[` + prompt + `]}}`, `{"hooks":{"SessionStart":[` + theirs + `]}}`},
+		{`{"hooks":{"SessionStart":[` + theirs + `]}}`, `{"hooks":{"SessionStart":[` + theirs + `,` + start + `]}}`, `{"hooks":{"SessionStart":[` + theirs + `]}}`},
 		// om's group for the other event, of an om found on PATH, is om's: --remove drops each list
 		// and object it leaves empty, and a list the person left empty stays.
-		{`{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"om memory hook prompt || true"}]}]}}`, `{"hooks":{"SessionStart":[` + start + `],"UserPromptSubmit":[` + prompt + `]}}`, `{}`},
-		{`{"hooks":{"Stop":[]}}`, `{"hooks":{"Stop":[],"SessionStart":[` + start + `],"UserPromptSubmit":[` + prompt + `]}}`, `{"hooks":{"Stop":[]}}`},
+		{`{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"om memory hook prompt || true"}]}]}}`, `{"hooks":{"SessionStart":[` + start + `]}}`, `{}`},
+		{`{"hooks":{"Stop":[]}}`, `{"hooks":{"Stop":[],"SessionStart":[` + start + `]}}`, `{"hooks":{"Stop":[]}}`},
 	} {
 		// Each is written as setup indents it. On Windows setup leaves another om's hooks as they are, and --remove takes them out.
 		m := memSetup(t, "Codex")

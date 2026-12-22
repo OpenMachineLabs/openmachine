@@ -47,13 +47,11 @@ func (c *command) brief(skillsOnly bool, selector, more, workload string) error 
 	if !start {
 		command += " --for " + word(selector)
 	}
-	var general, scoped brief
-	if start || workload != "" {
-		general = c.collectBrief(nil, workload)
-		if workload == "" {
-			general.workloads = c.workloads()
-		}
+	general := c.collectBrief(nil, workload)
+	if start && workload == "" {
+		general.workloads = c.workloads()
 	}
+	var scoped brief
 	hint := ""
 	var project func(room int) section
 	switch b.Key {
@@ -77,6 +75,12 @@ func (c *command) brief(skillsOnly bool, selector, more, workload string) error 
 		header, members := c.briefGroups(b.Key)
 		scoped = c.collectBrief(members, workload)
 		if workload == "" {
+			// A project workload read includes global decisions. Advertise
+			// each kind once, with the count the command actually returns.
+			for kind, shared := range general.kinds {
+				scoped.kinds[kind] = append(scoped.kinds[kind], shared...)
+			}
+			general.kinds = nil
 			scoped.workloads = c.workloads()
 			scoped.candidates, _, scoped.draft = c.briefed()
 		}
@@ -105,7 +109,7 @@ func (c *command) brief(skillsOnly bool, selector, more, workload string) error 
 		}
 		rows = append(rows, general.machineHints(c.self, "")...)
 		rows = append(rows, scoped.machineHints(c.self, b.Key)...)
-		return c.pages(command+" --workload "+workload, more, func(space int) section {
+		return c.pages(command+" --workload "+workload, more, true, func(space int) section {
 			part := decisionPage(rows, space)
 			if len(part.rest) == 0 {
 				part.text += endDecisions
@@ -121,7 +125,7 @@ func (c *command) brief(skillsOnly bool, selector, more, workload string) error 
 			fmt.Fprintln(c.stdout, hint)
 			return nil
 		}
-		return c.pages(command, more, func(space int) section { return project(briefBytes - space) })
+		return c.pages(command, more, true, func(space int) section { return project(briefBytes - space) })
 	}
 	first := "om memory: common context, this computer " + cmp.Or(c.names.self, "unknown") + "."
 	if hint != "" {
@@ -131,7 +135,7 @@ func (c *command) brief(skillsOnly bool, selector, more, workload string) error 
 		c.project = ""
 		return c.briefText(first, nil, room, general)
 	}
-	return c.pages(command, more, func(space int) section {
+	return c.pages(command, more, c.args[0] == "hook", func(space int) section {
 		if project == nil {
 			return common(briefBytes - space)
 		}
@@ -176,9 +180,9 @@ func decisionPage(rows []string, space int) section {
 	return section{text.String(), nil}
 }
 
-// The native hooks deliver up to four blocks before the first model call.
-// Manual reads use the same boundaries, one block per command.
-func (c *command) pages(command, token string, render func(int) section) error {
+// Native hooks and explicit reads can carry up to four blocks. The plain
+// startup hook and continuations have room for a single block.
+func (c *command) pages(command, token string, expand bool, render func(int) section) error {
 	const next = "INCOMPLETE BRIEF. Read the remaining decisions in this folder before work.\n%s --more %s\n"
 	space := len(fmt.Sprintf(next, command, "00000000000000000000-00000000"))
 	first := render(0)
@@ -202,7 +206,7 @@ func (c *command) pages(command, token string, render func(int) section) error {
 			return fmt.Errorf("invalid or stale continuation; restart with %s", command)
 		}
 		start = i
-	} else if c.args[0] == "hook" {
+	} else if expand {
 		count = len(claudeStart)
 	}
 	blocks := []string{first.text}
@@ -220,11 +224,11 @@ func (c *command) pages(command, token string, render func(int) section) error {
 	}
 	if end := len(blocks); len(rest) > 0 {
 		blocks[end-1] += fmt.Sprintf(next, command, cursor(end))
-	} else if token != "" {
-		blocks[start] += endDecisions
+	} else if token != "" || len(blocks) > 1 && c.args[0] != "hook" {
+		blocks[end-1] += endDecisions
 	}
 	if c.args[0] != "hook" {
-		fmt.Fprint(c.stdout, blocks[start])
+		fmt.Fprint(c.stdout, strings.Join(blocks[start:], ""))
 	} else if c.args[1] == "codex" {
 		fmt.Fprintf(c.stdout, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":%s}}`+"\n", quote(strings.Join(blocks, "")))
 	} else if i := slices.Index(claudeStart, c.args[1]); i < len(blocks) {
@@ -526,7 +530,7 @@ func (b *brief) preferences(self, project string) (string, []string) {
 		b.left = held
 		return "", remaining
 	}
-	return decisions + follow + requests.String(), remaining
+	return decisions + requests.String() + follow, remaining
 }
 
 // Preserve the route to remote decisions without applying them locally.

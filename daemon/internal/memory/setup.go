@@ -18,6 +18,7 @@ import (
 
 // Setup writes the first line around om's name and recognizes older lines on upgrade and removal.
 var lineTexts = [][2]string{
+	{"At the start of every task, reuse the current folder's memory brief. If missing or stale, run ", " memory brief. Use that executable for all memory commands. For another project use memory brief --for project:KEY, path:PATH or task:ID. Follow the decisions. Run any --more and matching --workload commands before work. Before a project decision, unless self-contained or already answered, run memory query knowledge project=KEY --text TERM and memory query records project=KEY --text TERM separately for the same component or error. Try another term if needed. Check relevant results with memory get ID. Save to the requested target. Omit --binding for project:KEY. Use it only with the here or path target that supplied it. Before ending a turn keep lasting preferences, requested memories and what you found or did. For fixes include the symptom, conditions and solution."},
 	{"At the start of every task and after your context is compacted, run ", " memory brief and follow it, unless its output is in your context now. Before a project decision, search the selected project's knowledge and records by component or error unless the answer is already in context. Before you end a turn, keep in om memory what the person decided or prefers beyond this task or asked you to remember, and what your work found or did. For fixes, name the symptom, conditions and what worked."},
 	{"At the start of every task and after your context is compacted, run ", " memory brief and follow it, unless its output is in your context now. Before you end a turn, keep in om memory what the person decided or prefers beyond this task or asked you to remember, and what your work found or did."},
 	{"At the start of every task, and when I ask you to remember something, run ", " memory brief and follow it."},
@@ -90,6 +91,29 @@ var hookEvents = [][2]string{{"SessionStart", "start"}, {"UserPromptSubmit", "pr
 // hookCommand is the command of om's hook that takes word, for om as one shell word. It
 // never fails, so an om without hook cannot refuse a message.
 func hookCommand(om, word string) string { return om + " memory hook " + word + " || true" }
+
+// Codex and Claude Code retain startup context on resume. Inject only
+// when context starts fresh. The setup line holds the lookup instructions.
+func (f kept) hookGroup(event string) []byte {
+	words := []string{event}
+	matcher, limit := "", ""
+	if f.kind == codexHooks || f.kind == settings {
+		if event == "prompt" {
+			return nil // remove earlier per-message reminders
+		}
+		matcher = `"matcher":"^(startup|clear|compact)$",`
+		words = claudeStart
+		if f.kind == codexHooks {
+			words = []string{"codex"}
+			limit = `,"additionalContextLimit":0`
+		}
+	}
+	var handlers []string
+	for _, name := range words {
+		handlers = append(handlers, `{"type":"command","command":`+quote(hookCommand(f.text, name))+`,"timeout":10`+limit+`}`)
+	}
+	return []byte(`{` + matcher + `"hooks":[` + strings.Join(handlers, ",") + `]}`)
+}
 
 // An agent is one whose instructions are a file it reads into every session.
 type agent struct {
@@ -471,28 +495,12 @@ func (f kept) turned(old []byte, was, on bool) ([]byte, bool, error) {
 				}
 			}
 		}
-		// Each event's list holds om's group once: with no matcher, so at every source of the event.
 		for _, event := range hookEvents {
 			var group []byte
 			if on {
-				words := []string{event[1]}
-				limit := ""
-				if event[1] == "start" {
-					switch f.kind {
-					case settings:
-						words = claudeStart
-					case codexHooks:
-						words = []string{"codex"}
-						limit = `,"additionalContextLimit":0`
-					}
-				}
-				var handlers []string
-				for _, name := range words {
-					handlers = append(handlers, `{"type":"command","command":`+quote(hookCommand(f.text, name))+`,"timeout":10`+limit+`}`)
-				}
-				group = []byte(`{"hooks":[` + strings.Join(handlers, ",") + `]}`)
+				group = f.hookGroup(event[1])
 			}
-			if err := edit([]string{"hooks", event[0]}, on, grouped(group, oms)); err != nil {
+			if err := edit([]string{"hooks", event[0]}, group != nil, grouped(group, oms)); err != nil {
 				return nil, false, err
 			}
 		}

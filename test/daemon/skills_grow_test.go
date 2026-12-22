@@ -122,10 +122,12 @@ func TestSkillsBriefRoom(t *testing.T) {
 	}
 	base := g.m.ok("", "brief", "--for", "project:app")
 	before, _, _ := strings.Cut(base, memFound)
+	_, tail, _ := strings.Cut(base[len(before):], memDecided)
 	check := func(want string) {
 		t.Helper()
 		out := g.m.ok("", "brief", "--for", "project:app")
-		if len(out) > 8192 || !strings.HasPrefix(out, before+memFound) || lastToken(t, base) != lastToken(t, out) || !strings.Contains(out, want+"\n") {
+		checkScopedBlocks(t, out)
+		if !strings.HasPrefix(out, before+memFound) || !strings.HasSuffix(out, memDecided+tail) || strings.Count(out, "- t-") != 120 || !strings.Contains(out, want+"\n") {
 			t.Fatalf("decisions changed or missing %q in %d bytes", want, len(out))
 		}
 	}

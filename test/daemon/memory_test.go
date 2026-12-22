@@ -1752,9 +1752,12 @@ func TestMemoryBrief(t *testing.T) {
 	m.new(memDoc(memExperiment, "value", `status: "failed"`), "record")
 	common, scoped := m.ok("", "brief"), m.ok("", "brief", "--for", "project:inference")
 	checkMemoryBrief(t, common, []string{memDecided, "- everywhere: everywhere decision", "- local machine=mac-1: local decision", "facts about other machines: gpu-a 1", "1 conclusions here wait", memLast}, []string{"inference", "cloud", "home decision", "release", "personal decision", "elsewhere decision", "waiting decision", "never decision", note})
-	checkMemoryBrief(t, scoped, []string{"project inference (group team, with cloud).", memDecided, "- home: home decision", "release 1", "--workload release", memFound, last, first, concluded, "peer decision", "1 conclusions here wait", "Reuse workload names: batch_inference", "2 runs here, 6.0 GPU-hours", "1 run here rejected or failed", note}, []string{"everywhere decision", "local decision", "personal decision", "pending decision", "never decision", "TASK-", "wide decision", "deployment decision", memLast})
-	continued := m.ok("", "brief", "--for", "project:inference", "--more", lastToken(t, scoped))
-	checkMemoryBrief(t, continued, []string{"om memory get " + wide, "End of decisions."}, []string{"peer decision", "pending decision", "wide decision", "deployment decision"})
+	checkMemoryBrief(t, scoped, []string{"project inference (group team, with cloud).", memDecided, "release 1", "--workload release", "- home: home decision", memFound, last, first, concluded, "peer decision", "1 conclusions here wait", "Reuse workload names: batch_inference", "2 runs here, 6.0 GPU-hours", "1 run here rejected or failed", note}, []string{"everywhere decision", "local decision", "personal decision", "pending decision", "never decision", "TASK-", "wide decision", "deployment decision", memLast})
+	blocks := strings.Split(scoped, memDecided)
+	if len(blocks) != 3 {
+		t.Fatal("expected the oversized decision lookup in a second block")
+	}
+	checkMemoryBrief(t, blocks[2], []string{"om memory get " + wide, "End of decisions."}, []string{"peer decision", "pending decision", "wide decision", "deployment decision"})
 	checkMemoryBrief(t, m.ok("", "brief", "--for", "project:inference", "--workload", "release"), []string{"deployment decision", "End of decisions."}, []string{"home decision", "peer decision", "debated decision", "everywhere decision"})
 	if ids := memIDs(m.ok("", "query", "knowledge", "project=inference", "basis=user_stated", "workload=release")); !slices.Contains(ids, release) || !slices.Contains(ids, everywhere) {
 		t.Fatal(ids)
@@ -1836,9 +1839,7 @@ func TestMemoryBriefBound(t *testing.T) {
 		if !ok || len(combined) > 9500 || !utf8.ValidString(combined) || !strings.HasSuffix(content, strings.ReplaceAll(memLast, "om memory", "'/Users/a/Library/Application Support/om' memory")) {
 			t.Fatal(len(common), len(scoped), combined)
 		}
-		if selected := m.ok("", "brief", "--for", "project:inference"); len(selected) > 8192 || !utf8.ValidString(selected) {
-			t.Fatal(selected)
-		}
+		checkScopedBlocks(t, m.ok("", "brief", "--for", "project:inference"))
 		if !strings.Contains(scoped, "p07 and 12 more") || !strings.Contains(scoped, "more here: '/Users/a/Library/Application Support/om' memory query knowledge project=inference,p00") || i == 0 && !strings.Contains(scoped, "\nNOTE-") {
 			t.Fatal(scoped)
 		}
@@ -1872,6 +1873,28 @@ func TestMemoryBriefShare(t *testing.T) {
 	for i := range 7 {
 		if !strings.Contains(scoped, fmt.Sprintf("\n- p%d: ", i)) {
 			t.Fatalf("p%d left out:\n%s", i, scoped)
+		}
+	}
+}
+
+// A project switch can return up to four whole blocks in one command.
+// Each additional block starts with a fresh decisions heading.
+func checkScopedBlocks(t *testing.T, text string) {
+	t.Helper()
+	parts := strings.Split(text, memDecided)
+	if len(parts) > 5 || !utf8.ValidString(text) {
+		t.Fatal("invalid or oversized project brief")
+	}
+	if len(parts) > 1 {
+		parts[1] = parts[0] + parts[1]
+		parts = parts[1:]
+		for i := range parts {
+			parts[i] = memDecided + parts[i]
+		}
+	}
+	for i, block := range parts {
+		if len(block) > 8192 {
+			t.Fatalf("bad block %d: %d bytes", i, len(block))
 		}
 	}
 }
@@ -1949,16 +1972,22 @@ func TestMemoryBriefPages(t *testing.T) {
 	}
 	const project = "project: \"inference\"\n"
 	const kind = "workload: \"release\"\n"
-	for i := range 80 {
+	for i := range 120 {
 		put(4*i, fmt.Sprintf("global-%d", i), "")
 		put(4*i+1, fmt.Sprintf("local-%d", i), project)
 		put(4*i+2, fmt.Sprintf("release-%d", i), project+kind)
 	}
-	put(401, "release-global", kind)
-	put(402, "foreign", project+"machine: \"gpu-a\"\n")
-	put(403, "different", "project: \"another\"\n")
-	put(404, "local-machine", "machine: \"mac-1\"\n")
-	put(405, "foreign-release", project+kind+"machine: \"gpu-a\"\n")
+	put(501, "release-global", kind)
+	put(502, "foreign", project+"machine: \"gpu-a\"\n")
+	put(503, "different", "project: \"another\"\n")
+	put(504, "local-machine", "machine: \"mac-1\"\n")
+	put(505, "foreign-release", project+kind+"machine: \"gpu-a\"\n")
+	// Both scopes share one workload lookup. The command reads both.
+	for _, args := range [][]string{{"brief"}, {"brief", "--for", "project:inference"}} {
+		if out := m.ok("", args...); strings.Count(out, "--workload release") != 1 || !strings.Contains(out, "release 121") {
+			t.Fatal("expected one combined release lookup", out)
+		}
+	}
 	before := m.files()
 	checkMemoryBrief(t, m.ok("", "brief", "--workload", "release", "--for", "none"),
 		[]string{"release-global", "End of decisions."}, []string{"release-0", "foreign-release", "local-machine"})
@@ -1979,10 +2008,11 @@ func TestMemoryBriefPages(t *testing.T) {
 			page = nativeBrief(t, m)
 		} else {
 			page = m.ok("", args...)
+			checkScopedBlocks(t, page)
 		}
 		var all strings.Builder
 		for i := 0; ; i++ {
-			if i > 12 || !utf8.ValidString(page) || (i > 0 || len(tc.flags) > 0) && len(page) > 8192 {
+			if i > 12 || !utf8.ValidString(page) || i > 0 && len(page) > 8192 {
 				t.Fatalf("bad page %d: %d bytes", i, len(page))
 			}
 			all.WriteString(page)
@@ -1998,7 +2028,7 @@ func TestMemoryBriefPages(t *testing.T) {
 		if !strings.Contains(out, "memory query knowledge project=inference machine=NAME") {
 			t.Fatalf("missing remote lookup for %v", args)
 		}
-		want := len(tc.prefixes) * 80
+		want := len(tc.prefixes) * 120
 		if tc.extra != "" {
 			want++
 			if !strings.Contains(out, "Choose "+tc.extra+" ") {
@@ -2009,7 +2039,7 @@ func TestMemoryBriefPages(t *testing.T) {
 			t.Errorf("%v returned %d decisions, want %d", args, got, want)
 		}
 		for _, prefix := range tc.prefixes {
-			for i := range 80 {
+			for i := range 120 {
 				claim := fmt.Sprintf("Choose %s%d ", prefix, i)
 				if strings.Count(out, claim) != 1 {
 					t.Errorf("%q missing or duplicated for %v", claim, args)
@@ -2024,7 +2054,7 @@ func TestMemoryBriefPages(t *testing.T) {
 	const stale = "invalid or stale continuation; restart with om memory brief"
 	m.refused(stale, "", "brief", "--more", "-1")
 	m.refused(stale, "", "brief", "--more", "2"+token[1:])
-	put(406, "new", "")
+	put(506, "new", "")
 	m.refused(stale, "", "brief", "--more", token)
 	// Even very long scopes keep a direct lookup.
 	m.self = "/" + strings.Repeat("x", 895) + "/om"
@@ -2068,11 +2098,7 @@ func TestMemoryHook(t *testing.T) {
 
 	// The line for each message names the om it was started as, as one shell word.
 	m.self = "/Users/a/Library/Application Support/om"
-	const prompt = "om memory: use the folder brief. If a brief ends with --more, read the remaining decisions before work. For different work use om memory brief --for project:KEY, path:PATH or task:ID. " +
-		"After reading any relevant files and before deciding, run both commands separately from here using KEY from the selected project brief. " +
-		"om memory query knowledge project=KEY --text TERM and om memory query records project=KEY --text TERM. " +
-		"Use the same TERM for both, a component or error in the language of the notes (often English). If nothing fits, retry both with another term. Read relevant records with om memory get ID. Check that the conditions match. " +
-		"Skip lookup for self-contained tasks, missing project keys or answers already in context. Save with the matching --for. Only pass --binding for the here or path target that supplied it. Omit --binding for project:KEY. Personal work: --for none.\n"
+	const prompt = "om memory: reuse the current brief. If missing or stale, run om memory brief. Check relevant project knowledge and records before deciding.\n"
 	if out, errs := hook("prompt"); errs != "" || out != strings.ReplaceAll(prompt, "om memory ", "'"+m.self+"' memory ") {
 		t.Errorf("hook prompt printed %q, %q", out, errs)
 	}
