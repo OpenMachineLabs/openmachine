@@ -320,19 +320,22 @@ func (c *command) grownLines(w io.Writer) {
 			fmt.Fprintf(w, "The skill %s has %d more records of %s since %s: when you finish a task of that kind with the person answering you, read %s before your final message to propose an update.\n", n.Skill, n.Count, n.Workload, day(n.Since), guide)
 		}
 	}
-	if workloads := c.workloads(); workloads != "" {
+	if workloads := c.workloads(c.project); workloads != "" {
 		fmt.Fprintf(w, "workloads noted here: %s (reuse one when you note a task of that kind)\n", workloads)
 	}
 }
 
-func (c *command) workloads() string {
-	if c.place.key != "" || c.grown == nil {
+func (c *command) workloads(project string) string {
+	if c.place.key != "" || c.grown == nil || project == noProject {
 		return ""
 	}
 	var workloads []string
 	for _, r := range slices.Backward(c.counts()) {
-		if r.workload != "" && c.holds(r.d) && !slices.Contains(workloads, r.workload) && len(workloads) < briefWorkloads {
+		if r.workload != "" && strings.EqualFold(r.d.str("project"), project) && !slices.Contains(workloads, r.workload) {
 			workloads = append(workloads, r.workload)
+			if len(workloads) == briefWorkloads {
+				break
+			}
 		}
 	}
 	return strings.Join(workloads, ", ")

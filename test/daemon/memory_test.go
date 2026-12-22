@@ -1779,6 +1779,21 @@ func TestMemoryBrief(t *testing.T) {
 	}
 }
 
+func TestMemoryBriefWorkloadNames(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	m.use("inference")
+	m.ok("", "project", "link", "inference", m.dir)
+	m.new(memDoc(memNote, `workload: "deploy"`), "record")
+	m.new(memDoc(memNote, `workload: "translate"`), "record", "--global")
+	project, common, ok := strings.Cut(m.ok("", "brief"), "om memory: common context")
+	if !ok {
+		t.Fatal("missing common context")
+	}
+	checkMemoryBrief(t, project, []string{"Reuse workload names: deploy"}, []string{"translate"})
+	checkMemoryBrief(t, common, []string{"Reuse workload names: translate"}, []string{"deploy"})
+}
+
 func TestMemoryBriefKinds(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)

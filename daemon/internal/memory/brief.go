@@ -46,8 +46,8 @@ func (c *command) brief(skillsOnly bool, selector, more, workload string) error 
 		fmt.Fprintln(c.stderr, "om:", err)
 		b = binding{Key: noProject}
 	}
+	c.project = b.Key
 	if skillsOnly {
-		c.project = b.Key
 		c.grownLines(c.stdout)
 		return nil
 	}
@@ -74,15 +74,11 @@ func (c *command) brief(skillsOnly bool, selector, more, workload string) error 
 	}
 	// A switch gets just the selected project. A personal read only
 	// lists global work types. Startup gets both scopes.
-	if start {
-		general.workloads = c.workloads()
-	}
 	switch {
 	case local.project != "":
-		c.project = local.project
 		local.kinds = kinds
 		local.candidates, _, local.draft = c.briefed()
-		local.workloads = c.workloads()
+		local.workloads = c.workloads(local.project)
 		if !start {
 			return c.pages(command, more, true, func(space int) section { return local.render(c, briefBytes-space) })
 		}
@@ -100,6 +96,7 @@ func (c *command) brief(skillsOnly bool, selector, more, workload string) error 
 		fmt.Fprintln(c.stdout, hint)
 		return nil
 	}
+	general.workloads = c.workloads("")
 	general.header = "om memory: common context, this computer " + cmp.Or(c.names.self, "unknown") + "."
 	if hint != "" {
 		general.header += "\n" + hint
