@@ -66,6 +66,20 @@ priority = 200
   ]
 }
 `
+	antigravityManifest = `{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "openmachine-memory",
+  "version": "1.0.0",
+  "description": "Remind Antigravity to check OpenMachine Memory on each message."
+}
+`
+	antigravityHooks = `{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/hooks.schema.json",
+  "hooks": {
+    "UserPromptSubmit": [{"command": "printf", "args": ["%s", <reply>]}]
+  }
+}
+`
 )
 
 // hookEvents are the events at which an agent's program runs om memory hook, and the word
@@ -264,10 +278,57 @@ func Setup(started, home string, remove, status bool, row func(agent, state, pat
 	// The shared files can outlive all three agent folders, including when Gemini CLI moved.
 	if antigravityFound || remove {
 		turn(kept{path: filepath.Join(home, ".gemini/config/hooks.json"), kind: named, text: self, old: windows})
+		if !status && (!windows || remove) {
+			dir := filepath.Join(home, ".gemini/config/plugins/openmachine-memory")
+			report(dir, antigravityPrompt(dir, self, !remove))
+		}
 	}
 	if remove && !antigravityFound {
 		turn(kept{path: filepath.Join(home, ".gemini/GEMINI.md")})
 	}
+}
+
+// Antigravity accepts UserPromptSubmit only from a portable plugin. Its command
+// takes separate arguments, so printf can return the fixed JSON without a shell,
+// reading the user's message or needing om on the agent's PATH.
+func antigravityPrompt(dir, self string, on bool) error {
+	manifest := kept{path: filepath.Join(dir, "plugin.json"), kind: ours, text: antigravityManifest}
+	files, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if len(files) > 0 {
+		data, _, err := contents(manifest.path)
+		if err != nil {
+			return err
+		}
+		if string(data) != antigravityManifest {
+			if on {
+				return errors.New("another plugin already uses this folder")
+			}
+			return nil
+		}
+	} else if !on {
+		return nil
+	}
+	reply := `{"additional_context":` + quote(strings.TrimSpace(fmt.Sprintf(promptLine, self))) + `}`
+	hooks := kept{path: filepath.Join(dir, "hooks.json"), kind: ours, text: strings.Replace(antigravityHooks, "<reply>", quote(reply), 1)}
+	if on {
+		if err := manifest.turn(true); err != nil {
+			return err
+		}
+		return hooks.turn(true)
+	}
+	if err := hooks.turn(false); err != nil {
+		return err
+	}
+	if err := manifest.turn(false); err != nil {
+		return err
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+		return err
+	}
+	return os.Remove(dir)
 }
 
 // fullPath is the full path of the om started as self, which the line and the entries

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -387,7 +388,7 @@ func TestMemorySetup(t *testing.T) {
 		".openmachine": private, ".openmachine/memory": private, ".openmachine/scratch": private, ".openmachine/drafts": private}
 	if runtime.GOOS != "windows" {
 		maps.Copy(made, map[string]string{".gemini/config": "d", ".codex/hooks.json": file + `"{}\n"`, ".qwen/settings.json": file + `"{}\n"`, ".factory/settings.json": file + `"{}\n"`,
-			".gemini/config/hooks.json": file + `"{}\n"`, ".kiro/hooks": "d"})
+			".gemini/config/hooks.json": file + `"{}\n"`, ".gemini/config/plugins": "d", ".kiro/hooks": "d"})
 	}
 	for name, want := range made {
 		if made := filepath.Join(m.home, name); first[made] != "" || !strings.HasPrefix(after[made], want) {
@@ -834,6 +835,66 @@ func TestMemorySetupHooks(t *testing.T) {
 	}
 }
 
+const agyPlugin = ".gemini/config/plugins/openmachine-memory"
+
+func TestMemorySetupAntigravityPrompt(t *testing.T) {
+	t.Parallel()
+	m := memSetup(t, "Antigravity CLI")
+	m.all("on", nil)
+	if runtime.GOOS == "windows" {
+		if m.mode(agyPlugin) != 0 {
+			t.Error("installed Antigravity prompt hook on Windows")
+		}
+		return
+	}
+	var manifest struct {
+		Schema string `json:"$schema"`
+		Name   string
+	}
+	const schema = "https://agent-plugins.org/schemas/1.1.0/"
+	if err := json.Unmarshal([]byte(m.get(agyPlugin+"/plugin.json")), &manifest); err != nil || manifest.Schema != schema+"plugin.schema.json" || manifest.Name != "openmachine-memory" {
+		t.Fatalf("Antigravity manifest: %+v, %v", manifest, err)
+	}
+	// The plugin receives a prompt on stdin. Its reply is the same reminder even
+	// after setup moves to an om whose path needs shell and JSON quoting.
+	for _, self := range []string{memOM, strings.Replace(memOM, "/x/bin", `/a 100% "user's" bin`, 1)} {
+		m.self = self
+		m.all("on", nil)
+		var config struct {
+			Schema string `json:"$schema"`
+			Hooks  map[string][]struct {
+				Command string
+				Args    []string
+			}
+		}
+		if err := json.Unmarshal([]byte(m.get(agyPlugin+"/hooks.json")), &config); err != nil || config.Schema != schema+"hooks.schema.json" || len(config.Hooks) != 1 || len(config.Hooks["UserPromptSubmit"]) != 1 {
+			t.Fatalf("Antigravity hooks: %+v, %v", config, err)
+		}
+		h := config.Hooks["UserPromptSubmit"][0]
+		if h.Command != "printf" {
+			t.Fatalf("unexpected hook command %q", h.Command)
+		}
+		cmd := exec.Command(h.Command, h.Args...)
+		cmd.Stdin = strings.NewReader(`{"prompt":"private"}`)
+		out, err := cmd.Output()
+		var reply map[string]string
+		if err != nil || json.Unmarshal(out, &reply) != nil || len(reply) != 1 || reply["additional_context"] != strings.TrimSpace(m.ok("", "hook", "prompt")) {
+			t.Fatalf("Antigravity prompt returned %q, %v", out, err)
+		}
+	}
+
+	// A different plugin at this path belongs to the person, even on --remove.
+	m.put(agyPlugin+"/plugin.json", `{"name":"mine"}`)
+	m.put(agyPlugin+"/hooks.json", "{}")
+	if code, _, errs := m.unchanged(); code != 1 || !strings.Contains(errs, "another plugin") {
+		t.Fatalf("setup over another plugin: exit %d, %s", code, errs)
+	}
+	m.all("off", nil, "--remove")
+	if m.get(agyPlugin+"/plugin.json") != `{"name":"mine"}` || m.get(agyPlugin+"/hooks.json") != "{}" {
+		t.Error("--remove changed another plugin")
+	}
+}
+
 // A shared hook can outlive the last Antigravity installation.
 func TestMemorySetupRemoveAfterAntigravityUninstall(t *testing.T) {
 	m := memSetup(t, "Antigravity IDE")
@@ -854,6 +915,9 @@ func TestMemorySetupRemoveAfterAntigravityUninstall(t *testing.T) {
 	}
 	if got := m.get(".gemini/GEMINI.md"); got != "" {
 		t.Errorf("after --remove, shared instructions hold %q", got)
+	}
+	if m.mode(agyPlugin) != 0 {
+		t.Error("--remove left the Antigravity plugin behind")
 	}
 }
 
@@ -893,7 +957,7 @@ func TestMemorySetupCannotWrite(t *testing.T) {
 			os.Chmod(filepath.Join(m.home, ".claude/CLAUDE.md"), 0o444)
 		}, nil, ".claude/CLAUDE.md: permission denied", "off"},
 		// Antigravity, Antigravity IDE and Antigravity CLI share Gemini CLI's file, which is named once.
-		{"Gemini CLI", func(m *mem) { m.put(".gemini/GEMINI.md", "Mine.\n"); os.Chmod(filepath.Join(m.home, ".gemini"), 0o555) }, nil, ".gemini/GEMINI.md: permission denied\n.gemini/policies/om-memory.toml: permission denied\n.gemini/config/hooks.json: permission denied", "off"},
+		{"Gemini CLI", func(m *mem) { m.put(".gemini/GEMINI.md", "Mine.\n"); os.Chmod(filepath.Join(m.home, ".gemini"), 0o555) }, nil, ".gemini/GEMINI.md: permission denied\n.gemini/policies/om-memory.toml: permission denied\n.gemini/config/hooks.json: permission denied\n" + agyPlugin + ": permission denied", "off"},
 		{"Gemini CLI", func(m *mem) { m.all("on", nil); os.Chmod(filepath.Join(m.home, ".gemini"), 0o555) }, []string{"--remove"}, ".gemini/GEMINI.md: permission denied", "on"},
 		{"Kiro", func(m *mem) { m.all("on", nil); os.Chmod(filepath.Join(m.home, ".kiro/steering"), 0o555) }, []string{"--remove"}, ".kiro/steering/om-memory.md: permission denied", "on"},
 		// A file where the store's folder goes: Claude Code is on all the same, and the file stays.

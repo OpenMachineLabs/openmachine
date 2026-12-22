@@ -589,7 +589,7 @@ message. The other agents have the line alone.
 | Factory Droid | `settings.json`: the same two groups |
 | Qwen Code | `settings.json`: the same two groups |
 | Kiro | `om`'s own `hooks/om-memory.json`, for Kiro CLI: `SessionStart`, `PostCompact` and `UserPromptSubmit` |
-| Antigravity, Antigravity IDE, Antigravity CLI | `~/.gemini/config/hooks.json`: `SessionStart` under top-level `om-memory` |
+| Antigravity, Antigravity IDE, Antigravity CLI | `~/.gemini/config/hooks.json` for `SessionStart`, `~/.gemini/config/plugins/openmachine-memory/` for `UserPromptSubmit` on supported clients |
 
 - Each group is added last in its list, and every other hook, group and key
   stays as it is. A group that names another `om` is replaced where it is.
@@ -612,8 +612,14 @@ message. The other agents have the line alone.
   in `injectSteps`. If the input is invalid or exceeds 1 MiB, the hook returns
   `{}` and the agent follows `~/.gemini/GEMINI.md`, as it does for compaction
   and end-of-turn reminders. `setup` edits only its own `SessionStart` command
-  in the `om-memory` group. `--remove` also cleans up after the last Antigravity
-  installation is removed.
+  in the `om-memory` group.
+- Antigravity App 2.39.0+ and local CLI 1.6.1+ sessions support
+  [Agent Plugins 1.1.0](https://antigravity.google/docs/build-plugins/).
+  The plugin uses `printf` to return the same reminder as `om memory hook prompt`
+  on each message, without reading the message or changing command permissions.
+  Check for `openmachine-memory` with `agy plugin list --json`. The CLI's
+  `/hooks` list omits portable hooks. `--remove` cleans up both hooks even
+  after the last Antigravity installation is removed.
 
 ### Sync
 
