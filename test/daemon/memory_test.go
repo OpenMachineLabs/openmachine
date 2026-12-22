@@ -1964,7 +1964,11 @@ func TestMemoryBriefRemoteName(t *testing.T) {
 
 func (m *mem) refresh(in string) string {
 	m.t.Helper()
-	out := m.ok(in, "hook", "refresh")
+	return m.updateText(m.ok(in, "hook", "refresh"))
+}
+
+func (m *mem) updateText(out string) string {
+	m.t.Helper()
 	if out == "" {
 		return ""
 	}
@@ -2040,6 +2044,45 @@ func TestMemoryRefresh(t *testing.T) {
 	}
 }
 
+func TestMemorySessionFiles(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	in := `{"session_id":"active"}`
+	dir := filepath.Join(m.home, ".openmachine", "memory-sessions")
+	m.new(memDoc(memConclusion), "propose", "--global")
+	if err := os.WriteFile(dir, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errs := m.run(in, "hook", "codex-refresh"); code != 0 || out != "" || errs == "" {
+		t.Fatalf("failed save resent the brief: %d %q %q", code, out, errs)
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	m.ok(in, "hook", "codex")
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 1 {
+		t.Fatal(files, err)
+	}
+	file := filepath.Join(dir, files[0].Name())
+	if info, err := os.Stat(file); err != nil || runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 {
+		t.Fatal("session file must be private")
+	}
+	old := time.Now().Add(-31 * 24 * time.Hour)
+	if err := os.Chtimes(file, old, old); err != nil {
+		t.Fatal(err)
+	}
+	m.ok(`{"session_id":"new"}`, "hook", "codex")
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatal("old session file retained")
+	}
+	checkMemoryBrief(t, m.refresh(in), []string{"Replace all", "Batch 24"}, nil)
+	m.ok("", "setup", "--remove")
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+		t.Fatal("session files after removal", files, err)
+	}
+}
+
 // Collect exactly what a caller sees, following the advertised tokens. A
 // duplicate or missing claim fails even if the counts happen to match.
 func TestMemoryBriefPages(t *testing.T) {
@@ -2067,6 +2110,9 @@ func TestMemoryBriefPages(t *testing.T) {
 	put(505, "foreign-release", project+kind+"machine: \"gpu-a\"\n")
 	if page := m.refresh(session); !strings.HasPrefix(page, "Replace all") || len(page) > 10000 || !strings.HasSuffix(page, m.ok("", "brief")) {
 		t.Fatal("large change needs the bounded brief and its continuation", len(page))
+	}
+	if page := m.updateText(m.ok(`{"session_id":"missing"}`, "hook", "codex-refresh")); !strings.HasSuffix(page, nativeBrief(t, m)) {
+		t.Fatal("Codex replacement lost native blocks")
 	}
 	// Both scopes share one workload lookup. The command reads both.
 	for _, args := range [][]string{{"brief"}, {"brief", "--for", "project:inference"}} {
@@ -2192,7 +2238,7 @@ func TestMemoryHook(t *testing.T) {
 	}
 	// Any other word, or none, prints nothing an agent would read.
 	for _, words := range [][]string{nil, {"stop"}, {"start", "prompt"}, {"prompt", "--status"}} {
-		if out, errs := hook(words...); out != "" || errs != "om: usage: om memory hook start|codex|claude-1..4|refresh|prompt|antigravity\n" {
+		if out, errs := hook(words...); out != "" || errs != "om: usage: om memory hook start|codex|claude-1..4|codex-refresh|refresh|prompt|antigravity\n" {
 			t.Errorf("hook %q printed %q, %q", words, out, errs)
 		}
 	}
@@ -2382,7 +2428,7 @@ const memUsage = `usage: om memory brief [--for TARGET] [--skills | [--workload 
        om memory import FILE [PROJECT...] [--preview] [--pick FILE]
        om memory view                                     for a person, in a terminal
        om memory setup [--remove | --status]              for a person
-       om memory hook start|codex|claude-1..4|refresh|prompt|antigravity            run by an agent's hooks
+       om memory hook start|codex|claude-1..4|codex-refresh|refresh|prompt|antigravity            run by an agent's hooks
 `
 
 // A write takes its document from the file --file names, so its command is plain words,

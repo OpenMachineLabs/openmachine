@@ -100,6 +100,9 @@ func (f kept) hookGroup(event string) []byte {
 	if f.kind == codexHooks || f.kind == settings {
 		if event == "prompt" {
 			words = []string{"refresh"}
+			if f.kind == codexHooks {
+				words = []string{"codex-refresh"}
+			}
 		} else {
 			matcher = `"matcher":"^(startup|clear|compact)$",`
 			words = claudeStart
@@ -235,6 +238,9 @@ func Setup(started, home string, remove, status bool, row func(agent, state, pat
 		return
 	}
 	home = realHome(home)
+	if remove && !status {
+		pruneSessions(sessionDir(home), true)
+	}
 	self := word(om)
 	line := lineTexts[0][0] + self + lineTexts[0][1]
 	// Codex's rules name om's path as it is, and the commands; Gemini CLI's name each command
@@ -699,7 +705,7 @@ func withoutMemoryHooks(element json.RawMessage) json.RawMessage {
 			if json.Unmarshal(raw, &h) != nil || h.Type != "" && h.Type != "command" {
 				return false
 			}
-			return omHook(h.Command, "start") || omHook(h.Command, "prompt") || omHook(h.Command, "codex") || omHook(h.Command, "refresh") ||
+			return omHook(h.Command, "start") || omHook(h.Command, "prompt") || omHook(h.Command, "codex") || omHook(h.Command, "refresh") || omHook(h.Command, "codex-refresh") ||
 				slices.ContainsFunc(claudeStart, func(name string) bool { return omHook(h.Command, name) })
 		})
 		empty = n > 0 && len(hooks) == 0

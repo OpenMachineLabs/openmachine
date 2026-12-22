@@ -104,7 +104,8 @@ priority = 200
         "hooks": [
           {
             "type": "command",
-            "command": "` + memWord + ` memory hook refresh || true",
+            "command": "` + memWord + ` memory hook `
+	refreshCommand = ` || true",
             "timeout": 10`
 	refreshTail = `
           }
@@ -137,7 +138,7 @@ priority = 200
             "command": "` + memWord + ` memory hook codex || true",
             "timeout": 10,
             "additionalContextLimit": 0
-          }` + nativeTail + `,
+          }` + nativeTail + "codex-refresh" + refreshCommand + `,
             "additionalContextLimit": 0` + refreshTail + "\n}\n"
 	memHooks = nativeHead + `          {
             "type": "command",
@@ -158,7 +159,7 @@ priority = 200
             "type": "command",
             "command": "` + memWord + ` memory hook claude-4 || true",
             "timeout": 10
-          }` + nativeTail + refreshTail
+          }` + nativeTail + "refresh" + refreshCommand + refreshTail
 	memMade = "{\n  \"permissions\": {\n    \"allow\": [\n      " + memAllow + "\n    ],\n    \"ask\": [\n      " + memAsk + "\n    ]\n  },\n  \"sandbox\": {\n    \"filesystem\": {\n      \"allowWrite\": [\n        " + memWrite + "\n      ]\n    }\n  },\n  " + memHooks + "\n}\n"
 
 	memKiro = `{
@@ -765,7 +766,7 @@ func TestMemorySetupHooks(t *testing.T) {
 	t.Parallel()
 	const (
 		start   = `{"matcher":"^(startup|clear|compact)$","hooks":[{"type":"command","command":"` + memWord + ` memory hook codex || true","timeout":10,"additionalContextLimit":0}]}`
-		refresh = `{"hooks":[{"type":"command","command":"` + memWord + ` memory hook refresh || true","timeout":10,"additionalContextLimit":0}]}`
+		refresh = `{"hooks":[{"type":"command","command":"` + memWord + ` memory hook codex-refresh || true","timeout":10,"additionalContextLimit":0}]}`
 		prompt  = `{"hooks":[{"type":"command","command":"` + memWord + ` memory hook prompt || true","timeout":10}]}`
 		lint    = `"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"lint"}]}]`
 		before  = `{"hooks":[{"type":"command","command":"echo before"}]}`

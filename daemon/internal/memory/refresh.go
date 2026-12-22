@@ -7,23 +7,47 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
-
-	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
+	"time"
 )
 
-// Keep only IDs and fingerprints on this machine. The store remains the
-// source of the labels for withdrawals, even after an archive or dispute.
+// Decisions are immutable. A revision gets a new ID. Keep neither the
+// text nor a hash of the text after forget. Read withdrawal labels from
+// the store while the old decision still exists.
 type snapshot struct {
 	Stamp, Scope string
-	Seen         map[string]string
+	Seen         map[string]bool
 }
 
 type session struct {
-	files      state.Store
-	name       string
+	dir, name  string
 	last, next snapshot
+}
+
+func sessionDir(home string) string { return filepath.Join(home, ".openmachine", "memory-sessions") }
+
+var sessionFile = regexp.MustCompile(`^session-[a-f0-9]{64}$`)
+
+// Session files are disposable. Never prune the person's memory.
+func pruneSessions(dir string, all bool) {
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return
+	}
+	files, _ := os.ReadDir(dir)
+	for _, f := range files {
+		if !sessionFile.MatchString(f.Name()) || !f.Type().IsRegular() {
+			continue
+		}
+		if info, err := f.Info(); err == nil && (all || time.Since(info.ModTime()) > 30*24*time.Hour) {
+			os.Remove(filepath.Join(dir, f.Name()))
+		}
+	}
+}
+
+func (c *command) refreshing() bool {
+	return c.args[1] == "refresh" || c.args[1] == "codex-refresh"
 }
 
 // SessionStart seeds the comparison. Only Claude's first handler writes.
@@ -33,7 +57,7 @@ func (c *command) checkSession() (*session, bool) {
 		return nil, false
 	}
 	hook := c.args[1]
-	refresh := hook == "refresh"
+	refresh := c.refreshing()
 	if !refresh && hook != "codex" && hook != claudeStart[0] {
 		return nil, false
 	}
@@ -43,13 +67,16 @@ func (c *command) checkSession() (*session, bool) {
 	if c.stdin == nil || json.NewDecoder(io.LimitReader(c.stdin, 8<<20)).Decode(&in) != nil || in.ID == "" {
 		return nil, refresh
 	}
-	s := &session{name: digest([]byte(in.ID))}
-	s.files.Dir = filepath.Join(c.home, ".openmachine", "memory-sessions")
+	s := &session{dir: sessionDir(c.home), name: "session-" + digest([]byte(in.ID))}
 	// Take the stamp before loading so a concurrent change is retried.
 	times := folderStamp(c.root, "knowledge", "events")
 	s.next.Stamp = digest([]byte(strings.Join([]string{c.root, c.place.dir, readComputer(c.home).self, times}, "\x00")))
-	if refresh {
-		if err := s.files.ReadJSON(s.name, 8<<20, &s.last); err != nil {
+	if !refresh {
+		pruneSessions(s.dir, false)
+	} else if root, err := os.OpenRoot(s.dir); err == nil {
+		data, err := readRegular(root, s.name)
+		root.Close()
+		if err != nil || json.Unmarshal(data, &s.last) != nil {
 			s.last = snapshot{}
 		} else if s.last.Seen != nil && s.last.Stamp == s.next.Stamp {
 			return nil, true
@@ -60,7 +87,7 @@ func (c *command) checkSession() (*session, bool) {
 
 func (s *session) deliver(c *command, b binding, general, scoped brief, render func(int) section) error {
 	s.next.Scope = digest([]byte(c.root + "\x00" + b.Key + "\x00" + b.Revision))
-	s.next.Seen = make(map[string]string)
+	s.next.Seen = make(map[string]bool)
 	changed, ok := s.changes(c, general, scoped)
 	var err error
 	switch {
@@ -73,13 +100,13 @@ func (s *session) deliver(c *command, b binding, general, scoped brief, render f
 		return err
 	}
 	// Retry an incomplete read even when no directory timestamp changes.
-	if c.unread || len(c.hidden) > 0 {
+	if c.unread {
 		s.next.Stamp = ""
 	}
-	if err := os.MkdirAll(s.files.Dir, 0700); err != nil {
+	if err := os.MkdirAll(s.dir, 0700); err != nil {
 		return err
 	}
-	return s.files.WriteJSON(s.name, s.next)
+	return saveState(s.dir, s.name, s.next)
 }
 
 func (c *command) sendChanges(text string) error {
@@ -94,16 +121,16 @@ func (s *session) changes(c *command, general, scoped brief) (string, bool) {
 	compare := s.last.Seen != nil && s.last.Scope == s.next.Scope
 	for _, part := range []brief{general, scoped} {
 		for _, d := range part.decided {
-			s.next.Seen[d.id] = fingerprint(d)
-			if compare && s.last.Seen[d.id] != s.next.Seen[d.id] {
+			s.next.Seen[d.id] = true
+			if compare && !s.last.Seen[d.id] {
 				replaced[d.scope()] = true
 				fmt.Fprintln(&add, decision(d, c.self))
 			}
 		}
 		for kind, docs := range part.kinds {
 			for _, d := range docs {
-				s.next.Seen[d.id] = fingerprint(d)
-				if compare && s.last.Seen[d.id] != s.next.Seen[d.id] {
+				s.next.Seen[d.id] = true
+				if compare && !s.last.Seen[d.id] {
 					kinds[kind] = true
 				}
 			}
@@ -113,11 +140,15 @@ func (s *session) changes(c *command, general, scoped brief) (string, bool) {
 		return "", false
 	}
 	for _, id := range slices.Sorted(maps.Keys(s.last.Seen)) {
-		if _, exists := s.next.Seen[id]; exists {
+		if s.next.Seen[id] {
+			continue
+		}
+		if c.skipped[id] {
+			s.next.Seen[id] = true
 			continue
 		}
 		d := c.byID[id]
-		if d == nil || fingerprint(d) != s.last.Seen[id] {
+		if d == nil || d.forgotten() {
 			return "", false
 		}
 		if kind := d.str("workload"); kind != "" {
@@ -125,12 +156,16 @@ func (s *session) changes(c *command, general, scoped brief) (string, bool) {
 			continue
 		}
 		if !replaced[d.scope()] {
-			fmt.Fprintln(&remove, decisionLabel(d, c.self)+": removed, now unset.")
+			status := "removed, now unset"
+			if d.standing == "unknown" || d.standing == "disputed" {
+				status = d.standing + ", verify before relying on it"
+			}
+			fmt.Fprintf(&remove, "%s: %s.\n", decisionLabel(d, c.self), status)
 		}
 	}
 	var text strings.Builder
 	if remove.Len() > 0 {
-		text.WriteString("Removed decisions. Discard their previous values even if repeated in the conversation:\n" + remove.String())
+		text.WriteString("Discard these previous values, even if repeated in the conversation:\n" + remove.String())
 	}
 	if add.Len() > 0 {
 		text.WriteString("Current decisions (replace any earlier values for these scopes):\n" + add.String())
@@ -141,7 +176,5 @@ func (s *session) changes(c *command, general, scoped brief) (string, bool) {
 	if text.Len() == 0 {
 		return "", true
 	}
-	return "OM memory update for the current folder.\n" + text.String(), true
+	return "Current folder memory. Apply silently. Follow the requested reply format without recapping changes.\n" + text.String(), true
 }
-
-func fingerprint(d *doc) string { return digest([]byte(d.scope() + "\x00" + d.str("claim"))) }

@@ -33,6 +33,10 @@ func (c *command) brief(skillsOnly bool, selector, more, workload string) error 
 	if err == nil && (!start || c.place.dir != "") {
 		b, err = c.target(cmp.Or(selector, "here"), links, names)
 	}
+	if session != nil && c.refreshing() && (c.unread || err != nil) {
+		// An incomplete read cannot establish that a rule was withdrawn.
+		return err
+	}
 	if err != nil {
 		if !start {
 			return err
@@ -256,8 +260,8 @@ func (c *command) pages(command, token string, expand bool, render func(int) sec
 			blocks[i] = fmt.Sprintf("om memory %d/%d\n", i+1, len(blocks)) + blocks[i]
 		}
 	}
-	if c.args[1] == "refresh" {
-		return c.sendChanges("Replace all earlier folder decisions with this current brief. Recheck any selected workload or other project.\n" + blocks[0])
+	if c.refreshing() {
+		return c.sendChanges("Replace all earlier folder decisions with this current brief. Recheck any selected workload or other project.\n" + strings.Join(blocks, ""))
 	}
 	if c.args[1] == "codex" {
 		_, err := fmt.Fprintf(c.stdout, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":%s}}`+"\n", quote(strings.Join(blocks, "")))

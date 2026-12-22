@@ -594,9 +594,11 @@ Notes and other projects remain available by query. Reselect a different
 project or workload with `--for` or `--workload` when needed.
 
 The hook reads the session ID from the client's JSON. A private file per
-session in `~/.openmachine/memory-sessions` holds IDs and fingerprints.
-It stays out of sync and export. A missing file, project change or large
-update sends a replacement brief. Follow any `--more` command in it.
+session in `~/.openmachine/memory-sessions` holds decision IDs and change markers.
+It stays out of sync and export. Startup prunes files last written over
+30 days ago. Setup removal clears these session files. A missing file, project change or large
+update sends a replacement brief. Codex can receive four blocks on a
+submission and Claude Code one. Follow any `--more` command in it.
 Hooks rely on directory changes made by om, including imports and sync.
 After editing files in place or if a hook fails, run `om memory brief`.
 Earlier text remains in the conversation until the client drops it.
@@ -609,7 +611,7 @@ numbered block is missing, run `om memory brief` again.
 The clients control hook execution and the model can overlook a decision.
 
 Both clients keep lookup instructions in their instructions file. Setup
-replaces the old prompt reminder with `om memory hook refresh`. Other
+replaces the old prompt reminder with the change check. Other
 clients with prompt hooks get a short reminder. Hooks ignore prompt text,
 never open the transcript and always exit 0.
 
