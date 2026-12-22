@@ -1855,6 +1855,10 @@ func TestMemoryBriefShare(t *testing.T) {
 		put(i, fmt.Sprintf("p%d", i), "project: \"inference\"\n", 250)
 	}
 	m.ok("", "project", "link", "inference", m.dir)
+	// The startup brief still tells the agent how to write a record, even
+	// when the person's choice of language predates all other preferences.
+	memPut(t, m.store, "global", "knowledge", "K-20260101T000000.000000Z-00000000",
+		"created: \"2026-01-01T00:00:00Z\"\ntopic: \"memory-record-language\"\nclaim: \"Write records in Italian.\"\nbasis: \"user_stated\"\n")
 	for i := range 40 {
 		put(100+i, fmt.Sprintf("g%02d", i), "", 200)
 	}
@@ -1862,6 +1866,9 @@ func TestMemoryBriefShare(t *testing.T) {
 	scoped, common, _ := strings.Cut(out, "om memory: common context")
 	if len(out) > 9500 || !strings.Contains(common, "Other decisions: ") {
 		t.Fatal(len(out), out)
+	}
+	if !strings.HasSuffix(common, "Write records in Italian.\n"+memLast) || strings.Count(common, "memory-record-language") != 1 {
+		t.Fatal(common)
 	}
 	for i := range 7 {
 		if !strings.Contains(scoped, fmt.Sprintf("\n- p%d: ", i)) {

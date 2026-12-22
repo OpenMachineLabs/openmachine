@@ -447,7 +447,9 @@ while `om memory sync` is on ([Sync](#sync)).
   The general section includes preferences and applicable machine facts.
   It counts unassigned items without listing their text. An explicit
   project switch prints just that project section.
-- Current, undisputed `user_stated` conclusions come first. Workload-specific
+- Current, undisputed `user_stated` conclusions come first. If you set a
+  global `memory-record-language` preference with no narrower scope, the
+  brief keeps it with the example for saving a record. Workload-specific
   decisions are counted by kind and overflow decisions listed by topic with
   lookup commands. As space allows, the brief also points to pending
   conclusions, runs and GPU hours, recent notes and reusable workloads.

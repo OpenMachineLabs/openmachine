@@ -119,6 +119,9 @@ func (c *command) briefText(first string, members []string, room int) string {
 	last, skillRoom := "", 0
 	if c.project == "" {
 		last = b.whole("Save each outcome separately with " + c.self + " memory record --for TARGET --file FILE. Omit private details. Use this format:\n---\nkind: \"task\"\nauthor: " + quote(c.tool) + "\ntitle: \"Summary\"\n---\nOutcome\nFor decisions, GPU runs or project changes see " + c.self + " memory guide.")
+		if b.recordLanguage != "" {
+			last = b.whole("[memory-record-language] "+b.recordLanguage) + last
+		}
 	} else {
 		arg += word(c.project)
 		skillRoom = b.reserve(160 + len(c.self))
@@ -197,6 +200,7 @@ func (c *command) briefGroups(p string) (header string, members []string) {
 // commands for retrieving what did not fit.
 type brief struct {
 	decided, found, notes                      []*doc
+	recordLanguage                             string
 	kinds, others                              map[string]int
 	waiting, unplaced, runs, compared, dropped int
 	gpuHours                                   float64
@@ -271,6 +275,10 @@ func (c *command) collectBrief(members []string, room int) brief {
 			b.found = append(b.found, d)
 		case workloadName.MatchString(d.str("workload")):
 			b.kinds[d.str("workload")]++
+		case tier[d] == global && d.str("topic") == "memory-record-language" && d.str("gpu") == "" && d.str("task") == "":
+			// The unscoped language choice belongs with the record template,
+			// which has room reserved even when the decisions overflow.
+			b.recordLanguage = d.str("claim")
 		default:
 			b.decided = append(b.decided, d)
 		}
