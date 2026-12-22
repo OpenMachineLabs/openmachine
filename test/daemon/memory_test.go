@@ -2046,7 +2046,7 @@ func TestMemoryRefresh(t *testing.T) {
 
 func TestMemorySessionFiles(t *testing.T) {
 	t.Parallel()
-	m := memHome(t)
+	m := memSetup(t, "Claude Code")
 	in := `{"session_id":"active"}`
 	dir := filepath.Join(m.home, ".openmachine", "memory-sessions")
 	m.new(memDoc(memConclusion), "propose", "--global")
