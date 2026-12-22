@@ -1,9 +1,9 @@
 module github.com/OpenMachineLabs/openmachine
 
-go 1.27.4
+go 1.27.5
 
 require (
-	github.com/OpenMachineLabs/openmachine/connector v0.3.17
+	github.com/OpenMachineLabs/openmachine/connector v0.3.36
 	github.com/coder/websocket v1.8.15
 	github.com/tailscale/go-winio v0.0.0-20231025203758-c4f33415bf55
 	go.yaml.in/yaml/v3 v3.0.6
@@ -12,7 +12,7 @@ require (
 	golang.org/x/sys v0.50.0
 	golang.org/x/term v0.48.0
 	golang.org/x/text v0.44.0
-	tailscale.com v1.106.3
+	tailscale.com v1.106.7
 )
 
 require (
@@ -41,7 +41,7 @@ require (
 	github.com/tailscale/hujson v0.0.0-20260727124030-b80ff77dac4f // indirect
 	github.com/tailscale/peercred v0.0.0-20250107143737-35a0c7bd7edc // indirect
 	github.com/tailscale/web-client-prebuilt v0.0.0-20260917222731-e0ed2d0d0fea // indirect
-	github.com/tailscale/wireguard-go v0.0.0-20261121000637-a8c4fbf26d6c // indirect
+	github.com/tailscale/wireguard-go v0.0.0-20261204003109-5d2f71d36889 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
 	go4.org/mem v0.0.0-20240501181205-ae6ca9944745 // indirect
 	go4.org/netipx v0.0.0-20260823151212-3075585bcbeb // indirect

@@ -30,5 +30,5 @@ runs:
         GOMODCACHE: ${{ runner.temp }}/tailnet-mod
         DERPER: ${{ steps.versions.outputs.derper }}
       run: |
-        go install github.com/juanfont/headscale/cmd/headscale@v0.29.8
+        go install github.com/juanfont/headscale/cmd/headscale@v0.29.9
         go install "tailscale.com/cmd/derper@$DERPER"
