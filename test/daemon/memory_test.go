@@ -1842,7 +1842,7 @@ func TestMemoryBriefBound(t *testing.T) {
 		if !strings.Contains(scoped, "p07 and 12 more") || !strings.Contains(scoped, "more here: '/Users/a/Library/Application Support/om' memory query knowledge project=inference,p00") || i == 0 && !strings.Contains(scoped, "\nNOTE-") {
 			t.Fatal(scoped)
 		}
-		if i > 70 && strings.Count(combined, "\n'/Users/a/Library/Application Support/om' memory brief --more ") != 1 {
+		if i > 70 && strings.Count(combined, "\n'/Users/a/Library/Application Support/om' memory brief --more ") != 4 {
 			t.Fatal(combined)
 		}
 	}
@@ -1878,11 +1878,11 @@ func TestMemoryBriefShare(t *testing.T) {
 
 func lastToken(t *testing.T, page string) string {
 	t.Helper()
-	_, token, ok := strings.Cut(page, " --more ")
-	if !ok || len(strings.Fields(token)) != 1 {
+	i := strings.LastIndex(page, " --more ")
+	if i < 0 {
 		t.Fatalf("missing final continuation command: %q", page)
 	}
-	return strings.TrimSpace(token)
+	return strings.TrimSpace(page[i+len(" --more "):])
 }
 
 // Collect exactly what a caller sees, following the advertised tokens. A
@@ -1894,7 +1894,7 @@ func TestMemoryBriefPages(t *testing.T) {
 	m.ok("", "project", "link", "inference", m.dir)
 	put := func(i int, topic, extra string) {
 		memPut(t, m.store, "coding", "knowledge", fmt.Sprintf("K-20260101T000000.%06dZ-00000000", i),
-			fmt.Sprintf("created: %q\ntopic: %q\nclaim: %q\nbasis: %q\n%s", "2026-01-01T00:00:00Z", topic, "Choose "+topic+" "+strings.Repeat("光", 60), "user_stated", extra))
+			fmt.Sprintf("created: %q\ntopic: %q\nclaim: %q\nbasis: %q\n%s", "2026-01-01T00:00:00Z", topic, "Choose "+topic+" "+strings.Repeat("光", 92), "user_stated", extra))
 	}
 	const project = "project: \"inference\"\n"
 	const kind = "workload: \"release\"\n"
@@ -1920,24 +1920,29 @@ func TestMemoryBriefPages(t *testing.T) {
 		{[]string{"--for", "project:inference", "--workload", "release"}, []string{"release-"}, "release-global"},
 	} {
 		args := append([]string{"brief"}, tc.flags...)
-		page := m.ok("", args...)
+		pages := []string{m.ok("", args...)}
 		var all strings.Builder
 		limit := 8192
 		if len(tc.flags) == 0 {
 			limit = 9500
 		}
-		for i := 0; ; i++ {
+		for i := 0; i < len(pages); i++ {
+			page := pages[i]
 			if i > 12 || !utf8.ValidString(page) || len(page) > limit {
 				t.Fatalf("bad page %d: %d bytes", i, len(page))
 			}
 			all.WriteString(page)
-			if strings.HasSuffix(page, "End of decisions.\n") {
-				break
-			}
 			limit = 8192
-			page = m.ok("", append(args, "--more", lastToken(t, page))...)
+			for line := range strings.Lines(page) {
+				if _, token, ok := strings.Cut(line, " --more "); ok {
+					pages = append(pages, m.ok("", append(args, "--more", strings.TrimSpace(token))...))
+				}
+			}
 		}
 		out := all.String()
+		if len(pages) < 3 || strings.Count(out, "End of decisions.\n") != 1 || !strings.HasSuffix(out, "End of decisions.\n") {
+			t.Fatalf("incomplete reads for %v in %d pages", args, len(pages))
+		}
 		want := len(tc.prefixes) * 80
 		if tc.extra != "" {
 			want++
@@ -1963,7 +1968,7 @@ func TestMemoryBriefPages(t *testing.T) {
 	token := lastToken(t, m.ok("", "hook", "start"))
 	const stale = "invalid or stale continuation; restart with om memory brief"
 	m.refused(stale, "", "brief", "--more", "-1")
-	m.refused(stale, "", "brief", "--more", "1"+token[1:])
+	m.refused(stale, "", "brief", "--more", "2"+token[1:])
 	put(406, "new", "")
 	m.refused(stale, "", "brief", "--more", token)
 }

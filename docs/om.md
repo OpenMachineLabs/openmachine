@@ -449,9 +449,10 @@ while `om memory sync` is on ([Sync](#sync)).
   It counts unassigned items without listing their text. An explicit
   project switch prints just that project section.
 - Current, undisputed `user_stated` decisions come first. When they do
-  not fit, the brief ends with the count of remaining entries and one
-  `--more` command. Run it in the same folder and follow each next command
-  until `End of decisions.` Each page fits in 8 KiB. If a scope itself is
+  not fit, the brief ends with the count of remaining entries and up to
+  four independent `--more` commands. Run all of them in the same folder.
+  The last page lists any next batch or says `End of decisions.` Follow-up
+  pages each fit in 8 KiB. If a scope itself is
   too long to show, read the linked decision with `get`. A change to the remaining
   list invalidates the continuation. Restart the brief in that case.
 - The brief names each kind of work. For example, run

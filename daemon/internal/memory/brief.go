@@ -101,7 +101,13 @@ func (c *command) brief(skillsOnly bool, selector, more, workload string) error 
 				rows = append(rows, decision(d, c.self))
 			}
 		}
-		return c.page(command+" --workload "+workload, more, rows)
+		return c.pages(command+" --workload "+workload, more, func(space int) section {
+			part := decisionPage(rows, space)
+			if len(part.rest) == 0 {
+				part.text += endDecisions
+			}
+			return part
+		})
 	}
 	if !start {
 		if project == nil {
@@ -145,8 +151,27 @@ type section struct {
 	rest []string
 }
 
-// Leave the first line (project selection) intact and give both scopes one
-// continuation. Only reflow a brief that actually overflows.
+const endDecisions = "End of decisions.\n"
+
+// The first page includes the project selection. Following pages contain
+// only decisions and their scopes. Never cut a decision across commands.
+func decisionPage(rows []string, space int) section {
+	page := brief{left: briefBytes - max(space, len(endDecisions))}
+	var text strings.Builder
+	text.WriteString(page.whole("The person's decisions and preferences; follow them:"))
+	for i, row := range rows {
+		line := page.whole(row)
+		if line == "" {
+			return section{text.String(), rows[i:]}
+		}
+		text.WriteString(line)
+	}
+	return section{text.String(), nil}
+}
+
+// Give clients a short list of independent reads. Some clients follow
+// the command in the hook but ignore a second command in a tool result.
+// Only the final read in each batch advertises the next batch.
 func (c *command) pages(command, token string, render func(int) section) error {
 	if token == "" {
 		if first := render(0); len(first.rest) == 0 {
@@ -154,59 +179,66 @@ func (c *command) pages(command, token string, render func(int) section) error {
 			return nil
 		}
 	}
-	space := len(continuation(command, len(c.docs), len(c.docs), "00000000"))
+	const single = "INCOMPLETE BRIEF. You still need %d entries from the person's preferences. Before other work, run the command below. Follow these decisions and continue until End of decisions.\n"
+	const batch = "INCOMPLETE BRIEF. You still need %d entries from the person's preferences. Run EACH command below separately before other work. Read every page and follow the person's decisions.\n"
+	const width = 4
+	line := command + " --more "
+	maxLine := len(line) + len(strconv.Itoa(len(c.docs))) + len("-00000000\n")
+	space := len(fmt.Sprintf(single, len(c.docs))) + maxLine
 	if space >= briefBytes/2 || control(command) {
 		return fmt.Errorf("cannot fit a continuation command; use a short path to om and select the project by key")
 	}
 	first := render(space)
-	if token != "" {
-		return c.page(command, token, first.rest)
+	size := 1
+	if len(decisionPage(first.rest, space).rest) > 0 {
+		// Keep the one-command budget when more paths would crowd out
+		// a section (for example a deeply nested executable path).
+		reserve := len(fmt.Sprintf(batch, len(c.docs))) + width*maxLine
+		if reserve < briefBytes/2 {
+			size, space = width, reserve
+			first = render(space)
+		}
 	}
-	fmt.Fprint(c.stdout, first.text)
-	if len(first.rest) != 0 {
-		fmt.Fprint(c.stdout, continuation(command, len(first.rest), 0, pageStamp(command, first.rest, 0)))
+	parts := []section{first}
+	for rest := first.rest; len(rest) > 0; {
+		part := decisionPage(rest, space)
+		if len(part.rest) == len(rest) {
+			return fmt.Errorf("cannot fit a decision; use a short path to om and select the project by key")
+		}
+		parts = append(parts, part)
+		rest = part.rest
 	}
-	return nil
-}
-
-func pageStamp(command string, rows []string, pos int) string {
-	return hash8(command + "\n" + strconv.Itoa(pos) + "\n" + strings.Join(rows, "\n"))
-}
-
-func continuation(command string, left, pos int, stamp string) string {
-	return fmt.Sprintf("INCOMPLETE BRIEF. You still need %d entries from the person's preferences. Before other work, run the command below. Follow these decisions and continue until End of decisions.\n%s --more %d-%s\n", left, command, pos, stamp)
-}
-
-// The same command reselects the current scope on each read. Reject a
-// position if the ordered rows have changed. No session state is stored.
-func (c *command) page(command, token string, rows []string) error {
-	pos := 0
+	// Bind positions to the selected rows. No session state is stored.
+	stamp := hash8(command + "\n" + strings.Join(first.rest, "\n"))
+	cursor := func(i int) string {
+		n := strconv.Itoa(i)
+		return n + "-" + hash8(stamp+n)
+	}
+	index := 0
 	if token != "" {
-		n, check, _ := strings.Cut(token, "-")
+		n, _, _ := strings.Cut(token, "-")
 		var err error
-		pos, err = strconv.Atoi(n)
-		if err != nil || pos < 0 || pos >= len(rows) || check != pageStamp(command, rows, pos) {
+		index, err = strconv.Atoi(n)
+		if err != nil || index <= 0 || index >= len(parts) || token != cursor(index) {
 			return fmt.Errorf("invalid or stale continuation; restart with %s", command)
 		}
 	}
-	const end = "End of decisions.\n"
-	space := len(continuation(command, len(rows), len(rows), "00000000"))
-	page := brief{left: briefBytes - space}
-	var text strings.Builder
-	text.WriteString(page.whole("The person's decisions and preferences; follow them:"))
-	for i, row := range rows[pos:] {
-		if line := page.whole(row); line != "" {
-			text.WriteString(line)
-			continue
+	part := parts[index]
+	fmt.Fprint(c.stdout, part.text)
+	if len(part.rest) == 0 {
+		if index != 0 {
+			fmt.Fprint(c.stdout, endDecisions)
 		}
-		if i == 0 || control(command) {
-			return fmt.Errorf("cannot fit a continuation command; use a short path to om and select the project by key")
+	} else if index%size == 0 {
+		notice := single
+		if index+2 < len(parts) && size > 1 {
+			notice = batch
 		}
-		text.WriteString(continuation(command, len(rows)-pos-i, pos+i, pageStamp(command, rows, pos+i)))
-		fmt.Fprint(c.stdout, text.String())
-		return nil
+		fmt.Fprintf(c.stdout, notice, len(part.rest))
+		for i := index + 1; i < min(len(parts), index+1+size); i++ {
+			fmt.Fprintln(c.stdout, line+cursor(i))
+		}
 	}
-	fmt.Fprint(c.stdout, text.String(), end)
 	return nil
 }
 
