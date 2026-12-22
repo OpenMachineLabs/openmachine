@@ -586,11 +586,20 @@ than one, the others come out as with `--remove`. On Linux, run
   Crush and Zed read theirs only in recent versions.
 
 Codex and Claude Code load the brief on `startup`, `clear` and `compact`.
-A resumed or forked session reuses its history. It does not automatically
-pick up later changes. Run `om memory brief` if the brief is missing or
-stale, or use `--for` to switch projects. After compaction or a folder
-change, reselect any other project or workload you still need. Existing
-copies in old sessions remain until the client drops them.
+On each submission, including after a resume, they check for changes to
+the current folder's decisions. An unchanged set adds no context. New
+and revised decisions replace earlier values in the same scope. Removed
+ones are marked unset. A changed kind of work gets a fresh lookup reminder.
+Notes and other projects remain available by query. Reselect a different
+project or workload with `--for` or `--workload` when needed.
+
+The hook reads the session ID from the client's JSON. A private file per
+session in `~/.openmachine/memory-sessions` holds IDs and fingerprints.
+It stays out of sync and export. A missing file, project change or large
+update sends a replacement brief. Follow any `--more` command in it.
+Hooks rely on directory changes made by om, including imports and sync.
+After editing files in place or if a hook fails, run `om memory brief`.
+Earlier text remains in the conversation until the client drops it.
 
 Codex receives one `SessionStart` response with `additionalContextLimit: 0`.
 OpenMachine bounds the response itself. Claude Code runs four independent
@@ -600,14 +609,14 @@ numbered block is missing, run `om memory brief` again.
 The clients control hook execution and the model can overlook a decision.
 
 Both clients keep lookup instructions in their instructions file. Setup
-removes earlier OpenMachine prompt hooks from these clients. Other clients
-with prompt hooks get a short reminder. Hooks never read the conversation
-and always exit 0.
+replaces the old prompt reminder with `om memory hook refresh`. Other
+clients with prompt hooks get a short reminder. Hooks ignore prompt text,
+never open the transcript and always exit 0.
 
 | Agent | The hooks go in |
 | --- | --- |
-| Claude Code | `settings.json`, one group under `hooks.SessionStart` |
-| Codex | `hooks.json`, one group under `hooks.SessionStart` |
+| Claude Code | `settings.json`, one group each under `hooks.SessionStart` and `hooks.UserPromptSubmit` |
+| Codex | `hooks.json`, one group each under `hooks.SessionStart` and `hooks.UserPromptSubmit` |
 | Factory Droid | `settings.json`, one group each under `hooks.SessionStart` and `hooks.UserPromptSubmit` |
 | Qwen Code | `settings.json`, the same two groups as Factory Droid |
 | Kiro | `om`'s own `hooks/om-memory.json`, for Kiro CLI: `SessionStart`, `PostCompact` and `UserPromptSubmit` |

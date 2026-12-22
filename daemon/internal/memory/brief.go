@@ -20,6 +20,10 @@ const startBytes = 9500
 // Startup reads the store once. An explicit target switches projects without
 // repeating the common instructions already in the conversation.
 func (c *command) brief(skillsOnly bool, selector, more, workload string) error {
+	session, skip := c.checkSession()
+	if skip {
+		return nil
+	}
 	c.load(nil, c.stderr)
 	defer c.updates()
 	start := selector == ""
@@ -143,7 +147,7 @@ func (c *command) brief(skillsOnly bool, selector, more, workload string) error 
 		c.project = ""
 		return c.briefText(first, nil, room, general)
 	}
-	return c.pages(command, more, false, func(space int) section {
+	render := func(space int) section {
 		if project == nil {
 			return common(briefBytes - space)
 		}
@@ -159,7 +163,11 @@ func (c *command) brief(skillsOnly bool, selector, more, workload string) error 
 		}
 		c.project = ""
 		return section{local.text + shared.text, append(local.rest, shared.rest...)}
-	})
+	}
+	if session != nil {
+		return session.deliver(c, b, general, scoped, render)
+	}
+	return c.pages(command, more, false, render)
 }
 
 type section struct {
@@ -215,7 +223,7 @@ func (c *command) pages(command, token string, expand bool, render func(int) sec
 			return fmt.Errorf("invalid or stale continuation; restart with %s", command)
 		}
 		start = i
-	} else if c.args[0] == "hook" {
+	} else if c.args[0] == "hook" && c.args[1] != "refresh" {
 		count = len(claudeStart)
 	} else if expand {
 		count = 3
@@ -248,10 +256,15 @@ func (c *command) pages(command, token string, expand bool, render func(int) sec
 			blocks[i] = fmt.Sprintf("om memory %d/%d\n", i+1, len(blocks)) + blocks[i]
 		}
 	}
+	if c.args[1] == "refresh" {
+		return c.sendChanges("Replace all earlier folder decisions with this current brief. Recheck any selected workload or other project.\n" + blocks[0])
+	}
 	if c.args[1] == "codex" {
-		fmt.Fprintf(c.stdout, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":%s}}`+"\n", quote(strings.Join(blocks, "")))
+		_, err := fmt.Fprintf(c.stdout, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":%s}}`+"\n", quote(strings.Join(blocks, "")))
+		return err
 	} else if i := slices.Index(claudeStart, c.args[1]); i < len(blocks) {
-		fmt.Fprint(c.stdout, blocks[i])
+		_, err := fmt.Fprint(c.stdout, blocks[i])
+		return err
 	}
 	return nil
 }
@@ -475,7 +488,7 @@ func (b *brief) whole(line string) string {
 	return b.fit(line)
 }
 
-func decision(d *doc, self string) string {
+func decisionLabel(d *doc, self string) string {
 	text := "- " + d.str("topic")
 	if self != "" {
 		text += " project=" + cmp.Or(d.str("project"), "global")
@@ -485,6 +498,11 @@ func decision(d *doc, self string) string {
 			text += " " + k + "=" + v
 		}
 	}
+	return text
+}
+
+func decision(d *doc, self string) string {
+	text := decisionLabel(d, self)
 	// Keep the full scope and claim together. The continuation command
 	// can occupy up to half a page, even when the claim alone is short.
 	text += ": " + d.str("claim")

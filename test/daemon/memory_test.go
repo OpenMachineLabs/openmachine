@@ -1962,6 +1962,84 @@ func TestMemoryBriefRemoteName(t *testing.T) {
 	checkMemoryBrief(t, nativeBrief(t, m), []string{"Keep this.", "Invalid machine names: 1", "memory query knowledge project= --text WORDS"}, []string{"Remote only.", strings.Repeat("x", 50)})
 }
 
+func (m *mem) refresh(in string) string {
+	m.t.Helper()
+	out := m.ok(in, "hook", "refresh")
+	if out == "" {
+		return ""
+	}
+	var reply struct {
+		HookSpecificOutput struct{ HookEventName, AdditionalContext string }
+	}
+	if json.Unmarshal([]byte(out), &reply) != nil || reply.HookSpecificOutput.HookEventName != "UserPromptSubmit" {
+		m.t.Fatal(out)
+	}
+	return reply.HookSpecificOutput.AdditionalContext
+}
+
+func TestMemoryRefresh(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	m.use("inference")
+	m.known("other")
+	m.ok("", "project", "link", "inference", m.dir)
+	a, b := `{"session_id":"window-a","prompt":"not stored"}`, `{"session_id":"window-b"}`
+	set := func(topic, claim string, extra ...string) string {
+		return m.new(memDoc(memConclusion, `topic: "`+topic+`"`, `claim: "`+claim+`"`), append([]string{"propose"}, extra...)...)
+	}
+	current := set("badge", "Initial badge")
+	other := set("route", "Original route", "--global")
+	set("retained", "Never repeat this.")
+	m.ok(a, "hook", "codex")
+	m.ok(b, "hook", "claude-1")
+	if got := m.refresh(a) + m.refresh(b); got != "" {
+		t.Fatal("repeated on first submission", got)
+	}
+	files, err := filepath.Glob(filepath.Join(m.home, ".openmachine", "memory-sessions", "*"))
+	if err != nil || len(files) != 2 {
+		t.Fatal("one local file per session", files, err)
+	}
+	for _, f := range files {
+		raw, err := os.ReadFile(f)
+		if err != nil || strings.Contains(string(raw), "window-") || strings.Contains(string(raw), "not stored") || strings.Contains(string(raw), "Initial badge") {
+			t.Fatal("private input in session state", err)
+		}
+	}
+	set("badge", "Updated badge", "--supersede", current, "--reason", "new badge")
+	m.ok("", "mark", "archive", other, "--author", "codex", "--reason", "unused")
+	set("color", "New color", "--global")
+	m.new(memDoc(memConclusion, `claim: "Other project"`), "propose", "--for", "project:other")
+	for _, in := range []string{a, b} {
+		checkMemoryBrief(t, m.refresh(in), []string{"route project=global", "New color", "Updated badge"}, []string{"Initial badge", "Original route", "Never repeat this.", "Other project"})
+		if got := m.refresh(in); got != "" {
+			t.Fatal("repeated on resume", got)
+		}
+	}
+	m.new(memDoc(memConclusion, `topic: "another"`), "propose", "--for", "project:other")
+	m.new(memDoc(memNote), "record")
+	if got := m.refresh(a); got != "" {
+		t.Fatal("unrelated change repeated decisions", got)
+	}
+	m.new(memDoc(memConclusion, `topic: "shipping"`, `claim: "Release only"`, `workload: "release"`), "propose")
+	checkMemoryBrief(t, m.refresh(a), []string{"--workload release"}, []string{"Release only", "New color"})
+	m.ok("", "restore", other, "--author", "codex", "--reason", "needed again")
+	checkMemoryBrief(t, m.refresh(a), []string{"Original route"}, []string{"Updated badge"})
+	m.ok("", "mark", "archive", other, "--author", "codex", "--reason", "expired")
+	m.ok(a, "hook", "codex")
+	if got := m.refresh(a); got != "" {
+		t.Fatal("repeated after compaction", got)
+	}
+	checkMemoryBrief(t, m.refresh(`{"session_id":"unknown"}`), []string{"Updated badge", "Never repeat this.", "New color"}, []string{"Other project"})
+	dir := filepath.Join(m.home, "other")
+	m.repo(dir, "https://github.com/alice/other.git")
+	m.ok("", "project", "link", "other", dir)
+	m.dir = dir
+	checkMemoryBrief(t, m.refresh(a), []string{"Replace all", "Other project", "New color"}, []string{"Updated badge", "Never repeat this."})
+	if got := m.refresh("not JSON") + m.refresh("{}"); got != "" {
+		t.Fatal("invalid hook input", got)
+	}
+}
+
 // Collect exactly what a caller sees, following the advertised tokens. A
 // duplicate or missing claim fails even if the counts happen to match.
 func TestMemoryBriefPages(t *testing.T) {
@@ -1975,6 +2053,8 @@ func TestMemoryBriefPages(t *testing.T) {
 	}
 	const project = "project: \"inference\"\n"
 	const kind = "workload: \"release\"\n"
+	const session = `{"session_id":"oversized"}`
+	m.ok(session, "hook", "codex")
 	for i := range 120 {
 		put(4*i, fmt.Sprintf("global-%d", i), "")
 		put(4*i+1, fmt.Sprintf("local-%d", i), project)
@@ -1985,6 +2065,9 @@ func TestMemoryBriefPages(t *testing.T) {
 	put(503, "different", "project: \"another\"\n")
 	put(504, "local-machine", "machine: \"mac-1\"\n")
 	put(505, "foreign-release", project+kind+"machine: \"gpu-a\"\n")
+	if page := m.refresh(session); !strings.HasPrefix(page, "Replace all") || len(page) > 10000 || !strings.HasSuffix(page, m.ok("", "brief")) {
+		t.Fatal("large change needs the bounded brief and its continuation", len(page))
+	}
 	// Both scopes share one workload lookup. The command reads both.
 	for _, args := range [][]string{{"brief"}, {"brief", "--for", "project:inference"}} {
 		if out := m.ok("", args...); strings.Count(out, "--workload release") != 1 || !strings.Contains(out, "release 121") {
@@ -2109,7 +2192,7 @@ func TestMemoryHook(t *testing.T) {
 	}
 	// Any other word, or none, prints nothing an agent would read.
 	for _, words := range [][]string{nil, {"stop"}, {"start", "prompt"}, {"prompt", "--status"}} {
-		if out, errs := hook(words...); out != "" || errs != "om: usage: om memory hook start|codex|claude-1..4|prompt|antigravity\n" {
+		if out, errs := hook(words...); out != "" || errs != "om: usage: om memory hook start|codex|claude-1..4|refresh|prompt|antigravity\n" {
 			t.Errorf("hook %q printed %q, %q", words, out, errs)
 		}
 	}
@@ -2299,7 +2382,7 @@ const memUsage = `usage: om memory brief [--for TARGET] [--skills | [--workload 
        om memory import FILE [PROJECT...] [--preview] [--pick FILE]
        om memory view                                     for a person, in a terminal
        om memory setup [--remove | --status]              for a person
-       om memory hook start|codex|claude-1..4|prompt|antigravity            run by an agent's hooks
+       om memory hook start|codex|claude-1..4|refresh|prompt|antigravity            run by an agent's hooks
 `
 
 // A write takes its document from the file --file names, so its command is plain words,

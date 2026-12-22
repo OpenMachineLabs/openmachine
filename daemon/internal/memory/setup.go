@@ -92,19 +92,22 @@ var hookEvents = [][2]string{{"SessionStart", "start"}, {"UserPromptSubmit", "pr
 // never fails, so an om without hook cannot refuse a message.
 func hookCommand(om, word string) string { return om + " memory hook " + word + " || true" }
 
-// Codex and Claude Code retain startup context on resume. Inject only
-// when context starts fresh. The setup line holds the lookup instructions.
+// Codex and Claude Code retain startup context on resume. Seed the
+// folder brief on a fresh context and check for changes on submission.
 func (f kept) hookGroup(event string) []byte {
 	words := []string{event}
 	matcher, limit := "", ""
 	if f.kind == codexHooks || f.kind == settings {
 		if event == "prompt" {
-			return nil // remove earlier per-message reminders
+			words = []string{"refresh"}
+		} else {
+			matcher = `"matcher":"^(startup|clear|compact)$",`
+			words = claudeStart
+			if f.kind == codexHooks {
+				words = []string{"codex"}
+			}
 		}
-		matcher = `"matcher":"^(startup|clear|compact)$",`
-		words = claudeStart
 		if f.kind == codexHooks {
-			words = []string{"codex"}
 			limit = `,"additionalContextLimit":0`
 		}
 	}
@@ -696,7 +699,7 @@ func withoutMemoryHooks(element json.RawMessage) json.RawMessage {
 			if json.Unmarshal(raw, &h) != nil || h.Type != "" && h.Type != "command" {
 				return false
 			}
-			return omHook(h.Command, "start") || omHook(h.Command, "prompt") || omHook(h.Command, "codex") ||
+			return omHook(h.Command, "start") || omHook(h.Command, "prompt") || omHook(h.Command, "codex") || omHook(h.Command, "refresh") ||
 				slices.ContainsFunc(claudeStart, func(name string) bool { return omHook(h.Command, name) })
 		})
 		empty = n > 0 && len(hooks) == 0

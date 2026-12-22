@@ -284,10 +284,14 @@ func reason(err error) string { return strings.TrimSuffix(cause(err).Error(), ".
 // changes its time, and a new project the store's. A folder whose time is within a second of
 // now may change again within the same tick of its clock, so its stamp matches no other.
 func stamp(root string) string {
+	return folderStamp(root, "records", "knowledge", "events")
+}
+
+func folderStamp(root string, folders ...string) string {
 	dirs := []string{root}
 	domains, _ := os.ReadDir(root)
 	for _, domain := range domains {
-		for _, folder := range []string{"records", "knowledge", "events"} {
+		for _, folder := range folders {
 			dirs = append(dirs, filepath.Join(root, domain.Name(), folder))
 		}
 	}

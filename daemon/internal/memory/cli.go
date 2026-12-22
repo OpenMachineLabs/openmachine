@@ -35,7 +35,7 @@ const usage = `usage: om memory brief [--for TARGET] [--skills | [--workload NAM
        om memory import FILE [PROJECT...] [--preview] [--pick FILE]
        om memory view                                     for a person, in a terminal
        om memory setup [--remove | --status]              for a person
-       om memory hook start|codex|claude-1..4|prompt|antigravity            run by an agent's hooks`
+       om memory hook start|codex|claude-1..4|refresh|prompt|antigravity            run by an agent's hooks`
 
 // promptLine is what hook prompt prints, around om's name: an agent's program adds it to
 // each message.
@@ -86,7 +86,7 @@ func Main(self, home, dir, tool, version string, args []string, stdin io.Reader,
 	// and on each message, and by no agent: start prints what brief prints here, prompt one
 	// line reading no file, and antigravity reads the workspace from stdin JSON and wraps brief
 	// in Antigravity's injectSteps JSON. It never fails its caller, which would refuse a message.
-	native := len(args) == 2 && args[0] == "hook" && (args[1] == "codex" || slices.Contains(claudeStart, args[1]))
+	native := len(args) == 2 && args[0] == "hook" && (args[1] == "codex" || args[1] == "refresh" || slices.Contains(claudeStart, args[1]))
 	if !native && len(args) > 0 && args[0] == "hook" {
 		switch {
 		case slices.Equal(args[1:], []string{"start"}):
@@ -122,7 +122,7 @@ func Main(self, home, dir, tool, version string, args []string, stdin io.Reader,
 				fmt.Fprintf(stdout, "{\"injectSteps\":[{\"systemMessage\":{\"systemMessage\":%s}}]}\n", quote(out.String()))
 			}
 		default:
-			fmt.Fprintln(stderr, "om: usage: om memory hook start|codex|claude-1..4|prompt|antigravity")
+			fmt.Fprintln(stderr, "om: usage: om memory hook start|codex|claude-1..4|refresh|prompt|antigravity")
 		}
 		return 0
 	}

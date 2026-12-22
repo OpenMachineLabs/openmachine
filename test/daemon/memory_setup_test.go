@@ -98,7 +98,20 @@ priority = 200
         ]
       }
     ]`
-	nativeTail = hookTail + "\n  }"
+	nativeTail = hookTail + `,
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "` + memWord + ` memory hook refresh || true",
+            "timeout": 10`
+	refreshTail = `
+          }
+        ]
+      }
+    ]
+  }`
 	promptTail = hookTail + `,
     "UserPromptSubmit": [
       {
@@ -124,7 +137,8 @@ priority = 200
             "command": "` + memWord + ` memory hook codex || true",
             "timeout": 10,
             "additionalContextLimit": 0
-          }` + nativeTail + "\n}\n"
+          }` + nativeTail + `,
+            "additionalContextLimit": 0` + refreshTail + "\n}\n"
 	memHooks = nativeHead + `          {
             "type": "command",
             "command": "` + memWord + ` memory hook claude-1 || true",
@@ -144,7 +158,7 @@ priority = 200
             "type": "command",
             "command": "` + memWord + ` memory hook claude-4 || true",
             "timeout": 10
-          }` + nativeTail
+          }` + nativeTail + refreshTail
 	memMade = "{\n  \"permissions\": {\n    \"allow\": [\n      " + memAllow + "\n    ],\n    \"ask\": [\n      " + memAsk + "\n    ]\n  },\n  \"sandbox\": {\n    \"filesystem\": {\n      \"allowWrite\": [\n        " + memWrite + "\n      ]\n    }\n  },\n  " + memHooks + "\n}\n"
 
 	memKiro = `{
@@ -745,17 +759,18 @@ func memHook(want string) string {
 	return want
 }
 
-// Codex gains one startup group in the previous slot and loses om's old
+// Codex gains one startup group in the previous slot and updates the
 // prompt group. Every other group, key and value stays in order.
 func TestMemorySetupHooks(t *testing.T) {
 	t.Parallel()
 	const (
-		start  = `{"matcher":"^(startup|clear|compact)$","hooks":[{"type":"command","command":"` + memWord + ` memory hook codex || true","timeout":10,"additionalContextLimit":0}]}`
-		prompt = `{"hooks":[{"type":"command","command":"` + memWord + ` memory hook prompt || true","timeout":10}]}`
-		lint   = `"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"lint"}]}]`
-		before = `{"hooks":[{"type":"command","command":"echo before"}]}`
-		after  = `{"matcher":"startup","hooks":[{"type":"command","command":"echo after","timeout":3}]}`
-		each   = `{"hooks":[{"type":"command","command":"echo each"}]}`
+		start   = `{"matcher":"^(startup|clear|compact)$","hooks":[{"type":"command","command":"` + memWord + ` memory hook codex || true","timeout":10,"additionalContextLimit":0}]}`
+		refresh = `{"hooks":[{"type":"command","command":"` + memWord + ` memory hook refresh || true","timeout":10,"additionalContextLimit":0}]}`
+		prompt  = `{"hooks":[{"type":"command","command":"` + memWord + ` memory hook prompt || true","timeout":10}]}`
+		lint    = `"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"lint"}]}]`
+		before  = `{"hooks":[{"type":"command","command":"echo before"}]}`
+		after   = `{"matcher":"startup","hooks":[{"type":"command","command":"echo after","timeout":3}]}`
+		each    = `{"hooks":[{"type":"command","command":"echo each"}]}`
 		// Strip the old startup command even beside a custom handler. Keep
 		// the other handlers, non-om commands and differently written words.
 		mixed  = `{"hooks":[{"type":"command","command":"/x/bin/om memory hook start || true","timeout":10},{"type":"command","command":"date"}]},`
@@ -776,14 +791,14 @@ func TestMemorySetupHooks(t *testing.T) {
 		// its own timeout and matcher, is replaced where it is, and a second one of om's goes.
 		{`{"description":"mine","hooks":{` + lint + `,"SessionStart":[` + before + `,{"matcher":"startup","hooks":[{"type":"command","command":"/y/bin/om memory hook start || true","timeout":5}]},` + after +
 			`,{"hooks":[{"type":"command","command":"'/a b/om' memory hook start || true","timeout":10}]}],"UserPromptSubmit":[` + each + `,` + prompt + `]},"model":"x"}`,
-			`{"description":"mine","hooks":{` + lint + `,"SessionStart":[` + before + `,` + start + `,` + after + `],"UserPromptSubmit":[` + each + `]},"model":"x"}`,
+			`{"description":"mine","hooks":{` + lint + `,"SessionStart":[` + before + `,` + start + `,` + after + `],"UserPromptSubmit":[` + each + `,` + refresh + `]},"model":"x"}`,
 			`{"description":"mine","hooks":{` + lint + `,"SessionStart":[` + before + `,` + after + `],"UserPromptSubmit":[` + each + `]},"model":"x"}`},
 		// What only looks like om's group is the person's.
-		{`{"hooks":{"SessionStart":[` + mixed + theirs + `]}}`, `{"hooks":{"SessionStart":[` + kept + theirs + `,` + start + `]}}`, `{"hooks":{"SessionStart":[` + kept + theirs + `]}}`},
+		{`{"hooks":{"SessionStart":[` + mixed + theirs + `]}}`, `{"hooks":{"SessionStart":[` + kept + theirs + `,` + start + `],"UserPromptSubmit":[` + refresh + `]}}`, `{"hooks":{"SessionStart":[` + kept + theirs + `]}}`},
 		// om's group for the other event, of an om found on PATH, is om's: --remove drops each list
 		// and object it leaves empty, and a list the person left empty stays.
-		{`{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"om memory hook prompt || true"}]}]}}`, `{"hooks":{"SessionStart":[` + start + `]}}`, `{}`},
-		{`{"hooks":{"Stop":[]}}`, `{"hooks":{"Stop":[],"SessionStart":[` + start + `]}}`, `{"hooks":{"Stop":[]}}`},
+		{`{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"om memory hook prompt || true"}]}]}}`, `{"hooks":{"SessionStart":[` + start + `],"UserPromptSubmit":[` + refresh + `]}}`, `{}`},
+		{`{"hooks":{"Stop":[]}}`, `{"hooks":{"Stop":[],"SessionStart":[` + start + `],"UserPromptSubmit":[` + refresh + `]}}`, `{"hooks":{"Stop":[]}}`},
 	} {
 		// Each is written as setup indents it. On Windows setup leaves another om's hooks as they are, and --remove takes them out.
 		m := memSetup(t, "Codex")
