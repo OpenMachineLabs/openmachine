@@ -120,11 +120,12 @@ func TestSkillsBriefRoom(t *testing.T) {
 		memPut(t, g.m.store, "app", "knowledge", fmt.Sprintf("K-20261201T000000.%06dZ-00000000", i),
 			fmt.Sprintf("created: \"2026-12-01T00:00:00Z\"\nproject: \"app\"\ntopic: \"t-%02d\"\nbasis: \"user_stated\"\nclaim: \"Use tabs for indentation and preserve the alignment of continuation lines.\"\n", i))
 	}
-	before, _, _ := strings.Cut(g.m.ok("", "brief", "--for", "project:app"), " basis=user_stated topic=NAME)\n")
+	base := g.m.ok("", "brief", "--for", "project:app")
+	before, _, _ := strings.Cut(base, memFound)
 	check := func(want string) {
 		t.Helper()
 		out := g.m.ok("", "brief", "--for", "project:app")
-		if len(out) > 8192 || !strings.HasPrefix(out, before+" basis=user_stated topic=NAME)\n") || !strings.Contains(out, want+"\n") {
+		if len(out) > 8192 || !strings.HasPrefix(out, before+memFound) || lastToken(t, base) != lastToken(t, out) || !strings.Contains(out, want+"\n") {
 			t.Fatalf("decisions changed or missing %q in %d bytes", want, len(out))
 		}
 	}

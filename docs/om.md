@@ -441,15 +441,26 @@ while `om memory sync` is on ([Sync](#sync)).
   `group --undo CHANGE` reverses one. Keep `no-project` out of groups.
 - Each section has up to 8 KiB. When the project and general sections
   together would pass 9,500 bytes at startup, past which Claude Code and
-  Codex cut a hook's output, each has at least half and takes what the
-  other leaves. The project section includes its
-  decisions and findings, then conclusions from its groups as reference.
+  Codex cut a hook's output, each gets half of the space after any
+  continuation command and takes what the other leaves. The project
+  section includes its decisions and findings, then conclusions from its
+  groups as reference.
   The general section includes preferences and applicable machine facts.
   It counts unassigned items without listing their text. An explicit
   project switch prints just that project section.
-- Current, undisputed `user_stated` conclusions come first. Workload-specific
-  decisions are counted by kind and overflow decisions listed by topic with
-  lookup commands. As space allows, the brief also points to pending
+- Current, undisputed `user_stated` decisions come first. When they do
+  not fit, the brief ends with the count of remaining entries and one
+  `--more` command. Run it in the same folder and follow each next command
+  until `End of decisions.` Each page fits in 8 KiB. If a scope itself is
+  too long to show, read the linked decision with `get`. A change to the remaining
+  list invalidates the continuation. Restart the brief in that case.
+- The brief names each kind of work. For example, run
+  `om memory brief --workload release` for the release decisions that
+  apply globally and in the selected project. On a project switch use
+  `om memory brief --for project:KEY --workload release`. For global
+  decisions alone use `--for none` with `--workload`. These reads
+  follow the same page limits and exclude other projects in the group.
+- As space allows, the brief also points to pending
   conclusions, runs and GPU hours, recent notes and reusable workloads.
   For full [skill suggestions](#skills), use
   `om memory brief --for project:KEY --skills`. Temporary folders have none.
@@ -576,8 +587,10 @@ Where an agent's program can inject a hook's output into the model's context,
 command. At the start of a session, and after a resume, a clear or a
 compaction, plain-output hooks run `<om> memory hook start || true`, which
 prints the folder brief. With each message they run
-`<om> memory hook prompt || true`. It reminds the agent to select the
-project and check both conclusions and records before making a decision.
+`<om> memory hook prompt || true`. It reminds the agent to finish an
+incomplete brief once, select the project and check conclusions and
+records before making a decision. The agent runs follow-up commands.
+The hook cannot confirm that the agent followed the instructions.
 The agent chooses the search term and checks whether the result applies.
 Neither hook reads the prompt or transcript. `om memory hook` always exits 0, so it never stops a
 message. The other agents have the line alone.

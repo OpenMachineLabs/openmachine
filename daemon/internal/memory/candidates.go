@@ -23,7 +23,7 @@ const (
 	DraftLines     = 500                 // and past which it is refused
 
 	briefCandidates = 3 // the candidates brief lists
-	briefWorkloads  = 8 // the workloads, or the topics, that brief names in a line
+	briefWorkloads  = 8 // the workloads that brief names in a line
 )
 
 // A Grown is what om skills holds that candidates are counted against: the skills installed,
@@ -278,8 +278,7 @@ func (c *command) briefed() (here []Candidate, skills []Skill, draft string) {
 
 // skillHint gives all candidates one instruction. If even their names do not fit,
 // brief --skills prints the details without competing with the person's decisions.
-func (c *command) skillHint(room int) string {
-	here, _, draft := c.briefed()
+func (c *command) skillHint(room int, here []Candidate, draft string) string {
 	if draft != "" {
 		return "Pending skill draft " + draft + ". If relevant and the user is here, read " + c.self + " memory guide skill and ask once."
 	}

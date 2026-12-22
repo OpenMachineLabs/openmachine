@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -19,7 +20,7 @@ const startBytes = 9500
 
 // Startup reads the store once. An explicit target switches projects without
 // repeating the common instructions already in the conversation.
-func (c *command) brief(skillsOnly bool, selector string) error {
+func (c *command) brief(skillsOnly bool, selector, more, workload string) error {
 	c.load(nil, c.stderr)
 	defer c.updates()
 	start := selector == ""
@@ -43,8 +44,19 @@ func (c *command) brief(skillsOnly bool, selector string) error {
 		c.grownLines(c.stdout)
 		return nil
 	}
+	command := c.self + " memory brief"
+	if !start {
+		command += " --for " + word(selector)
+	}
+	var general, scoped brief
+	if start || workload != "" {
+		general = c.collectBrief(nil)
+		if workload == "" {
+			general.workloads = c.workloads()
+		}
+	}
 	hint := ""
-	var project func(room int) string
+	var project func(room int) section
 	switch b.Key {
 	case "":
 		if start {
@@ -64,6 +76,11 @@ func (c *command) brief(skillsOnly bool, selector string) error {
 	default:
 		c.project = b.Key
 		header, members := c.briefGroups(b.Key)
+		scoped = c.collectBrief(members)
+		if workload == "" {
+			scoped.workloads = c.workloads()
+			scoped.candidates, _, scoped.draft = c.briefed()
+		}
 		first := "om memory: project " + b.Key + header + "."
 		if b.Revision != "" {
 			target := "the same --for target"
@@ -72,50 +89,130 @@ func (c *command) brief(skillsOnly bool, selector string) error {
 			}
 			first += "\nFor writes use project: " + quote(b.Key) + " and " + target + " with --binding " + b.Revision
 		}
-		project = func(room int) string {
+		project = func(room int) section {
 			c.project = b.Key
-			return c.briefText(first, members, room)
-		}
-		if !start {
-			fmt.Fprint(c.stdout, project(briefBytes))
+			return c.briefText(first, members, room, scoped)
 		}
 	}
-	if !start {
-		if hint != "" {
-			fmt.Fprintln(c.stdout, hint)
+	if workload != "" {
+		var rows []string
+		for _, scope := range []*brief{&general, &scoped} {
+			for _, d := range scope.kinds[workload] {
+				rows = append(rows, decision(d, c.self))
+			}
 		}
-		return nil
+		return c.page(command+" --workload "+workload, more, rows)
+	}
+	if !start {
+		if project == nil {
+			if more != "" {
+				return errUsage
+			}
+			fmt.Fprintln(c.stdout, hint)
+			return nil
+		}
+		return c.pages(command, more, func(space int) section { return project(briefBytes - space) })
 	}
 	first := "om memory: common context, this computer " + cmp.Or(c.names.self, "unknown") + "."
 	if hint != "" {
 		first += "\n" + hint
 	}
-	common := func(room int) string {
+	common := func(room int) section {
 		c.project = ""
-		return c.briefText(first, nil, room)
+		return c.briefText(first, nil, room, general)
 	}
-	if project == nil {
-		fmt.Fprint(c.stdout, common(briefBytes))
-		return nil
-	}
-	scoped, general := project(briefBytes), common(briefBytes)
-	if len(scoped)+len(general) > startBytes {
-		// Each scope is sure of half and takes what the other leaves. A brief keeps room for
-		// lines it may not need, so a second try with little more room can list less.
-		scoped = project(startBytes / 2)
-		general = common(min(briefBytes, startBytes-len(scoped)))
-		if again := project(min(briefBytes, startBytes-len(general))); len(again) > len(scoped) {
-			scoped = again
+	return c.pages(command, more, func(space int) section {
+		if project == nil {
+			return common(briefBytes - space)
+		}
+		limit := startBytes - space
+		local, shared := project(briefBytes), common(briefBytes)
+		if len(local.text)+len(shared.text) > limit {
+			// Each scope gets half plus what the other leaves.
+			local = project(limit / 2)
+			shared = common(min(briefBytes, limit-len(local.text)))
+			if again := project(min(briefBytes, limit-len(shared.text))); len(again.text) > len(local.text) {
+				local = again
+			}
+		}
+		c.project = ""
+		return section{local.text + shared.text, append(local.rest, shared.rest...)}
+	})
+}
+
+type section struct {
+	text string
+	rest []string
+}
+
+// Leave the first line (project selection) intact and give both scopes one
+// continuation. Only reflow a brief that actually overflows.
+func (c *command) pages(command, token string, render func(int) section) error {
+	if token == "" {
+		if first := render(0); len(first.rest) == 0 {
+			fmt.Fprint(c.stdout, first.text)
+			return nil
 		}
 	}
-	c.project = ""
-	fmt.Fprint(c.stdout, scoped, general)
+	space := len(continuation(command, len(c.docs), len(c.docs), "00000000"))
+	if space >= briefBytes/2 || control(command) {
+		return fmt.Errorf("cannot fit a continuation command; use a short path to om and select the project by key")
+	}
+	first := render(space)
+	if token != "" {
+		return c.page(command, token, first.rest)
+	}
+	fmt.Fprint(c.stdout, first.text)
+	if len(first.rest) != 0 {
+		fmt.Fprint(c.stdout, continuation(command, len(first.rest), 0, pageStamp(command, first.rest, 0)))
+	}
 	return nil
 }
 
-func (c *command) briefText(first string, members []string, room int) string {
+func pageStamp(command string, rows []string, pos int) string {
+	return hash8(command + "\n" + strconv.Itoa(pos) + "\n" + strings.Join(rows, "\n"))
+}
+
+func continuation(command string, left, pos int, stamp string) string {
+	return fmt.Sprintf("INCOMPLETE BRIEF. You still need %d entries from the person's preferences. Before other work, run the command below. Follow these decisions and continue until End of decisions.\n%s --more %d-%s\n", left, command, pos, stamp)
+}
+
+// The same command reselects the current scope on each read. Reject a
+// position if the ordered rows have changed. No session state is stored.
+func (c *command) page(command, token string, rows []string) error {
+	pos := 0
+	if token != "" {
+		n, check, _ := strings.Cut(token, "-")
+		var err error
+		pos, err = strconv.Atoi(n)
+		if err != nil || pos < 0 || pos >= len(rows) || check != pageStamp(command, rows, pos) {
+			return fmt.Errorf("invalid or stale continuation; restart with %s", command)
+		}
+	}
+	const end = "End of decisions.\n"
+	space := len(continuation(command, len(rows), len(rows), "00000000"))
+	page := brief{left: briefBytes - space}
+	var text strings.Builder
+	text.WriteString(page.whole("The person's decisions and preferences; follow them:"))
+	for i, row := range rows[pos:] {
+		if line := page.whole(row); line != "" {
+			text.WriteString(line)
+			continue
+		}
+		if i == 0 || control(command) {
+			return fmt.Errorf("cannot fit a continuation command; use a short path to om and select the project by key")
+		}
+		text.WriteString(continuation(command, len(rows)-pos-i, pos+i, pageStamp(command, rows, pos+i)))
+		fmt.Fprint(c.stdout, text.String())
+		return nil
+	}
+	fmt.Fprint(c.stdout, text.String(), end)
+	return nil
+}
+
+func (c *command) briefText(first string, members []string, room int, b brief) section {
 	arg := " project="
-	b := c.collectBrief(members, room)
+	b.left = room
 	last, skillRoom := "", 0
 	if c.project == "" {
 		last = b.whole("Save each outcome separately with " + c.self + " memory record --for TARGET --file FILE. Omit private details. Use this format:\n---\nkind: \"task\"\nauthor: " + quote(c.tool) + "\ntitle: \"Summary\"\n---\nOutcome\nFor decisions, GPU runs or project changes see " + c.self + " memory guide.")
@@ -139,10 +236,10 @@ func (c *command) briefText(first string, members []string, room int) string {
 	if len(b.found) > 0 {
 		room = b.reserve(len(counted(b.total)) + 1)
 	}
-	follow := b.preferences(c.self, arg)
+	follow, remaining := b.preferences(c.self, c.project)
 	b.left += skillRoom
 	if skillRoom > 0 {
-		last = b.whole(c.skillHint(b.left)) + last
+		last = b.whole(c.skillHint(b.left, b.candidates, b.draft)) + last
 	}
 	b.left += headRoom
 	if headRoom > 0 && headRoom < len(findings)+1 {
@@ -160,7 +257,7 @@ func (c *command) briefText(first string, members []string, room int) string {
 	if data == "" && after == "" {
 		head = ""
 	}
-	return first + follow + head + data + after + last
+	return section{first + follow + head + data + after + last, remaining}
 }
 
 // briefGroups names a project's groups in the heading and collects the other
@@ -196,16 +293,20 @@ func (c *command) briefGroups(p string) (header string, members []string) {
 // A brief keeps decisions apart from data. Its byte limit includes the
 // commands for retrieving what did not fit.
 type brief struct {
+	// Layout may run several times. Gather the same suggestions once.
+	workloads, draft                           string
+	candidates                                 []Candidate
 	decided, found, notes                      []*doc
-	kinds, others                              map[string]int
+	kinds                                      map[string][]*doc
+	others                                     map[string]int
 	waiting, unplaced, runs, compared, dropped int
 	gpuHours                                   float64
 	total, left                                int
 }
 
 // collectBrief ranks a conclusion once, even when the store spans many projects.
-func (c *command) collectBrief(members []string, room int) brief {
-	b := brief{kinds: map[string]int{}, others: map[string]int{}, left: room}
+func (c *command) collectBrief(members []string) brief {
+	b := brief{kinds: map[string][]*doc{}, others: map[string]int{}}
 	var knowledge []*doc
 	const (
 		here = iota
@@ -227,6 +328,11 @@ func (c *command) collectBrief(members []string, room int) brief {
 			b.unplaced++
 		case d.folder == "knowledge":
 			switch {
+			case c.holds(d) && host != "" && (c.names.self == "" || readMachine(host) != self):
+				if live(d) {
+					b.others[readMachine(host)]++
+				}
+				continue
 			case project != "" && c.holds(d):
 				tier[d] = here
 			case project != "" && slices.ContainsFunc(members, func(q string) bool { return strings.EqualFold(q, project) }):
@@ -235,13 +341,8 @@ func (c *command) collectBrief(members []string, room int) brief {
 				continue
 			case host == "":
 				tier[d] = global
-			case c.names.self != "" && readMachine(host) == self:
-				tier[d] = machine
 			default:
-				if live(d) {
-					b.others[readMachine(host)]++
-				}
-				continue
+				tier[d] = machine
 			}
 			knowledge = append(knowledge, d)
 		case d.folder != "records" || d.str("kind") == "task" || !c.holds(d):
@@ -264,13 +365,14 @@ func (c *command) collectBrief(members []string, room int) brief {
 	slices.SortFunc(knowledge, func(a, b *doc) int { return cmp.Or(cmp.Compare(tier[a], tier[b]), newest(a, b)) })
 	slices.SortFunc(b.notes, newest)
 	// Only current user decisions here are instructions. A group's other
-	// projects are context. Workload-specific decisions are found by query.
+	// projects are context. Workload-specific decisions are read on demand.
 	for _, d := range knowledge {
 		switch {
 		case d.standing != "current" || d.str("basis") != "user_stated" || tier[d] == group:
 			b.found = append(b.found, d)
 		case workloadName.MatchString(d.str("workload")):
-			b.kinds[d.str("workload")]++
+			w := d.str("workload")
+			b.kinds[w] = append(b.kinds[w], d)
 		default:
 			b.decided = append(b.decided, d)
 		}
@@ -311,6 +413,24 @@ func (b *brief) whole(line string) string {
 	return b.fit(line)
 }
 
+func decision(d *doc, self string) string {
+	text := "- " + d.str("topic")
+	if self != "" {
+		text += " project=" + cmp.Or(d.str("project"), "global")
+	}
+	for _, k := range []string{"machine", "gpu", "task", "workload"} {
+		if v := d.str(k); v != "" && !(k == "gpu" && v == "none") {
+			text += " " + k + "=" + v
+		}
+	}
+	// A scope (such as task) can be longer than a page. Never print
+	// the claim without the condition that limits it.
+	if self != "" && len(text) > briefBytes/2 {
+		return "Read this decision and its full scope with " + self + " memory get " + d.id
+	}
+	return text + ": " + d.str("claim")
+}
+
 // A long conclusion never prevents a later, shorter one from being listed.
 func (b *brief) listed(docs []*doc, decisions bool) (string, []*doc) {
 	var lines strings.Builder
@@ -319,14 +439,7 @@ func (b *brief) listed(docs []*doc, decisions bool) (string, []*doc) {
 		if b.left > 0 {
 			var text string
 			if decisions {
-				// The heading and selected scope already supply status and project.
-				text = "- " + d.str("topic")
-				for _, k := range []string{"machine", "gpu", "task", "workload"} {
-					if v := d.str(k); v != "" && !(k == "gpu" && v == "none") {
-						text += " " + k + "=" + v
-					}
-				}
-				text += ": " + d.str("claim")
+				text = decision(d, "")
 			} else {
 				text = line(d)
 			}
@@ -340,49 +453,44 @@ func (b *brief) listed(docs []*doc, decisions bool) (string, []*doc) {
 	return lines.String(), rest
 }
 
-func (b *brief) preferences(self, arg string) string {
+func (b *brief) preferences(self, project string) (string, []string) {
 	const decisions = "The person's decisions and preferences; follow them:\n"
-	// some is at most eight names, then how many more.
-	some := func(each []string) string {
-		if len(each) > briefWorkloads {
-			each = append(each[:briefWorkloads], fmt.Sprintf("and %d more", len(each)-briefWorkloads))
-		}
-		return strings.Join(each, ", ")
-	}
 	held := b.left
 	b.left -= len(decisions)
-	unlisted := ""
-	if len(b.kinds) > 0 && b.left > 0 {
+	var requests strings.Builder
+	var remaining []string
+	// Name every kind, but fetch its decisions only for that work.
+	for kinds := range slices.Chunk(slices.Sorted(maps.Keys(b.kinds)), briefWorkloads) {
 		var each []string
-		for _, w := range slices.Sorted(maps.Keys(b.kinds)) {
-			each = append(each, fmt.Sprintf("%s %d", w, b.kinds[w]))
+		for _, w := range kinds {
+			each = append(each, fmt.Sprintf("%s %d", w, len(b.kinds[w])))
 		}
-		unlisted = b.whole(fmt.Sprintf("for one kind of work: %s (before a task of that kind: %s memory query knowledge%s basis=user_stated workload=NAME)", some(each), self, arg))
-	}
-	// A decision that does not fit is named by its topic, never counted with the data. The
-	// room kept is that of the longest such line, which names the longest topics.
-	named := func(ds []*doc) string {
-		var each []string
-		seen := map[string]bool{}
-		for _, d := range ds {
-			if topic := d.str("topic"); !seen[topic] {
-				seen[topic] = true
-				each = append(each, topic)
-			}
+		cmd := self + " memory brief"
+		if project != "" {
+			cmd += " --for project:" + word(project)
+		} else {
+			cmd += " --for none"
 		}
-		return fmt.Sprintf("Other decisions: %s (%s memory query knowledge%s basis=user_stated topic=NAME)", some(each), self, arg)
+		name := "NAME"
+		if len(kinds) == 1 {
+			name = kinds[0]
+		}
+		line := fmt.Sprintf("Before work of a listed kind (%s), read the person's decisions for it with %s --workload %s", strings.Join(each, ", "), cmd, name)
+		if l := b.whole(line); l != "" {
+			requests.WriteString(l)
+		} else {
+			remaining = append(remaining, line)
+		}
 	}
-	longest := slices.SortedFunc(slices.Values(b.decided), func(a, b *doc) int { return cmp.Compare(len(b.str("topic")), len(a.str("topic"))) })
-	spare := b.reserve(len(named(longest)) + 1)
 	follow, rest := b.listed(b.decided, true)
-	if b.left += spare; len(rest) > 0 {
-		unlisted += b.whole(named(rest))
+	for _, d := range rest {
+		remaining = append(remaining, decision(d, self))
 	}
-	if follow == "" && unlisted == "" {
+	if follow == "" && requests.Len() == 0 {
 		b.left = held
-		return ""
+		return "", remaining
 	}
-	return decisions + follow + unlisted
+	return decisions + follow + requests.String(), remaining
 }
 
 func (b *brief) details(c *command, arg string) string {
@@ -392,7 +500,7 @@ func (b *brief) details(c *command, arg string) string {
 		for _, machine := range slices.Sorted(maps.Keys(b.others)) {
 			each = append(each, fmt.Sprintf("%s %d", machine, b.others[machine]))
 		}
-		after += b.whole(fmt.Sprintf("facts about other machines: %s (%s memory query knowledge project= machine=NAME, when your task uses one)", strings.Join(each, ", "), c.self))
+		after += b.whole(fmt.Sprintf("facts about other machines: %s (%s memory query knowledge%s machine=NAME, when your task uses one)", strings.Join(each, ", "), c.self, arg))
 	}
 	if b.unplaced > 0 {
 		after += b.whole(fmt.Sprintf("%d conclusions and notes of no project, unlisted (%s memory query knowledge project=%s --text WORDS, or query records, when your task may rely on one)", b.unplaced, c.self, noProject))
@@ -400,8 +508,8 @@ func (b *brief) details(c *command, arg string) string {
 	if b.waiting > 0 {
 		after += b.whole(fmt.Sprintf("%d conclusions here wait for the person's yes (%s memory query knowledge%s standing=pending): ask about one only when your task relies on it.", b.waiting, c.self, arg))
 	}
-	if workloads := c.workloads(); workloads != "" {
-		after += b.whole("Reuse workload names: " + workloads)
+	if b.workloads != "" {
+		after += b.whole("Reuse workload names: " + b.workloads)
 	}
 	if b.runs > 0 {
 		used := ""

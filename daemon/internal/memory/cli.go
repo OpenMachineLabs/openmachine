@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-const usage = `usage: om memory brief [--for TARGET] [--skills]          this folder's memory or a selected project
+const usage = `usage: om memory brief [--for TARGET] [--skills | [--workload NAME] [--more TOKEN]]
        om memory project create|link|unlink NAME FOLDER   only on explicit request
        om memory guide [experiment|skill]                 how to keep what a task learned
        om memory record [--global | --for TARGET [--binding REV]] [--new-name NAME]... [--file FILE]
@@ -39,7 +39,7 @@ const usage = `usage: om memory brief [--for TARGET] [--skills]          this fo
 
 // promptLine is what hook prompt prints, around om's name: an agent's program adds it to
 // each message.
-const promptLine = "om memory: use the folder brief. For different work use %[1]s memory brief --for project:KEY, path:PATH or task:ID. " +
+const promptLine = "om memory: use the folder brief. Complete each incomplete brief once before working, even on self-contained tasks. Follow its --more commands for the person's decisions. For different work use %[1]s memory brief --for project:KEY, path:PATH or task:ID. " +
 	"After reading any relevant files and before deciding, run both commands separately from here using KEY from the selected project brief. " +
 	"%[1]s memory query knowledge project=KEY --text TERM and %[1]s memory query records project=KEY --text TERM. " +
 	"Use the same TERM for both, a component or error in the language of the notes (often English). If nothing fits, retry both with another term. Read relevant records with %[1]s memory get ID. Check that the conditions match. " +
@@ -175,6 +175,8 @@ func (c *command) run(args []string) error {
 	dispute, history, also := flags.Bool("dispute", false, ""), flags.Bool("history", false, ""), flags.Bool("also", false, "")
 	remove, status := flags.Bool("remove", false, ""), flags.Bool("status", false, "")
 	skills := flags.Bool("skills", false, "")
+	more := flags.String("more", "", "")
+	workload := flags.String("workload", "", "")
 	var o options
 	flags.String("domain", "", "") // an older om's, ignored
 	flags.BoolVar(&o.global, "global", false, "")
@@ -241,8 +243,11 @@ func (c *command) run(args []string) error {
 		return c.get(words[0])
 	case command == "view" && has(0, nil):
 		return c.view()
-	case command == "brief" && has(0, nil, "skills", "for"):
-		return c.brief(*skills, o.target)
+	case command == "brief" && has(0, nil, "skills", "for", "more", "workload"):
+		if given["skills"] && (given["more"] || given["workload"]) || given["more"] && *more == "" || given["workload"] && !workloadName.MatchString(*workload) {
+			return errUsage
+		}
+		return c.brief(*skills, o.target, *more, *workload)
 	case command == "project" && has(3, nil) && oneOf("create|link|unlink", words[0]):
 		return c.projectFolder(words[0], words[1], words[2])
 	case command == "guide" && has(0, nil):
