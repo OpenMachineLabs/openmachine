@@ -1924,6 +1924,18 @@ func TestMemoryNativeBrief(t *testing.T) {
 	}
 }
 
+func TestMemoryBriefRemoteName(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	before := nativeBrief(t, m)
+	// A hand-edited remote name cannot crowd out the local decisions.
+	memPut(t, m.store, "global", "knowledge", "K-20260102T000000.000000Z-00000000",
+		fmt.Sprintf("created: %q\ntopic: %q\nclaim: %q\nbasis: %q\nmachine: %q\n", "2026-01-02T00:00:00Z", "remote", "Remote only.", "user_stated", strings.Repeat("x", 8200)))
+	if got := nativeBrief(t, m); got != before {
+		t.Fatal("a malformed remote name displaced the local decisions")
+	}
+}
+
 // Collect exactly what a caller sees, following the advertised tokens. A
 // duplicate or missing claim fails even if the counts happen to match.
 func TestMemoryBriefPages(t *testing.T) {

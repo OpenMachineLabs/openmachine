@@ -649,11 +649,15 @@ func TestMemorySetupSettings(t *testing.T) {
 	t.Parallel()
 	// memMade with its keys and values on lines of their own, and two values written otherwise.
 	escaped := strings.NewReplacer("\n", "", "  ", "", memWord+" memory brief *", strings.Replace(memWord, "/", `\/`, 1)+` memory brief \u002a`, "openmachine/scratch", `openmachine\/scratch`).Replace(memMade) + "\n"
+	// A person may remove or reorder individual Claude startup commands.
+	const partial = `{"hooks":[{"type":"command","command":"` + memWord + ` memory hook claude-3 || true"},{"type":"command","command":"` + memWord + ` memory hook claude-1 || true"}]}`
+	edited := strings.Replace(memMade, memHooks, `"hooks":{"SessionStart":[`+partial+`]}`, 1)
 	for _, c := range []struct{ first, on, off string }{
 		// A missing file is made, and --remove leaves it {}.
 		{"(no file)", memMade, "{}\n"},
 		// Upgrade the previous single startup handler in place.
 		{strings.Replace(memMade, memHooks, singleHooks, 1), memMade, "{}\n"},
+		{edited, memMade, "{}\n"},
 		// Any indentation becomes two spaces; the file ends in a line break only if it did. --remove
 		// drops what it leaves empty, a person's empty list on its way too.
 		{"{\"model\":\t\"opus\" , \"sandbox\" : {\"enabled\":true,\n\"filesystem\":{ }},\"permissions\":{\"allow\":[ ],\"ask\":[\"Bash(rm *)\"]}}",
@@ -692,6 +696,15 @@ func TestMemorySetupSettings(t *testing.T) {
 			t.Errorf("--remove made of %q\n%s\nwant\n%s", c.on, got, c.off)
 		}
 	}
+	m := memSetup(t, "Claude Code")
+	m.put(".claude/settings.json", edited)
+	m.all("off", nil, "--remove")
+	if got := m.get(".claude/settings.json"); got != "{}\n" {
+		t.Fatalf("left edited memory hooks installed: %s", got)
+	}
+	// Mixed groups belong to the person.
+	m.put(".claude/settings.json", `{"hooks":{"SessionStart":[`+strings.Replace(partial, "claude-1 || true", "custom", 1)+`]}}`)
+	m.unchanged("--remove")
 	// --remove of what holds neither value writes nothing, whatever its shape.
 	for _, settings := range []string{"(no file)", "{ \"model\" : \"opus\" }", "[]", "{\"permissions\":[],\"sandbox\":{\"filesystem\":null}}"} {
 		m := memSetup(t, "Claude Code")

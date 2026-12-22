@@ -674,26 +674,25 @@ func valued(value string, in bool) func([]json.RawMessage) ([]json.RawMessage, b
 	}
 }
 
-// Recognize previous single-handler groups and the complete Claude group.
-// Leave groups containing someone else's handlers alone.
+// A Claude group can be reordered or partly removed. Leave any group
+// containing a handler of the person's alone.
 func oms(element json.RawMessage) bool {
 	var group struct{ Hooks []struct{ Command string } }
-	if json.Unmarshal(element, &group) != nil {
+	if json.Unmarshal(element, &group) != nil || len(group.Hooks) == 0 {
 		return false
 	}
-	switch len(group.Hooks) {
-	case 1:
+	if len(group.Hooks) == 1 {
 		cmd := group.Hooks[0].Command
-		return omHook(cmd, "start") || omHook(cmd, "prompt") || omHook(cmd, "codex")
-	case len(claudeStart):
-		for i, h := range group.Hooks {
-			if !omHook(h.Command, claudeStart[i]) {
-				return false
-			}
+		if omHook(cmd, "start") || omHook(cmd, "prompt") || omHook(cmd, "codex") {
+			return true
 		}
-		return true
 	}
-	return false
+	for _, h := range group.Hooks {
+		if !slices.ContainsFunc(claudeStart, func(name string) bool { return omHook(h.Command, name) }) {
+			return false
+		}
+	}
+	return true
 }
 
 // omHook reports whether command is om memory hook for event, then || true, for any

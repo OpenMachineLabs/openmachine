@@ -363,8 +363,9 @@ func (c *command) collectBrief(members []string, workload string) brief {
 		case d.folder == "knowledge":
 			switch {
 			case c.holds(d) && host != "" && (c.names.self == "" || readMachine(host) != self):
-				if live(d) {
-					b.others[readMachine(host)]++
+				// Files edited outside om may contain unbounded names.
+				if name := readMachine(host); live(d) && machineName.MatchString(name) {
+					b.others[name]++
 				}
 				continue
 			case project != "" && c.holds(d):
