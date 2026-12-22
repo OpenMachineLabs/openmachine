@@ -1877,24 +1877,28 @@ func TestMemoryBriefShare(t *testing.T) {
 	}
 }
 
-// A project switch can return up to four whole blocks in one command.
+// A project switch can return up to three whole blocks in one command.
 // Each additional block starts with a fresh decisions heading.
 func checkScopedBlocks(t *testing.T, text string) {
 	t.Helper()
-	parts := strings.Split(text, memDecided)
-	if len(parts) > 5 || !utf8.ValidString(text) {
-		t.Fatal("invalid or oversized project brief")
+	if len(text) > 3*8192 || !utf8.ValidString(text) {
+		t.Fatal("invalid or oversized scoped brief")
 	}
-	if len(parts) > 1 {
-		parts[1] = parts[0] + parts[1]
-		parts = parts[1:]
-		for i := range parts {
-			parts[i] = memDecided + parts[i]
+	prefix, rest, found := strings.Cut(text, memDecided)
+	if !found {
+		if len(text) > 8192 {
+			t.Fatal("oversized single block")
 		}
+		return
 	}
-	for i, block := range parts {
-		if len(block) > 8192 {
-			t.Fatalf("bad block %d: %d bytes", i, len(block))
+	parts := strings.Split(rest, memDecided)
+	if len(parts) > 3 {
+		t.Fatal("too many blocks")
+	}
+	parts[0] = prefix + parts[0]
+	for i, part := range parts {
+		if len(part)+len(memDecided) > 8192 {
+			t.Fatalf("oversized block %d", i)
 		}
 	}
 }
@@ -1942,7 +1946,7 @@ func TestMemoryNativeBrief(t *testing.T) {
 			fmt.Sprintf("created: %q\ntopic: %q\nclaim: %q\nbasis: %q\n", "2026-01-01T00:00:00Z", fmt.Sprintf("rule-%d", i), strings.Repeat("光", 80), "user_stated"))
 	}
 	out := nativeBrief(t, m)
-	if strings.Contains(out, "--more") || strings.Count(out, "- rule-") != 100 || m.ok("", "hook", "claude-4") == "" {
+	if strings.Contains(out, "--more") || strings.Count(out, "- rule-") != 100 || !strings.HasPrefix(m.ok("", "hook", "claude-4"), "om memory 4/4\n") {
 		t.Fatal("the model should get all four blocks without a tool call")
 	}
 }
@@ -1989,6 +1993,7 @@ func TestMemoryBriefPages(t *testing.T) {
 		}
 	}
 	before := m.files()
+	checkMemoryBrief(t, m.ok("", "brief", "--for", "none"), []string{"--for none --workload NAME"}, []string{"Choose "})
 	checkMemoryBrief(t, m.ok("", "brief", "--workload", "release", "--for", "none"),
 		[]string{"release-global", "End of decisions."}, []string{"release-0", "foreign-release", "local-machine"})
 	checkMemoryBrief(t, m.ok("", "brief", "--workload", "mistyped"),
@@ -2000,6 +2005,7 @@ func TestMemoryBriefPages(t *testing.T) {
 		{nil, []string{"global-", "local-"}, "local-machine"},
 		{[]string{"--for", "project:inference"}, []string{"local-"}, ""},
 		{[]string{"--for", "project:inference", "--workload", "release"}, []string{"release-"}, "release-global"},
+		{[]string{"--workload", "release"}, []string{"release-"}, "release-global"},
 	} {
 		args := append([]string{"brief"}, tc.flags...)
 		const endOfBrief = "End of decisions.\n"

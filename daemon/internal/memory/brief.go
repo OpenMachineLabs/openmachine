@@ -69,6 +69,9 @@ func (c *command) brief(skillsOnly bool, selector, more, workload string) error 
 	case noProject:
 		if !start {
 			hint = "om memory: no project selected. Use --for none for unassigned work."
+			if len(general.kinds) > 0 {
+				hint += "\nFor a listed kind of work, read global decisions with " + command + " --workload NAME"
+			}
 		}
 	default:
 		c.project = b.Key
@@ -135,7 +138,7 @@ func (c *command) brief(skillsOnly bool, selector, more, workload string) error 
 		c.project = ""
 		return c.briefText(first, nil, room, general)
 	}
-	return c.pages(command, more, c.args[0] == "hook", func(space int) section {
+	return c.pages(command, more, false, func(space int) section {
 		if project == nil {
 			return common(briefBytes - space)
 		}
@@ -180,11 +183,12 @@ func decisionPage(rows []string, space int) section {
 	return section{text.String(), nil}
 }
 
-// Native hooks and explicit reads can carry up to four blocks. The plain
-// startup hook and continuations have room for a single block.
+// Native hooks carry four blocks. Keep explicit reads under 24 KiB so
+// shell output limits do not hide the last block or continuation.
 func (c *command) pages(command, token string, expand bool, render func(int) section) error {
 	const next = "INCOMPLETE BRIEF. Read the remaining decisions in this folder before work.\n%s --more %s\n"
-	space := len(fmt.Sprintf(next, command, "00000000000000000000-00000000"))
+	// Use the same page boundaries when a shell continues a native hook.
+	space := len(fmt.Sprintf(next, command, "00000000000000000000-00000000")) + len("om memory 1/4\n")
 	first := render(0)
 	if len(first.rest) > 0 {
 		if space >= briefBytes/2 || control(command) {
@@ -206,8 +210,10 @@ func (c *command) pages(command, token string, expand bool, render func(int) sec
 			return fmt.Errorf("invalid or stale continuation; restart with %s", command)
 		}
 		start = i
-	} else if expand {
+	} else if c.args[0] == "hook" {
 		count = len(claudeStart)
+	} else if expand {
+		count = 3
 	}
 	blocks := []string{first.text}
 	rest := first.rest
@@ -229,7 +235,15 @@ func (c *command) pages(command, token string, expand bool, render func(int) sec
 	}
 	if c.args[0] != "hook" {
 		fmt.Fprint(c.stdout, strings.Join(blocks[start:], ""))
-	} else if c.args[1] == "codex" {
+		return nil
+	}
+	// Independent Claude handlers may arrive out of order or fail.
+	if len(blocks) > 1 {
+		for i := range blocks {
+			blocks[i] = fmt.Sprintf("om memory %d/%d\n", i+1, len(blocks)) + blocks[i]
+		}
+	}
+	if c.args[1] == "codex" {
 		fmt.Fprintf(c.stdout, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":%s}}`+"\n", quote(strings.Join(blocks, "")))
 	} else if i := slices.Index(claudeStart, c.args[1]); i < len(blocks) {
 		fmt.Fprint(c.stdout, blocks[i])

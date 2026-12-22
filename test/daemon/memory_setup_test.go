@@ -709,9 +709,21 @@ func TestMemorySetupSettings(t *testing.T) {
 	if got := m.get(".claude/settings.json"); got != "{}\n" {
 		t.Fatalf("left edited memory hooks installed: %s", got)
 	}
-	// Mixed groups belong to the person.
-	m.put(".claude/settings.json", `{"hooks":{"SessionStart":[`+strings.Replace(partial, "claude-1 || true", "custom", 1)+`]}}`)
-	m.unchanged("--remove")
+	// A custom handler beside a generated one must survive without
+	// causing setup to install a second copy of a startup block.
+	const custom = `{"type":"command","command":"echo keep"}`
+	mixed := `{"hooks":{"SessionStart":[{"matcher":"startup","hooks":[` + custom + `,{"type":"command","command":"` + memWord + ` memory hook claude-1 || true","timeout":10}]}]}}`
+	m.put(".claude/settings.json", mixed)
+	m.all("on", nil)
+	if got := m.get(".claude/settings.json"); strings.Count(got, "memory hook claude-1 || true") != 1 || !strings.Contains(got, "echo keep") {
+		t.Fatalf("duplicate or missing mixed handler: %s", got)
+	}
+	m.unchanged()
+	m.all("off", nil, "--remove")
+	var remaining bytes.Buffer
+	if err := json.Compact(&remaining, []byte(m.get(".claude/settings.json"))); err != nil || remaining.String() != `{"hooks":{"SessionStart":[{"matcher":"startup","hooks":[`+custom+`]}]}}` {
+		t.Fatalf("unexpected handlers after removal: %s", remaining.String())
+	}
 	// --remove of what holds neither value writes nothing, whatever its shape.
 	for _, settings := range []string{"(no file)", "{ \"model\" : \"opus\" }", "[]", "{\"permissions\":[],\"sandbox\":{\"filesystem\":null}}"} {
 		m := memSetup(t, "Claude Code")
@@ -744,10 +756,11 @@ func TestMemorySetupHooks(t *testing.T) {
 		before = `{"hooks":[{"type":"command","command":"echo before"}]}`
 		after  = `{"matcher":"startup","hooks":[{"type":"command","command":"echo after","timeout":3}]}`
 		each   = `{"hooks":[{"type":"command","command":"echo each"}]}`
-		// Groups of the person's that name om memory hook: two handlers, a file that is not om, more
-		// than one shell word, no || true, a word written otherwise; and what is no group.
-		theirs = `{"hooks":[{"type":"command","command":"/x/bin/om memory hook start || true","timeout":10},{"type":"command","command":"date"}]},` +
-			`{"hooks":[{"type":"command","command":"/x/bin/omx memory hook start || true"}]},{"hooks":[{"type":"command","command":"cd /tmp && om memory hook start || true"}]},` +
+		// Strip the old startup command even beside a custom handler. Keep
+		// the other handlers, non-om commands and differently written words.
+		mixed  = `{"hooks":[{"type":"command","command":"/x/bin/om memory hook start || true","timeout":10},{"type":"command","command":"date"}]},`
+		kept   = `{"hooks":[{"type":"command","command":"date"}]},`
+		theirs = `{"hooks":[{"type":"command","command":"/x/bin/omx memory hook start || true"}]},{"hooks":[{"type":"command","command":"cd /tmp && om memory hook start || true"}]},` +
 			`{"hooks":[{"type":"command","command":"/x/bin/om memory hook start"}]},{"hooks":[{"type":"command","command":"'/x/bin/om' memory hook start || true"}]},` +
 			`{"hooks":"om memory hook start || true"},"om memory hook start || true",7,null`
 	)
@@ -766,7 +779,7 @@ func TestMemorySetupHooks(t *testing.T) {
 			`{"description":"mine","hooks":{` + lint + `,"SessionStart":[` + before + `,` + start + `,` + after + `],"UserPromptSubmit":[` + each + `]},"model":"x"}`,
 			`{"description":"mine","hooks":{` + lint + `,"SessionStart":[` + before + `,` + after + `],"UserPromptSubmit":[` + each + `]},"model":"x"}`},
 		// What only looks like om's group is the person's.
-		{`{"hooks":{"SessionStart":[` + theirs + `]}}`, `{"hooks":{"SessionStart":[` + theirs + `,` + start + `]}}`, `{"hooks":{"SessionStart":[` + theirs + `]}}`},
+		{`{"hooks":{"SessionStart":[` + mixed + theirs + `]}}`, `{"hooks":{"SessionStart":[` + kept + theirs + `,` + start + `]}}`, `{"hooks":{"SessionStart":[` + kept + theirs + `]}}`},
 		// om's group for the other event, of an om found on PATH, is om's: --remove drops each list
 		// and object it leaves empty, and a list the person left empty stays.
 		{`{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"om memory hook prompt || true"}]}]}}`, `{"hooks":{"SessionStart":[` + start + `]}}`, `{}`},

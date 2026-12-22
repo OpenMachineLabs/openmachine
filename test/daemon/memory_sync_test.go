@@ -1111,8 +1111,9 @@ func TestMemorySyncWant(t *testing.T) {
 	if r := n.cloud.memLast("dev_2"); r.Memory != "on" || r.Sync || !r.Removed {
 		t.Errorf("after w2: %+v", r)
 	}
-	if line := b.read(".claude/CLAUDE.md"); !strings.Contains(line, " "+om+" memory brief ") {
-		t.Errorf("setup wrote %q, without %s", line, om)
+	want := strings.Replace(memLine, memWord, om, 1) + "\n"
+	if line := b.read(".claude/CLAUDE.md"); line != want {
+		t.Errorf("setup wrote %q, want %q", line, want)
 	}
 	n.cloud.want("dev_2", map[string]any{"id": "w3", "sync": true})
 	n.converge("w3", applied("w3"))

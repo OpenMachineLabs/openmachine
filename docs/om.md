@@ -449,7 +449,7 @@ while `om memory sync` is on ([Sync](#sync)).
   decisions and scope lookups overflow into the extra 8 KiB blocks.
   A decision too large to fit with its scope gets a `get` command.
 - Plain `om memory brief` and other clients' startup hooks return one
-  block. A project switch or workload read returns up to four 8 KiB
+  block. A project switch or workload read returns up to three 8 KiB
   blocks together. A switch omits the general instructions already in
   the conversation. When a brief ends with `--more`, run the printed
   command in the same folder until `End of decisions.` If the remaining
@@ -588,13 +588,15 @@ than one, the others come out as with `--remove`. On Linux, run
 Codex and Claude Code load the brief on `startup`, `clear` and `compact`.
 A resumed or forked session reuses its history. It does not automatically
 pick up later changes. Run `om memory brief` if the brief is missing or
-stale, or use `--for` to switch projects. Existing copies in old sessions
-remain until the client drops them.
+stale, or use `--for` to switch projects. After compaction or a folder
+change, reselect any other project or workload you still need. Existing
+copies in old sessions remain until the client drops them.
 
 Codex receives one `SessionStart` response with `additionalContextLimit: 0`.
 OpenMachine bounds the response itself. Claude Code runs four independent
 handlers. Each returns one block or nothing. They assume a stable folder
-and store. A concurrent change or failed handler can leave gaps.
+and store. A concurrent change or failed handler can leave gaps. If a
+numbered block is missing, run `om memory brief` again.
 The clients control hook execution and the model can overlook a decision.
 
 Both clients keep lookup instructions in their instructions file. Setup
@@ -614,7 +616,9 @@ and always exit 0.
 - Each group is added last in its list, and every other hook, group and key
   stays as it is. A group that names another `om` is replaced where it is.
   `--remove` takes out `om`'s groups and any list or object left empty.
-  A group mixing OpenMachine and custom handlers is left intact.
+  Setup consolidates partial or reordered OpenMachine handlers. If a
+  group includes custom commands, only the OpenMachine handlers move
+  to the managed group. The custom commands retain their order.
 - On Windows `setup` adds Claude Code's hooks only; the other agents get their
   line, and `--remove` still takes out `om`'s managed groups.
 - Codex runs the hooks only once the person approves them in Codex, which

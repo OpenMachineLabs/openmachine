@@ -460,12 +460,15 @@ func (f kept) turned(old []byte, was, on bool) ([]byte, bool, error) {
 		if on {
 			handler = []byte(`{"type":"command","command":` + quote(hookCommand(f.text, "antigravity")) + `,"timeout":10}`)
 		}
-		owned := func(element json.RawMessage) bool {
+		keep := func(element json.RawMessage) json.RawMessage {
 			var h struct{ Type, Command string }
-			return json.Unmarshal(element, &h) == nil && (h.Type == "" || h.Type == "command") &&
-				(h.Command == hookCommand(f.text, "antigravity") || omHook(h.Command, "antigravity"))
+			if json.Unmarshal(element, &h) == nil && (h.Type == "" || h.Type == "command") &&
+				(h.Command == hookCommand(f.text, "antigravity") || omHook(h.Command, "antigravity")) {
+				return nil
+			}
+			return element
 		}
-		if err := edit([]string{"om-memory", "SessionStart"}, on, grouped(handler, owned)); err != nil {
+		if err := edit([]string{"om-memory", "SessionStart"}, on, grouped(handler, keep)); err != nil {
 			return nil, false, err
 		}
 	} else {
@@ -500,7 +503,7 @@ func (f kept) turned(old []byte, was, on bool) ([]byte, bool, error) {
 			if on {
 				group = f.hookGroup(event[1])
 			}
-			if err := edit([]string{"hooks", event[0]}, group != nil, grouped(group, oms)); err != nil {
+			if err := edit([]string{"hooks", event[0]}, group != nil, grouped(group, withoutMemoryHooks)); err != nil {
 				return nil, false, err
 			}
 		}
@@ -682,25 +685,27 @@ func valued(value string, in bool) func([]json.RawMessage) ([]json.RawMessage, b
 	}
 }
 
-// A Claude group can be reordered or partly removed. Leave any group
-// containing a handler of the person's alone.
-func oms(element json.RawMessage) bool {
-	var group struct{ Hooks []struct{ Command string } }
-	if json.Unmarshal(element, &group) != nil || len(group.Hooks) == 0 {
-		return false
+// Remove only om's commands, even if the person put another handler in
+// the same group. Keep their group, matcher and handler order intact.
+func withoutMemoryHooks(element json.RawMessage) json.RawMessage {
+	empty := false
+	rest, _, _ := listed(element, []string{"hooks"}, 0, false, func(hooks []json.RawMessage) ([]json.RawMessage, bool) {
+		n := len(hooks)
+		hooks = slices.DeleteFunc(hooks, func(raw json.RawMessage) bool {
+			var h struct{ Type, Command string }
+			if json.Unmarshal(raw, &h) != nil || h.Type != "" && h.Type != "command" {
+				return false
+			}
+			return omHook(h.Command, "start") || omHook(h.Command, "prompt") || omHook(h.Command, "codex") ||
+				slices.ContainsFunc(claudeStart, func(name string) bool { return omHook(h.Command, name) })
+		})
+		empty = n > 0 && len(hooks) == 0
+		return hooks, len(hooks) != n
+	})
+	if empty {
+		return nil
 	}
-	if len(group.Hooks) == 1 {
-		cmd := group.Hooks[0].Command
-		if omHook(cmd, "start") || omHook(cmd, "prompt") || omHook(cmd, "codex") {
-			return true
-		}
-	}
-	for _, h := range group.Hooks {
-		if !slices.ContainsFunc(claudeStart, func(name string) bool { return omHook(h.Command, name) }) {
-			return false
-		}
-	}
-	return true
+	return rest
 }
 
 // omHook reports whether command is om memory hook for event, then || true, for any
@@ -715,18 +720,19 @@ func omHook(command, event string) bool {
 // grouped is the change to an event's list that leaves om's group in it once, as group: in
 // the place of the first of om's, or last when it has none, so that no other group moves:
 // Codex keeps a hook's approval by its place. With no group, om's groups go.
-func grouped(group []byte, owned func(json.RawMessage) bool) func([]json.RawMessage) ([]json.RawMessage, bool) {
+func grouped(group []byte, keep func(json.RawMessage) json.RawMessage) func([]json.RawMessage) ([]json.RawMessage, bool) {
 	return func(list []json.RawMessage) ([]json.RawMessage, bool) {
 		var next []json.RawMessage
 		placed, changed := group == nil, false
 		for _, element := range list {
-			var written bytes.Buffer
-			switch json.Compact(&written, element); {
-			case !owned(element):
-				next = append(next, element)
-			case placed:
+			if rest := keep(element); rest != nil {
+				next = append(next, rest)
+				changed = changed || !bytes.Equal(rest, element)
+			} else if placed {
 				changed = true
-			default:
+			} else {
+				var written bytes.Buffer
+				json.Compact(&written, element)
 				next, placed, changed = append(next, group), true, changed || !bytes.Equal(written.Bytes(), group)
 			}
 		}
