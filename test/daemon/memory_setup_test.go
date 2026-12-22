@@ -85,16 +85,13 @@ priority = 200
 	memWrite = `"~/.openmachine/memory",
         "~/.openmachine/scratch",
         "~/.openmachine/drafts"`
-	// memHooks is the hooks key of an agent's settings that hold om's two groups alone, as setup indents it.
-	memHooks = `"hooks": {
+	// The prompt hook is shared. Only the two native clients change startup.
+	hookHead = `"hooks": {
     "SessionStart": [
       {
         "hooks": [
-          {
-            "type": "command",
-            "command": "` + memWord + ` memory hook start || true",
-            "timeout": 10
-          }
+`
+	hookTail = `
         ]
       }
     ],
@@ -110,10 +107,41 @@ priority = 200
       }
     ]
   }`
+	singleHooks = hookHead + `          {
+            "type": "command",
+            "command": "` + memWord + ` memory hook start || true",
+            "timeout": 10
+          }` + hookTail
+	memHooked = "{\n  " + singleHooks + "\n}\n"
+	memCodex  = "{\n  " + hookHead + `          {
+            "type": "command",
+            "command": "` + memWord + ` memory hook codex || true",
+            "timeout": 10,
+            "additionalContextLimit": 0
+          }` + hookTail + "\n}\n"
+	memHooks = hookHead + `          {
+            "type": "command",
+            "command": "` + memWord + ` memory hook claude-1 || true",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "` + memWord + ` memory hook claude-2 || true",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "` + memWord + ` memory hook claude-3 || true",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "` + memWord + ` memory hook claude-4 || true",
+            "timeout": 10
+          }` + hookTail
 	memMade = "{\n  \"permissions\": {\n    \"allow\": [\n      " + memAllow + "\n    ],\n    \"ask\": [\n      " + memAsk + "\n    ]\n  },\n  \"sandbox\": {\n    \"filesystem\": {\n      \"allowWrite\": [\n        " + memWrite + "\n      ]\n    }\n  },\n  " + memHooks + "\n}\n"
-	// memHooked is the settings setup makes for an agent that gets only the hooks, and memKiro Kiro CLI's.
-	memHooked = "{\n  " + memHooks + "\n}\n"
-	memKiro   = `{
+
+	memKiro = `{
   "version": "v1",
   "hooks": [
     {"name": "om-memory-start", "trigger": "SessionStart", "action": {"type": "command", "command": "` + memWord + ` memory hook start || true"}, "timeout": 10, "enabled": true},
@@ -354,7 +382,7 @@ func TestMemorySetup(t *testing.T) {
 		".config/goose/.goosehints": memLine + "\n", ".kiro/steering/om-memory.md": memLine + "\n", ".augment/rules/om-memory.md": memLine + "\n",
 		".codex/rules/om-memory.rules": memRule, ".gemini/policies/om-memory.toml": memPolicy, ".claude/settings.json": gained,
 		// The hooks: a missing file is made for the agents whose own settings hold them, and Kiro CLI's is om's own.
-		".codex/hooks.json": memHook(memHooked), ".qwen/settings.json": memHook(memHooked), ".factory/settings.json": memHook(memHooked), ".kiro/hooks/om-memory.json": memHook(memKiro),
+		".codex/hooks.json": memHook(memCodex), ".qwen/settings.json": memHook(memHooked), ".factory/settings.json": memHook(memHooked), ".kiro/hooks/om-memory.json": memHook(memKiro),
 		".gemini/config/hooks.json": memHook(memAntigravity),
 	} {
 		if got := m.get(name); got != want {
@@ -624,6 +652,8 @@ func TestMemorySetupSettings(t *testing.T) {
 	for _, c := range []struct{ first, on, off string }{
 		// A missing file is made, and --remove leaves it {}.
 		{"(no file)", memMade, "{}\n"},
+		// Upgrade the previous single startup handler in place.
+		{strings.Replace(memMade, memHooks, singleHooks, 1), memMade, "{}\n"},
 		// Any indentation becomes two spaces; the file ends in a line break only if it did. --remove
 		// drops what it leaves empty, a person's empty list on its way too.
 		{"{\"model\":\t\"opus\" , \"sandbox\" : {\"enabled\":true,\n\"filesystem\":{ }},\"permissions\":{\"allow\":[ ],\"ask\":[\"Bash(rm *)\"]}}",
@@ -688,7 +718,7 @@ func memHook(want string) string {
 func TestMemorySetupHooks(t *testing.T) {
 	t.Parallel()
 	const (
-		start  = `{"hooks":[{"type":"command","command":"` + memWord + ` memory hook start || true","timeout":10}]}`
+		start  = `{"hooks":[{"type":"command","command":"` + memWord + ` memory hook codex || true","timeout":10,"additionalContextLimit":0}]}`
 		prompt = `{"hooks":[{"type":"command","command":"` + memWord + ` memory hook prompt || true","timeout":10}]}`
 		lint   = `"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"lint"}]}]`
 		before = `{"hooks":[{"type":"command","command":"echo before"}]}`
@@ -1104,7 +1134,7 @@ func TestMemorySetupName(t *testing.T) {
 	m.all("on", map[string]string{"OpenCode": ".claude/CLAUDE.md"}, "--status")
 	m.all("on", map[string]string{"OpenCode": ".claude/CLAUDE.md"})
 	if m.get(".claude/CLAUDE.md") != "Mine.\n\n"+memLine+"\n" || m.get(".codex/rules/om-memory.rules") != memRule || !strings.Contains(m.get(".claude/settings.json"), `Bob'\\''s`) || !strings.Contains(m.get(".claude/settings.json"), `"Bash(`+memWord+` memory brief *)"`) ||
-		!strings.HasSuffix(m.get(".claude/settings.json"), ",\n  "+memHooks+"\n}\n") || m.get(".codex/hooks.json") != memHook(memHooked) || m.get(".kiro/hooks/om-memory.json") != memHook(memKiro) || m.get(".gemini/config/hooks.json") != memHook(memAntigravity) {
+		!strings.HasSuffix(m.get(".claude/settings.json"), ",\n  "+memHooks+"\n}\n") || m.get(".codex/hooks.json") != memHook(memCodex) || m.get(".kiro/hooks/om-memory.json") != memHook(memKiro) || m.get(".gemini/config/hooks.json") != memHook(memAntigravity) {
 		t.Errorf("as another om: %q, %q, %q, %q, %q", m.get(".claude/CLAUDE.md"), m.get(".codex/rules/om-memory.rules"), m.get(".claude/settings.json"), m.get(".codex/hooks.json"), m.get(".gemini/config/hooks.json"))
 	}
 	m.all("off", map[string]string{"OpenCode": ".claude/CLAUDE.md"}, "--remove")
@@ -1186,7 +1216,7 @@ func TestMemorySetupMoved(t *testing.T) {
 	for name, want := range map[string]string{
 		"moved/.codex/rules/om-memory.rules": strings.ReplaceAll(memRule, memOM, om), "moved/.gemini/.gemini/policies/om-memory.toml": strings.ReplaceAll(memPolicy, memOM, om),
 		"moved/.claude/settings.json": strings.ReplaceAll(memMade, memOM, om), ".qwen/QWEN.md": line + "\n",
-		"moved/.codex/hooks.json": memHook(strings.ReplaceAll(memHooked, memOM, om)), ".qwen/settings.json": memHook(strings.ReplaceAll(memHooked, memOM, om)),
+		"moved/.codex/hooks.json": memHook(strings.ReplaceAll(memCodex, memOM, om)), ".qwen/settings.json": memHook(strings.ReplaceAll(memHooked, memOM, om)),
 	} {
 		if got := m.get(name); got != want {
 			t.Errorf("%s holds %q, want %q", name, got, want)

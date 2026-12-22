@@ -82,8 +82,9 @@ priority = 200
 `
 )
 
-// hookEvents are the events at which an agent's program runs om memory hook, and the word
-// hook takes at each. A hook's plain output goes into the agent's context.
+// Claude Code limits each handler separately. Keep their order stable on disk.
+var claudeStart = []string{"claude-1", "claude-2", "claude-3", "claude-4"}
+
 var hookEvents = [][2]string{{"SessionStart", "start"}, {"UserPromptSubmit", "prompt"}}
 
 // hookCommand is the command of om's hook that takes word, for om as one shell word. It
@@ -130,17 +131,18 @@ var agents = []agent{
 // A kept file is one that turns memory on for an agent.
 type kept struct {
 	path string
-	kind int    // theirs, ours, hooked, settings or named
+	kind int    // how to update this file
 	text string // the line, for theirs; all it holds, for ours; om as one shell word, for the others
 	old  bool   // the agent does not read it now, or it holds hooks setup does not add on Windows: it only loses om's text, when memory is turned off
 }
 
 const (
-	theirs   = iota // a person's file, which gains the line and keeps the rest
-	ours            // a file of om's own, which holds only om's text
-	hooked          // an agent's settings, a JSON object that gains om's two hook groups
-	settings        // Claude Code's settings, which gain om's other values too
-	named           // Antigravity's hooks.json, which gains om's SessionStart handler
+	theirs     = iota // a person's file, which gains the line and keeps the rest
+	ours              // a file of om's own, which holds only om's text
+	hooked            // an agent's settings, a JSON object that gains om's two hook groups
+	codexHooks        // Codex accepts one complete additionalContext
+	settings          // Claude Code's settings, which gain om's other values too
+	named             // Antigravity's hooks.json, which gains om's SessionStart handler
 )
 
 // instructions chooses the file the agent reads before any write can move the
@@ -266,7 +268,11 @@ func Setup(started, home string, remove, status bool, row func(agent, state, pat
 		if a.hooks != "" && a.own {
 			files = append(files, kept{path: filepath.Join(dir, a.hooks), kind: ours, text: texts.Replace(kiroHooks), old: windows})
 		} else if a.hooks != "" {
-			files = append(files, kept{path: filepath.Join(dir, a.hooks), kind: hooked, text: self, old: windows})
+			kind := hooked
+			if a.name == "Codex" {
+				kind = codexHooks
+			}
+			files = append(files, kept{path: filepath.Join(dir, a.hooks), kind: kind, text: self, old: windows})
 		}
 		for _, f := range files {
 			turn(f)
@@ -469,7 +475,22 @@ func (f kept) turned(old []byte, was, on bool) ([]byte, bool, error) {
 		for _, event := range hookEvents {
 			var group []byte
 			if on {
-				group = []byte(`{"hooks":[{"type":"command","command":` + quote(hookCommand(f.text, event[1])) + `,"timeout":10}]}`)
+				words := []string{event[1]}
+				limit := ""
+				if event[1] == "start" {
+					switch f.kind {
+					case settings:
+						words = claudeStart
+					case codexHooks:
+						words = []string{"codex"}
+						limit = `,"additionalContextLimit":0`
+					}
+				}
+				var handlers []string
+				for _, name := range words {
+					handlers = append(handlers, `{"type":"command","command":`+quote(hookCommand(f.text, name))+`,"timeout":10`+limit+`}`)
+				}
+				group = []byte(`{"hooks":[` + strings.Join(handlers, ",") + `]}`)
 			}
 			if err := edit([]string{"hooks", event[0]}, on, grouped(group, oms)); err != nil {
 				return nil, false, err
@@ -653,17 +674,24 @@ func valued(value string, in bool) func([]json.RawMessage) ([]json.RawMessage, b
 	}
 }
 
-// oms reports whether an element of an event's list is om's group: one whose hooks hold
-// exactly one handler, whose command is omHook's for start or prompt.
+// Recognize previous single-handler groups and the complete Claude group.
+// Leave groups containing someone else's handlers alone.
 func oms(element json.RawMessage) bool {
 	var group struct{ Hooks []struct{ Command string } }
-	if json.Unmarshal(element, &group) != nil || len(group.Hooks) != 1 {
+	if json.Unmarshal(element, &group) != nil {
 		return false
 	}
-	for _, event := range hookEvents {
-		if omHook(group.Hooks[0].Command, event[1]) {
-			return true
+	switch len(group.Hooks) {
+	case 1:
+		cmd := group.Hooks[0].Command
+		return omHook(cmd, "start") || omHook(cmd, "prompt") || omHook(cmd, "codex")
+	case len(claudeStart):
+		for i, h := range group.Hooks {
+			if !omHook(h.Command, claudeStart[i]) {
+				return false
+			}
 		}
+		return true
 	}
 	return false
 }

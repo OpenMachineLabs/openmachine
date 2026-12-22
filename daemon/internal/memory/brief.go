@@ -14,8 +14,7 @@ import (
 // the other way round: each scope has its own room.
 const briefBytes = 8192
 
-// Startup prints both scopes through a hook, which Claude Code shows in full up to 10,000
-// characters and Codex up to about 10 KB; past that the person's preferences are cut.
+// The first block also serves clients with a single, bounded startup hook.
 const startBytes = 9500
 
 // Startup reads the store once. An explicit target switches projects without
@@ -177,78 +176,59 @@ func decisionPage(rows []string, space int) section {
 	return section{text.String(), nil}
 }
 
-// Give clients a short list of independent reads. Some clients follow
-// the command in the hook but ignore a second command in a tool result.
-// Only the final read in each batch advertises the next batch.
+// The native hooks deliver up to four blocks before the first model call.
+// Manual reads use the same boundaries, one block per command.
 func (c *command) pages(command, token string, render func(int) section) error {
-	if token == "" {
-		if first := render(0); len(first.rest) == 0 {
-			fmt.Fprint(c.stdout, first.text)
-			return nil
+	const next = "INCOMPLETE BRIEF. Read the remaining decisions in this folder before work.\n%s --more %s\n"
+	space := len(fmt.Sprintf(next, command, "00000000000000000000-00000000"))
+	first := render(0)
+	if len(first.rest) > 0 {
+		if space >= briefBytes/2 || control(command) {
+			return fmt.Errorf("use a shorter path to om or select the project by key")
 		}
+		first = render(space)
 	}
-	const single = "INCOMPLETE BRIEF. You still need %d entries from the person's preferences. Before other work, run the command below in the same folder. Follow these decisions and continue until End of decisions.\n"
-	const batch = "INCOMPLETE BRIEF. You still need %d entries from the person's preferences. Run EACH command below separately in the same folder before other work. Read every page and follow the person's decisions.\n"
-	const width = 4
-	line := command + " --more "
-	maxLine := len(line) + len(strconv.Itoa(len(c.docs))) + len("-00000000\n")
-	space := len(fmt.Sprintf(single, len(c.docs))) + maxLine
-	if space >= briefBytes/2 || control(command) {
-		return fmt.Errorf("cannot fit a continuation command; use a short path to om and select the project by key")
-	}
-	first := render(space)
-	size := 1
-	if len(decisionPage(first.rest, space).rest) > 0 {
-		// Keep the one-command budget when more paths would crowd out
-		// a section (for example a deeply nested executable path).
-		reserve := len(fmt.Sprintf(batch, len(c.docs))) + width*maxLine
-		if reserve < briefBytes/2 {
-			size, space = width, reserve
-			first = render(space)
-		}
-	}
-	parts := []section{first}
-	for rest := first.rest; len(rest) > 0; {
-		part := decisionPage(rest, space)
-		if len(part.rest) == len(rest) {
-			return fmt.Errorf("cannot fit a decision; use a short path to om and select the project by key")
-		}
-		parts = append(parts, part)
-		rest = part.rest
-	}
-	// Bind positions to the selected rows. No session state is stored.
-	// The same rows can wrap differently if the space for page numbers changes.
-	stamp := hash8(fmt.Sprintf("%s\n%d/%d\n%s", command, space, size, strings.Join(first.rest, "\n")))
+	// Keep the fallback read-only and reject a continuation after the
+	// selected rows change. The common case needs no token.
 	cursor := func(i int) string {
 		n := strconv.Itoa(i)
-		return n + "-" + hash8(stamp+n)
+		return n + "-" + hash8(command+"\n"+n+"\n"+strings.Join(first.rest, "\n"))
 	}
-	index := 0
+	start, count := 0, 1
 	if token != "" {
 		n, _, _ := strings.Cut(token, "-")
-		var err error
-		index, err = strconv.Atoi(n)
-		if err != nil || index <= 0 || index >= len(parts) || token != cursor(index) {
+		i, err := strconv.Atoi(n)
+		if err != nil || i < 1 || i > len(first.rest) || token != cursor(i) {
 			return fmt.Errorf("invalid or stale continuation; restart with %s", command)
 		}
+		start = i
+	} else if c.args[0] == "hook" {
+		count = len(claudeStart)
 	}
-	part := parts[index]
-	fmt.Fprint(c.stdout, part.text)
-	if len(part.rest) == 0 {
-		if index != 0 {
-			fmt.Fprint(c.stdout, endDecisions)
+	blocks := []string{first.text}
+	rest := first.rest
+	for len(rest) > 0 && len(blocks) < start+count {
+		part := decisionPage(rest, space)
+		if len(part.rest) == len(rest) {
+			return fmt.Errorf("cannot fit a decision in the brief")
 		}
-	} else if index%size != 0 {
-		fmt.Fprintf(c.stdout, "Page %d of %d. Read all commands in this batch.\n", index, len(parts)-1)
-	} else {
-		notice := single
-		if index+2 < len(parts) && size > 1 {
-			notice = batch
-		}
-		fmt.Fprintf(c.stdout, notice, len(part.rest))
-		for i := index + 1; i < min(len(parts), index+1+size); i++ {
-			fmt.Fprintln(c.stdout, line+cursor(i))
-		}
+		blocks = append(blocks, part.text)
+		rest = part.rest
+	}
+	if start >= len(blocks) {
+		return fmt.Errorf("invalid or stale continuation; restart with %s", command)
+	}
+	if end := len(blocks); len(rest) > 0 {
+		blocks[end-1] += fmt.Sprintf(next, command, cursor(end))
+	} else if token != "" {
+		blocks[start] += endDecisions
+	}
+	if c.args[0] != "hook" {
+		fmt.Fprint(c.stdout, blocks[start])
+	} else if c.args[1] == "codex" {
+		fmt.Fprintf(c.stdout, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":%s}}`+"\n", quote(strings.Join(blocks, "")))
+	} else if i := slices.Index(claudeStart, c.args[1]); i < len(blocks) {
+		fmt.Fprint(c.stdout, blocks[i])
 	}
 	return nil
 }

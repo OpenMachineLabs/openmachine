@@ -35,11 +35,11 @@ const usage = `usage: om memory brief [--for TARGET] [--skills | [--workload NAM
        om memory import FILE [PROJECT...] [--preview] [--pick FILE]
        om memory view                                     for a person, in a terminal
        om memory setup [--remove | --status]              for a person
-       om memory hook start|prompt|antigravity            run by an agent's hooks`
+       om memory hook start|codex|claude-1..4|prompt|antigravity            run by an agent's hooks`
 
 // promptLine is what hook prompt prints, around om's name: an agent's program adds it to
 // each message.
-const promptLine = "om memory: use the folder brief. Complete each incomplete brief once before working, even on self-contained tasks. Follow its --more commands for the person's decisions. For different work use %[1]s memory brief --for project:KEY, path:PATH or task:ID. " +
+const promptLine = "om memory: use the folder brief. If a brief ends with --more, read the remaining decisions before work. For different work use %[1]s memory brief --for project:KEY, path:PATH or task:ID. " +
 	"After reading any relevant files and before deciding, run both commands separately from here using KEY from the selected project brief. " +
 	"%[1]s memory query knowledge project=KEY --text TERM and %[1]s memory query records project=KEY --text TERM. " +
 	"Use the same TERM for both, a component or error in the language of the notes (often English). If nothing fits, retry both with another term. Read relevant records with %[1]s memory get ID. Check that the conditions match. " +
@@ -90,7 +90,8 @@ func Main(self, home, dir, tool, version string, args []string, stdin io.Reader,
 	// and on each message, and by no agent: start prints what brief prints here, prompt one
 	// line reading no file, and antigravity reads the workspace from stdin JSON and wraps brief
 	// in Antigravity's injectSteps JSON. It never fails its caller, which would refuse a message.
-	if len(args) > 0 && args[0] == "hook" {
+	native := len(args) == 2 && args[0] == "hook" && (args[1] == "codex" || slices.Contains(claudeStart, args[1]))
+	if !native && len(args) > 0 && args[0] == "hook" {
 		switch {
 		case slices.Equal(args[1:], []string{"start"}):
 			Main(self, home, dir, tool, version, []string{"brief"}, stdin, stdout, stderr, tty, grown, sharer)
@@ -125,7 +126,7 @@ func Main(self, home, dir, tool, version string, args []string, stdin io.Reader,
 				fmt.Fprintf(stdout, "{\"injectSteps\":[{\"systemMessage\":{\"systemMessage\":%s}}]}\n", quote(out.String()))
 			}
 		default:
-			fmt.Fprintln(stderr, "om: usage: om memory hook start|prompt|antigravity")
+			fmt.Fprintln(stderr, "om: usage: om memory hook start|codex|claude-1..4|prompt|antigravity")
 		}
 		return 0
 	}
@@ -143,6 +144,12 @@ func Main(self, home, dir, tool, version string, args []string, stdin io.Reader,
 	c.root = storeRoot(home)
 	if len(args) > 0 && c.place.key != "" && !oneOf("view|setup|sync|export|import", args[0]) {
 		c.root = filepath.Join(home, ".openmachine", "scratch", c.place.key)
+	}
+	if native {
+		if err := c.brief(false, "", "", ""); err != nil {
+			fmt.Fprintln(stderr, "om:", err)
+		}
+		return 0
 	}
 	switch err := c.run(args); {
 	case err == nil:

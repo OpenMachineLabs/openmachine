@@ -439,24 +439,19 @@ while `om memory sync` is on ([Sync](#sync)).
   `om memory group GROUP PROJECT...` sets a group, `group alone PROJECT`
   keeps a project apart, `groups --history` lists explicit changes and
   `group --undo CHANGE` reverses one. Keep `no-project` out of groups.
-- Each section has up to 8 KiB. When the project and general sections
-  together would pass 9,500 bytes at startup, past which Claude Code and
-  Codex cut a hook's output, each gets half of the space after any
-  continuation command and takes what the other leaves. The project
-  section includes its decisions and findings, then conclusions from its
-  groups as reference.
-  The general section includes preferences and applicable machine facts.
-  It counts unassigned items without listing their text. An explicit
-  project switch prints just that project section.
-- Current, undisputed `user_stated` decisions come first. When they do
-  not fit, the brief ends with the count of remaining entries and up to
-  four independent `--more` commands. Run all of them in the same folder.
-  The last page lists any next batch or says `End of decisions.` Follow-up
-  pages each fit in 8 KiB. If a decision and its scope together are too
-  long to show, use the printed `get` command. A change to the remaining
-  list or page boundaries invalidates the continuation. Restart the brief
-  in the original workspace folder, including when a hook selected that
-  folder from the client's workspace list.
+- The first block holds the project and general context within 9,500
+  bytes. Each scope gets half of the available space and can use what
+  the other leaves, up to 8 KiB. The brief includes current, undisputed
+  user decisions, applicable machine facts and references to group
+  findings. It counts unassigned items without showing their text.
+- After updating `om`, rerun `om memory setup` to refresh the hooks.
+  Codex and Claude Code receive up to four blocks automatically. Only
+  decisions and scope lookups overflow into the extra 8 KiB blocks.
+  A decision too large to fit with its scope gets a `get` command.
+- Manual briefs, project switches and other clients get one block.
+  If any output ends in `--more`, run the printed command in the same
+  folder until `End of decisions.` If the remaining entries changed,
+  restart the brief. A project switch prints just the selected project.
 - The brief names each kind of work. For example, run
   `om memory brief --workload release` for the release decisions that
   apply globally and in the selected project. On a project switch use
@@ -587,18 +582,17 @@ than one, the others come out as with `--remove`. On Linux, run
 - An agent too old to read the file named here prints `on` all the same;
   Crush and Zed read theirs only in recent versions.
 
-Where an agent's program can inject a hook's output into the model's context,
-`setup` also adds hooks, so that the agent reads memory without running a
-command. At the start of a session, and after a resume, a clear or a
-compaction, plain-output hooks run `<om> memory hook start || true`, which
-prints the folder brief. With each message they run
-`<om> memory hook prompt || true`. It reminds the agent to finish an
-incomplete brief once, select the project and check conclusions and
-records before making a decision. The agent runs follow-up commands.
-The hook cannot confirm that the agent followed the instructions.
-The agent chooses the search term and checks whether the result applies.
-Neither hook reads the prompt or transcript. `om memory hook` always exits 0, so it never stops a
-message. The other agents have the line alone.
+At startup and on supported resume and compaction events, Codex receives
+one `SessionStart` response with `additionalContextLimit: 0`. OpenMachine
+bounds that response itself. Claude Code runs four independent handlers.
+Each returns a single block or nothing. These reads share no state and
+assume the same folder and a stable store. A concurrent update can change
+which entries land in each block. Rerun the brief if the selection changed.
+
+The other plain-output hooks run `om memory hook start`. The prompt hook
+reminds the agent to check relevant decisions and history. Hooks never
+read the conversation and always exit 0. Clients control hook execution,
+and the model can still overlook a decision.
 
 | Agent | The hooks go in |
 | --- | --- |
@@ -615,7 +609,7 @@ message. The other agents have the line alone.
 - On Windows `setup` adds Claude Code's hooks only; the other agents get their
   line, and `--remove` still takes out every hook of `om`'s.
 - Codex runs the hooks only once the person approves them in Codex, which
-  asks at its next start, and again when `om`'s path changes. Until then, and
+  asks at its next start, and again when the command or its path changes. Until then, and
   where an agent's hooks are turned off, the line alone works. `setup` never
   approves a hook.
 - A settings file that holds comments, as Factory Droid's and Qwen Code's

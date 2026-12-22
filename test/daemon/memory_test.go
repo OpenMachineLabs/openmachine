@@ -1842,7 +1842,7 @@ func TestMemoryBriefBound(t *testing.T) {
 		if !strings.Contains(scoped, "p07 and 12 more") || !strings.Contains(scoped, "more here: '/Users/a/Library/Application Support/om' memory query knowledge project=inference,p00") || i == 0 && !strings.Contains(scoped, "\nNOTE-") {
 			t.Fatal(scoped)
 		}
-		if i > 70 && strings.Count(combined, "\n'/Users/a/Library/Application Support/om' memory brief --more ") != 4 {
+		if i > 70 && strings.Count(combined, "\n'/Users/a/Library/Application Support/om' memory brief --more ") != 1 {
 			t.Fatal(combined)
 		}
 	}
@@ -1885,6 +1885,45 @@ func lastToken(t *testing.T, page string) string {
 	return strings.TrimSpace(page[i+len(" --more "):])
 }
 
+// Compare the decoded client payloads. Claude may run the four handlers
+// in any order. An unused handler must contribute nothing.
+func nativeBrief(t *testing.T, m *mem) string {
+	t.Helper()
+	var out struct {
+		HookSpecificOutput struct{ HookEventName, AdditionalContext string }
+	}
+	if err := json.Unmarshal([]byte(m.ok("", "hook", "codex")), &out); err != nil || out.HookSpecificOutput.HookEventName != "SessionStart" {
+		t.Fatalf("invalid Codex SessionStart response: %v", err)
+	}
+	var blocks [4]string
+	for _, i := range []int{3, 0, 2, 1} {
+		blocks[i] = m.ok("", "hook", fmt.Sprintf("claude-%d", i+1))
+		if len(blocks[i]) > 9500 || i > 0 && len(blocks[i]) > 8192 || !utf8.ValidString(blocks[i]) {
+			t.Fatalf("bad Claude block %d", i)
+		}
+	}
+	if joined := strings.Join(blocks[:], ""); joined != out.HookSpecificOutput.AdditionalContext {
+		t.Fatal("clients received different decisions")
+	}
+	return out.HookSpecificOutput.AdditionalContext
+}
+
+func TestMemoryNativeBrief(t *testing.T) {
+	t.Parallel()
+	m := memHome(t)
+	if got := nativeBrief(t, m); got != m.ok("", "brief") || m.ok("", "hook", "claude-2") != "" {
+		t.Fatal("small brief changed")
+	}
+	for i := range 100 {
+		memPut(t, m.store, "global", "knowledge", fmt.Sprintf("K-20260101T000000.%06dZ-00000000", i),
+			fmt.Sprintf("created: %q\ntopic: %q\nclaim: %q\nbasis: %q\n", "2026-01-01T00:00:00Z", fmt.Sprintf("rule-%d", i), strings.Repeat("光", 80), "user_stated"))
+	}
+	out := nativeBrief(t, m)
+	if strings.Contains(out, "--more") || strings.Count(out, "- rule-") != 100 || m.ok("", "hook", "claude-4") == "" {
+		t.Fatal("the model should get all four blocks without a tool call")
+	}
+}
+
 // Collect exactly what a caller sees, following the advertised tokens. A
 // duplicate or missing claim fails even if the counts happen to match.
 func TestMemoryBriefPages(t *testing.T) {
@@ -1922,31 +1961,30 @@ func TestMemoryBriefPages(t *testing.T) {
 		{[]string{"--for", "project:inference", "--workload", "release"}, []string{"release-"}, "release-global"},
 	} {
 		args := append([]string{"brief"}, tc.flags...)
-		pages := []string{m.ok("", args...)}
-		var all strings.Builder
-		limit := 8192
+		const endOfBrief = "End of decisions.\n"
+		var page string
 		if len(tc.flags) == 0 {
-			limit = 9500
+			page = nativeBrief(t, m)
+		} else {
+			page = m.ok("", args...)
 		}
-		for i := 0; i < len(pages); i++ {
-			page := pages[i]
-			if i > 12 || !utf8.ValidString(page) || len(page) > limit {
+		var all strings.Builder
+		for i := 0; ; i++ {
+			if i > 12 || !utf8.ValidString(page) || (i > 0 || len(tc.flags) > 0) && len(page) > 8192 {
 				t.Fatalf("bad page %d: %d bytes", i, len(page))
 			}
 			all.WriteString(page)
-			limit = 8192
-			for line := range strings.Lines(page) {
-				if _, token, ok := strings.Cut(line, " --more "); ok {
-					pages = append(pages, m.ok("", append(args, "--more", strings.TrimSpace(token))...))
-				}
+			if strings.HasSuffix(page, endOfBrief) {
+				break
 			}
+			page = m.ok("", append(args, "--more", lastToken(t, page))...)
 		}
 		out := all.String()
-		if len(pages) < 3 || strings.Count(out, "End of decisions.\n") != 1 || !strings.HasSuffix(out, "End of decisions.\n") {
-			t.Fatalf("incomplete reads for %v in %d pages", args, len(pages))
+		if !strings.Contains(out, " --more ") || strings.Count(out, endOfBrief) != 1 {
+			t.Fatalf("incomplete reads for %v", args)
 		}
-		if !strings.Contains(out, "memory query knowledge project=inference machine=NAME") || !strings.Contains(out, "Read all commands in this batch.") {
-			t.Fatalf("missing remote lookup or page status for %v", args)
+		if !strings.Contains(out, "memory query knowledge project=inference machine=NAME") {
+			t.Fatalf("missing remote lookup for %v", args)
 		}
 		want := len(tc.prefixes) * 80
 		if tc.extra != "" {
@@ -1976,20 +2014,11 @@ func TestMemoryBriefPages(t *testing.T) {
 	m.refused(stale, "", "brief", "--more", "2"+token[1:])
 	put(406, "new", "")
 	m.refused(stale, "", "brief", "--more", token)
-	// A valid 300-character claim and its scope together exceed the
-	// space left by a batch of long command paths.
+	// Even very long scopes keep a direct lookup.
 	m.self = "/" + strings.Repeat("x", 895) + "/om"
 	wide := m.new(memDoc(memConclusion, `claim: "`+strings.Repeat("🌕", 300)+`"`, `task: "`+strings.Repeat("a", 3900)+`"`, "gpu"), "propose")
 	first := m.ok("", "hook", "start")
-	_, commands, _ := strings.Cut(first, "INCOMPLETE BRIEF.")
-	var found bool
-	for line := range strings.Lines(commands) {
-		if _, tok, ok := strings.Cut(line, " --more "); ok {
-			page := m.ok("", "brief", "--more", strings.TrimSpace(tok))
-			found = found || strings.Contains(page, m.self+" memory get "+wide)
-		}
-	}
-	if !found {
+	if !strings.Contains(m.ok("", "brief", "--more", lastToken(t, first)), m.self+" memory get "+wide) {
 		t.Error("missing full decision lookup")
 	}
 }
@@ -2027,7 +2056,7 @@ func TestMemoryHook(t *testing.T) {
 
 	// The line for each message names the om it was started as, as one shell word.
 	m.self = "/Users/a/Library/Application Support/om"
-	const prompt = "om memory: use the folder brief. Complete each incomplete brief once before working, even on self-contained tasks. Follow its --more commands for the person's decisions. For different work use om memory brief --for project:KEY, path:PATH or task:ID. " +
+	const prompt = "om memory: use the folder brief. If a brief ends with --more, read the remaining decisions before work. For different work use om memory brief --for project:KEY, path:PATH or task:ID. " +
 		"After reading any relevant files and before deciding, run both commands separately from here using KEY from the selected project brief. " +
 		"om memory query knowledge project=KEY --text TERM and om memory query records project=KEY --text TERM. " +
 		"Use the same TERM for both, a component or error in the language of the notes (often English). If nothing fits, retry both with another term. Read relevant records with om memory get ID. Check that the conditions match. " +
@@ -2037,7 +2066,7 @@ func TestMemoryHook(t *testing.T) {
 	}
 	// Any other word, or none, prints nothing an agent would read.
 	for _, words := range [][]string{nil, {"stop"}, {"start", "prompt"}, {"prompt", "--status"}} {
-		if out, errs := hook(words...); out != "" || errs != "om: usage: om memory hook start|prompt|antigravity\n" {
+		if out, errs := hook(words...); out != "" || errs != "om: usage: om memory hook start|codex|claude-1..4|prompt|antigravity\n" {
 			t.Errorf("hook %q printed %q, %q", words, out, errs)
 		}
 	}
@@ -2227,7 +2256,7 @@ const memUsage = `usage: om memory brief [--for TARGET] [--skills | [--workload 
        om memory import FILE [PROJECT...] [--preview] [--pick FILE]
        om memory view                                     for a person, in a terminal
        om memory setup [--remove | --status]              for a person
-       om memory hook start|prompt|antigravity            run by an agent's hooks
+       om memory hook start|codex|claude-1..4|prompt|antigravity            run by an agent's hooks
 `
 
 // A write takes its document from the file --file names, so its command is plain words,
