@@ -452,15 +452,19 @@ while `om memory sync` is on ([Sync](#sync)).
   not fit, the brief ends with the count of remaining entries and up to
   four independent `--more` commands. Run all of them in the same folder.
   The last page lists any next batch or says `End of decisions.` Follow-up
-  pages each fit in 8 KiB. If a scope itself is
-  too long to show, read the linked decision with `get`. A change to the remaining
-  list invalidates the continuation. Restart the brief in that case.
+  pages each fit in 8 KiB. If a decision and its scope together are too
+  long to show, use the printed `get` command. A change to the remaining
+  list or page boundaries invalidates the continuation. Restart the brief
+  in the original workspace folder, including when a hook selected that
+  folder from the client's workspace list.
 - The brief names each kind of work. For example, run
   `om memory brief --workload release` for the release decisions that
   apply globally and in the selected project. On a project switch use
   `om memory brief --for project:KEY --workload release`. For global
   decisions alone use `--for none` with `--workload`. These reads
   follow the same page limits and exclude other projects in the group.
+  Decisions for a different machine stay out of local instructions. When
+  working on that machine, follow the machine lookup in the brief.
 - As space allows, the brief also points to pending
   conclusions, runs and GPU hours, recent notes and reusable workloads.
   For full [skill suggestions](#skills), use

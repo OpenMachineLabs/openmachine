@@ -1911,6 +1911,8 @@ func TestMemoryBriefPages(t *testing.T) {
 	before := m.files()
 	checkMemoryBrief(t, m.ok("", "brief", "--workload", "release", "--for", "none"),
 		[]string{"release-global", "End of decisions."}, []string{"release-0", "foreign-release", "local-machine"})
+	checkMemoryBrief(t, m.ok("", "brief", "--workload", "mistyped"),
+		[]string{"No applicable decisions for workload mistyped", "End of decisions."}, []string{"Choose "})
 	for _, tc := range []struct {
 		flags, prefixes []string
 		extra           string
@@ -1943,6 +1945,9 @@ func TestMemoryBriefPages(t *testing.T) {
 		if len(pages) < 3 || strings.Count(out, "End of decisions.\n") != 1 || !strings.HasSuffix(out, "End of decisions.\n") {
 			t.Fatalf("incomplete reads for %v in %d pages", args, len(pages))
 		}
+		if !strings.Contains(out, "memory query knowledge project=inference machine=NAME") || !strings.Contains(out, "Read all commands in this batch.") {
+			t.Fatalf("missing remote lookup or page status for %v", args)
+		}
 		want := len(tc.prefixes) * 80
 		if tc.extra != "" {
 			want++
@@ -1971,6 +1976,22 @@ func TestMemoryBriefPages(t *testing.T) {
 	m.refused(stale, "", "brief", "--more", "2"+token[1:])
 	put(406, "new", "")
 	m.refused(stale, "", "brief", "--more", token)
+	// A valid 300-character claim and its scope together exceed the
+	// space left by a batch of long command paths.
+	m.self = "/" + strings.Repeat("x", 895) + "/om"
+	wide := m.new(memDoc(memConclusion, `claim: "`+strings.Repeat("🌕", 300)+`"`, `task: "`+strings.Repeat("a", 3900)+`"`, "gpu"), "propose")
+	first := m.ok("", "hook", "start")
+	_, commands, _ := strings.Cut(first, "INCOMPLETE BRIEF.")
+	var found bool
+	for line := range strings.Lines(commands) {
+		if _, tok, ok := strings.Cut(line, " --more "); ok {
+			page := m.ok("", "brief", "--more", strings.TrimSpace(tok))
+			found = found || strings.Contains(page, m.self+" memory get "+wide)
+		}
+	}
+	if !found {
+		t.Error("missing full decision lookup")
+	}
 }
 
 // An agent's program runs om memory hook: start prints what brief prints in the same folder,
@@ -2010,7 +2031,7 @@ func TestMemoryHook(t *testing.T) {
 		"After reading any relevant files and before deciding, run both commands separately from here using KEY from the selected project brief. " +
 		"om memory query knowledge project=KEY --text TERM and om memory query records project=KEY --text TERM. " +
 		"Use the same TERM for both, a component or error in the language of the notes (often English). If nothing fits, retry both with another term. Read relevant records with om memory get ID. Check that the conditions match. " +
-		"Skip lookup for self-contained tasks, missing project keys or answers already in context. Save with the matching --for and any --binding. Personal work: --for none.\n"
+		"Skip lookup for self-contained tasks, missing project keys or answers already in context. Save with the matching --for. Only pass --binding for the here or path target that supplied it. Omit --binding for project:KEY. Personal work: --for none.\n"
 	if out, errs := hook("prompt"); errs != "" || out != strings.ReplaceAll(prompt, "om memory ", "'"+m.self+"' memory ") {
 		t.Errorf("hook prompt printed %q, %q", out, errs)
 	}
