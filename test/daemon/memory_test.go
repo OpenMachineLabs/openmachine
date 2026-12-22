@@ -1777,6 +1777,10 @@ func TestMemoryBrief(t *testing.T) {
 	if out := m.ok("", "brief", "--for", "project:inference"); !strings.Contains(out, "(1 more: om memory query records project=inference)") || strings.Contains(out, note) {
 		t.Fatal(out)
 	}
+	// Workload reads have the same override order as ordinary decisions.
+	propose("default", global, `workload: "release"`)
+	propose("override", global, `workload: "release"`, `machine: "mac-1"`)
+	checkMemoryBrief(t, m.ok("", "brief", "--for", "project:inference", "--workload", "release"), []string{"default decision", "override decision", "deployment decision"}, nil)
 }
 
 func TestMemoryBriefWorkloadNames(t *testing.T) {
@@ -2041,6 +2045,13 @@ func TestMemoryRefresh(t *testing.T) {
 	}
 	m.new(memDoc(memConclusion, `topic: "shipping"`, `claim: "Release only"`, `workload: "release"`), "propose")
 	checkMemoryBrief(t, m.refresh(a), []string{"--workload release"}, []string{"Release only", "New color"})
+	// An invalid workload from an external file is shown as an ordinary
+	// decision. Withdraw it the same way, without an unusable command.
+	const legacy = "K-20260105T000000.000000Z-00000000"
+	memPut(t, m.store, "global", "knowledge", legacy, "topic: \"legacy\"\nclaim: \"Legacy rule\"\nbasis: \"user_stated\"\nworkload: \"Release Prod\"\n")
+	checkMemoryBrief(t, m.refresh(a), []string{"Legacy rule"}, []string{"--workload"})
+	m.ok("", "mark", "archive", legacy, "--author", "codex", "--reason", "unused")
+	checkMemoryBrief(t, m.refresh(a), []string{"legacy project=global", "removed, now unset"}, []string{"--workload", "Legacy rule"})
 	m.ok("", "restore", other, "--author", "codex", "--reason", "needed again")
 	checkMemoryBrief(t, m.refresh(a), []string{"Original route"}, []string{"Updated badge"})
 	m.ok("", "mark", "archive", other, "--author", "codex", "--reason", "expired")

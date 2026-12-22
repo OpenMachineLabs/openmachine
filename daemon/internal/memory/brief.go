@@ -428,28 +428,29 @@ func (c *command) collectBrief(general, local *brief, workload string) map[strin
 		slices.SortFunc(docs, newest)
 	}
 	kinds := map[string][]*doc{}
-	collect := func(b *brief, docs []*doc) []*doc {
-		var decisions []*doc
-		b.total += len(docs)
+	collect := func(docs []*doc) (decisions, findings []*doc) {
 		for _, d := range docs {
 			w := d.str("workload")
 			switch {
 			case d.standing != "current" || d.str("basis") != "user_stated":
-				b.found = append(b.found, d)
+				findings = append(findings, d)
 			case workloadName.MatchString(w):
 				kinds[w] = append(kinds[w], d)
 			default:
 				decisions = append(decisions, d)
 			}
 		}
-		return decisions
+		return decisions, findings
 	}
-	// Machine findings come first, but a machine decision overrides a general one.
-	overrides := collect(general, machine)
-	general.decided = append(collect(general, global), overrides...)
-	local.decided = collect(local, project)
+	// Both ordinary and workload decisions go from general to specific.
+	// Show findings about this machine before the general ones.
+	general.decided, general.found = collect(global)
+	overrides, here := collect(machine)
+	general.decided = append(general.decided, overrides...)
+	general.found = append(here, general.found...)
+	local.decided, local.found = collect(project)
 	local.found = append(local.found, group...)
-	local.total += len(group)
+	general.total, local.total = len(global)+len(machine), len(project)+len(group)
 	return kinds
 }
 

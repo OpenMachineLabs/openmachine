@@ -142,7 +142,7 @@ func (s *session) changes(c *command, decided []*doc, workloads map[string][]*do
 		if d == nil || d.forgotten() {
 			return "", false
 		}
-		if kind := d.str("workload"); kind != "" {
+		if kind := d.str("workload"); workloadName.MatchString(kind) {
 			kinds[kind] = true
 			continue
 		}
