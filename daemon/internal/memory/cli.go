@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-const usage = `usage: om memory brief [--for TARGET] [--skills]          this folder's memory or a selected project
+const usage = `usage: om memory brief [--for TARGET] [--skills | [--workload NAME] [--more TOKEN]]
        om memory project create|link|unlink NAME FOLDER   only on explicit request
        om memory guide [experiment|skill]                 how to keep what a task learned
        om memory record [--global | --for TARGET [--binding REV]] [--new-name NAME]... [--file FILE]
@@ -35,15 +35,11 @@ const usage = `usage: om memory brief [--for TARGET] [--skills]          this fo
        om memory import FILE [PROJECT...] [--preview] [--pick FILE]
        om memory view                                     for a person, in a terminal
        om memory setup [--remove | --status]              for a person
-       om memory hook start|prompt|antigravity            run by an agent's hooks`
+       om memory hook start|codex|claude-1..4|codex-refresh|refresh|prompt|antigravity            run by an agent's hooks`
 
 // promptLine is what hook prompt prints, around om's name: an agent's program adds it to
 // each message.
-const promptLine = "om memory: use the folder brief. For different work use %[1]s memory brief --for project:KEY, path:PATH or task:ID. " +
-	"After reading any relevant files and before deciding, run both commands separately from here using KEY from the selected project brief. " +
-	"%[1]s memory query knowledge project=KEY --text TERM and %[1]s memory query records project=KEY --text TERM. " +
-	"Use the same TERM for both, a component or error in the language of the notes (often English). If nothing fits, retry both with another term. Read relevant records with %[1]s memory get ID. Check that the conditions match. " +
-	"Skip lookup for self-contained tasks, missing project keys or answers already in context. Save with the matching --for and any --binding. Personal work: --for none.\n"
+const promptLine = "om memory: reuse the current brief. If missing or stale, run %s memory brief. Check relevant project knowledge and records before deciding.\n"
 
 // errUsage is a command line om memory does not have; errSaid, a failure it already printed.
 var errUsage, errSaid = errors.New("usage"), errors.New("said")
@@ -57,6 +53,7 @@ type command struct {
 	tool, by       string // the tool that runs om, and the lines that say in a file what wrote it
 	version        string // om's release
 	args           []string
+	hook           string // native startup or refresh handler, empty for a CLI read
 	place          *place
 	project        string   // selected project for this operation, or ""
 	names          computer // this computer's names, as the daemon keeps them
@@ -90,7 +87,11 @@ func Main(self, home, dir, tool, version string, args []string, stdin io.Reader,
 	// and on each message, and by no agent: start prints what brief prints here, prompt one
 	// line reading no file, and antigravity reads the workspace from stdin JSON and wraps brief
 	// in Antigravity's injectSteps JSON. It never fails its caller, which would refuse a message.
-	if len(args) > 0 && args[0] == "hook" {
+	var hook string
+	if len(args) == 2 && args[0] == "hook" && slices.Contains(nativeHooks, args[1]) {
+		hook = args[1]
+	}
+	if hook == "" && len(args) > 0 && args[0] == "hook" {
 		switch {
 		case slices.Equal(args[1:], []string{"start"}):
 			Main(self, home, dir, tool, version, []string{"brief"}, stdin, stdout, stderr, tty, grown, sharer)
@@ -125,7 +126,7 @@ func Main(self, home, dir, tool, version string, args []string, stdin io.Reader,
 				fmt.Fprintf(stdout, "{\"injectSteps\":[{\"systemMessage\":{\"systemMessage\":%s}}]}\n", quote(out.String()))
 			}
 		default:
-			fmt.Fprintln(stderr, "om: usage: om memory hook start|prompt|antigravity")
+			fmt.Fprintln(stderr, "om: usage: om memory hook start|codex|claude-1..4|codex-refresh|refresh|prompt|antigravity")
 		}
 		return 0
 	}
@@ -144,6 +145,21 @@ func Main(self, home, dir, tool, version string, args []string, stdin io.Reader,
 	if len(args) > 0 && c.place.key != "" && !oneOf("view|setup|sync|export|import", args[0]) {
 		c.root = filepath.Join(home, ".openmachine", "scratch", c.place.key)
 	}
+	if hook != "" {
+		c.hook = hook
+		// A failed checkpoint must not cause a full brief on every message.
+		// Keep startup independent of the optional session file.
+		var changes bytes.Buffer
+		if c.refreshing() {
+			c.stdout = &changes
+		}
+		if err := c.brief(false, "", "", ""); err != nil {
+			fmt.Fprintln(stderr, "om:", err)
+		} else if changes.Len() > 0 {
+			changes.WriteTo(stdout)
+		}
+		return 0
+	}
 	switch err := c.run(args); {
 	case err == nil:
 		if c.groupHint != "" {
@@ -161,6 +177,36 @@ func Main(self, home, dir, tool, version string, args []string, stdin io.Reader,
 	}
 }
 
+// Adapt the same blocks to plain CLI output, Codex JSON or the selected Claude handler.
+func (c *command) sendBrief(blocks []string) error {
+	if c.hook == "" {
+		_, err := fmt.Fprint(c.stdout, strings.Join(blocks, ""))
+		return err
+	}
+	// Independent Claude handlers may arrive out of order or fail.
+	if len(blocks) > 1 {
+		for i := range blocks {
+			blocks[i] = fmt.Sprintf("om memory %d/%d\n", i+1, len(blocks)) + blocks[i]
+		}
+	}
+	switch c.hook {
+	case "refresh", "codex-refresh":
+		return c.sendContext("UserPromptSubmit", "Replace all earlier folder decisions with this current brief. Recheck any selected workload or other project.\n"+strings.Join(blocks, ""))
+	case "codex":
+		return c.sendContext("SessionStart", strings.Join(blocks, ""))
+	}
+	if i := slices.Index(claudeStart, c.hook); i >= 0 && i < len(blocks) {
+		_, err := fmt.Fprint(c.stdout, blocks[i])
+		return err
+	}
+	return nil
+}
+
+func (c *command) sendContext(event, text string) error {
+	_, err := fmt.Fprintf(c.stdout, `{"hookSpecificOutput":{"hookEventName":%s,"additionalContext":%s}}`+"\n", quote(event), quote(text))
+	return err
+}
+
 func (c *command) run(args []string) error {
 	if len(args) == 0 {
 		return errUsage
@@ -175,6 +221,8 @@ func (c *command) run(args []string) error {
 	dispute, history, also := flags.Bool("dispute", false, ""), flags.Bool("history", false, ""), flags.Bool("also", false, "")
 	remove, status := flags.Bool("remove", false, ""), flags.Bool("status", false, "")
 	skills := flags.Bool("skills", false, "")
+	more := flags.String("more", "", "")
+	workload := flags.String("workload", "", "")
 	var o options
 	flags.String("domain", "", "") // an older om's, ignored
 	flags.BoolVar(&o.global, "global", false, "")
@@ -241,8 +289,11 @@ func (c *command) run(args []string) error {
 		return c.get(words[0])
 	case command == "view" && has(0, nil):
 		return c.view()
-	case command == "brief" && has(0, nil, "skills", "for"):
-		return c.brief(*skills, o.target)
+	case command == "brief" && has(0, nil, "skills", "for", "more", "workload"):
+		if given["skills"] && (given["more"] || given["workload"]) || given["more"] && *more == "" || given["workload"] && !workloadName.MatchString(*workload) {
+			return errUsage
+		}
+		return c.brief(*skills, o.target, *more, *workload)
 	case command == "project" && has(3, nil) && oneOf("create|link|unlink", words[0]):
 		return c.projectFolder(words[0], words[1], words[2])
 	case command == "guide" && has(0, nil):

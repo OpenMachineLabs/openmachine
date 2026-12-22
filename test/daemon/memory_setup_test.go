@@ -40,10 +40,11 @@ var memAgents = [][3]string{
 // The line setup writes for an om started as memOM, earlier lines, and what
 // has that om run unasked, or ask first.
 const (
-	memLine = "At the start of every task and after your context is compacted, run " + memWord + " memory brief and follow it, unless its output is in your context now. Before a project decision, search the selected project's knowledge and records by component or error unless the answer is already in context. Before you end a turn, keep in om memory what the person decided or prefers beyond this task or asked you to remember, and what your work found or did. For fixes, name the symptom, conditions and what worked."
-	memPrev = "At the start of every task and after your context is compacted, run " + memWord + " memory brief and follow it, unless its output is in your context now. Before you end a turn, keep in om memory what the person decided or prefers beyond this task or asked you to remember, and what your work found or did."
-	memOld  = "At the start of every task, and when I ask you to remember something, run " + memWord + " memory brief and follow it."
-	memRule = `prefix_rule(pattern = ["` + memOM + `", "memory", ["brief", "guide", "get", "query", "record", "propose", "mark", "groups", "group"]], decision = "allow", justification = "Open Machine memory: reads and writes only ~/.openmachine")
+	memLine   = "At the start of every task and after compaction, reuse the current folder's full memory brief. If missing, truncated or stale, run " + memWord + " memory brief. Use that executable for all memory commands. For another project use memory brief --for project:KEY, path:PATH or task:ID. Follow the decisions and any --more and matching --workload commands. After compaction recheck any other project and workload still needed. Before a project decision, unless self-contained or already answered, run memory query knowledge project=KEY --text TERM and memory query records project=KEY --text TERM separately for the same component or error. Try another term if needed. Check relevant results with memory get ID. Save to the requested target. Omit --binding for project:KEY. Use it only with the here or path target that supplied it. Before ending a turn save in om memory lasting preferences, requested memories and what you found or did. For fixes include the symptom, conditions and solution."
+	memBefore = "At the start of every task and after your context is compacted, run " + memWord + " memory brief and follow it, unless its output is in your context now. Before a project decision, search the selected project's knowledge and records by component or error unless the answer is already in context. Before you end a turn, keep in om memory what the person decided or prefers beyond this task or asked you to remember, and what your work found or did. For fixes, name the symptom, conditions and what worked."
+	memPrev   = "At the start of every task and after your context is compacted, run " + memWord + " memory brief and follow it, unless its output is in your context now. Before you end a turn, keep in om memory what the person decided or prefers beyond this task or asked you to remember, and what your work found or did."
+	memOld    = "At the start of every task, and when I ask you to remember something, run " + memWord + " memory brief and follow it."
+	memRule   = `prefix_rule(pattern = ["` + memOM + `", "memory", ["brief", "guide", "get", "query", "record", "propose", "mark", "groups", "group"]], decision = "allow", justification = "Open Machine memory: reads and writes only ~/.openmachine")
 prefix_rule(pattern = ["` + memOM + `", "skills", ["draft", "list", "show", "reject"]], decision = "allow", justification = "Open Machine skills: reads skills and writes only drafts in ~/.openmachine/drafts")
 prefix_rule(pattern = ["` + memOM + `", "memory", ["forget", "restore", "sync", "project"]], decision = "prompt", justification = "Open Machine memory: ask before erasing or restoring memory, sharing it with other machines or changing project folders")
 prefix_rule(pattern = ["om", "memory", ["forget", "restore", "sync", "project"]], decision = "prompt", justification = "Open Machine memory: ask before erasing or restoring memory, sharing it with other machines or changing project folders")
@@ -85,19 +86,34 @@ priority = 200
 	memWrite = `"~/.openmachine/memory",
         "~/.openmachine/scratch",
         "~/.openmachine/drafts"`
-	// memHooks is the hooks key of an agent's settings that hold om's two groups alone, as setup indents it.
-	memHooks = `"hooks": {
+	// Clients that retain the brief need neither a resume event nor a per-turn reminder.
+	hookHead = `"hooks": {
     "SessionStart": [
+      {
+`
+	nativeHead = hookHead + `        "matcher": "^(startup|clear|compact)$",
+        "hooks": [
+`
+	hookTail = `
+        ]
+      }
+    ]`
+	nativeTail = hookTail + `,
+    "UserPromptSubmit": [
       {
         "hooks": [
           {
             "type": "command",
-            "command": "` + memWord + ` memory hook start || true",
-            "timeout": 10
+            "command": "` + memWord + ` memory hook `
+	refreshCommand = ` || true",
+            "timeout": 10`
+	refreshTail = `
           }
         ]
       }
-    ],
+    ]
+  }`
+	promptTail = hookTail + `,
     "UserPromptSubmit": [
       {
         "hooks": [
@@ -110,10 +126,43 @@ priority = 200
       }
     ]
   }`
+	singleHooks = hookHead + `        "hooks": [
+          {
+            "type": "command",
+            "command": "` + memWord + ` memory hook start || true",
+            "timeout": 10
+          }` + promptTail
+	memHooked = "{\n  " + singleHooks + "\n}\n"
+	memCodex  = "{\n  " + nativeHead + `          {
+            "type": "command",
+            "command": "` + memWord + ` memory hook codex || true",
+            "timeout": 10,
+            "additionalContextLimit": 0
+          }` + nativeTail + "codex-refresh" + refreshCommand + `,
+            "additionalContextLimit": 0` + refreshTail + "\n}\n"
+	memHooks = nativeHead + `          {
+            "type": "command",
+            "command": "` + memWord + ` memory hook claude-1 || true",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "` + memWord + ` memory hook claude-2 || true",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "` + memWord + ` memory hook claude-3 || true",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "` + memWord + ` memory hook claude-4 || true",
+            "timeout": 10
+          }` + nativeTail + "refresh" + refreshCommand + refreshTail
 	memMade = "{\n  \"permissions\": {\n    \"allow\": [\n      " + memAllow + "\n    ],\n    \"ask\": [\n      " + memAsk + "\n    ]\n  },\n  \"sandbox\": {\n    \"filesystem\": {\n      \"allowWrite\": [\n        " + memWrite + "\n      ]\n    }\n  },\n  " + memHooks + "\n}\n"
-	// memHooked is the settings setup makes for an agent that gets only the hooks, and memKiro Kiro CLI's.
-	memHooked = "{\n  " + memHooks + "\n}\n"
-	memKiro   = `{
+
+	memKiro = `{
   "version": "v1",
   "hooks": [
     {"name": "om-memory-start", "trigger": "SessionStart", "action": {"type": "command", "command": "` + memWord + ` memory hook start || true"}, "timeout": 10, "enabled": true},
@@ -354,7 +403,7 @@ func TestMemorySetup(t *testing.T) {
 		".config/goose/.goosehints": memLine + "\n", ".kiro/steering/om-memory.md": memLine + "\n", ".augment/rules/om-memory.md": memLine + "\n",
 		".codex/rules/om-memory.rules": memRule, ".gemini/policies/om-memory.toml": memPolicy, ".claude/settings.json": gained,
 		// The hooks: a missing file is made for the agents whose own settings hold them, and Kiro CLI's is om's own.
-		".codex/hooks.json": memHook(memHooked), ".qwen/settings.json": memHook(memHooked), ".factory/settings.json": memHook(memHooked), ".kiro/hooks/om-memory.json": memHook(memKiro),
+		".codex/hooks.json": memHook(memCodex), ".qwen/settings.json": memHook(memHooked), ".factory/settings.json": memHook(memHooked), ".kiro/hooks/om-memory.json": memHook(memKiro),
 		".gemini/config/hooks.json": memHook(memAntigravity),
 	} {
 		if got := m.get(name); got != want {
@@ -461,6 +510,7 @@ func TestMemorySetupLine(t *testing.T) {
 		{"a\n" + memLine + "\nb\n", "a\n" + memLine + "\nb\n", "a\nb\n"},
 		{"a\r\n\r\n" + memLine + "\r\nb\r\n", "a\r\n\r\n" + memLine + "\r\nb\r\n", "a\r\nb\r\n"},
 		{memLine, memLine, ""},
+		{memBefore, memLine, ""},
 		// It is replaced where it is when it names another om, or om by no path, or a path that is quoted.
 		{"a\n\n" + other + "\nb\n", "a\n\n" + memLine + "\nb\n", "a\nb\n"},
 		{"a\r\n" + other + "\r\n", "a\r\n" + memLine + "\r\n", "a\r\n"},
@@ -621,9 +671,15 @@ func TestMemorySetupSettings(t *testing.T) {
 	t.Parallel()
 	// memMade with its keys and values on lines of their own, and two values written otherwise.
 	escaped := strings.NewReplacer("\n", "", "  ", "", memWord+" memory brief *", strings.Replace(memWord, "/", `\/`, 1)+` memory brief \u002a`, "openmachine/scratch", `openmachine\/scratch`).Replace(memMade) + "\n"
+	// A person may remove or reorder individual Claude startup commands.
+	const partial = `{"hooks":[{"type":"command","command":"` + memWord + ` memory hook claude-3 || true"},{"type":"command","command":"` + memWord + ` memory hook claude-1 || true"}]}`
+	edited := strings.Replace(memMade, memHooks, `"hooks":{"SessionStart":[`+partial+`]}`, 1)
 	for _, c := range []struct{ first, on, off string }{
 		// A missing file is made, and --remove leaves it {}.
 		{"(no file)", memMade, "{}\n"},
+		// Upgrade the previous single startup handler in place.
+		{strings.Replace(memMade, memHooks, singleHooks, 1), memMade, "{}\n"},
+		{edited, memMade, "{}\n"},
 		// Any indentation becomes two spaces; the file ends in a line break only if it did. --remove
 		// drops what it leaves empty, a person's empty list on its way too.
 		{"{\"model\":\t\"opus\" , \"sandbox\" : {\"enabled\":true,\n\"filesystem\":{ }},\"permissions\":{\"allow\":[ ],\"ask\":[\"Bash(rm *)\"]}}",
@@ -662,6 +718,27 @@ func TestMemorySetupSettings(t *testing.T) {
 			t.Errorf("--remove made of %q\n%s\nwant\n%s", c.on, got, c.off)
 		}
 	}
+	m := memSetup(t, "Claude Code")
+	m.put(".claude/settings.json", edited)
+	m.all("off", nil, "--remove")
+	if got := m.get(".claude/settings.json"); got != "{}\n" {
+		t.Fatalf("left edited memory hooks installed: %s", got)
+	}
+	// A custom handler beside a generated one must survive without
+	// causing setup to install a second copy of a startup block.
+	const custom = `{"type":"command","command":"echo keep"}`
+	mixed := `{"hooks":{"SessionStart":[{"matcher":"startup","hooks":[` + custom + `,{"type":"command","command":"` + memWord + ` memory hook claude-1 || true","timeout":10}]}]}}`
+	m.put(".claude/settings.json", mixed)
+	m.all("on", nil)
+	if got := m.get(".claude/settings.json"); strings.Count(got, "memory hook claude-1 || true") != 1 || !strings.Contains(got, "echo keep") {
+		t.Fatalf("duplicate or missing mixed handler: %s", got)
+	}
+	m.unchanged()
+	m.all("off", nil, "--remove")
+	var remaining bytes.Buffer
+	if err := json.Compact(&remaining, []byte(m.get(".claude/settings.json"))); err != nil || remaining.String() != `{"hooks":{"SessionStart":[{"matcher":"startup","hooks":[`+custom+`]}]}}` {
+		t.Fatalf("unexpected handlers after removal: %s", remaining.String())
+	}
 	// --remove of what holds neither value writes nothing, whatever its shape.
 	for _, settings := range []string{"(no file)", "{ \"model\" : \"opus\" }", "[]", "{\"permissions\":[],\"sandbox\":{\"filesystem\":null}}"} {
 		m := memSetup(t, "Claude Code")
@@ -683,21 +760,23 @@ func memHook(want string) string {
 	return want
 }
 
-// An agent's settings gain om's two hook groups and lose only those: each last in its event's
-// list, or where the first of om's was, once. Every other group, key and value stays, in its order.
+// Codex gains one startup group in the previous slot and updates the
+// prompt group. Every other group, key and value stays in order.
 func TestMemorySetupHooks(t *testing.T) {
 	t.Parallel()
 	const (
-		start  = `{"hooks":[{"type":"command","command":"` + memWord + ` memory hook start || true","timeout":10}]}`
-		prompt = `{"hooks":[{"type":"command","command":"` + memWord + ` memory hook prompt || true","timeout":10}]}`
-		lint   = `"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"lint"}]}]`
-		before = `{"hooks":[{"type":"command","command":"echo before"}]}`
-		after  = `{"matcher":"startup","hooks":[{"type":"command","command":"echo after","timeout":3}]}`
-		each   = `{"hooks":[{"type":"command","command":"echo each"}]}`
-		// Groups of the person's that name om memory hook: two handlers, a file that is not om, more
-		// than one shell word, no || true, a word written otherwise; and what is no group.
-		theirs = `{"hooks":[{"type":"command","command":"/x/bin/om memory hook start || true","timeout":10},{"type":"command","command":"date"}]},` +
-			`{"hooks":[{"type":"command","command":"/x/bin/omx memory hook start || true"}]},{"hooks":[{"type":"command","command":"cd /tmp && om memory hook start || true"}]},` +
+		start   = `{"matcher":"^(startup|clear|compact)$","hooks":[{"type":"command","command":"` + memWord + ` memory hook codex || true","timeout":10,"additionalContextLimit":0}]}`
+		refresh = `{"hooks":[{"type":"command","command":"` + memWord + ` memory hook codex-refresh || true","timeout":10,"additionalContextLimit":0}]}`
+		prompt  = `{"hooks":[{"type":"command","command":"` + memWord + ` memory hook prompt || true","timeout":10}]}`
+		lint    = `"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"lint"}]}]`
+		before  = `{"hooks":[{"type":"command","command":"echo before"}]}`
+		after   = `{"matcher":"startup","hooks":[{"type":"command","command":"echo after","timeout":3}]}`
+		each    = `{"hooks":[{"type":"command","command":"echo each"}]}`
+		// Strip the old startup command even beside a custom handler. Keep
+		// the other handlers, non-om commands and differently written words.
+		mixed  = `{"hooks":[{"type":"command","command":"/x/bin/om memory hook start || true","timeout":10},{"type":"command","command":"date"}]},`
+		kept   = `{"hooks":[{"type":"command","command":"date"}]},`
+		theirs = `{"hooks":[{"type":"command","command":"/x/bin/omx memory hook start || true"}]},{"hooks":[{"type":"command","command":"cd /tmp && om memory hook start || true"}]},` +
 			`{"hooks":[{"type":"command","command":"/x/bin/om memory hook start"}]},{"hooks":[{"type":"command","command":"'/x/bin/om' memory hook start || true"}]},` +
 			`{"hooks":"om memory hook start || true"},"om memory hook start || true",7,null`
 	)
@@ -712,15 +791,15 @@ func TestMemorySetupHooks(t *testing.T) {
 		// The person's hooks before and after om's stay where they are. Another om's group, with
 		// its own timeout and matcher, is replaced where it is, and a second one of om's goes.
 		{`{"description":"mine","hooks":{` + lint + `,"SessionStart":[` + before + `,{"matcher":"startup","hooks":[{"type":"command","command":"/y/bin/om memory hook start || true","timeout":5}]},` + after +
-			`,{"hooks":[{"type":"command","command":"'/a b/om' memory hook start || true","timeout":10}]}],"UserPromptSubmit":[` + each + `]},"model":"x"}`,
-			`{"description":"mine","hooks":{` + lint + `,"SessionStart":[` + before + `,` + start + `,` + after + `],"UserPromptSubmit":[` + each + `,` + prompt + `]},"model":"x"}`,
+			`,{"hooks":[{"type":"command","command":"'/a b/om' memory hook start || true","timeout":10}]}],"UserPromptSubmit":[` + each + `,` + prompt + `]},"model":"x"}`,
+			`{"description":"mine","hooks":{` + lint + `,"SessionStart":[` + before + `,` + start + `,` + after + `],"UserPromptSubmit":[` + each + `,` + refresh + `]},"model":"x"}`,
 			`{"description":"mine","hooks":{` + lint + `,"SessionStart":[` + before + `,` + after + `],"UserPromptSubmit":[` + each + `]},"model":"x"}`},
 		// What only looks like om's group is the person's.
-		{`{"hooks":{"SessionStart":[` + theirs + `]}}`, `{"hooks":{"SessionStart":[` + theirs + `,` + start + `],"UserPromptSubmit":[` + prompt + `]}}`, `{"hooks":{"SessionStart":[` + theirs + `]}}`},
+		{`{"hooks":{"SessionStart":[` + mixed + theirs + `]}}`, `{"hooks":{"SessionStart":[` + kept + theirs + `,` + start + `],"UserPromptSubmit":[` + refresh + `]}}`, `{"hooks":{"SessionStart":[` + kept + theirs + `]}}`},
 		// om's group for the other event, of an om found on PATH, is om's: --remove drops each list
 		// and object it leaves empty, and a list the person left empty stays.
-		{`{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"om memory hook prompt || true"}]}]}}`, `{"hooks":{"SessionStart":[` + start + `],"UserPromptSubmit":[` + prompt + `]}}`, `{}`},
-		{`{"hooks":{"Stop":[]}}`, `{"hooks":{"Stop":[],"SessionStart":[` + start + `],"UserPromptSubmit":[` + prompt + `]}}`, `{"hooks":{"Stop":[]}}`},
+		{`{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"om memory hook prompt || true"}]}]}}`, `{"hooks":{"SessionStart":[` + start + `],"UserPromptSubmit":[` + refresh + `]}}`, `{}`},
+		{`{"hooks":{"Stop":[]}}`, `{"hooks":{"Stop":[],"SessionStart":[` + start + `],"UserPromptSubmit":[` + refresh + `]}}`, `{"hooks":{"Stop":[]}}`},
 	} {
 		// Each is written as setup indents it. On Windows setup leaves another om's hooks as they are, and --remove takes them out.
 		m := memSetup(t, "Codex")
@@ -1104,7 +1183,7 @@ func TestMemorySetupName(t *testing.T) {
 	m.all("on", map[string]string{"OpenCode": ".claude/CLAUDE.md"}, "--status")
 	m.all("on", map[string]string{"OpenCode": ".claude/CLAUDE.md"})
 	if m.get(".claude/CLAUDE.md") != "Mine.\n\n"+memLine+"\n" || m.get(".codex/rules/om-memory.rules") != memRule || !strings.Contains(m.get(".claude/settings.json"), `Bob'\\''s`) || !strings.Contains(m.get(".claude/settings.json"), `"Bash(`+memWord+` memory brief *)"`) ||
-		!strings.HasSuffix(m.get(".claude/settings.json"), ",\n  "+memHooks+"\n}\n") || m.get(".codex/hooks.json") != memHook(memHooked) || m.get(".kiro/hooks/om-memory.json") != memHook(memKiro) || m.get(".gemini/config/hooks.json") != memHook(memAntigravity) {
+		!strings.HasSuffix(m.get(".claude/settings.json"), ",\n  "+memHooks+"\n}\n") || m.get(".codex/hooks.json") != memHook(memCodex) || m.get(".kiro/hooks/om-memory.json") != memHook(memKiro) || m.get(".gemini/config/hooks.json") != memHook(memAntigravity) {
 		t.Errorf("as another om: %q, %q, %q, %q, %q", m.get(".claude/CLAUDE.md"), m.get(".codex/rules/om-memory.rules"), m.get(".claude/settings.json"), m.get(".codex/hooks.json"), m.get(".gemini/config/hooks.json"))
 	}
 	m.all("off", map[string]string{"OpenCode": ".claude/CLAUDE.md"}, "--remove")
@@ -1186,7 +1265,7 @@ func TestMemorySetupMoved(t *testing.T) {
 	for name, want := range map[string]string{
 		"moved/.codex/rules/om-memory.rules": strings.ReplaceAll(memRule, memOM, om), "moved/.gemini/.gemini/policies/om-memory.toml": strings.ReplaceAll(memPolicy, memOM, om),
 		"moved/.claude/settings.json": strings.ReplaceAll(memMade, memOM, om), ".qwen/QWEN.md": line + "\n",
-		"moved/.codex/hooks.json": memHook(strings.ReplaceAll(memHooked, memOM, om)), ".qwen/settings.json": memHook(strings.ReplaceAll(memHooked, memOM, om)),
+		"moved/.codex/hooks.json": memHook(strings.ReplaceAll(memCodex, memOM, om)), ".qwen/settings.json": memHook(strings.ReplaceAll(memHooked, memOM, om)),
 	} {
 		if got := m.get(name); got != want {
 			t.Errorf("%s holds %q, want %q", name, got, want)

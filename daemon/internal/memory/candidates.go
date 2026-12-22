@@ -23,7 +23,7 @@ const (
 	DraftLines     = 500                 // and past which it is refused
 
 	briefCandidates = 3 // the candidates brief lists
-	briefWorkloads  = 8 // the workloads, or the topics, that brief names in a line
+	briefWorkloads  = 8 // the workloads that brief names in a line
 )
 
 // A Grown is what om skills holds that candidates are counted against: the skills installed,
@@ -278,16 +278,15 @@ func (c *command) briefed() (here []Candidate, skills []Skill, draft string) {
 
 // skillHint gives all candidates one instruction. If even their names do not fit,
 // brief --skills prints the details without competing with the person's decisions.
-func (c *command) skillHint(room int) string {
-	here, _, draft := c.briefed()
-	if draft != "" {
-		return "Pending skill draft " + draft + ". If relevant and the user is here, read " + c.self + " memory guide skill and ask once."
+func (b *brief) skillHint(self string) string {
+	if b.draft != "" {
+		return "Pending skill draft " + b.draft + ". If relevant and the user is here, read " + self + " memory guide skill and ask once."
 	}
-	if len(here) == 0 {
+	if len(b.candidates) == 0 {
 		return ""
 	}
 	var ideas []string
-	for _, n := range here {
+	for _, n := range b.candidates {
 		switch n.Kind {
 		case New:
 			ideas = append(ideas, n.Workload+" (new skill)")
@@ -297,9 +296,9 @@ func (c *command) skillHint(room int) string {
 			ideas = append(ideas, n.Workload+" (update "+n.Skill+")")
 		}
 	}
-	hint := "For " + strings.Join(ideas, " or ") + ", run " + c.self + " memory guide skill before replying if the user is present."
-	if len(hint) >= room {
-		return plural(len(here), "skill suggestion") + ". If the user is present, check " + c.self + " memory brief --skills --for project:" + word(c.project) + " before replying."
+	hint := "For " + strings.Join(ideas, " or ") + ", run " + self + " memory guide skill before replying if the user is present."
+	if len(hint) >= b.left {
+		return plural(len(b.candidates), "skill suggestion") + ". If the user is present, check " + self + " memory brief --skills --for project:" + word(b.project) + " before replying."
 	}
 	return hint
 }
@@ -321,19 +320,22 @@ func (c *command) grownLines(w io.Writer) {
 			fmt.Fprintf(w, "The skill %s has %d more records of %s since %s: when you finish a task of that kind with the person answering you, read %s before your final message to propose an update.\n", n.Skill, n.Count, n.Workload, day(n.Since), guide)
 		}
 	}
-	if workloads := c.workloads(); workloads != "" {
+	if workloads := c.workloads(c.project); workloads != "" {
 		fmt.Fprintf(w, "workloads noted here: %s (reuse one when you note a task of that kind)\n", workloads)
 	}
 }
 
-func (c *command) workloads() string {
-	if c.place.key != "" || c.grown == nil {
+func (c *command) workloads(project string) string {
+	if c.place.key != "" || c.grown == nil || project == noProject {
 		return ""
 	}
 	var workloads []string
 	for _, r := range slices.Backward(c.counts()) {
-		if r.workload != "" && c.holds(r.d) && !slices.Contains(workloads, r.workload) && len(workloads) < briefWorkloads {
+		if r.workload != "" && strings.EqualFold(r.d.str("project"), project) && !slices.Contains(workloads, r.workload) {
 			workloads = append(workloads, r.workload)
+			if len(workloads) == briefWorkloads {
+				break
+			}
 		}
 	}
 	return strings.Join(workloads, ", ")

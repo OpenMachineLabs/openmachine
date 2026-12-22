@@ -18,6 +18,7 @@ import (
 
 // Setup writes the first line around om's name and recognizes older lines on upgrade and removal.
 var lineTexts = [][2]string{
+	{"At the start of every task and after compaction, reuse the current folder's full memory brief. If missing, truncated or stale, run ", " memory brief. Use that executable for all memory commands. For another project use memory brief --for project:KEY, path:PATH or task:ID. Follow the decisions and any --more and matching --workload commands. After compaction recheck any other project and workload still needed. Before a project decision, unless self-contained or already answered, run memory query knowledge project=KEY --text TERM and memory query records project=KEY --text TERM separately for the same component or error. Try another term if needed. Check relevant results with memory get ID. Save to the requested target. Omit --binding for project:KEY. Use it only with the here or path target that supplied it. Before ending a turn save in om memory lasting preferences, requested memories and what you found or did. For fixes include the symptom, conditions and solution."},
 	{"At the start of every task and after your context is compacted, run ", " memory brief and follow it, unless its output is in your context now. Before a project decision, search the selected project's knowledge and records by component or error unless the answer is already in context. Before you end a turn, keep in om memory what the person decided or prefers beyond this task or asked you to remember, and what your work found or did. For fixes, name the symptom, conditions and what worked."},
 	{"At the start of every task and after your context is compacted, run ", " memory brief and follow it, unless its output is in your context now. Before you end a turn, keep in om memory what the person decided or prefers beyond this task or asked you to remember, and what your work found or did."},
 	{"At the start of every task, and when I ask you to remember something, run ", " memory brief and follow it."},
@@ -82,13 +83,44 @@ priority = 200
 `
 )
 
-// hookEvents are the events at which an agent's program runs om memory hook, and the word
-// hook takes at each. A hook's plain output goes into the agent's context.
+// Claude Code limits each handler separately. Keep their order stable on disk.
+var claudeStart = []string{"claude-1", "claude-2", "claude-3", "claude-4"}
+
+var nativeHooks = slices.Concat(claudeStart, []string{"codex", "refresh", "codex-refresh"})
+
 var hookEvents = [][2]string{{"SessionStart", "start"}, {"UserPromptSubmit", "prompt"}}
 
 // hookCommand is the command of om's hook that takes word, for om as one shell word. It
 // never fails, so an om without hook cannot refuse a message.
 func hookCommand(om, word string) string { return om + " memory hook " + word + " || true" }
+
+// Codex and Claude Code retain startup context on resume. Seed the
+// folder brief on a fresh context and check for changes on submission.
+func (f kept) hookGroup(event string) []byte {
+	words := []string{event}
+	matcher, limit := "", ""
+	switch f.kind {
+	case codexHooks:
+		limit = `,"additionalContextLimit":0`
+		words = []string{"codex"}
+		if event == "prompt" {
+			words = []string{"codex-refresh"}
+		}
+	case settings:
+		words = claudeStart
+		if event == "prompt" {
+			words = []string{"refresh"}
+		}
+	}
+	if event == "start" && (f.kind == codexHooks || f.kind == settings) {
+		matcher = `"matcher":"^(startup|clear|compact)$",`
+	}
+	var handlers []string
+	for _, name := range words {
+		handlers = append(handlers, `{"type":"command","command":`+quote(hookCommand(f.text, name))+`,"timeout":10`+limit+`}`)
+	}
+	return []byte(`{` + matcher + `"hooks":[` + strings.Join(handlers, ",") + `]}`)
+}
 
 // An agent is one whose instructions are a file it reads into every session.
 type agent struct {
@@ -130,17 +162,18 @@ var agents = []agent{
 // A kept file is one that turns memory on for an agent.
 type kept struct {
 	path string
-	kind int    // theirs, ours, hooked, settings or named
+	kind int    // how to update this file
 	text string // the line, for theirs; all it holds, for ours; om as one shell word, for the others
 	old  bool   // the agent does not read it now, or it holds hooks setup does not add on Windows: it only loses om's text, when memory is turned off
 }
 
 const (
-	theirs   = iota // a person's file, which gains the line and keeps the rest
-	ours            // a file of om's own, which holds only om's text
-	hooked          // an agent's settings, a JSON object that gains om's two hook groups
-	settings        // Claude Code's settings, which gain om's other values too
-	named           // Antigravity's hooks.json, which gains om's SessionStart handler
+	theirs     = iota // a person's file, which gains the line and keeps the rest
+	ours              // a file of om's own, which holds only om's text
+	hooked            // an agent's settings, a JSON object that gains om's two hook groups
+	codexHooks        // Codex accepts one complete additionalContext
+	settings          // Claude Code's settings, which gain om's other values too
+	named             // Antigravity's hooks.json, which gains om's SessionStart handler
 )
 
 // instructions chooses the file the agent reads before any write can move the
@@ -206,6 +239,9 @@ func Setup(started, home string, remove, status bool, row func(agent, state, pat
 		return
 	}
 	home = realHome(home)
+	if remove && !status {
+		pruneSessions(sessionDir(home), true)
+	}
 	self := word(om)
 	line := lineTexts[0][0] + self + lineTexts[0][1]
 	// Codex's rules name om's path as it is, and the commands; Gemini CLI's name each command
@@ -266,7 +302,11 @@ func Setup(started, home string, remove, status bool, row func(agent, state, pat
 		if a.hooks != "" && a.own {
 			files = append(files, kept{path: filepath.Join(dir, a.hooks), kind: ours, text: texts.Replace(kiroHooks), old: windows})
 		} else if a.hooks != "" {
-			files = append(files, kept{path: filepath.Join(dir, a.hooks), kind: hooked, text: self, old: windows})
+			kind := hooked
+			if a.name == "Codex" {
+				kind = codexHooks
+			}
+			files = append(files, kept{path: filepath.Join(dir, a.hooks), kind: kind, text: self, old: windows})
 		}
 		for _, f := range files {
 			turn(f)
@@ -430,12 +470,15 @@ func (f kept) turned(old []byte, was, on bool) ([]byte, bool, error) {
 		if on {
 			handler = []byte(`{"type":"command","command":` + quote(hookCommand(f.text, "antigravity")) + `,"timeout":10}`)
 		}
-		owned := func(element json.RawMessage) bool {
+		keep := func(element json.RawMessage) json.RawMessage {
 			var h struct{ Type, Command string }
-			return json.Unmarshal(element, &h) == nil && (h.Type == "" || h.Type == "command") &&
-				(h.Command == hookCommand(f.text, "antigravity") || omHook(h.Command, "antigravity"))
+			if json.Unmarshal(element, &h) == nil && (h.Type == "" || h.Type == "command") &&
+				(h.Command == hookCommand(f.text, "antigravity") || omHook(h.Command, "antigravity")) {
+				return nil
+			}
+			return element
 		}
-		if err := edit([]string{"om-memory", "SessionStart"}, on, grouped(handler, owned)); err != nil {
+		if err := edit([]string{"om-memory", "SessionStart"}, on, grouped(handler, keep)); err != nil {
 			return nil, false, err
 		}
 	} else {
@@ -465,13 +508,12 @@ func (f kept) turned(old []byte, was, on bool) ([]byte, bool, error) {
 				}
 			}
 		}
-		// Each event's list holds om's group once: with no matcher, so at every source of the event.
 		for _, event := range hookEvents {
 			var group []byte
 			if on {
-				group = []byte(`{"hooks":[{"type":"command","command":` + quote(hookCommand(f.text, event[1])) + `,"timeout":10}]}`)
+				group = f.hookGroup(event[1])
 			}
-			if err := edit([]string{"hooks", event[0]}, on, grouped(group, oms)); err != nil {
+			if err := edit([]string{"hooks", event[0]}, group != nil, grouped(group, withoutMemoryHooks)); err != nil {
 				return nil, false, err
 			}
 		}
@@ -653,19 +695,27 @@ func valued(value string, in bool) func([]json.RawMessage) ([]json.RawMessage, b
 	}
 }
 
-// oms reports whether an element of an event's list is om's group: one whose hooks hold
-// exactly one handler, whose command is omHook's for start or prompt.
-func oms(element json.RawMessage) bool {
-	var group struct{ Hooks []struct{ Command string } }
-	if json.Unmarshal(element, &group) != nil || len(group.Hooks) != 1 {
-		return false
+// Remove only om's commands, even if the person put another handler in
+// the same group. Keep their group, matcher and handler order intact.
+func withoutMemoryHooks(element json.RawMessage) json.RawMessage {
+	empty := false
+	rest, _, _ := listed(element, []string{"hooks"}, 0, false, func(hooks []json.RawMessage) ([]json.RawMessage, bool) {
+		n := len(hooks)
+		hooks = slices.DeleteFunc(hooks, func(raw json.RawMessage) bool {
+			var h struct{ Type, Command string }
+			if json.Unmarshal(raw, &h) != nil || h.Type != "" && h.Type != "command" {
+				return false
+			}
+			return omHook(h.Command, "start") || omHook(h.Command, "prompt") ||
+				slices.ContainsFunc(nativeHooks, func(name string) bool { return omHook(h.Command, name) })
+		})
+		empty = n > 0 && len(hooks) == 0
+		return hooks, len(hooks) != n
+	})
+	if empty {
+		return nil
 	}
-	for _, event := range hookEvents {
-		if omHook(group.Hooks[0].Command, event[1]) {
-			return true
-		}
-	}
-	return false
+	return rest
 }
 
 // omHook reports whether command is om memory hook for event, then || true, for any
@@ -680,18 +730,19 @@ func omHook(command, event string) bool {
 // grouped is the change to an event's list that leaves om's group in it once, as group: in
 // the place of the first of om's, or last when it has none, so that no other group moves:
 // Codex keeps a hook's approval by its place. With no group, om's groups go.
-func grouped(group []byte, owned func(json.RawMessage) bool) func([]json.RawMessage) ([]json.RawMessage, bool) {
+func grouped(group []byte, keep func(json.RawMessage) json.RawMessage) func([]json.RawMessage) ([]json.RawMessage, bool) {
 	return func(list []json.RawMessage) ([]json.RawMessage, bool) {
 		var next []json.RawMessage
 		placed, changed := group == nil, false
 		for _, element := range list {
-			var written bytes.Buffer
-			switch json.Compact(&written, element); {
-			case !owned(element):
-				next = append(next, element)
-			case placed:
+			if rest := keep(element); rest != nil {
+				next = append(next, rest)
+				changed = changed || !bytes.Equal(rest, element)
+			} else if placed {
 				changed = true
-			default:
+			} else {
+				var written bytes.Buffer
+				json.Compact(&written, element)
 				next, placed, changed = append(next, group), true, changed || !bytes.Equal(written.Bytes(), group)
 			}
 		}
