@@ -47,18 +47,14 @@ func pruneSessions(dir string, all bool) {
 }
 
 func (c *command) refreshing() bool {
-	return c.args[1] == "refresh" || c.args[1] == "codex-refresh"
+	return c.hook == "refresh" || c.hook == "codex-refresh"
 }
 
 // SessionStart seeds the comparison. Only Claude's first handler writes.
 // On submission compare directory times before opening any memory files.
 func (c *command) checkSession() (*session, bool) {
-	if c.args[0] != "hook" {
-		return nil, false
-	}
-	hook := c.args[1]
 	refresh := c.refreshing()
-	if !refresh && hook != "codex" && hook != claudeStart[0] {
+	if !refresh && c.hook != "codex" && c.hook != claudeStart[0] {
 		return nil, false
 	}
 	var in struct {
@@ -85,16 +81,16 @@ func (c *command) checkSession() (*session, bool) {
 	return s, false
 }
 
-func (s *session) deliver(c *command, b binding, general, scoped brief, render func(int) section) error {
+func (s *session) deliver(c *command, b binding, decided []*doc, workloads map[string][]*doc, render func(int) section) error {
 	s.next.Scope = digest([]byte(c.root + "\x00" + b.Key + "\x00" + b.Revision))
 	s.next.Seen = make(map[string]bool)
-	changed, ok := s.changes(c, general, scoped)
+	changed, ok := s.changes(c, decided, workloads)
 	var err error
 	switch {
 	case !ok || len(changed) > briefBytes || changed != "" && len(changed) >= len(render(0).text):
 		err = c.pages(c.self+" memory brief", "", false, render)
 	case changed != "":
-		err = c.sendChanges(changed)
+		err = c.sendContext("UserPromptSubmit", changed)
 	}
 	if err != nil {
 		return err
@@ -109,30 +105,25 @@ func (s *session) deliver(c *command, b binding, general, scoped brief, render f
 	return saveState(s.dir, s.name, s.next)
 }
 
-func (c *command) sendChanges(text string) error {
-	_, err := fmt.Fprintf(c.stdout, `{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":%s}}`+"\n", quote(text))
-	return err
-}
-
-func (s *session) changes(c *command, general, scoped brief) (string, bool) {
+func (s *session) changes(c *command, decided []*doc, workloads map[string][]*doc) (string, bool) {
 	var add, remove strings.Builder
 	kinds := map[string]bool{}
 	replaced := map[string]bool{}
 	compare := s.last.Seen != nil && s.last.Scope == s.next.Scope
-	for _, part := range []brief{general, scoped} {
-		for _, d := range part.decided {
-			s.next.Seen[d.id] = true
-			if compare && !s.last.Seen[d.id] {
-				replaced[d.scope()] = true
-				fmt.Fprintln(&add, decision(d, c.self))
-			}
+	track := func(d *doc) bool {
+		s.next.Seen[d.id] = true
+		return compare && !s.last.Seen[d.id]
+	}
+	for _, d := range decided {
+		if track(d) {
+			replaced[d.scope()] = true
+			fmt.Fprintln(&add, decision(d, c.self))
 		}
-		for kind, docs := range part.kinds {
-			for _, d := range docs {
-				s.next.Seen[d.id] = true
-				if compare && !s.last.Seen[d.id] {
-					kinds[kind] = true
-				}
+	}
+	for name, docs := range workloads {
+		for _, d := range docs {
+			if track(d) {
+				kinds[name] = true
 			}
 		}
 	}

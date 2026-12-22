@@ -86,6 +86,8 @@ priority = 200
 // Claude Code limits each handler separately. Keep their order stable on disk.
 var claudeStart = []string{"claude-1", "claude-2", "claude-3", "claude-4"}
 
+var nativeHooks = slices.Concat(claudeStart, []string{"codex", "refresh", "codex-refresh"})
+
 var hookEvents = [][2]string{{"SessionStart", "start"}, {"UserPromptSubmit", "prompt"}}
 
 // hookCommand is the command of om's hook that takes word, for om as one shell word. It
@@ -97,22 +99,21 @@ func hookCommand(om, word string) string { return om + " memory hook " + word + 
 func (f kept) hookGroup(event string) []byte {
 	words := []string{event}
 	matcher, limit := "", ""
-	if f.kind == codexHooks || f.kind == settings {
+	switch f.kind {
+	case codexHooks:
+		limit = `,"additionalContextLimit":0`
+		words = []string{"codex"}
+		if event == "prompt" {
+			words = []string{"codex-refresh"}
+		}
+	case settings:
+		words = claudeStart
 		if event == "prompt" {
 			words = []string{"refresh"}
-			if f.kind == codexHooks {
-				words = []string{"codex-refresh"}
-			}
-		} else {
-			matcher = `"matcher":"^(startup|clear|compact)$",`
-			words = claudeStart
-			if f.kind == codexHooks {
-				words = []string{"codex"}
-			}
 		}
-		if f.kind == codexHooks {
-			limit = `,"additionalContextLimit":0`
-		}
+	}
+	if event == "start" && (f.kind == codexHooks || f.kind == settings) {
+		matcher = `"matcher":"^(startup|clear|compact)$",`
 	}
 	var handlers []string
 	for _, name := range words {
@@ -705,8 +706,8 @@ func withoutMemoryHooks(element json.RawMessage) json.RawMessage {
 			if json.Unmarshal(raw, &h) != nil || h.Type != "" && h.Type != "command" {
 				return false
 			}
-			return omHook(h.Command, "start") || omHook(h.Command, "prompt") || omHook(h.Command, "codex") || omHook(h.Command, "refresh") || omHook(h.Command, "codex-refresh") ||
-				slices.ContainsFunc(claudeStart, func(name string) bool { return omHook(h.Command, name) })
+			return omHook(h.Command, "start") || omHook(h.Command, "prompt") ||
+				slices.ContainsFunc(nativeHooks, func(name string) bool { return omHook(h.Command, name) })
 		})
 		empty = n > 0 && len(hooks) == 0
 		return hooks, len(hooks) != n

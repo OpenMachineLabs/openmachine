@@ -278,15 +278,15 @@ func (c *command) briefed() (here []Candidate, skills []Skill, draft string) {
 
 // skillHint gives all candidates one instruction. If even their names do not fit,
 // brief --skills prints the details without competing with the person's decisions.
-func (c *command) skillHint(room int, here []Candidate, draft string) string {
-	if draft != "" {
-		return "Pending skill draft " + draft + ". If relevant and the user is here, read " + c.self + " memory guide skill and ask once."
+func (b *brief) skillHint(self string) string {
+	if b.draft != "" {
+		return "Pending skill draft " + b.draft + ". If relevant and the user is here, read " + self + " memory guide skill and ask once."
 	}
-	if len(here) == 0 {
+	if len(b.candidates) == 0 {
 		return ""
 	}
 	var ideas []string
-	for _, n := range here {
+	for _, n := range b.candidates {
 		switch n.Kind {
 		case New:
 			ideas = append(ideas, n.Workload+" (new skill)")
@@ -296,9 +296,9 @@ func (c *command) skillHint(room int, here []Candidate, draft string) string {
 			ideas = append(ideas, n.Workload+" (update "+n.Skill+")")
 		}
 	}
-	hint := "For " + strings.Join(ideas, " or ") + ", run " + c.self + " memory guide skill before replying if the user is present."
-	if len(hint) >= room {
-		return plural(len(here), "skill suggestion") + ". If the user is present, check " + c.self + " memory brief --skills --for project:" + word(c.project) + " before replying."
+	hint := "For " + strings.Join(ideas, " or ") + ", run " + self + " memory guide skill before replying if the user is present."
+	if len(hint) >= b.left {
+		return plural(len(b.candidates), "skill suggestion") + ". If the user is present, check " + self + " memory brief --skills --for project:" + word(b.project) + " before replying."
 	}
 	return hint
 }

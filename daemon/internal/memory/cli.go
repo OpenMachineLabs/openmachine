@@ -53,6 +53,7 @@ type command struct {
 	tool, by       string // the tool that runs om, and the lines that say in a file what wrote it
 	version        string // om's release
 	args           []string
+	hook           string // native startup or refresh handler, empty for a CLI read
 	place          *place
 	project        string   // selected project for this operation, or ""
 	names          computer // this computer's names, as the daemon keeps them
@@ -86,8 +87,11 @@ func Main(self, home, dir, tool, version string, args []string, stdin io.Reader,
 	// and on each message, and by no agent: start prints what brief prints here, prompt one
 	// line reading no file, and antigravity reads the workspace from stdin JSON and wraps brief
 	// in Antigravity's injectSteps JSON. It never fails its caller, which would refuse a message.
-	native := len(args) == 2 && args[0] == "hook" && (args[1] == "codex" || args[1] == "refresh" || args[1] == "codex-refresh" || slices.Contains(claudeStart, args[1]))
-	if !native && len(args) > 0 && args[0] == "hook" {
+	var hook string
+	if len(args) == 2 && args[0] == "hook" && slices.Contains(nativeHooks, args[1]) {
+		hook = args[1]
+	}
+	if hook == "" && len(args) > 0 && args[0] == "hook" {
 		switch {
 		case slices.Equal(args[1:], []string{"start"}):
 			Main(self, home, dir, tool, version, []string{"brief"}, stdin, stdout, stderr, tty, grown, sharer)
@@ -141,7 +145,8 @@ func Main(self, home, dir, tool, version string, args []string, stdin io.Reader,
 	if len(args) > 0 && c.place.key != "" && !oneOf("view|setup|sync|export|import", args[0]) {
 		c.root = filepath.Join(home, ".openmachine", "scratch", c.place.key)
 	}
-	if native {
+	if hook != "" {
+		c.hook = hook
 		// A failed checkpoint must not cause a full brief on every message.
 		// Keep startup independent of the optional session file.
 		var changes bytes.Buffer
@@ -170,6 +175,36 @@ func Main(self, home, dir, tool, version string, args []string, stdin io.Reader,
 		fmt.Fprintf(stderr, "om: %v\n", err)
 		return 1
 	}
+}
+
+// Adapt the same blocks to plain CLI output, Codex JSON or the selected Claude handler.
+func (c *command) sendBrief(blocks []string) error {
+	if c.hook == "" {
+		_, err := fmt.Fprint(c.stdout, strings.Join(blocks, ""))
+		return err
+	}
+	// Independent Claude handlers may arrive out of order or fail.
+	if len(blocks) > 1 {
+		for i := range blocks {
+			blocks[i] = fmt.Sprintf("om memory %d/%d\n", i+1, len(blocks)) + blocks[i]
+		}
+	}
+	switch c.hook {
+	case "refresh", "codex-refresh":
+		return c.sendContext("UserPromptSubmit", "Replace all earlier folder decisions with this current brief. Recheck any selected workload or other project.\n"+strings.Join(blocks, ""))
+	case "codex":
+		return c.sendContext("SessionStart", strings.Join(blocks, ""))
+	}
+	if i := slices.Index(claudeStart, c.hook); i >= 0 && i < len(blocks) {
+		_, err := fmt.Fprint(c.stdout, blocks[i])
+		return err
+	}
+	return nil
+}
+
+func (c *command) sendContext(event, text string) error {
+	_, err := fmt.Fprintf(c.stdout, `{"hookSpecificOutput":{"hookEventName":%s,"additionalContext":%s}}`+"\n", quote(event), quote(text))
+	return err
 }
 
 func (c *command) run(args []string) error {
