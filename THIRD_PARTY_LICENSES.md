@@ -34,7 +34,7 @@ bundle's Python runtime is the python-build-standalone archive the release owner
 - `github.com/tailscale/hujson` v0.0.0-20260727124030-b80ff77dac4f (BSD-3-Clause)
 - `github.com/tailscale/peercred` v0.0.0-20250107143737-35a0c7bd7edc (BSD-3-Clause)
 - `github.com/tailscale/web-client-prebuilt` v0.0.0-20260917222731-e0ed2d0d0fea (BSD-3-Clause)
-- `github.com/tailscale/wireguard-go` v0.0.0-20261121000637-a8c4fbf26d6c (MIT)
+- `github.com/tailscale/wireguard-go` v0.0.0-20261204003109-5d2f71d36889 (MIT)
 - `github.com/x448/float16` v0.8.4 (MIT)
 - `go.yaml.in/yaml/v3` v3.0.6 (Apache-2.0 AND MIT)
 - `go4.org/mem` v0.0.0-20240501181205-ae6ca9944745 (Apache-2.0)
@@ -51,7 +51,7 @@ bundle's Python runtime is the python-build-standalone archive the release owner
 - `golang.zx2c4.com/wintun` v0.0.0-20230126152724-0fa3db229ce2 (MIT)
 - `golang.zx2c4.com/wireguard/windows` v1.0.1 (MIT)
 - `gvisor.dev/gvisor` v0.0.0-20261117040555-0303b2605d5e (Apache-2.0 AND BSD-3-Clause AND MIT)
-- `tailscale.com` v1.106.3 (BSD-3-Clause)
+- `tailscale.com` v1.106.7 (BSD-3-Clause)
 
 ## Python packages pinned in `device/requirements.lock`
 
