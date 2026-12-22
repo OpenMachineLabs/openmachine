@@ -256,7 +256,7 @@ func (c *command) briefText(first string, members []string, room int, b brief) s
 	b.left = room
 	last, skillRoom := "", 0
 	if c.project == "" {
-		last = b.whole("Save each outcome separately with " + c.self + " memory record --for TARGET --file FILE. Omit private details. Use this format:\n---\nkind: \"task\"\nauthor: " + quote(c.tool) + "\ntitle: \"Summary\"\n---\nOutcome\nFor decisions, GPU runs or project changes see " + c.self + " memory guide.")
+		last = b.whole("Save each outcome separately with " + c.self + " memory record --for TARGET --file FILE. Omit private details. Use this task template directly without a guide lookup.\n---\nkind: \"task\"\nauthor: " + quote(c.tool) + "\ntitle: \"Summary\"\n---\nOutcome\nFor decisions, GPU runs or project setup see " + c.self + " memory guide.")
 	} else {
 		arg += word(c.project)
 		skillRoom = b.reserve(160 + len(c.self))
