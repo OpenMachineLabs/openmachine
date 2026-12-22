@@ -500,7 +500,7 @@ while `om memory sync` is on ([Sync](#sync)).
   `/Applications/OpenMachine.app/Contents/Resources/runtime/connector.app/Contents/Resources/bundle/om`.
 
 ```text
-At the start of every task, reuse the current folder's memory brief. If missing or stale, run om memory brief. Use that executable for all memory commands. For another project use memory brief --for project:KEY, path:PATH or task:ID. Follow the decisions. Run any --more and matching --workload commands before work. Before a project decision, unless self-contained or already answered, run memory query knowledge project=KEY --text TERM and memory query records project=KEY --text TERM separately for the same component or error. Try another term if needed. Check relevant results with memory get ID. Save to the requested target. Omit --binding for project:KEY. Use it only with the here or path target that supplied it. Before ending a turn keep lasting preferences, requested memories and what you found or did. For fixes include the symptom, conditions and solution.
+At the start of every task and after compaction, reuse the current folder's full memory brief. If missing, truncated or stale, run om memory brief. Use that executable for all memory commands. For another project use memory brief --for project:KEY, path:PATH or task:ID. Follow the decisions and any --more and matching --workload commands. After compaction recheck any other project and workload still needed. Before a project decision, unless self-contained or already answered, run memory query knowledge project=KEY --text TERM and memory query records project=KEY --text TERM separately for the same component or error. Try another term if needed. Check relevant results with memory get ID. Save to the requested target. Omit --binding for project:KEY. Use it only with the here or path target that supplied it. Before ending a turn save in om memory lasting preferences, requested memories and what you found or did. For fixes include the symptom, conditions and solution.
 ```
 
 `om memory setup` turns memory on for each agent below whose folder is on the
@@ -620,7 +620,7 @@ and always exit 0.
   group includes custom commands, only the OpenMachine handlers move
   to the managed group. The custom commands retain their order.
 - On Windows `setup` adds Claude Code's hooks only; the other agents get their
-  line, and `--remove` still takes out `om`'s managed groups.
+  line. Removal strips OpenMachine handlers on all platforms.
 - Codex runs the hooks only once the person approves them in Codex, which
   asks at its next start, and again when the command or its path changes. Until then, and
   where an agent's hooks are turned off, the line alone works. `setup` never

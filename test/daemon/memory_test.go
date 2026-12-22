@@ -1954,13 +1954,12 @@ func TestMemoryNativeBrief(t *testing.T) {
 func TestMemoryBriefRemoteName(t *testing.T) {
 	t.Parallel()
 	m := memHome(t)
-	before := nativeBrief(t, m)
+	memPut(t, m.store, "global", "knowledge", "K-20260101T000000.000000Z-00000000",
+		"created: \"2026-01-01T00:00:00Z\"\ntopic: \"local\"\nclaim: \"Keep this.\"\nbasis: \"user_stated\"\n")
 	// A hand-edited remote name cannot crowd out the local decisions.
 	memPut(t, m.store, "global", "knowledge", "K-20260102T000000.000000Z-00000000",
 		fmt.Sprintf("created: %q\ntopic: %q\nclaim: %q\nbasis: %q\nmachine: %q\n", "2026-01-02T00:00:00Z", "remote", "Remote only.", "user_stated", strings.Repeat("x", 8200)))
-	if got := nativeBrief(t, m); got != before {
-		t.Fatal("a malformed remote name displaced the local decisions")
-	}
+	checkMemoryBrief(t, nativeBrief(t, m), []string{"Keep this.", "Invalid machine names: 1", "memory query knowledge project= --text WORDS"}, []string{"Remote only.", strings.Repeat("x", 50)})
 }
 
 // Collect exactly what a caller sees, following the advertised tokens. A
@@ -1993,7 +1992,7 @@ func TestMemoryBriefPages(t *testing.T) {
 		}
 	}
 	before := m.files()
-	checkMemoryBrief(t, m.ok("", "brief", "--for", "none"), []string{"--for none --workload NAME"}, []string{"Choose "})
+	checkMemoryBrief(t, m.ok("", "brief", "--for", "none"), []string{"release 1)", "--for none --workload release"}, []string{"Choose ", "release 121"})
 	checkMemoryBrief(t, m.ok("", "brief", "--workload", "release", "--for", "none"),
 		[]string{"release-global", "End of decisions."}, []string{"release-0", "foreign-release", "local-machine"})
 	checkMemoryBrief(t, m.ok("", "brief", "--workload", "mistyped"),
