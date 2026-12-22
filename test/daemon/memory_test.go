@@ -1109,10 +1109,11 @@ secret. Your own memory may keep it too; keep it here as well.
   scope (--global again if it names no project), --supersede ID --reason
   TEXT: keep each point of it that still holds, with any name, label or
   number as the person gave it, and go no wider than they said. --global
-  when it holds for all their work; workload: "NAME" only when it holds
-  just for tasks of one kind, such as Windows releases (reuse a kind brief
-  names): brief then counts it under its kind instead of listing it. A
-  choice, plan or status of this task goes in its task note.
+  when it holds for all their work. Use memory-record-language as the
+  topic for their default record language. Use workload: "NAME" only for
+  tasks of one kind, such as Windows releases (reuse a kind brief names).
+  The brief then counts it under its kind instead of listing it. A choice,
+  plan or status of this task goes in its task note.
 - Each job that ran on a GPU (a training, an evaluation, a probe, a
   benchmark, a speed or memory check), however it ended, and any other run
   that measured something: an experiment, not a note, even when what it
