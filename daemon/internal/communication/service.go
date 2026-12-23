@@ -1,24 +1,29 @@
-package daemon
+// Package communication delivers opt-in team messages between live AI sessions.
+// It owns consent, routes and delivery. Code supplies the lease and network.
+package communication
 
 import (
+	"context"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"maps"
+	"net"
 	"os"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/access"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 )
 
 const (
-	messagePort = 47191
+	Port        = 47191
 	consentFile = "communication.json"
 )
 
-type messagePeer struct {
+type peerGrant struct {
 	Member string `json:"member"`
 	Name   string `json:"name"`
 	Device string `json:"device"`
@@ -26,15 +31,15 @@ type messagePeer struct {
 	Grant  string `json:"grant"`
 }
 
-type messageTeam struct {
-	Team       string        `json:"team"`
-	Name       string        `json:"name"`
-	Member     string        `json:"member"`
-	Membership string        `json:"membership"`
-	Enabled    bool          `json:"enabled"`
-	Version    int64         `json:"version"`
-	Grant      string        `json:"grant"`
-	Peers      []messagePeer `json:"peers"`
+type teamGrant struct {
+	Team       string      `json:"team"`
+	Name       string      `json:"name"`
+	Member     string      `json:"member"`
+	Membership string      `json:"membership"`
+	Enabled    bool        `json:"enabled"`
+	Version    int64       `json:"version"`
+	Grant      string      `json:"grant"`
+	Peers      []peerGrant `json:"peers"`
 }
 
 // Only confirmed choices and revocations awaiting acknowledgment survive a
@@ -56,35 +61,53 @@ type change struct {
 	done chan bool // only an interactive enable waits
 }
 
-// messages owns the optional service on the same node. Its lock orders
-// invalidation against slot reservation, wake and the two body handoffs.
-type messages struct {
-	d                              *daemon
-	nodes                          atomic.Pointer[map[string]bool]
+// Machine shares the existing device and Connector without granting SSH.
+// Only DialMessage may wait for the network. It runs outside the service lock.
+type Machine interface {
+	Admission() error
+	RequestRenewal()
+	Revalidate()
+	DialMessage(ctx context.Context, nodeKey string) (net.Conn, error)
+}
+
+// Service owns a device's consent and live chats. Its lock orders
+// invalidation against slot reservation, wake and both body handoffs.
+type Service struct {
+	machine           Machine
+	device, principal string
+	store             *state.Store
+	nodes             atomic.Pointer[map[string]bool]
+
 	mu                             sync.Mutex
 	disabled, negotiated, applying bool
 	until                          time.Time
 	timer                          *time.Timer
 	prefs                          preferences
-	teams                          map[string]messageTeam
+	teams                          map[string]teamGrant
 	pending                        *change
-	clients                        map[*chat]bool
-	routes                         map[string]*messageRoute
-	streams                        map[*exchange]bool
-	receipts                       map[receipt]time.Time
-	wakes                          map[devicePair][]time.Time
+
+	clients  map[*chat]bool
+	routes   map[string]*route
+	streams  map[*exchange]bool
+	receipts map[receipt]time.Time
+	wakes    map[devicePair][]time.Time
 }
 
-func newMessages(d *daemon, owner string) *messages {
-	m := &messages{d: d, clients: make(map[*chat]bool), routes: make(map[string]*messageRoute),
-		streams: make(map[*exchange]bool), receipts: make(map[receipt]time.Time), wakes: make(map[devicePair][]time.Time)}
-	if err := d.device.ReadJSON(consentFile, 1<<20, &m.prefs); err != nil && !errors.Is(err, os.ErrNotExist) || m.prefs.Owner != owner || m.prefs.Teams == nil {
+func New(machine Machine, store *state.Store, device, principal, owner string) *Service {
+	m := &Service{
+		machine: machine, store: store, device: device, principal: principal,
+		clients: make(map[*chat]bool), routes: make(map[string]*route), streams: make(map[*exchange]bool),
+		receipts: make(map[receipt]time.Time), wakes: make(map[devicePair][]time.Time),
+	}
+	if err := store.ReadJSON(consentFile, 1<<20, &m.prefs); err != nil && !errors.Is(err, os.ErrNotExist) || m.prefs.Owner != owner || m.prefs.Teams == nil {
 		m.prefs = preferences{owner, make(map[string]choice)}
 	}
 	return m
 }
 
-func (m *messages) allows(key string) bool {
+// Allows is the lock-free reachability check for Connector. It never
+// authorizes a message on its own.
+func (m *Service) Allows(key string) bool {
 	if m == nil {
 		return false
 	}
@@ -97,24 +120,24 @@ func expired(t time.Time) bool {
 	return !now.Before(t) || !now.Round(0).Before(t.Round(0))
 }
 
-func (m *messages) current() bool {
-	return !m.disabled && m.negotiated && !expired(m.until) && m.d.id.Admission() == nil
+func (m *Service) current() bool {
+	return !m.disabled && m.negotiated && !expired(m.until) && m.machine.Admission() == nil
 }
 
-func (m *messages) live() bool { return !m.applying && m.current() }
+func (m *Service) live() bool { return !m.applying && m.current() }
 
-func (m *messages) enabled(t messageTeam) bool {
+func (m *Service) enabled(t teamGrant) bool {
 	c := m.prefs.Teams[t.Team]
 	return t.Enabled && c.On && c.Membership == t.Membership && c.Grant == t.Grant
 }
 
-func (m *messages) refreshNodes() {
+func (m *Service) refreshNodes() {
 	keys := map[string]bool{}
 	if m.current() {
 		for _, t := range m.teams {
 			if m.enabled(t) {
 				for _, peer := range t.Peers {
-					if !m.applying || m.allows(peer.Node) {
+					if !m.applying || m.Allows(peer.Node) {
 						keys[peer.Node] = true
 					}
 				}
@@ -125,14 +148,12 @@ func (m *messages) refreshNodes() {
 	if old == nil && len(keys) == 0 || old != nil && maps.Equal(*old, keys) {
 		return
 	}
-	if node := m.d.node.Load(); node != nil {
-		go node.Revalidate()
-	}
+	m.machine.Revalidate()
 }
 
 // Consent attaches at most one change to a renewal on this connection.
 // Reconciliation only sends off. Enabling always needs a new local request.
-func (m *messages) Consent(seq int64) *access.Consent {
+func (m *Service) Consent(seq int64) *access.Consent {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !m.negotiated || m.applying {
@@ -155,22 +176,22 @@ func (m *messages) Consent(seq int64) *access.Consent {
 	return &c
 }
 
-func (m *messages) finishChange(ok bool) {
+func (m *Service) finishChange(ok bool) {
 	if p := m.pending; p != nil && p.done != nil {
 		p.done <- ok
 	}
 	m.pending = nil
 }
 
-func decodeTeams(raw json.RawMessage) (map[string]messageTeam, string) {
+func decodeTeams(raw json.RawMessage) (map[string]teamGrant, string) {
 	var v struct {
-		Teams  []messageTeam `json:"teams"`
-		Result string        `json:"result"`
+		Teams  []teamGrant `json:"teams"`
+		Result string      `json:"result"`
 	}
 	if jsonv2.Unmarshal(raw, &v, jsonv2.RejectUnknownMembers(true)) != nil || v.Teams == nil {
 		return nil, ""
 	}
-	teams := make(map[string]messageTeam, len(v.Teams))
+	teams := make(map[string]teamGrant, len(v.Teams))
 	for _, t := range v.Teams {
 		if t.Team == "" || t.Member == "" || t.Membership == "" || t.Grant == "" || t.Version < 0 || teams[t.Team].Team != "" || !t.Enabled && len(t.Peers) != 0 {
 			return nil, ""
@@ -189,12 +210,12 @@ func decodeTeams(raw json.RawMessage) (map[string]messageTeam, string) {
 
 // Prepare runs for every full lease, including a messaging-only change. Do not
 // touch the SSH revision, its folder checks or its applied acknowledgment.
-func (m *messages) Prepare(seq int64, raw, account json.RawMessage) {
+func (m *Service) Prepare(seq int64, raw, account json.RawMessage) {
 	var owner struct {
 		ID       string `json:"principal_id"`
 		Provider string `json:"provider"`
 	}
-	signedIn := json.Unmarshal(account, &owner) == nil && owner.ID == m.d.id.PrincipalID && owner.Provider != "" && owner.Provider != "team"
+	signedIn := json.Unmarshal(account, &owner) == nil && owner.ID == m.principal && owner.Provider != "" && owner.Provider != "team"
 	teams, result := decodeTeams(raw)
 	if !signedIn {
 		teams = nil
@@ -249,11 +270,11 @@ func (m *messages) Prepare(seq int64, raw, account json.RawMessage) {
 	m.refreshNodes()
 }
 
-func (m *messages) save() error {
-	return m.d.device.WriteJSON(consentFile, m.prefs)
+func (m *Service) save() error {
+	return m.store.WriteJSON(consentFile, m.prefs)
 }
 
-func (m *messages) Renew(seq int64, until time.Time) {
+func (m *Service) Renew(seq int64, until time.Time) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.applying = false
@@ -278,24 +299,36 @@ func (m *messages) Renew(seq int64, until time.Time) {
 	}
 	m.refreshNodes()
 	if m.negotiated && m.pending != nil && m.pending.seq == 0 {
-		m.d.authority.RequestRenewal()
+		m.machine.RequestRenewal()
 	} else if m.negotiated && m.pending == nil {
 		for _, c := range m.prefs.Teams {
 			if !c.On {
-				m.d.authority.RequestRenewal()
+				m.machine.RequestRenewal()
 				break
 			}
 		}
 	}
 }
 
-func (m *messages) Suspend() {
+// Offline stops transfers on local disconnect. The lease can still arrive.
+func (m *Service) Offline() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	nodes := m.nodes.Load()
+	if len(m.streams) > 0 || nodes != nil && len(*nodes) != 0 {
+		m.closeStreams()
+		m.refreshNodes()
+	}
+}
+
+// Suspend drops the lease on lost presence, retaining unexpired routes.
+func (m *Service) Suspend() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.suspend()
 }
 
-func (m *messages) suspend() {
+func (m *Service) suspend() {
 	if m.timer != nil {
 		m.timer.Stop()
 	}
@@ -306,13 +339,13 @@ func (m *messages) suspend() {
 	m.refreshNodes()
 }
 
-func (m *messages) closeStreams() {
+func (m *Service) closeStreams() {
 	for x := range m.streams {
 		x.close()
 	}
 }
 
-func (m *messages) disable() {
+func (m *Service) Disable() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.disabled = true
@@ -320,8 +353,8 @@ func (m *messages) disable() {
 	clear(m.routes)
 }
 
-func (m *messages) close() {
-	m.disable()
+func (m *Service) Close() {
+	m.Disable()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for a := range m.clients {

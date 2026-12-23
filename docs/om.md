@@ -14,7 +14,8 @@ rechecks it locally before every admission. When in doubt `om` fails closed:
 missing, stale, malformed or unknown state admits nothing new.
 
 [AI messages](communication.md) let two opted-in personal clients exchange
-text on Connector TCP 47191. Their separate, optional permission travels on
+text on Connector TCP 47191. The [communication package](../daemon/internal/communication)
+checks the separate, optional permission carried on
 the same lease. It grants neither SSH nor a forwarding service. Expiry or
 loss of the Cloud connection closes message streams in both directions.
 

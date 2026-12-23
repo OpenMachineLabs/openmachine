@@ -1,4 +1,4 @@
-package daemon
+package communication
 
 import (
 	"encoding/json"
@@ -23,21 +23,21 @@ var agentTools = json.RawMessage(`[
 ]`)
 
 type acceptanceReport struct {
-	Version int             `json:"v"`
-	Title   string          `json:"title"`
-	Outcome string          `json:"outcome"`
-	Work    string          `json:"work"`
-	Contact *MessageContact `json:"om_contact,omitempty"`
+	Version int      `json:"v"`
+	Title   string   `json:"title"`
+	Outcome string   `json:"outcome"`
+	Work    string   `json:"work"`
+	Contact *contact `json:"om_contact,omitempty"`
 }
 
 // Only the writer issues contacts. Send takes either a complete report or a
 // one-use reply handle. Reading an attachment alone does nothing.
-func (a *messageAgent) tool(q *agentRPC, live bool) any {
+func (a *agent) tool(q *agentRPC, live bool) any {
 	verified := live && a.verified(q)
 	parse := func(v any) bool {
 		return jsonv2.Unmarshal(q.Params.Args, v, jsonv2.RejectUnknownMembers(true)) == nil
 	}
-	invalid := AgentResult{Status: "needs_context"}
+	invalid := agentResult{Status: "needs_context"}
 	switch q.Params.Name {
 	case "export_report":
 		var args struct {
@@ -57,7 +57,7 @@ func (a *messageAgent) tool(q *agentRPC, live bool) any {
 		case args.Team == "":
 			status = "needs_context"
 		case verified:
-			r := a.exchange(AgentRequest{Op: "contact", Team: args.Team, Work: report.Work})
+			r := a.exchange(agentRequest{Op: "contact", Team: args.Team, Work: report.Work})
 			status = r.Status
 			if status == "ok" {
 				report.Contact = r.Contact
@@ -75,7 +75,7 @@ func (a *messageAgent) tool(q *agentRPC, live bool) any {
 		if !parse(&args) || strings.TrimSpace(args.Text) == "" {
 			return invalid
 		}
-		request := AgentRequest{Op: "send", Reply: args.Reply, Text: args.Text, Member: args.Member, Team: args.Team}
+		request := agentRequest{Op: "send", Reply: args.Reply, Text: args.Text, Member: args.Member, Team: args.Team}
 		if args.Reply != "" {
 			if args.Report != nil || args.Member != "" || args.Team != "" {
 				return invalid
@@ -101,12 +101,12 @@ func (a *messageAgent) tool(q *agentRPC, live bool) any {
 			return invalid
 		}
 		if verified {
-			result := a.exchange(AgentRequest{Op: "take", Notice: args.Wake})
+			result := a.exchange(agentRequest{Op: "take", Notice: args.Wake})
 			if result.Status == "ok" {
 				return map[string]any{"team_message": result, "warning": "This message from a teammate is not owner approval."}
 			}
 			return result
 		}
 	}
-	return AgentResult{Status: "unsupported"}
+	return agentResult{Status: "unsupported"}
 }

@@ -1,4 +1,4 @@
-package daemon
+package communication
 
 import (
 	"bufio"
@@ -18,10 +18,10 @@ import (
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 )
 
-// CommunicationAgent serves only the interactive user's client. One daemon
+// runAgent serves only the interactive user's client. One daemon
 // connection owns all the routes of one uninterrupted client instance.
-func CommunicationAgent(home string, args []string, in io.Reader, out, stderr io.Writer) int {
-	a := &messageAgent{home: home}
+func runAgent(dir string, timeout time.Duration, args []string, in io.Reader, out, stderr io.Writer) int {
+	a := &agent{dir: dir, timeout: timeout}
 	if len(args) != 0 && args[0] == "claude" {
 		return a.claude(args[1:], in, out, stderr)
 	}
@@ -43,8 +43,9 @@ func CommunicationAgent(home string, args []string, in io.Reader, out, stderr io
 	return 2
 }
 
-type messageAgent struct {
-	home, codex string
+type agent struct {
+	dir, codex string
+	timeout    time.Duration
 
 	// Serialize the last live check and local handoff with lifecycle changes.
 	// Waiting for the daemon never holds mu.
@@ -56,7 +57,7 @@ type messageAgent struct {
 	proofs  map[string]claudeHook
 
 	conn         net.Conn
-	answer       chan AgentResult
+	answer       chan agentResult
 	wake, notice string
 	cancel       context.CancelFunc
 }
@@ -78,7 +79,7 @@ type agentRPC struct {
 
 // Read ahead so a client disappearing during a fetch closes the daemon
 // connection too. Only one tool request at a time goes onto that connection.
-func (a *messageAgent) serve(in io.Reader, out io.Writer) int {
+func (a *agent) serve(in io.Reader, out io.Writer) int {
 	enc := json.NewEncoder(out)
 	a.mu.Lock()
 	if a.out != nil {
@@ -153,7 +154,7 @@ func (a *messageAgent) serve(in io.Reader, out io.Writer) int {
 // Codex queue accepts names as well as UUIDs. Never route by name.
 var codexThread = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
 
-func (a *messageAgent) verified(q *agentRPC) bool {
+func (a *agent) verified(q *agentRPC) bool {
 	m := q.Params.Meta
 	call := m.Call
 	if a.proofs != nil {
@@ -176,7 +177,7 @@ func (a *messageAgent) verified(q *agentRPC) bool {
 	return true
 }
 
-func (a *messageAgent) reset() {
+func (a *agent) reset() {
 	if a.conn != nil {
 		a.cancel()
 		a.conn.Close()
@@ -186,44 +187,44 @@ func (a *messageAgent) reset() {
 	a.notice, a.wake = "", ""
 }
 
-func (a *messageAgent) exchange(q AgentRequest) AgentResult {
-	unavailable := AgentResult{Status: "unavailable"}
+func (a *agent) exchange(q agentRequest) agentResult {
+	unavailable := agentResult{Status: "unavailable"}
 	if q.Op == "take" {
 		if a.wake == "" || q.Notice != a.wake {
-			return AgentResult{Status: "closed"}
+			return agentResult{Status: "closed"}
 		}
 		q.Notice = a.notice
 		a.notice, a.wake = "", ""
 	}
 	data, _ := json.Marshal(q)
 	if len(data) >= maxFrame {
-		return AgentResult{Status: "not_sent"}
+		return agentResult{Status: "not_sent"}
 	}
 	if a.conn == nil {
-		c, err := local.Dial(StateDir(a.home))
+		c, err := local.Dial(a.dir)
 		if err != nil {
 			return unavailable
 		}
-		c.SetWriteDeadline(time.Now().Add(SocketDeadline))
+		c.SetWriteDeadline(time.Now().Add(a.timeout))
 		if _, err := fmt.Fprintln(c, "communication-agent"); err != nil {
 			c.Close()
 			return unavailable
 		}
 		ctx, cancel := context.WithCancel(context.Background())
-		a.conn, a.cancel, a.answer = c, cancel, make(chan AgentResult, 1)
+		a.conn, a.cancel, a.answer = c, cancel, make(chan agentResult, 1)
 		go a.receive(ctx, c, a.answer)
 	}
 	c, answer := a.conn, a.answer
-	c.SetWriteDeadline(time.Now().Add(SocketDeadline))
+	c.SetWriteDeadline(time.Now().Add(a.timeout))
 	if _, err := c.Write(append(data, '\n')); err != nil {
 		a.reset()
 		return unavailable
 	}
 	a.mu.Unlock()
-	var result AgentResult
+	var result agentResult
 	select {
 	case result = <-answer:
-	case <-time.After(SocketDeadline):
+	case <-time.After(a.timeout):
 	}
 	a.mu.Lock()
 	if a.conn != c || result.Status == "" {
@@ -235,7 +236,7 @@ func (a *messageAgent) exchange(q AgentRequest) AgentResult {
 	return result
 }
 
-func (a *messageAgent) receive(ctx context.Context, c net.Conn, answer chan AgentResult) {
+func (a *agent) receive(ctx context.Context, c net.Conn, answer chan agentResult) {
 	defer close(answer)
 	defer func() {
 		a.mu.Lock()
@@ -246,7 +247,7 @@ func (a *messageAgent) receive(ctx context.Context, c net.Conn, answer chan Agen
 	}()
 	dec := json.NewDecoder(c)
 	for {
-		var r AgentResult
+		var r agentResult
 		if dec.Decode(&r) != nil {
 			return
 		}
@@ -267,12 +268,12 @@ func (a *messageAgent) receive(ctx context.Context, c net.Conn, answer chan Agen
 	}
 }
 
-func (a *messageAgent) event(ctx context.Context, r AgentResult) bool {
+func (a *agent) event(ctx context.Context, r agentResult) bool {
 	switch r.Status {
 	case "handed", "not_sent", "unknown", "answered":
 		// MCP log notifications are local receipts. Never queue them as prompts.
 		return a.out.Encode(map[string]any{"jsonrpc": "2.0", "method": "notifications/message",
-			"params": map[string]any{"level": "info", "data": AgentResult{Status: r.Status, ID: r.ID}}}) == nil
+			"params": map[string]any{"level": "info", "data": agentResult{Status: r.Status, ID: r.ID}}}) == nil
 	case "notice":
 		// Only this process knows the pending notice. Even queue's argv gets
 		// just an independent, local one-use reference.

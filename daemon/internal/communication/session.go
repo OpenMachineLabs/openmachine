@@ -1,4 +1,4 @@
-package daemon
+package communication
 
 import (
 	"bufio"
@@ -21,8 +21,8 @@ const (
 	discussionLimit = 6
 )
 
-// MessageContact goes in the private handoff. The route is just an address.
-type MessageContact struct {
+// contact goes in the private handoff. The route is just an address.
+type contact struct {
 	V      int    `json:"v"`
 	Team   string `json:"team"`
 	Member string `json:"member"`
@@ -30,29 +30,29 @@ type MessageContact struct {
 	Route  string `json:"route"`
 }
 
-type AgentRequest struct {
-	Op      string          `json:"op"`
-	Team    string          `json:"team,omitempty"`
-	Work    string          `json:"work,omitempty"`
-	Member  string          `json:"member,omitempty"`
-	Text    string          `json:"text,omitempty"`
-	Reply   string          `json:"reply,omitempty"`
-	Notice  string          `json:"notice,omitempty"`
-	Contact *MessageContact `json:"contact,omitempty"`
+type agentRequest struct {
+	Op      string   `json:"op"`
+	Team    string   `json:"team,omitempty"`
+	Work    string   `json:"work,omitempty"`
+	Member  string   `json:"member,omitempty"`
+	Text    string   `json:"text,omitempty"`
+	Reply   string   `json:"reply,omitempty"`
+	Notice  string   `json:"notice,omitempty"`
+	Contact *contact `json:"contact,omitempty"`
 }
 
-type AgentResult struct {
-	Status  string          `json:"status"`
-	Event   bool            `json:"event,omitempty"`
-	ID      string          `json:"id,omitempty"`
-	Team    string          `json:"team,omitempty"`
-	Member  string          `json:"member,omitempty"`
-	Name    string          `json:"name,omitempty"`
-	Device  string          `json:"device,omitempty"`
-	Reply   string          `json:"reply,omitempty"`
-	Text    string          `json:"text,omitempty"`
-	Notice  string          `json:"notice,omitempty"`
-	Contact *MessageContact `json:"contact,omitempty"`
+type agentResult struct {
+	Status  string   `json:"status"`
+	Event   bool     `json:"event,omitempty"`
+	ID      string   `json:"id,omitempty"`
+	Team    string   `json:"team,omitempty"`
+	Member  string   `json:"member,omitempty"`
+	Name    string   `json:"name,omitempty"`
+	Device  string   `json:"device,omitempty"`
+	Reply   string   `json:"reply,omitempty"`
+	Text    string   `json:"text,omitempty"`
+	Notice  string   `json:"notice,omitempty"`
+	Contact *contact `json:"contact,omitempty"`
 }
 
 // The socket, never an ID supplied by a model, owns one client activation.
@@ -61,7 +61,7 @@ type chat struct {
 	slot *exchange
 }
 
-func (a *chat) write(r AgentResult) bool {
+func (a *chat) write(r agentResult) bool {
 	a.c.SetWriteDeadline(time.Now().Add(time.Second))
 	if json.NewEncoder(a.c).Encode(r) != nil {
 		a.c.Close()
@@ -70,7 +70,7 @@ func (a *chat) write(r AgentResult) bool {
 	return true
 }
 
-func (m *messages) agent(c net.Conn, r *bufio.Reader) {
+func (m *Service) Agent(c net.Conn, r *bufio.Reader) {
 	a := &chat{c: c}
 	m.mu.Lock()
 	if m.disabled || len(m.clients) >= maxRoutes {
@@ -88,7 +88,7 @@ func (m *messages) agent(c net.Conn, r *bufio.Reader) {
 	c.SetDeadline(time.Time{})
 	scan := bufio.NewScanner(r)
 	for scan.Scan() {
-		var q AgentRequest
+		var q agentRequest
 		if jsonv2.Unmarshal(scan.Bytes(), &q, jsonv2.RejectUnknownMembers(true)) != nil {
 			return
 		}
@@ -100,11 +100,11 @@ func (m *messages) agent(c net.Conn, r *bufio.Reader) {
 
 type link struct {
 	team  string
-	grant string      // local
-	peer  messagePeer // empty until a contact gets an offer
+	grant string    // local
+	peer  peerGrant // empty until a contact gets an offer
 }
 
-func (m *messages) valid(l link) bool {
+func (m *Service) valid(l link) bool {
 	t := m.teams[l.team]
 	if t.Grant != l.grant || !m.enabled(t) {
 		return false
@@ -122,7 +122,7 @@ func (m *messages) valid(l link) bool {
 
 // One of a published work address, a return address (parent), or its
 // local, single-use reply handle (parent + remote). All die with the chat.
-type messageRoute struct {
+type route struct {
 	link
 	owner                *chat
 	until                time.Time
@@ -131,14 +131,14 @@ type messageRoute struct {
 	reserved, answered   bool
 }
 
-func (m *messages) put(r *messageRoute) string {
+func (m *Service) put(r *route) string {
 	id := state.RandomHex(16)
 	r.until = time.Now().Add(24 * time.Hour)
 	m.routes[id] = r
 	return id
 }
 
-func (m *messages) prune() {
+func (m *Service) prune() {
 	for id, r := range m.routes {
 		if !m.clients[r.owner] || expired(r.until) || !m.valid(r.link) {
 			delete(m.routes, id)
@@ -166,27 +166,18 @@ func (m *messages) prune() {
 	}
 }
 
-func (m *messages) offline() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if len(m.streams) > 0 || m.nodes.Load() != nil && len(*m.nodes.Load()) != 0 {
-		m.closeStreams()
-		m.refreshNodes()
-	}
-}
-
-func (m *messages) request(a *chat, q AgentRequest) {
+func (m *Service) request(a *chat, q agentRequest) {
 	m.prune()
 	if q.Op == "take" {
 		if x := a.slot; x != nil && x.notice == q.Notice && !x.fetching && x.active() {
 			x.fetch()
 			return
 		}
-		a.write(AgentResult{Status: "closed"})
+		a.write(agentResult{Status: "closed"})
 		return
 	}
 	if !m.live() {
-		a.write(AgentResult{Status: "unavailable"})
+		a.write(agentResult{Status: "unavailable"})
 		return
 	}
 	switch q.Op {
@@ -195,17 +186,17 @@ func (m *messages) request(a *chat, q AgentRequest) {
 		if !m.enabled(t) || !messageID.MatchString(q.Work) || len(m.routes) >= maxRoutes {
 			break
 		}
-		id := m.put(&messageRoute{link: link{team: t.Team, grant: t.Grant}, owner: a, work: q.Work, turn: 1})
-		a.write(AgentResult{Status: "ok", Contact: &MessageContact{1, t.Team, t.Member, m.d.id.DeviceID, id}})
+		id := m.put(&route{link: link{team: t.Team, grant: t.Grant}, owner: a, work: q.Work, turn: 1})
+		a.write(agentResult{Status: "ok", Contact: &contact{1, t.Team, t.Member, m.device, id}})
 		return
 	case "send":
 		l, to, turn, reservation := m.destination(a, q)
 		if turn == 0 {
-			a.write(AgentResult{Status: "needs_context"})
+			a.write(agentResult{Status: "needs_context"})
 			return
 		}
 		if len(q.Text) == 0 || len(q.Text) > maxText || len(m.streams) >= maxStreams || len(m.routes) >= maxRoutes {
-			a.write(AgentResult{Status: "not_sent"})
+			a.write(agentResult{Status: "not_sent"})
 			return
 		}
 		msg := frame("offer", state.RandomHex(16))
@@ -217,7 +208,7 @@ func (m *messages) request(a *chat, q AgentRequest) {
 		}
 		x := &exchange{m: m, link: l, a: a, id: msg.ID, until: time.Now().Add(10 * time.Second)}
 		if turn < discussionLimit {
-			x.back = &messageRoute{link: l, owner: a, parent: msg.ID, turn: turn + 1, reserved: true}
+			x.back = &route{link: l, owner: a, parent: msg.ID, turn: turn + 1, reserved: true}
 			msg.Return = m.put(x.back)
 		}
 		m.streams[x] = true
@@ -226,10 +217,10 @@ func (m *messages) request(a *chat, q AgentRequest) {
 		go x.send(ctx, msg, q.Text, q.Reply, reservation)
 		return
 	}
-	a.write(AgentResult{Status: "unavailable"})
+	a.write(agentResult{Status: "unavailable"})
 }
 
-func (m *messages) destination(a *chat, q AgentRequest) (link, string, int, *messageRoute) {
+func (m *Service) destination(a *chat, q agentRequest) (link, string, int, *route) {
 	c := q.Contact
 	if q.Reply != "" {
 		r := m.routes[q.Reply]
@@ -239,7 +230,7 @@ func (m *messages) destination(a *chat, q AgentRequest) (link, string, int, *mes
 	} else if c != nil && c.V == 1 && (q.Team == "" || q.Team == c.Team) && messageID.MatchString(q.Work) && messageID.MatchString(c.Route) {
 		t := m.teams[c.Team]
 		if m.enabled(t) && q.Member != "" {
-			var dest messagePeer
+			var dest peerGrant
 			for _, peer := range t.Peers {
 				if q.Member != c.Member && strings.EqualFold(strings.TrimPrefix(q.Member, "@"), peer.Name) && peer.Member != c.Member {
 					return link{}, "", 0, nil

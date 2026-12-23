@@ -54,7 +54,7 @@ func (f *agentFixture) start(command string) net.Conn {
 	f.t.Cleanup(func() { c.Close() })
 	go func() {
 		defer server.Close()
-		daemon.CommunicationAgent(f.home, []string{command}, server, server, io.Discard)
+		daemon.Communication(f.home, []string{command}, server, server, io.Discard)
 	}()
 	return c
 }
@@ -83,9 +83,9 @@ func (f *agentFixture) call(meta map[string]string, name string, args any) {
 }
 
 type agentOutput struct {
-	daemon.AgentResult
+	chatFrame
 	Report  json.RawMessage
-	Message daemon.AgentResult `json:"team_message"`
+	Message chatFrame `json:"team_message"`
 }
 
 func (f *agentFixture) result(want string) agentOutput {
@@ -122,7 +122,7 @@ func (f *agentFixture) connection() (net.Conn, *json.Decoder) {
 
 func (f *agentFixture) disconnected(dec *json.Decoder) {
 	f.t.Helper()
-	if err := dec.Decode(new(daemon.AgentRequest)); err != io.EOF {
+	if err := dec.Decode(new(chatFrame)); err != io.EOF {
 		f.t.Fatalf("adapter still connected: %v", err)
 	}
 }
@@ -135,21 +135,21 @@ func TestCodexAgentPrivateReportAndWake(t *testing.T) {
 	export := map[string]any{"title": "Check", "outcome": "pass", "team": "red"}
 	f.call(meta, "export_report", export)
 	c, d := f.connection()
-	var issued daemon.AgentRequest
+	var issued chatFrame
 	if d.Decode(&issued) != nil || issued.Op != "contact" || issued.Team != "red" || len(issued.Work) != 32 {
 		t.Fatal("missing automatic contact")
 	}
-	addr := daemon.MessageContact{V: 1, Team: "red", Member: "writer", Device: "mac", Route: strings.Repeat("1", 32)}
+	addr := chatContact{V: 1, Team: "red", Member: "writer", Device: "mac", Route: strings.Repeat("1", 32)}
 	e := json.NewEncoder(c)
-	e.Encode(daemon.AgentResult{Status: "ok", Contact: &addr})
+	e.Encode(chatFrame{Status: "ok", Contact: &addr})
 	report := f.result("ok").Report
 	meta["callId"] = "ask"
 	f.call(meta, "send", map[string]any{"report": report, "text": "question"})
-	var q daemon.AgentRequest
+	var q chatFrame
 	if d.Decode(&q) != nil || q.Op != "send" || q.Work != issued.Work || q.Contact == nil || *q.Contact != addr || q.Member != addr.Member || q.Text != "question" {
 		t.Fatal("reader did not use the attached origin")
 	}
-	e.Encode(daemon.AgentResult{Status: "pending", ID: "first"})
+	e.Encode(chatFrame{Status: "pending", ID: "first"})
 	f.result("pending")
 	export["public"] = true
 	meta["callId"] = "public"
@@ -162,11 +162,11 @@ func TestCodexAgentPrivateReportAndWake(t *testing.T) {
 	f.call(meta, "send", map[string]any{"report": report, "reply": "also", "text": "question"})
 	f.result("needs_context")
 
-	e.Encode(daemon.AgentResult{Event: true, Status: "notice", Notice: "internal", Text: "private"})
-	e.Encode(daemon.AgentResult{Event: true, Status: "handed", ID: "first"})
+	e.Encode(chatFrame{Event: true, Status: "notice", Notice: "internal", Text: "private"})
+	e.Encode(chatFrame{Event: true, Status: "handed", ID: "first"})
 	var receipt struct {
 		Method string
-		Params struct{ Data daemon.AgentResult }
+		Params struct{ Data chatFrame }
 	}
 	if f.responses.Decode(&receipt) != nil || receipt.Method != "notifications/message" || receipt.Params.Data.Status != "handed" {
 		t.Fatal("no local receipt")
@@ -183,11 +183,11 @@ func TestCodexAgentPrivateReportAndWake(t *testing.T) {
 	f.result("unsupported")
 	meta["callId"] = "take"
 	f.call(meta, "take", args)
-	var take daemon.AgentRequest
+	var take chatFrame
 	if d.Decode(&take) != nil || take.Op != "take" || take.Notice != "internal" {
 		t.Fatal("notice mismatch")
 	}
-	e.Encode(daemon.AgentResult{Status: "ok", Team: "red", Device: "mac", Member: "writer", Text: "private", Reply: "next"})
+	e.Encode(chatFrame{Status: "ok", Team: "red", Device: "mac", Member: "writer", Text: "private", Reply: "next"})
 	if m := f.result("").Message; m.Text != "private" || m.Reply != "next" || m.Member != "writer" {
 		t.Fatal("missing labeled message")
 	}
@@ -196,7 +196,7 @@ func TestCodexAgentPrivateReportAndWake(t *testing.T) {
 	f.result("closed")
 	meta["callId"] = "reply"
 	f.call(meta, "send", map[string]string{"reply": "next", "text": "answer"})
-	var reply daemon.AgentRequest
+	var reply chatFrame
 	if d.Decode(&reply) != nil || reply.Reply != "next" || reply.Contact != nil {
 		t.Fatal("wrong reply route")
 	}
@@ -227,7 +227,7 @@ read -r done`)
 		t.Helper()
 		in := fmt.Sprintf(`{"hook_event_name":%q,"session_id":%q,"tool_use_id":%q,"tool_name":"mcp__plugin_openmachine-messages_chat__export_report"}`, event, session, call)
 		var out strings.Builder
-		if daemon.CommunicationAgent(f.home, []string{"claude-hook"}, strings.NewReader(in), &out, io.Discard) != 0 || out.Len() != 0 {
+		if daemon.Communication(f.home, []string{"claude-hook"}, strings.NewReader(in), &out, io.Discard) != 0 || out.Len() != 0 {
 			t.Fatal("hook failed or changed approvals")
 		}
 	}
@@ -242,14 +242,14 @@ read -r done`)
 	}
 	export("one")
 	c, d := f.connection()
-	var req daemon.AgentRequest
+	var req chatFrame
 	if d.Decode(&req) != nil || req.Op != "contact" {
 		t.Fatal("no contact")
 	}
 	e := json.NewEncoder(c)
-	e.Encode(daemon.AgentResult{Status: "unavailable"})
+	e.Encode(chatFrame{Status: "unavailable"})
 	f.result("unavailable")
-	e.Encode(daemon.AgentResult{Event: true, Status: "notice", Notice: "internal"})
+	e.Encode(chatFrame{Event: true, Status: "notice", Notice: "internal"})
 	wake, _ := bufio.NewReader(monitor).ReadString('\n')
 	if !strings.Contains(wake, "wake ") || strings.Contains(wake, "internal") {
 		t.Fatal("monitor missing or exposed notice")

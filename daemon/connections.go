@@ -13,6 +13,7 @@ import (
 
 	"github.com/OpenMachineLabs/openmachine/connector"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/access"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/communication"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/host"
 )
 
@@ -23,6 +24,15 @@ var ErrUnreachable = access.ErrUnreachable
 
 // Admission reports whether this computer is online.
 func (d *daemon) Admission() error { return d.id.Admission() }
+
+// RequestRenewal sends a local consent change on the existing Code presence.
+func (d *daemon) RequestRenewal() { d.authority.RequestRenewal() }
+
+// DialMessage uses the same peer identity check as SSH. The caller owns
+// these streams and closes them under its own grants.
+func (d *daemon) DialMessage(ctx context.Context, nodeKey string) (net.Conn, error) {
+	return d.dialPeer(ctx, "message peer", nodeKey, communication.Port)
+}
 
 // watch takes this computer offline within a second of Desktop's Disconnect,
 // a sign-out or any other Connector stop: it closes every SSH connection into
@@ -36,7 +46,7 @@ func (d *daemon) watch(ctx context.Context) {
 		d.log.Expire(time.Now())
 		if d.authority.Recheck() != nil {
 			if d.messages != nil {
-				d.messages.offline()
+				d.messages.Offline()
 			}
 			d.mu.Lock()
 			d.log.Close("offline", nil)

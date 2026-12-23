@@ -1,4 +1,4 @@
-package daemon
+package communication
 
 import (
 	"bufio"
@@ -50,13 +50,13 @@ type receipt struct {
 // One exchange owns one stream. Reads wait without holding the service lock.
 // Its deadline covers a silent peer even if neither chat makes another call.
 type exchange struct {
-	m *messages
+	m *Service
 	link
 	c          net.Conn
 	a          *chat
 	id, notice string
 	until      time.Time
-	back       *messageRoute // the sender's return address, active only after body release
+	back       *route // the sender's return address, active only after body release
 	fetching   bool
 	cancel     context.CancelFunc
 }
@@ -75,7 +75,7 @@ func (x *exchange) close() {
 	if x.a != nil && x.a.slot == x {
 		x.a.slot = nil
 		if x.fetching {
-			x.a.write(AgentResult{Status: "closed"})
+			x.a.write(agentResult{Status: "closed"})
 		}
 	}
 }
@@ -94,7 +94,7 @@ func (x *exchange) wait(until time.Time) {
 	x.c.SetReadDeadline(until)
 }
 
-func (m *messages) serve(ln net.Listener) {
+func (m *Service) Serve(ln net.Listener) {
 	for {
 		c, err := ln.Accept()
 		if err != nil {
@@ -130,7 +130,7 @@ func (x *exchange) receive(node string) {
 		return
 	}
 	x.wait(minTime(time.Now().Add(30*time.Minute), r.until))
-	if !x.write(frame("pending", x.id)) || !x.a.write(AgentResult{Event: true, Status: "notice", Notice: x.notice}) {
+	if !x.write(frame("pending", x.id)) || !x.a.write(agentResult{Event: true, Status: "notice", Notice: x.notice}) {
 		return
 	}
 	m.mu.Unlock()
@@ -144,13 +144,13 @@ func (x *exchange) receive(node string) {
 		}
 		return
 	}
-	result := AgentResult{Status: "ok", ID: x.id, Team: x.team, Member: x.peer.Member, Device: x.peer.Device, Name: x.peer.Name, Text: body.Text}
+	result := agentResult{Status: "ok", ID: x.id, Team: x.team, Member: x.peer.Member, Device: x.peer.Device, Name: x.peer.Name, Text: body.Text}
 	if offer.Return != "" {
 		if len(m.routes) >= maxRoutes {
 			x.write(frame("refused", x.id))
 			return
 		}
-		result.Reply = m.put(&messageRoute{link: x.link, owner: x.a, remote: offer.Return, parent: x.id, turn: r.turn + 1})
+		result.Reply = m.put(&route{link: x.link, owner: x.a, remote: offer.Return, parent: x.id, turn: r.turn + 1})
 	}
 	if !x.a.write(result) {
 		return
@@ -158,7 +158,7 @@ func (x *exchange) receive(node string) {
 	x.fetching = false
 	if offer.Parent != "" {
 		r.answered = true
-		x.a.write(AgentResult{Event: true, ID: offer.Parent, Status: "answered"})
+		x.a.write(agentResult{Event: true, ID: offer.Parent, Status: "answered"})
 	}
 	answer := frame("result", x.id)
 	answer.Status = "handed"
@@ -172,7 +172,7 @@ func minTime(a, b time.Time) time.Time {
 	return b
 }
 
-func (x *exchange) admit(node string, f messageFrame, r *messageRoute) bool {
+func (x *exchange) admit(node string, f messageFrame, r *route) bool {
 	m := x.m
 	if !m.streams[x] || !m.live() || f.Type != "offer" || f.Text != "" || f.Status != "" || r == nil || r.remote != "" || r.reserved || r.owner.slot != nil ||
 		r.team != f.Team || r.grant != f.ToGrant || f.Work != r.work || f.Parent != r.parent ||
@@ -188,7 +188,7 @@ func (x *exchange) admit(node string, f messageFrame, r *messageRoute) bool {
 			}
 		}
 	}
-	if x.peer.Node != node || x.peer.Device == "" || x.peer.Grant != f.From || x.peer.Device == m.d.id.DeviceID {
+	if x.peer.Node != node || x.peer.Device == "" || x.peer.Grant != f.From || x.peer.Device == m.device {
 		return false
 	}
 	pair := devicePair{f.Team, x.peer.Device}
@@ -216,9 +216,9 @@ func (x *exchange) fetch() {
 
 // send replies to the local caller at pending, not when the peer next runs.
 // Once a body write is possible, only a definitive refusal proves non-delivery.
-func (x *exchange) send(ctx context.Context, f messageFrame, text, handle string, reply *messageRoute) {
+func (x *exchange) send(ctx context.Context, f messageFrame, text, handle string, reply *route) {
 	m := x.m
-	c, err := m.d.dialPeer(ctx, "message peer", x.peer.Node, messagePort)
+	c, err := m.machine.DialMessage(ctx, x.peer.Node)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	pending := false
@@ -237,7 +237,7 @@ func (x *exchange) send(ctx context.Context, f messageFrame, text, handle string
 			delete(m.routes, f.Return)
 		}
 		if x.back == nil || !x.back.answered {
-			x.a.write(AgentResult{Status: status, ID: x.id, Event: pending})
+			x.a.write(agentResult{Status: status, ID: x.id, Event: pending})
 		}
 		x.close()
 	}()
@@ -264,7 +264,7 @@ func (x *exchange) send(ctx context.Context, f messageFrame, text, handle string
 	if got != frame("pending", f.ID) || !x.active() {
 		return
 	}
-	if !x.a.write(AgentResult{Status: "pending", ID: x.id}) {
+	if !x.a.write(agentResult{Status: "pending", ID: x.id}) {
 		return
 	}
 	pending = true

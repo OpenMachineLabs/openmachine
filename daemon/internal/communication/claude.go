@@ -1,4 +1,4 @@
-package daemon
+package communication
 
 import (
 	"bufio"
@@ -40,7 +40,7 @@ type claudeHook struct {
 	Call    string `json:"tool_use_id"`
 }
 
-func (a *messageAgent) claude(args []string, in io.Reader, out, stderr io.Writer) int {
+func (a *agent) claude(args []string, in io.Reader, out, stderr io.Writer) int {
 	unavailable := func() int {
 		fmt.Fprintln(stderr, "om communication: interactive Claude Code integration unavailable")
 		return 1
@@ -121,7 +121,7 @@ func claudePlugin(kind string, in io.Reader, out io.Writer) int {
 	return 0
 }
 
-func (a *messageAgent) claudeConnection(c net.Conn) {
+func (a *agent) claudeConnection(c net.Conn) {
 	defer c.Close()
 	if !local.PersonalClient(c) {
 		return

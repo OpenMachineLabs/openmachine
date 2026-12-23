@@ -19,6 +19,7 @@ import (
 
 	"github.com/OpenMachineLabs/openmachine/connector"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/access"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/communication"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/launch"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/local"
@@ -46,7 +47,7 @@ type daemon struct {
 	signer    ssh.Signer
 	log       *Log
 	authority *Authority
-	messages  *messages
+	messages  *communication.Service
 	skills    *SkillsSync // keeps this machine's skills with the account
 	memory    *MemorySync // shares this machine's memory with the person's other machines
 	node      atomic.Pointer[connector.Node]
@@ -182,9 +183,9 @@ func run(ctx context.Context, core Core, id *Identity, st *state.Store) error {
 	// revoked connections, even before the network is up.
 	d.authority = NewAuthority(id.Origin, id.DeviceID, id.Key, d, d.log, CloudClient)
 	if u.Uid != "0" && u.Uid != "S-1-5-18" { // neither root nor LocalSystem
-		d.messages = newMessages(d, u.Uid)
+		d.messages = communication.New(d, own, id.DeviceID, id.PrincipalID, u.Uid)
 		d.authority.Messages = d.messages
-		defer d.messages.close()
+		defer d.messages.Close()
 	}
 	d.skills = NewSkillsSync(core.Home, id.DeviceID, SkillsHost(), syncMachine{d}, SkillsTimes{})
 	go d.skills.Run(ctx)

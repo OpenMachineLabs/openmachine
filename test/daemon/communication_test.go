@@ -122,6 +122,30 @@ func TestCommunicationConsent(t *testing.T) {
 	full(change(false, 3), "applied", 4, false)
 }
 
+// Exercise the local wire contract independently of the daemon's private
+// encoders. A fixture can act as either an agent or the local daemon.
+type chatContact struct {
+	V      int    `json:"v"`
+	Team   string `json:"team"`
+	Member string `json:"member"`
+	Device string `json:"device"`
+	Route  string `json:"route"`
+}
+type chatFrame struct {
+	Op      string       `json:"op,omitempty"`
+	Status  string       `json:"status,omitempty"`
+	Event   bool         `json:"event,omitempty"`
+	ID      string       `json:"id,omitempty"`
+	Team    string       `json:"team,omitempty"`
+	Member  string       `json:"member,omitempty"`
+	Device  string       `json:"device,omitempty"`
+	Work    string       `json:"work,omitempty"`
+	Reply   string       `json:"reply,omitempty"`
+	Text    string       `json:"text,omitempty"`
+	Notice  string       `json:"notice,omitempty"`
+	Contact *chatContact `json:"contact,omitempty"`
+}
+
 type chatClient struct {
 	t *testing.T
 	c net.Conn
@@ -138,9 +162,9 @@ func newChat(t *testing.T, home string) *chatClient {
 	return &chatClient{t, c, json.NewDecoder(c)}
 }
 
-func (a *chatClient) read(status string) daemon.AgentResult {
+func (a *chatClient) read(status string) chatFrame {
 	a.t.Helper()
-	var result daemon.AgentResult
+	var result chatFrame
 	a.c.SetReadDeadline(time.Now().Add(12 * time.Second))
 	if err := a.r.Decode(&result); err != nil || result.Status != status {
 		a.t.Fatalf("got status %q, want %q (%v)", result.Status, status, err)
@@ -148,7 +172,7 @@ func (a *chatClient) read(status string) daemon.AgentResult {
 	return result
 }
 
-func (a *chatClient) call(q daemon.AgentRequest, status string) daemon.AgentResult {
+func (a *chatClient) call(q chatFrame, status string) chatFrame {
 	a.t.Helper()
 	if err := json.NewEncoder(a.c).Encode(q); err != nil {
 		a.t.Fatal(err)
@@ -158,7 +182,7 @@ func (a *chatClient) call(q daemon.AgentRequest, status string) daemon.AgentResu
 
 // Use the same two real daemons and Connector network as TestSessions. Only
 // Cloud is a fixture. Message-only updates deliberately keep one SSH revision.
-func messageLab(t *testing.T, n *network) (string, string, *sessionCloud) {
+func messageLab(t *testing.T, n *network) (string, string) {
 	cloud := startCloud(t, n, false)
 	versions := map[string]int{}
 	enabled := map[string]bool{}
@@ -207,18 +231,18 @@ func messageLab(t *testing.T, n *network) (string, string, *sessionCloud) {
 	})
 	enableMessages(t, a)
 	enableMessages(t, b)
-	return a, b, cloud
+	return a, b
 }
 
 func testCommunication(t *testing.T, n *network) {
 	if os.Getuid() == 0 {
 		t.Skip("root cannot represent a team member")
 	}
-	a, b, _ := messageLab(t, n)
+	a, b := messageLab(t, n)
 	q, origin, fork := newChat(t, a), newChat(t, b), newChat(t, b)
-	issue := daemon.AgentRequest{Op: "contact", Team: "lab", Work: strings.Repeat("a", 32)}
+	issue := chatFrame{Op: "contact", Team: "lab", Work: strings.Repeat("a", 32)}
 	c := origin.call(issue, "ok").Contact
-	ask := daemon.AgentRequest{Op: "send", Contact: c, Member: "@Ada", Work: issue.Work, Text: "which build?"}
+	ask := chatFrame{Op: "send", Contact: c, Member: "@Ada", Work: issue.Work, Text: "which build?"}
 	bad := ask
 	bad.Member = "different"
 	q.call(bad, "needs_context")
@@ -227,7 +251,7 @@ func testCommunication(t *testing.T, n *network) {
 	// Allow the real network map and the other device's changed lease to arrive.
 	waitFor(t, 25*time.Second, "online message peer", func() bool {
 		json.NewEncoder(q.c).Encode(ask)
-		var result daemon.AgentResult
+		var result chatFrame
 		q.c.SetReadDeadline(time.Now().Add(12 * time.Second))
 		if err := q.r.Decode(&result); err != nil {
 			t.Fatal(err)
@@ -235,7 +259,7 @@ func testCommunication(t *testing.T, n *network) {
 		return result.Status == "pending"
 	})
 	notice := origin.read("notice")
-	take := daemon.AgentRequest{Op: "take", Notice: notice.Notice}
+	take := chatFrame{Op: "take", Notice: notice.Notice}
 	fork.call(take, "closed")
 	q.call(ask, "not_sent") // occupied slot
 	msg := origin.call(take, "ok")
@@ -245,10 +269,10 @@ func testCommunication(t *testing.T, n *network) {
 	origin.call(take, "closed")
 	q.read("handed")
 	q.call(bad, "not_sent")
-	answer := daemon.AgentRequest{Op: "send", Reply: msg.Reply, Text: "build 7"}
+	answer := chatFrame{Op: "send", Reply: msg.Reply, Text: "build 7"}
 	fork.call(answer, "needs_context")
 	origin.call(answer, "pending")
-	got := q.call(daemon.AgentRequest{Op: "take", Notice: q.read("notice").Notice}, "ok")
+	got := q.call(chatFrame{Op: "take", Notice: q.read("notice").Notice}, "ok")
 	if got.Text != answer.Text {
 		t.Fatal("wrong answer")
 	}
@@ -256,8 +280,8 @@ func testCommunication(t *testing.T, n *network) {
 	origin.read("handed")
 	origin.call(answer, "needs_context")
 	for turn := 3; turn <= 6; turn++ {
-		q.call(daemon.AgentRequest{Op: "send", Reply: got.Reply, Text: "follow-up"}, "pending")
-		got = origin.call(daemon.AgentRequest{Op: "take", Notice: origin.read("notice").Notice}, "ok")
+		q.call(chatFrame{Op: "send", Reply: got.Reply, Text: "follow-up"}, "pending")
+		got = origin.call(chatFrame{Op: "take", Notice: origin.read("notice").Notice}, "ok")
 		if (got.Reply == "") != (turn == 6) {
 			t.Fatalf("incorrect return address at turn %d", turn)
 		}
@@ -275,7 +299,7 @@ func testCommunication(t *testing.T, n *network) {
 	// on a different chat. Reserve the last wake for off before take.
 	for range 2 {
 		q.call(ask, "pending")
-		origin.call(daemon.AgentRequest{Op: "take", Notice: origin.read("notice").Notice}, "ok")
+		origin.call(chatFrame{Op: "take", Notice: origin.read("notice").Notice}, "ok")
 		q.read("handed")
 	}
 	q.call(ask, "pending")
@@ -286,6 +310,6 @@ func testCommunication(t *testing.T, n *network) {
 	if s := setting(t, b, "off"); s.Teams[0].Enabled {
 		t.Fatal("local off delayed")
 	}
-	origin.call(daemon.AgentRequest{Op: "take", Notice: late.Notice}, "closed")
+	origin.call(chatFrame{Op: "take", Notice: late.Notice}, "closed")
 	q.read("not_sent")
 }

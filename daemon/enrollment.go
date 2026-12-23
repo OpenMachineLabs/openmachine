@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/OpenMachineLabs/openmachine/connector"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/communication"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/deviceapi"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 	"golang.org/x/crypto/ssh"
@@ -48,12 +49,12 @@ func (d *daemon) serveNetwork(ctx context.Context, e *enrollment) error {
 	defer node.Close()
 	d.node.Store(node)
 	if d.messages != nil {
-		if ln, err := node.Listen(messagePort); err == nil {
+		if ln, err := node.Listen(communication.Port); err == nil {
 			defer ln.Close()
-			go d.messages.serve(ln)
+			go d.messages.Serve(ln)
 		} else {
 			log.Print("native: AI messages unavailable on the private network")
-			d.messages.disable()
+			d.messages.Disable()
 		}
 	}
 	d.authority.Joining("")
@@ -161,7 +162,7 @@ func (d *daemon) join(ctx context.Context, e *enrollment) (*connector.Node, erro
 	dir := d.device.Path("network")
 	cfg := connector.Config{Dir: dir, ControlURL: e.ControlURL, Hostname: "om", // the control server's node name; nothing reads it
 		Allow: func(p connector.Peer) bool {
-			return (*d.allowed.Load())[p.NodeKey] || d.messages.allows(p.NodeKey)
+			return (*d.allowed.Load())[p.NodeKey] || d.messages.Allows(p.NodeKey)
 		}, Proxy: nodeProxy}
 	if err := state.NodeDir(dir); err != nil {
 		return nil, err

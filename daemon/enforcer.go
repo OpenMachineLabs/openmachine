@@ -82,10 +82,15 @@ func (d *daemon) Apply(l Lease) {
 	if routes.hf != nil && dropped != nil {
 		routes.hf.Drop(dropped...)
 	}
+	d.Revalidate()
+	go d.writeConfig()
+}
+
+// Revalidate refreshes the transport after either service changes its peers.
+func (d *daemon) Revalidate() {
 	if node := d.node.Load(); node != nil {
 		go node.Revalidate()
 	}
-	go d.writeConfig()
 }
 
 // lifetimeFor returns the lifetime new work on c runs in, starting one if

@@ -18,11 +18,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/communication"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/skills"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
 	"golang.org/x/term"
 )
+
+// Communication is the local consent command and the AI client entry point.
+func Communication(home string, args []string, in io.Reader, out, stderr io.Writer) int {
+	return communication.Main(StateDir(home), SocketDeadline, args, in, out, stderr)
+}
 
 // Memory is om memory: what an agent tried and learned on this computer, kept as files
 // the person owns under home's .openmachine/memory. self is how om was started, and dir the

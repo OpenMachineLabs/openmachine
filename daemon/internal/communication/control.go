@@ -1,4 +1,4 @@
-package daemon
+package communication
 
 import (
 	"bufio"
@@ -19,18 +19,18 @@ import (
 	"golang.org/x/term"
 )
 
-type communicationSetting struct {
+type setting struct {
 	Team      string `json:"team"`
 	Name      string `json:"name"`
 	Enabled   bool   `json:"enabled"`
 	Available bool   `json:"available"`
 	Revision  string `json:"revision"`
 }
-type communicationStatus struct {
-	DeviceID  string                 `json:"device_id"`
-	Supported bool                   `json:"supported"`
-	Teams     []communicationSetting `json:"teams"`
-	Error     string                 `json:"error,omitempty"`
+type status struct {
+	DeviceID  string    `json:"device_id"`
+	Supported bool      `json:"supported"`
+	Teams     []setting `json:"teams"`
+	Error     string    `json:"error,omitempty"`
 }
 
 type settingRequest struct {
@@ -39,30 +39,30 @@ type settingRequest struct {
 	Revision string `json:"revision"`
 }
 
-func (m *messages) status() communicationStatus {
-	s := communicationStatus{Teams: []communicationSetting{}}
+func (m *Service) status() status {
+	s := status{Teams: []setting{}}
 	if m == nil {
 		return s
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	s.DeviceID = m.d.id.DeviceID
+	s.DeviceID = m.device
 	s.Supported = !m.disabled && (m.negotiated || len(m.prefs.Teams) > 0)
 	live := m.live()
 	for k, t := range m.teams {
 		c, ok := m.prefs.Teams[k]
-		s.Teams = append(s.Teams, communicationSetting{k, host.PlainText(t.Name), m.enabled(t), live && (!ok || c.On), t.Grant})
+		s.Teams = append(s.Teams, setting{k, host.PlainText(t.Name), m.enabled(t), live && (!ok || c.On), t.Grant})
 	}
 	for k, c := range m.prefs.Teams {
 		if _, ok := m.teams[k]; !ok && c.On {
-			s.Teams = append(s.Teams, communicationSetting{k, c.Name, true, false, c.Grant})
+			s.Teams = append(s.Teams, setting{k, c.Name, true, false, c.Grant})
 		}
 	}
-	slices.SortFunc(s.Teams, func(a, b communicationSetting) int { return strings.Compare(a.Team, b.Team) })
+	slices.SortFunc(s.Teams, func(a, b setting) int { return strings.Compare(a.Team, b.Team) })
 	return s
 }
 
-func (m *messages) change(q settingRequest) error {
+func (m *Service) change(q settingRequest) error {
 	if m == nil {
 		return errors.New("AI messages are unavailable for this user")
 	}
@@ -70,7 +70,7 @@ func (m *messages) change(q settingRequest) error {
 	t := m.teams[q.Team]
 	c, exists := m.prefs.Teams[q.Team]
 	if t.Team == "" && exists {
-		t = messageTeam{Team: q.Team, Membership: c.Membership, Name: c.Name, Grant: c.Grant}
+		t = teamGrant{Team: q.Team, Membership: c.Membership, Name: c.Name, Grant: c.Grant}
 	}
 	if q.Revision == "" || q.Revision != t.Grant || t.Team == "" {
 		m.mu.Unlock()
@@ -88,7 +88,7 @@ func (m *messages) change(q settingRequest) error {
 		m.prune()
 		m.refreshNodes()
 		err := m.save()
-		m.d.authority.RequestRenewal()
+		m.machine.RequestRenewal()
 		m.mu.Unlock()
 		if err != nil {
 			return errors.New("off for now, but could not save this choice. It may not survive a restart")
@@ -113,7 +113,7 @@ func (m *messages) change(q settingRequest) error {
 	done := make(chan bool, 1)
 	p := &change{Consent: access.Consent{Team: q.Team, Membership: t.Membership, ExpectedVersion: t.Version, Enabled: true}, done: done}
 	m.pending = p
-	m.d.authority.RequestRenewal()
+	m.machine.RequestRenewal()
 	m.mu.Unlock()
 	select {
 	case ok := <-done:
@@ -137,9 +137,9 @@ func (m *messages) change(q settingRequest) error {
 	return errors.New("Cloud did not confirm, AI messages remain off")
 }
 
-func (m *messages) settings(c net.Conn, r *bufio.Reader) {
+func (m *Service) Settings(c net.Conn, r *bufio.Reader) {
 	var q settingRequest
-	var s communicationStatus
+	var s status
 	err := json.NewDecoder(io.LimitReader(r, 2048)).Decode(&q)
 	if err == nil && q.Op != "status" {
 		err = m.change(q)
@@ -152,9 +152,9 @@ func (m *messages) settings(c net.Conn, r *bufio.Reader) {
 	json.NewEncoder(c).Encode(s)
 }
 
-func requestSetting(home string, q settingRequest) (communicationStatus, error) {
-	var s communicationStatus
-	c, err := local.Dial(StateDir(home))
+func requestSetting(dir string, q settingRequest) (status, error) {
+	var s status
+	c, err := local.Dial(dir)
 	if err != nil {
 		return s, err
 	}
@@ -175,15 +175,15 @@ func requestSetting(home string, q settingRequest) (communicationStatus, error) 
 	return s, nil
 }
 
-// Communication is the local user's switch and the entry to the agent adapters.
-func Communication(home string, args []string, in io.Reader, out, stderr io.Writer) int {
+// Main is the local user's switch and the entry to the agent adapters.
+func Main(dir string, timeout time.Duration, args []string, in io.Reader, out, stderr io.Writer) int {
 	fail := func(s string) int { fmt.Fprintln(stderr, "om:", s); return 1 }
 	if len(args) == 0 {
 		return fail("usage: om communication on|off|status [--team TEAM]")
 	}
 	op := args[0]
 	if op != "status" && op != "on" && op != "off" {
-		return CommunicationAgent(home, args, in, out, stderr)
+		return runAgent(dir, timeout, args, in, out, stderr)
 	}
 	flags := flag.NewFlagSet(op, flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -193,12 +193,12 @@ func Communication(home string, args []string, in io.Reader, out, stderr io.Writ
 	if flags.Parse(args[1:]) != nil || flags.NArg() != 0 {
 		return 2
 	}
-	s, err := requestSetting(home, settingRequest{Op: "status"})
+	s, err := requestSetting(dir, settingRequest{Op: "status"})
 	if err != nil {
 		return fail(err.Error())
 	}
 	if *team != "" {
-		s.Teams = slices.DeleteFunc(s.Teams, func(t communicationSetting) bool { return t.Team != *team })
+		s.Teams = slices.DeleteFunc(s.Teams, func(t setting) bool { return t.Team != *team })
 		if len(s.Teams) == 0 {
 			return fail("team unavailable")
 		}
@@ -229,7 +229,7 @@ func Communication(home string, args []string, in io.Reader, out, stderr io.Writ
 				}
 			}
 		}
-		s, err = requestSetting(home, settingRequest{op, t.Team, t.Revision})
+		s, err = requestSetting(dir, settingRequest{op, t.Team, t.Revision})
 		if err != nil {
 			return fail(err.Error())
 		}
