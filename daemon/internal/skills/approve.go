@@ -2,6 +2,7 @@ package skills
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -28,6 +29,7 @@ type proposal struct {
 	fresh   bool      // it was read from the skill's source, where a version not taken is still newer
 	via     string    // how it was approved, when not on this machine's command line: draft
 	by      *string   // and by whom
+	at      string    // when what it says was approved, "" for now: records since may call for a new version
 }
 
 // version reads the version of name kept under digest, nil when it is not kept whole.
@@ -100,7 +102,7 @@ func (c *command) install(p *proposal) (map[string][]linked, error) {
 		}
 		now := stamp(c.sys.Now())
 		c.own(l, e, p.name, p.v.digest)
-		approved := approval{Via: "local", By: c.by(), At: now, Flags: append([]finding{}, p.flags...)}
+		approved := approval{Via: "local", By: c.by(), At: cmp.Or(p.at, now), Flags: append([]finding{}, p.flags...)}
 		if p.via != "" {
 			approved.Via, approved.By = p.via, p.by
 		}
@@ -322,6 +324,7 @@ func (c *command) changes(p *proposal) {
 	if p.base == nil {
 		return
 	}
+	c.scopeChange(p.name, p.v)
 	added, removed, changed := p.v.against(p.base)
 	fmt.Fprintf(c.stdout, "  against version %s, in use:\n", short(p.base.digest, 7))
 	for _, group := range []struct {

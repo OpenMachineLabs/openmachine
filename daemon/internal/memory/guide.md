@@ -185,7 +185,9 @@ no longer holds.
 
 SKILLS
 A skill is how to do a kind of task that comes back, and where it goes wrong;
-every agent on this computer reads it when a task matches its description.
+agents read it when a task matches its description. One memory taught is for its
+project unless the person chose a group or every project: brief names those of
+your project, and om skills show NAME prints one.
 - brief, or om after a write, names a skill candidate and your task was of
   that kind, or the person asks you to make a skill: om memory guide skill
 - the person gives you a skill to add (a link or a file): om skills add SOURCE

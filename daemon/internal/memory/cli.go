@@ -62,6 +62,8 @@ type command struct {
 	tty            *Terminal // standard input and output, when they are a terminal, for view
 	sharer         func() (Sharer, error)
 	grown          func() Grown // what om skills holds, for brief's lines on skills
+	skills         []Skill      // those a brief tells agents of, for the project skillsOf
+	skillsOf       string
 	rollbackLink   func() error
 	groupHint      string       // shown only after a successful association
 	ready          func() error // validated first write, immediately before commit

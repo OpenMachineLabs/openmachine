@@ -37,19 +37,21 @@ type Grown struct {
 }
 
 // A Skill is an installed skill: the workloads and the records and conclusions its metadata
-// names, when the version in use was approved, and whether it was grown from memory.
+// names, when the version in use was approved, whether it was grown from memory, the scope
+// it is for, and whether agents may use it now.
 type Skill struct {
-	Name               string
+	Name, Description  string
 	Workloads, Sources []string
 	Approved           time.Time
-	Promoted           bool
+	Promoted, Active   bool
+	Scope              string
 }
 
 // A Rejection is a draft, a candidate or a skill from memory the person turned down: of a
-// workload or of a skill.
+// workload, in the scope it was for, or of a skill.
 type Rejection struct {
-	Workload, Skill string
-	At              time.Time
+	Workload, Skill, Scope string
+	At                     time.Time
 }
 
 // The kinds of a Candidate.
@@ -59,12 +61,13 @@ const (
 	More     = "records"  // a skill from memory one of whose workloads has new records
 )
 
-// A Candidate is a skill worth drafting now: a new one for Workload, or a new version of
-// Skill. Count records since Since make it one, Verified and Wrong of them verified and
+// A Candidate is a skill worth drafting now: a new one for Workload in Project, or a new
+// version of Skill. Count records since Since make it one, Verified and Wrong of them verified and
 // failed or corrected. Here reports whether it bears on the place: brief lists no other.
 type Candidate struct {
 	Kind            string
 	Workload, Skill string
+	Project         string // of a new skill
 	Count           int
 	Since           time.Time
 	Verified, Wrong int
@@ -78,6 +81,8 @@ type tally struct {
 	at                       time.Time
 	workload, outcome, skill string
 }
+
+func (r tally) project() string { return r.d.str("project") }
 
 func (r tally) wrong() bool { return r.outcome == "failed" || r.outcome == "corrected" }
 
@@ -191,10 +196,11 @@ func (c *command) candidates(g Grown) []Candidate {
 		}
 		return records
 	}
-	// rejected is when the person last turned down the workload or the skill.
-	rejected := func(workload, skill string) (at time.Time) {
+	covers := c.scopes()
+	// rejected is when the person last turned down the workload in project, or the skill.
+	rejected := func(workload, project, skill string) (at time.Time) {
 		for _, r := range g.Rejected {
-			if r.Workload == workload && r.Skill == skill && r.At.After(at) {
+			if r.Workload == workload && r.Skill == skill && (skill != "" || covers(r.Scope, project)) && r.At.After(at) {
 				at = r.At
 			}
 		}
@@ -214,66 +220,72 @@ func (c *command) candidates(g Grown) []Candidate {
 		return n
 	}
 	var found []Candidate
-	covered := map[string]bool{}
 	for _, s := range g.Skills {
-		for _, w := range s.Workloads {
-			covered[w] = true
-		}
 		if !s.Promoted {
 			continue
 		}
-		last := rejected("", s.Name)
+		last := rejected("", "", s.Name)
 		if wrong := of(func(r tally) bool { return r.skill == s.Name && r.wrong() && r.at.After(s.Approved) }); len(wrong) >= UpdateWrong && len(after(wrong, last)) >= UpdateWrong {
 			n := made(Failures, "", s.Name, wrong, s.Approved)
 			n.Here = len(of(func(r tally) bool { return r.skill == s.Name && c.holds(r.d) })) > 0
 			found = append(found, n)
 			continue
 		}
+		since := func(w string) []tally {
+			return of(func(r tally) bool { return r.workload == w && r.at.After(s.Approved) && covers(s.Scope, r.project()) })
+		}
 		more := slices.IndexFunc(s.Workloads, func(w string) bool {
-			records := of(func(r tally) bool { return r.workload == w && r.at.After(s.Approved) })
+			records := since(w)
 			return enough(records) && len(after(records, last)) >= NewRecords
 		})
 		if more >= 0 {
 			w := s.Workloads[more]
-			found = append(found, made(More, w, s.Name, of(func(r tally) bool { return r.workload == w && r.at.After(s.Approved) }), s.Approved))
+			found = append(found, made(More, w, s.Name, since(w), s.Approved))
 		}
 	}
+	// Each project learns its own way to do a workload: one's records count toward no other's skill.
 	var fresh []Candidate
+	seen := map[[2]string]bool{}
 	for _, r := range recent {
-		w := r.workload
-		if w == "" || covered[w] {
+		w, p := r.workload, r.project()
+		at := [2]string{w, foldProject(p)}
+		if w == "" || p == "" || strings.EqualFold(p, noProject) || seen[at] {
 			continue
 		}
-		covered[w] = true
-		records := of(func(r tally) bool { return r.workload == w })
-		if last := rejected(w, ""); enough(records) && (last.IsZero() || len(after(records, last)) >= NewRecords) {
-			fresh = append(fresh, made(New, w, "", records, records[0].at))
+		seen[at] = true
+		if slices.ContainsFunc(g.Skills, func(s Skill) bool { return slices.Contains(s.Workloads, w) && covers(s.Scope, p) }) {
+			continue
+		}
+		records := of(func(r tally) bool { return r.workload == w && strings.EqualFold(r.project(), p) })
+		if last := rejected(w, p, ""); enough(records) && (last.IsZero() || len(after(records, last)) >= NewRecords) {
+			n := made(New, w, "", records, records[0].at)
+			n.Project = p
+			fresh = append(fresh, n)
 		}
 	}
 	slices.SortStableFunc(found, func(a, b Candidate) int { return cmp.Compare(a.Skill, b.Skill) })
 	slices.SortStableFunc(fresh, func(a, b Candidate) int {
-		return cmp.Or(b.newest.Compare(a.newest), cmp.Compare(a.Workload, b.Workload))
+		return cmp.Or(b.newest.Compare(a.newest), cmp.Compare(a.Workload, b.Workload), cmp.Compare(a.Project, b.Project))
 	})
 	return append(found, fresh...)
 }
 
 // briefed are the candidates brief lists: those that bear on this place, at most three, and
 // none while a draft waits, in a temporary place or when what om skills holds cannot be
-// read. It also returns the skills installed, or the draft that waits.
-func (c *command) briefed() (here []Candidate, skills []Skill, draft string) {
+// read. It also returns what om skills holds, nothing in a temporary place.
+func (c *command) briefed() (here []Candidate, g Grown) {
 	if c.place.key != "" || c.grown == nil {
-		return nil, nil, ""
+		return nil, g
 	}
-	g := c.grown()
-	if g.Draft != "" {
-		return nil, nil, g.Draft
+	if g = c.grown(); g.Draft != "" {
+		return nil, g
 	}
 	for _, n := range c.candidates(g) {
 		if n.Here && len(here) < briefCandidates {
 			here = append(here, n)
 		}
 	}
-	return here, g.Skills, ""
+	return here, g
 }
 
 // skillHint gives all candidates one instruction. If even their names do not fit,
@@ -306,8 +318,8 @@ func (b *brief) skillHint(self string) string {
 // grownLines is the detailed output of brief --skills.
 func (c *command) grownLines(w io.Writer) {
 	guide := c.self + " memory guide skill"
-	here, _, draft := c.briefed()
-	if draft != "" {
+	here, g := c.briefed()
+	if draft := g.Draft; draft != "" {
 		fmt.Fprintf(w, "The draft of the skill %s waits for the person's answer: when you finish a task of its kind with the person answering you, read %s before your final message and ask them once.\n", draft, guide)
 	}
 	for _, n := range here {
@@ -353,9 +365,9 @@ func (c *command) candidate(d *doc) {
 	// A workload is the one d names when it is spelled so, or near it, as an experiment's is counted.
 	same := func(w string) bool { return workload != "" && nearProject(w, workload) }
 	guide := c.self + " memory guide skill"
-	here, skills, _ := c.briefed()
+	here, g := c.briefed()
 	for _, n := range here {
-		of := n.Skill == skill || slices.ContainsFunc(skills, func(s Skill) bool { return s.Name == n.Skill && slices.ContainsFunc(s.Workloads, same) })
+		of := n.Skill == skill || slices.ContainsFunc(g.Skills, func(s Skill) bool { return s.Name == n.Skill && slices.ContainsFunc(s.Workloads, same) })
 		switch {
 		case n.Kind == New && same(n.Workload):
 			fmt.Fprintf(c.stdout, "om memory: a skill for %s is now worth drafting (%d records since %s, %d verified). If the person is answering you in this session, then before your final message read %s and do as it says: draft, try, then ask them once. In a run nobody watches, do nothing.\n", n.Workload, n.Count, day(n.Since), n.Verified, guide)
@@ -374,8 +386,10 @@ func (c *command) candidate(d *doc) {
 // candidates, and what a draft rests on. It is the person's store in a temporary place too,
 // where nothing is a candidate.
 type Records struct {
-	c *command
-	g Grown
+	c       *command
+	g       Grown
+	project string // the folder's, "" for none
+	unknown error  // why the folder's project cannot be told
 }
 
 // Read reads the store in home for a command run in dir, against what om skills holds.
@@ -383,12 +397,16 @@ func Read(home, dir string, g Grown) *Records {
 	home = realHome(home)
 	c := &command{home: home, place: locate(dir, home), root: storeRoot(home)}
 	c.load(nil, io.Discard)
-	if links, err := c.bindings(); err == nil {
-		if b, err := c.bound(c.place, links, c.labels(links)); err == nil && b != nil {
-			c.project = b.Key
-		}
+	r := &Records{c: c, g: g}
+	links, err := c.bindings()
+	b := binding{Key: noProject}
+	if err == nil && c.place.dir != "" {
+		b, err = c.target("here", links, c.labels(links))
 	}
-	return &Records{c, g}
+	if r.unknown = err; err == nil && b.Key != noProject {
+		c.project, r.project = b.Key, b.Key
+	}
+	return r
 }
 
 // Temporary reports whether the folder om runs in is a temporary place, which has a store of
@@ -439,12 +457,13 @@ func (e *Evidence) Add(more Evidence) {
 	e.Records, e.Verified, e.Wrong = e.Records+more.Records, e.Verified+more.Verified, e.Wrong+more.Wrong
 }
 
-// Workload is the evidence of a workload: its 10 newest counted records, its newest verified
-// one, and the live conclusions scoped to it.
-func (r *Records) Workload(w string) Evidence {
+// Workload is the evidence of a workload within scope: its 10 newest counted records, its
+// newest verified one, and the live conclusions scoped to it.
+func (r *Records) Workload(w, scope string) Evidence {
+	covers := r.c.scopes()
 	var records []tally
 	for _, n := range after(r.c.counts(), r.g.Now.Add(-Window)) {
-		if n.workload == w {
+		if n.workload == w && covers(scope, n.project()) {
 			records = append(records, n)
 		}
 	}
@@ -454,28 +473,24 @@ func (r *Records) Workload(w string) Evidence {
 			newest = append([]tally{n}, newest...)
 		}
 	}
-	var e Evidence
-	e.add(newest, r.scoped(w)...)
-	return e
-}
-
-// scoped are the live conclusions scoped to the workload w.
-func (r *Records) scoped(w string) []*doc {
 	var conclusions []*doc
 	for _, d := range r.c.docs {
-		if d.folder == "knowledge" && live(d) && d.str("workload") == w {
+		if p := d.str("project"); d.folder == "knowledge" && live(d) && d.str("workload") == w && (p == "" || covers(scope, p)) {
 			conclusions = append(conclusions, d)
 		}
 	}
-	return conclusions
+	var e Evidence
+	e.add(newest, conclusions...)
+	return e
 }
 
 // Update is the evidence of a new version of the skill s: the records that name it and its
-// workloads' records, since its version in use was approved.
+// workloads' records within its scope, since its version in use was approved.
 func (r *Records) Update(s Skill) Evidence {
+	covers := r.c.scopes()
 	var records []tally
 	for _, n := range after(r.c.counts(), r.g.Now.Add(-Window)) {
-		if n.at.After(s.Approved) && (n.skill == s.Name || n.workload != "" && slices.Contains(s.Workloads, n.workload)) {
+		if n.at.After(s.Approved) && (n.skill == s.Name || n.workload != "" && slices.Contains(s.Workloads, n.workload) && covers(s.Scope, n.project())) {
 			records = append(records, n)
 		}
 	}

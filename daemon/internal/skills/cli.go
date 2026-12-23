@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
 )
 
 const usage = `usage: om skills add SOURCE [--skill NAME]... [--all] [--yes [--version [NAME@]ID]...]
@@ -28,11 +30,13 @@ const usage = `usage: om skills add SOURCE [--skill NAME]... [--all] [--yes [--v
        om skills sync                           make the links as skills.lock says
        om skills export NAME@sha256:ID          a version's files as a tar, for your other machines
        om skills recover                        enter skills again after skills.lock was lost
-       om skills draft --file FILE [--workload W[,W...] | --update NAME [--reason TEXT]] [--asked [--from ID,ID...]]
+       om skills draft --file FILE [--workload W[,W...] | --update NAME [--reason TEXT]] [--asked [--from ID,ID...]] [--scope SCOPE]
                                                 for an agent: save a skill written from memory
-       om skills approve NAME --version ID --author PERSON
+       om skills approve NAME --version ID --author PERSON [--scope SCOPE]
                                                 after the person's yes: install a draft
-       om skills reject (NAME | --workload W) --author PERSON [--reason R]`
+       om skills reject (NAME | --workload W [--scope SCOPE]) --author PERSON [--reason R]
+       om skills scope NAME SCOPE [--yes]       where agents find a skill from memory: SCOPE is
+                                                project:KEY, group:NAME or all`
 
 // errUsage is a command line om skills does not have; errSaid, a failure it already printed.
 var errUsage, errSaid = errors.New("usage"), errors.New("said")
@@ -101,6 +105,7 @@ func (c *command) run(args []string) error {
 	all, yes, to := flags.Bool("all", false, ""), flags.Bool("yes", false, ""), flags.String("to", "", "")
 	path, workload, update, why := flags.String("file", "", ""), flags.String("workload", "", ""), flags.String("update", "", ""), flags.String("reason", "", "")
 	asked, from, author := flags.Bool("asked", false, ""), flags.String("from", "", ""), flags.String("author", "", "")
+	scope := flags.String("scope", "", "")
 	// Flags and words may come in any order.
 	var words []string
 	for rest := args[1:]; ; {
@@ -126,14 +131,17 @@ func (c *command) run(args []string) error {
 		return ""
 	}
 	switch command := args[0]; {
-	case command == "draft" && has(0, 0, "file", "workload", "update", "reason", "asked", "from") && *path != "" &&
-		!(given["workload"] && given["update"]) && (!given["reason"] || given["update"]) && (!given["from"] || *asked) &&
+	case command == "draft" && has(0, 0, "file", "workload", "update", "reason", "asked", "from", "scope") && *path != "" &&
+		!(given["workload"] && given["update"]) && (!given["reason"] || given["update"]) && !(given["scope"] && (given["update"] || *scope == "")) && (!given["from"] || *asked) &&
 		(*workload != "" || *update != "" || *asked && *from != ""):
-		return c.draft(*path, listed(*workload), *update, *why, *asked, listed(*from))
-	case command == "approve" && has(1, 1, "version", "author") && len(versions) == 1 && *author != "":
-		return c.approve(words[0], versions[0], *author)
-	case command == "reject" && has(0, 1, "workload", "author", "reason") && (len(words) == 1) != (*workload != "") && *author != "":
-		return c.reject(word(0), *workload, *author, *why)
+		return c.draft(*path, listed(*workload), *update, *why, *scope, *asked, listed(*from))
+	case command == "approve" && has(1, 1, "version", "author", "scope") && len(versions) == 1 && *author != "" && given["scope"] == (*scope != ""):
+		return c.approve(words[0], versions[0], *author, *scope)
+	case command == "reject" && has(0, 1, "workload", "author", "reason", "scope") && (len(words) == 1) != (*workload != "") && *author != "" &&
+		(!given["scope"] || *workload != "" && *scope != ""):
+		return c.reject(word(0), *workload, *scope, *author, *why)
+	case command == "scope" && has(2, 2, "yes"):
+		return c.rescope(words[0], words[1], *yes)
 	case given["version"] && !*yes, given["all"] && given["skill"]:
 		return errUsage
 	case command == "add" && has(1, 1, "skill", "all", "yes", "version"):
@@ -255,6 +263,9 @@ func (c *command) outcome(did, name string, report map[string][]linked) {
 	var folders, conflicts []string
 	for _, at := range report[name] {
 		switch at.state {
+		case isScoped:
+			fmt.Fprintf(c.stdout, "%s %s for %s\n", did, name, memory.Audience(at.scope))
+			return
 		case isLinked:
 			folders = append(folders, c.tilde(at.folder))
 		case isConflict:
@@ -277,7 +288,10 @@ func (c *command) complain(report map[string][]linked) bool {
 	failed := false
 	for _, name := range slices.Sorted(maps.Keys(report)) {
 		for _, at := range report[name] {
-			if at.state == isFailed {
+			if at.state == isFailed && at.scope != "" {
+				fmt.Fprintf(c.stderr, "om: cannot take off the link %s: %s. %s skills sync tries again.\n", shown(c.tilde(at.path)), cause(at.err), c.self)
+				failed = true
+			} else if at.state == isFailed {
 				fmt.Fprintf(c.stderr, "om: cannot link %s: %s. %s skills sync makes it once it can.\n", shown(c.tilde(at.path)), cause(at.err), c.self)
 				failed = true
 			}

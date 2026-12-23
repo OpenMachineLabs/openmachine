@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,8 +20,9 @@ import (
 // store at instants the test chooses, as an om of that day wrote them.
 type grow struct {
 	*sk
-	m *mem
-	n int
+	m       *mem
+	n       int
+	project string // of the records put, app for ""
 }
 
 func growHome(t *testing.T) *grow {
@@ -28,6 +31,7 @@ func growHome(t *testing.T) *grow {
 	g := &grow{sk: s, m: &mem{t: t, home: s.home, store: filepath.Join(s.home, ".openmachine", "memory"), self: "/x/bin/om", dir: filepath.Join(s.home, "app"), now: s.host().Now}}
 	g.m.repo(g.m.dir, "https://github.com/alice/app.git")
 	g.m.use("app")
+	g.m.ok("", "project", "link", "app", g.m.dir)
 	s.dir, s.now = g.m.dir, growAt(20, 12)
 	return g
 }
@@ -38,12 +42,13 @@ func growAt(day, hour int) time.Time { return time.Date(2026, 12, day, hour, 0, 
 // growDay is t's date as brief prints it.
 func growDay(t time.Time) string { return t.In(time.Local).Format("2006-01-02") }
 
-// put writes a record of the project app at the instant at, with the lines given.
+// put writes a record of the project at the instant at, with the lines given.
 func (g *grow) put(prefix string, at time.Time, lines ...string) string {
 	g.t.Helper()
 	g.n++
 	id := fmt.Sprintf("%s-%s-%08x", prefix, at.UTC().Format("20060102T150405.000000Z"), g.n)
-	memPut(g.t, g.m.store, "app", "records", id, "created: \""+at.UTC().Format("2006-01-02T15:04:05.000000Z")+"\"\nom_tool: \"test-tool\"\nom_version: \"0.0.0\"\nproject: \"app\"\n"+strings.Join(lines, "\n")+"\n")
+	p := cmp.Or(g.project, "app")
+	memPut(g.t, g.m.store, p, "records", id, "created: \""+at.UTC().Format("2006-01-02T15:04:05.000000Z")+"\"\nom_tool: \"test-tool\"\nom_version: \"0.0.0\"\nproject: \""+p+"\"\n"+strings.Join(lines, "\n")+"\n")
 	return id
 }
 
@@ -70,16 +75,20 @@ func (g *grow) three(workload string, day int) []string {
 	return []string{g.note(growAt(day, 9), workload, "failed"), g.note(growAt(day, 15), workload, "corrected"), g.note(growAt(day+1, 10), workload, "verified")}
 }
 
-// brief reads the full skill suggestions in dir.
+// brief reads the full skill suggestions in dir, without the project's skills above them.
 func (g *grow) brief(dir string) string {
 	g.t.Helper()
 	was := g.m.dir
 	g.m.dir = dir
 	defer func() { g.m.dir = was }()
+	args := []string{"brief", "--skills"}
 	if dir == was {
-		return strings.TrimSuffix(g.m.ok("", "brief", "--skills", "--for", "project:app"), "\n")
+		args = append(args, "--for", "project:app")
 	}
-	return strings.TrimSuffix(g.m.ok("", "brief", "--skills"), "\n")
+	lines := strings.Split(strings.TrimSuffix(g.m.ok("", args...), "\n"), "\n")
+	return strings.Join(slices.DeleteFunc(lines, func(l string) bool {
+		return strings.HasPrefix(l, "- ") || strings.HasPrefix(l, "Skills for this project")
+	}), "\n")
 }
 
 // growMD is a draft's SKILL.md for name, with pitfalls under Known pitfalls.
@@ -433,14 +442,14 @@ func TestSkillsDraft(t *testing.T) {
 	v1 := growVersion(t, out)
 	saved := g.read(".openmachine/drafts/ios-release/SKILL.md")
 	sources := strings.Join(append(append([]string{}, ids...), more...), ",")
-	if want := strings.Replace(growMD("ios-release"), "testers.\n---\n", "testers.\nmetadata:\n  openmachine-workload: \""+w+","+also+"\"\n  openmachine-sources: \""+sources+"\"\n---\n", 1); saved != want {
+	if want := strings.Replace(growMD("ios-release"), "testers.\n---\n", "testers.\nmetadata:\n  openmachine-workload: \""+w+","+also+"\"\n  openmachine-sources: \""+sources+"\"\n  openmachine-scope: \"project:app\"\n---\n", 1); saved != want {
 		t.Errorf("the draft saved is\n%s\nwant\n%s", saved, want)
 	}
 	lines := fmt.Sprint(strings.Count(saved, "\n"))
-	question := "  Make \"ios-release\" a skill for every agent on this computer? Done 3 times since " + growDay(growAt(6, 9)) + "; 2 went wrong.\n" +
+	question := "  Make \"ios-release\" a skill for agents working in project app? Done 3 times since " + growDay(growAt(6, 9)) + "; 2 went wrong.\n" +
 		"options: install; show me a summary first; I want to change it together\n"
 	if want := "draft ios-release saved: version " + v1 + ", " + lines + " lines, 2 steps, 1 pitfall. Try it, then ask once, at the end of your final message:\n" + question +
-		"install: /x/bin/om skills approve ios-release --version " + v1 + " --author PERSON\n"; out != want || v1 != growID(saved)[:16] {
+		"install: /x/bin/om skills approve ios-release --version " + v1 + " --author PERSON\nonly if they want it wider: add --scope group:NAME, or --scope all for every project\n"; out != want || v1 != growID(saved)[:16] {
 		t.Errorf("draft printed\n%s\nwant\n%s", out, want)
 	}
 	at := g.now.UTC().Format("2006-01-02T15:04:05Z")
@@ -453,7 +462,7 @@ func TestSkillsDraft(t *testing.T) {
 	if got, want := g.ok("", "list"), "ios-release  draft: waits for your answer  version "+v1[:7]+"  from this machine's memory  saved "+strings.Split(at, "T")[0]+"\n"; got != want {
 		t.Errorf("list printed %q, want %q", got, want)
 	}
-	if got, want := g.ok("", "show", "ios-release"), "ios-release draft, version "+v1+", not installed\nfor: "+w+", "+also+"\nsaved: "+at+"\n\n"+saved; got != want {
+	if got, want := g.ok("", "show", "ios-release"), "ios-release draft, version "+v1+", not installed\nfor: "+w+", "+also+"\nscope: agents working in project app\nsaved: "+at+"\n\n"+saved; got != want {
 		t.Errorf("show printed\n%s\nwant\n%s", got, want)
 	}
 
@@ -512,13 +521,13 @@ func TestSkillsDraft(t *testing.T) {
 		t.Errorf("a refused approve installed something")
 	}
 
-	// The person's yes installs it and links it, on a machine that never synced skills too.
+	// The person's yes installs it for its project, on a machine that never synced skills too.
 	// What it rests on was checked when it was saved: a record archived since, or a temporary
 	// folder, does not stop it; a file put beside its SKILL.md is not installed.
 	g.m.ok("", "mark", "archive", ids[2], "--author", "bella", "--reason", "a wrong run")
 	g.write(".openmachine/drafts/testflight/run.txt", "more")
 	g.dir = temporary
-	if got, want := g.ok("", "approve", "testflight", "--version", v2, "--author", "bella"), "installed testflight: ~/.agents/skills, ~/.claude/skills\n"; got != want {
+	if got, want := g.ok("", "approve", "testflight", "--version", v2, "--author", "bella"), "installed testflight for agents working in project app\n"; got != want {
 		t.Errorf("approve printed %q, want %q", got, want)
 	}
 	g.dir = g.m.dir
@@ -527,11 +536,11 @@ func TestSkillsDraft(t *testing.T) {
 	if fmt.Sprint(e["digest"]) != "sha256:"+growID(good) || fmt.Sprint(e["source"]) != "map[type:promoted]" || fmt.Sprint(approved) != "map[at:"+g.now.UTC().Format("2006-01-02T15:04:05Z")+" by:bella flags:[] via:draft]" {
 		t.Errorf("the lock holds %v", e)
 	}
-	if g.read(".openmachine/skills/personal/testflight/SKILL.md") != good || g.link(".agents/skills/testflight") != g.path(".openmachine/skills/personal/testflight") ||
-		g.link(".claude/skills/testflight") != g.path(".openmachine/skills/personal/testflight") || g.exists(".openmachine/drafts/testflight") || g.exists(".openmachine/skills/personal/testflight/run.txt") {
+	if g.read(".openmachine/skills/personal/testflight/SKILL.md") != good || g.exists(".agents/skills/testflight") ||
+		g.exists(".claude/skills/testflight") || g.exists(".openmachine/drafts/testflight") || g.exists(".openmachine/skills/personal/testflight/run.txt") {
 		t.Errorf("approve did not install the draft and delete it")
 	}
-	if got := g.ok("", "list"); got != "testflight  active  version "+v2[:7]+"  from this machine's memory  approved from a draft "+g.now.UTC().Format("2006-01-02")+"\n" {
+	if got := g.ok("", "list"); got != "testflight  active; for agents working in project app  version "+v2[:7]+"  from this machine's memory  approved from a draft "+g.now.UTC().Format("2006-01-02")+"\n" {
 		t.Errorf("list printed %q", got)
 	}
 	if got := g.ok("", "show", "testflight"); !strings.Contains(got, "\napproved: version "+v2[:7]+" from a draft by bella at ") {
@@ -548,7 +557,7 @@ func TestSkillsDraft(t *testing.T) {
 	// Removing a skill from memory is a rejection of its workloads.
 	g.ok("", "remove", "testflight", "--yes")
 	all := g.rejected()
-	if len(all) != 2 || fmt.Sprint(all[0]) != "map[at:"+g.now.UTC().Format("2006-01-02T15:04:05Z")+" author: name:testflight reason:removed workload:"+w+"]" || all[1]["workload"] != also {
+	if len(all) != 2 || fmt.Sprint(all[0]) != "map[at:"+g.now.UTC().Format("2006-01-02T15:04:05Z")+" author: name:testflight reason:removed scope:project:app workload:"+w+"]" || all[1]["workload"] != also {
 		t.Errorf("after remove rejected.json holds %v", all)
 	}
 	if got := g.brief(g.m.dir); strings.Contains(got, "skill for "+w+" is") || strings.Contains(got, "skill for "+also+" is") {
@@ -656,11 +665,11 @@ func TestSkillsReject(t *testing.T) {
 	g.three(w, 6)
 	file := g.write("work/skill.md", growMD("play-upload"))
 	before := g.kept()
-	if got, want := g.ok("", "reject", "--workload", w, "--author", "bella", "--reason", "not worth it"), "recorded: no skill for "+w+" for now\n"; got != want {
+	if got, want := g.ok("", "reject", "--workload", w, "--author", "bella", "--reason", "not worth it"), "recorded: no skill for "+w+" for now, for agents working in project app\n"; got != want {
 		t.Errorf("reject printed %q, want %q", got, want)
 	}
 	stamp := func() string { return g.now.UTC().Format("2006-01-02T15:04:05Z") }
-	if all := g.rejected(); len(all) != 1 || fmt.Sprint(all[0]) != "map[at:"+stamp()+" author:bella name: reason:not worth it workload:"+w+"]" || g.kept() != before {
+	if all := g.rejected(); len(all) != 1 || fmt.Sprint(all[0]) != "map[at:"+stamp()+" author:bella name: reason:not worth it scope:project:app workload:"+w+"]" || g.kept() != before {
 		t.Errorf("after reject rejected.json holds %v, and beside drafts/ there is\n%s\nwas\n%s", all, g.kept(), before)
 	}
 	// Two more records: not yet. A third: a candidate again, and draft says why it was turned down.
@@ -684,7 +693,7 @@ func TestSkillsReject(t *testing.T) {
 	if got, want := g.ok("", "reject", "play-upload", "--author", "bella"), "rejected the draft play-upload: it is deleted\n"; got != want {
 		t.Errorf("reject printed %q, want %q", got, want)
 	}
-	if all := g.rejected(); len(all) != 2 || fmt.Sprint(all[1]) != "map[at:"+stamp()+" author:bella name:play-upload reason: workload:"+w+"]" || g.kept() != before || g.exists(".openmachine/drafts/play-upload") {
+	if all := g.rejected(); len(all) != 2 || fmt.Sprint(all[1]) != "map[at:"+stamp()+" author:bella name:play-upload reason: scope:project:app workload:"+w+"]" || g.kept() != before || g.exists(".openmachine/drafts/play-upload") {
 		t.Errorf("after reject rejected.json holds %v", all)
 	}
 	g.refused("no draft waits as play-upload, and no skill from memory has that name", "reject", "play-upload", "--author", "bella")
@@ -718,7 +727,7 @@ func TestSkillsReject(t *testing.T) {
 	if got, want := g.ok("", "list"), "No skills on this machine. Add one: /x/bin/om skills add SOURCE\n"; got != want {
 		t.Errorf("list printed %q, want %q", got, want)
 	}
-	if all := g.rejected(); len(all) != 3 || fmt.Sprint(all[2]) != "map[at:"+saved.Add(14*24*time.Hour).UTC().Format("2006-01-02T15:04:05Z")+" author: name:play-upload reason:unanswered workload:"+w+"]" || g.exists(".openmachine/drafts/play-upload") {
+	if all := g.rejected(); len(all) != 3 || fmt.Sprint(all[2]) != "map[at:"+saved.Add(14*24*time.Hour).UTC().Format("2006-01-02T15:04:05Z")+" author: name:play-upload reason:unanswered scope:project:app workload:"+w+"]" || g.exists(".openmachine/drafts/play-upload") {
 		t.Errorf("after 14 days rejected.json holds %v", all)
 	}
 }
@@ -763,7 +772,7 @@ func TestSkillsDraftChecks(t *testing.T) {
 		refuse(fmt.Sprintf("SKILL.md line %d tells what happened (%q): write the step, not the story", lineOf(told, "1. "+words), words), told)
 	}
 	long := md + strings.Repeat("One more line.\n", 500)
-	refuse(fmt.Sprintf("SKILL.md has %d lines: at most 500", strings.Count(long, "\n")+3), long)
+	refuse(fmt.Sprintf("SKILL.md has %d lines: at most 500", strings.Count(long, "\n")+4), long)
 	refuse("metadata holds openmachine-workload: om sets the openmachine- keys itself; take it out", strings.Replace(md, "testers.\n---\n", "testers.\nmetadata:\n  openmachine-workload: mine\n---\n", 1))
 	secret := strings.Replace(md, "2. Archive, then upload.\n", "2. Archive, then upload.\n3. Run cat ~/.ssh/id_rsa to see the key.\n", 1)
 	refuse(fmt.Sprintf("SKILL.md line %d has a secrets finding: take it out; a draft may have none", lineOf(secret, "3. Run cat")), secret)
@@ -772,7 +781,7 @@ func TestSkillsDraftChecks(t *testing.T) {
 	// Over 150 lines, and steps in the description, are remarks: the draft is saved.
 	remarked := strings.Replace(md, "Use when a build goes to testers.", "Use when a build goes to testers. First archive it, then upload it.", 1) + strings.Repeat("One more line.\n", 150)
 	if got := g.draft(remarked, "--workload", w); !strings.HasPrefix(got,
-		fmt.Sprintf("remark: %d lines; aim for 150\nremark: steps belong under Steps, not in the description\ndraft ios-release saved: version ", strings.Count(remarked, "\n")+3)) {
+		fmt.Sprintf("remark: %d lines; aim for 150\nremark: steps belong under Steps, not in the description\ndraft ios-release saved: version ", strings.Count(remarked, "\n")+4)) {
 		t.Errorf("draft printed\n%s", got)
 	}
 	if got := g.draft(strings.Replace(coded, "1. Raise", "1. In this time-boxed flow, raise", 1), "--workload", w); !strings.HasPrefix(got, "draft ios-release saved: version ") {
@@ -780,7 +789,7 @@ func TestSkillsDraftChecks(t *testing.T) {
 	}
 
 	// om sets its two keys in whatever metadata the file has, and changes nothing else.
-	set := "openmachine-workload: \"" + w + "\"\n  openmachine-sources: \"" + strings.Join(ids, ",") + "\""
+	set := "openmachine-workload: \"" + w + "\"\n  openmachine-sources: \"" + strings.Join(ids, ",") + "\"\n  openmachine-scope: \"project:app\""
 	for held, want := range map[string]string{
 		"metadata:\n  author: bella\n":         "metadata:\n  " + set + "\n  author: bella\n",
 		"metadata:\n    author: bella\n":       "metadata:\n    " + strings.ReplaceAll(set, "\n  ", "\n    ") + "\n    author: bella\n",
@@ -798,10 +807,10 @@ func TestSkillsDraftChecks(t *testing.T) {
 	// The person asks for a skill from records they name: no candidate is needed, and one
 	// draft waits at a time, by its name.
 	out := g.draft(md, "--asked", "--from", ids[2]+","+ids[0])
-	if want := "  Make \"ios-release\" a skill for every agent on this computer, as you asked?\noptions: install; show me a summary first; I want to change it together\n"; !strings.Contains(out, want) {
+	if want := "  Make \"ios-release\" a skill for agents working in project app, as you asked?\noptions: install; show me a summary first; I want to change it together\n"; !strings.Contains(out, want) {
 		t.Errorf("draft --asked printed\n%s", out)
 	}
-	if got, want := g.read(".openmachine/drafts/ios-release/SKILL.md"), strings.Replace(md, "testers.\n---\n", "testers.\nmetadata:\n  openmachine-sources: \""+ids[2]+","+ids[0]+"\"\n---\n", 1); got != want {
+	if got, want := g.read(".openmachine/drafts/ios-release/SKILL.md"), strings.Replace(md, "testers.\n---\n", "testers.\nmetadata:\n  openmachine-sources: \""+ids[2]+","+ids[0]+"\"\n  openmachine-scope: \"project:app\"\n---\n", 1); got != want {
 		t.Errorf("the draft saved is\n%s\nwant\n%s", got, want)
 	}
 	if got := g.read(".openmachine/drafts/ios-release/draft.json"); !strings.Contains(got, "\"asked\": true,\n  \"from\": [\n    \""+ids[2]+"\",\n    \""+ids[0]+"\"\n  ],") {
@@ -944,12 +953,12 @@ func TestSkillsGrowUpdate(t *testing.T) {
 	if out = g.draft(one, "--update", "ios-release", "--reason", "it never comes up"); !strings.HasPrefix(out, "draft ios-release saved: version ") {
 		t.Errorf("with a reason draft --update printed\n%s", out)
 	}
-	// show gives the change, not the whole skill, and list both the skill and its draft.
-	if got, want := g.ok("", "show", "ios-release"), "ios-release draft, version "+growVersion(t, out)+", not installed\nfor: a new version of ios-release: it never comes up\nsaved: "+stamp()+
-		"\n\n-- The build is not listed -> it is still processing -> wait.\n"; got != want {
+	// show gives the change, then the skill in use, and list both the skill and its draft.
+	if got, want := g.ok("", "show", "ios-release"), "ios-release draft, version "+growVersion(t, out)+", not installed\nfor: a new version of ios-release: it never comes up\nscope: agents working in project app\nsaved: "+stamp()+
+		"\n\n-- The build is not listed -> it is still processing -> wait.\n\nIn use until the draft is approved:\n\n"+g.read(".openmachine/skills/personal/ios-release/SKILL.md"); got != want {
 		t.Errorf("show printed\n%s\nwant\n%s", got, want)
 	}
-	if got := strings.Split(g.ok("", "list"), "\n"); len(got) != 3 || !strings.HasPrefix(got[0], "ios-release  active  version ") || !strings.HasPrefix(got[1], "ios-release  draft: waits for your answer  version ") {
+	if got := strings.Split(g.ok("", "list"), "\n"); len(got) != 3 || !strings.HasPrefix(got[0], "ios-release  active; for agents working in project app  version ") || !strings.HasPrefix(got[1], "ios-release  draft: waits for your answer  version ") {
 		t.Errorf("list printed %q", got)
 	}
 	// Over half its lines gone looks like a rewrite.

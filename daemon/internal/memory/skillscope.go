@@ -1,0 +1,178 @@
+package memory
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// A skill's scope says where agents learn of it: "" for every project, project:KEY for one, or
+// group:NAME for the projects now in a group. One this om does not know holds nowhere.
+
+// ScopeOf is the scope of the project p, every project's for none.
+func ScopeOf(p string) string {
+	if p == "" {
+		return ""
+	}
+	return "project:" + p
+}
+
+// Audience is who a skill of scope is for, as a person reads it.
+func Audience(scope string) string {
+	kind, name, _ := strings.Cut(scope, ":")
+	switch {
+	case scope == "":
+		return "every agent on this computer"
+	case kind == "group":
+		return "agents working in the projects of group " + printable(oneLine(name))
+	case kind == "project":
+		return "agents working in project " + printable(oneLine(name))
+	}
+	return "a scope this om does not know"
+}
+
+// scopes returns whether a scope holds in a project, by the groups the projects are in now.
+func (s *store) scopes() func(scope, project string) bool {
+	_, current := s.grouped()
+	return func(scope, project string) bool {
+		if scope == "" {
+			return true
+		}
+		kind, name, _ := strings.Cut(scope, ":")
+		return project != "" && (kind == "project" && strings.EqualFold(name, project) ||
+			kind == "group" && slices.Contains(groupsIn(current[foldProject(project)]), name))
+	}
+}
+
+// Includes reports whether a skill of the scope wide is already for all that scope is.
+func (r *Records) Includes(wide, scope string) bool {
+	p, one := strings.CutPrefix(scope, "project:")
+	return wide == "" || strings.EqualFold(wide, scope) || one && r.c.scopes()(wide, p)
+}
+
+// Project is the project of the folder om runs in, "" for none, or why it cannot be told.
+func (r *Records) Project() (string, error) {
+	if r.unknown != nil {
+		return "", fmt.Errorf("cannot tell this folder's project: %v. Name it with --scope project:KEY", r.unknown)
+	}
+	return r.project, nil
+}
+
+// Scope reads a scope as a command line gives it: all, project:KEY or group:NAME, of a project
+// or a group the store has.
+func (r *Records) Scope(value string) (string, error) {
+	kind, name, _ := strings.Cut(value, ":")
+	switch {
+	case value == "all":
+		return "", nil
+	case kind == "project" && name != "":
+		names, err := r.c.projectLabels()
+		if err != nil {
+			return "", err
+		}
+		key, err := names.resolve(name)
+		if err == nil && key == noProject {
+			err = errors.New("work of no project is no scope: use all, project:KEY or group:NAME")
+		}
+		return ScopeOf(key), err
+	case kind == "group" && name != "":
+		name = strings.ToLower(name)
+		if in, _ := r.c.grouped(); len(in[name]) == 0 {
+			return "", fmt.Errorf("no group %s: om memory groups lists them", printable(oneLine(name)))
+		}
+		return "group:" + name, nil
+	}
+	return "", errors.New("--scope takes all, project:KEY or group:NAME")
+}
+
+// from is the one project e comes from, "" for none or several.
+func (r *Records) from(e Evidence) string {
+	var only string
+	for _, id := range e.IDs {
+		d := r.c.byID[id]
+		if d == nil {
+			continue
+		}
+		switch p := d.str("project"); {
+		case p == "" || strings.EqualFold(p, noProject) || strings.EqualFold(p, only):
+		case only != "":
+			return ""
+		default:
+			only = p
+		}
+	}
+	return only
+}
+
+// Default is the scope of a new skill nobody gave one: the one project its evidence comes
+// from, else the folder's.
+func (r *Records) Default(e Evidence) string {
+	if p := r.from(e); p != "" {
+		return ScopeOf(p)
+	}
+	return ScopeOf(r.project)
+}
+
+// shelf are the skills agents learn of only from the brief of project p: those in use whose
+// scope holds there. The others are linked into the agents' own folders.
+func (c *command) shelf(g Grown, p string) []Skill {
+	covers := c.scopes()
+	return slices.DeleteFunc(slices.Clone(g.Skills), func(s Skill) bool { return !s.Active || s.Scope == "" || !covers(s.Scope, p) })
+}
+
+// A brief of skills has bounds of its own, so that however many there are they take no room
+// of memory's: shelfLine beside a block of memory, shelfBytes as a block a startup hook adds.
+const (
+	shelfLine  = 300
+	shelfBytes = 3000
+)
+
+// shelfHint is the line a brief of memory of project ends its first block with, "" for no skill.
+func shelfHint(skills []Skill, self, project string) string {
+	if len(skills) == 0 {
+		return ""
+	}
+	of := ""
+	if project != "" {
+		of = " --for project:" + word(project)
+	}
+	first, last := "Skills for this project: ", ". Before a task one may match, run "+self+" memory brief --skills"+of+".\n"
+	return first + nameSkills(skills, shelfLine-len(first)-len(last)) + last
+}
+
+// nameSkills names the skills in room bytes: those that fit, and how many more there are.
+func nameSkills(skills []Skill, room int) string {
+	var names []string
+	for _, s := range skills {
+		names = append(names, s.Name)
+	}
+	list := strings.Join(names, ", ")
+	for n := len(names) - 1; len(list) > room && n >= 0; n-- {
+		list = strings.Join(append(slices.Clone(names[:n]), fmt.Sprintf("%d more", len(names)-n)), ", ")
+	}
+	return list
+}
+
+// shelfBlock describes the skills, each on one line: all of them whole for room 0, else as
+// many as fit in room bytes, shortened, and the names of the rest.
+func shelfBlock(skills []Skill, self, project string, room int) string {
+	first := "Skills for this project. When a task matches one, first read " + self + " skills show NAME:\n"
+	for n := len(skills); n > 0; n-- {
+		text := first
+		for _, s := range skills[:n] {
+			about := printable(oneLine(s.Description))
+			if start := cut(about, 200); room > 0 && start != about {
+				about = start + "..."
+			}
+			text += "- " + s.Name + ": " + about + "\n"
+		}
+		if more := shelfHint(skills[n:], self, project); more != "" {
+			text += "More s" + more[1:]
+		}
+		if room == 0 || len(text) <= room {
+			return text
+		}
+	}
+	return shelfHint(skills, self, project)
+}

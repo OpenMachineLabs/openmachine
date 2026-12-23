@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
 )
 
 // A candidate is a skill recover found in the store that the lock does not hold: what would
@@ -18,6 +19,12 @@ import (
 type candidate struct {
 	v     *version
 	links []string
+}
+
+// scoped reports whether the skill's scope leaves it without links, so that none says nothing
+// of whether it was in use: it is entered in use.
+func (each candidate) scoped() bool {
+	return each.v.source.Type == "promoted" && each.v.metadata[scopeKey] != ""
 }
 
 // recover is om skills recover: it enters again, one yes each, the skills whose folders and
@@ -57,9 +64,13 @@ func (c *command) recover() error {
 		each := candidate{v: v, links: links[name]}
 		found = append(found, each)
 		c.describe(v, v.source.from(), nil)
+		if v.source.Type == "promoted" {
+			// The folder may have lost the scope the skill had: the yes is to this one.
+			fmt.Fprintf(c.stdout, "  for %s\n", memory.Audience(v.metadata[scopeKey]))
+		}
 		if len(each.links) > 0 {
 			fmt.Fprintf(c.stdout, "  linked: %s\n", shown(strings.Join(each.links, ", ")))
-		} else {
+		} else if !each.scoped() {
 			fmt.Fprintln(c.stdout, "  no link names it: it is entered off")
 		}
 		if !c.sys.Terminal {
@@ -195,12 +206,12 @@ func (c *command) candidate(name string) (*version, *refusal) {
 }
 
 // enter makes the lock's entry of a skill recover found, approved on this machine now: off
-// when no link names it, with its other kept versions recorded with no approval, so that a
+// when no link names it though its scope has them, with its other kept versions recorded with no approval, so that a
 // rollback to one with findings is held. One with findings is entered held for review, with
 // its links recorded: agents already read it.
 func (c *command) enter(each candidate) (*entry, error) {
 	v, now := each.v, stamp(c.sys.Now())
-	e := &entry{Source: v.source, Versions: []kept{}, Links: append([]string{}, each.links...), Off: len(each.links) == 0}
+	e := &entry{Source: v.source, Versions: []kept{}, Links: append([]string{}, each.links...), Off: len(each.links) == 0 && !each.scoped()}
 	others := c.versions(v.name)
 	if len(v.findings) > 0 {
 		if err := c.stage(v.name, v.digest, v.files); err != nil {

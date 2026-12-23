@@ -48,6 +48,12 @@ func (c *command) brief(skillsOnly bool, selector, more, workload string) error 
 	}
 	c.project = b.Key
 	if skillsOnly {
+		_, g := c.briefed()
+		p := b.Key
+		if p == "" {
+			p = b.Repository // a fresh checkout's first save takes this key
+		}
+		fmt.Fprint(c.stdout, shelfBlock(c.shelf(g, p), c.self, b.Key, 0))
 		c.grownLines(c.stdout)
 		return nil
 	}
@@ -77,7 +83,10 @@ func (c *command) brief(skillsOnly bool, selector, more, workload string) error 
 	switch {
 	case local.project != "":
 		local.kinds = kinds
-		local.candidates, _, local.draft = c.briefed()
+		var g Grown
+		local.candidates, g = c.briefed()
+		local.draft = g.Draft
+		c.skills, c.skillsOf = c.shelf(g, local.project), local.project
 		local.workloads = c.workloads(local.project)
 		if !start {
 			return c.pages(command, more, true, func(space int) section { return local.render(c, briefBytes-space) })
@@ -95,6 +104,11 @@ func (c *command) brief(skillsOnly bool, selector, more, workload string) error 
 	default:
 		fmt.Fprintln(c.stdout, hint)
 		return nil
+	}
+	if local.project == "" && b.Repository != "" {
+		// A fresh checkout's first save takes this key, which a skill that synced here may name.
+		_, g := c.briefed()
+		c.skills = c.shelf(g, b.Repository)
 	}
 	general.workloads = c.workloads("")
 	general.header = "om memory: common context, this computer " + cmp.Or(c.names.self, "unknown") + "."
@@ -223,19 +237,35 @@ func (c *command) pages(command, token string, expand bool, render func(int) sec
 		count = 3
 	}
 
+	// Skills go beside memory, never in its room: a block of their own where a hook has one
+	// left, else a line. Neither moves a page's boundary, so a token holds in both.
+	hint := shelfHint(c.skills, c.self, c.skillsOf)
+	own := count == len(claudeStart) && hint != ""
+
 	part := first
 	var blocks []string
 	for i := 0; ; i++ {
 		if i >= start {
 			blocks = append(blocks, part.text)
+			if i == 0 && !own {
+				blocks[0] += hint
+			}
 		}
 		if len(part.rest) == 0 {
 			if i < start {
 				return fmt.Errorf("invalid or stale continuation; restart with %s", command)
 			}
+			if own && len(blocks) < count {
+				blocks = append(blocks, shelfBlock(c.skills, c.self, c.skillsOf, shelfBytes))
+			} else if own {
+				blocks[count-1] += hint
+			}
 			return c.sendBrief(blocks)
 		}
 		if len(blocks) == count {
+			if own {
+				blocks[count-1] += hint
+			}
 			blocks[count-1] += fmt.Sprintf(next, command, cursor(i+1))
 			return c.sendBrief(blocks)
 		}

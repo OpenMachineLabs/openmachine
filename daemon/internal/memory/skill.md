@@ -1,6 +1,6 @@
 A skill is how to do one kind of task that comes back, and where it goes
-wrong. Every agent on this computer reads it when a task matches its
-description.
+wrong. Agents working in its project learn of it from brief, and read it when
+a task matches its description.
 Draft one only when brief, or om after a write, names a skill candidate and
 your task was of that kind, or when the person asks for one, and only while
 the person is there to answer: never in a run nobody watches. An unanswered
@@ -13,7 +13,8 @@ it, and write it there only after the person's yes. Only how to do a kind of
 task, and its traps, becomes a skill.
 
 STEPS
-1 Read the records: om memory query records workload=W, om memory get ID.
+1 Read the project's records: om memory query records workload=W project=KEY,
+  om memory get ID. Leave out project= only for a skill they want beyond it.
   Write the skill yourself, settling what the records settle.
 2 Save it with draft (below). Fix what om refuses.
 3 Try it on at most 3 of those records, the failed or corrected ones first.
@@ -29,12 +30,17 @@ STEPS
               you decided yourself, its size; then ask again. The full text
               if they ask: om skills show SKILL
     change:   CHANGING IT TOGETHER
+    wider:    only if they want it beyond this project: add --scope group:NAME
+              or --scope all to install. Never widen it on your own
     no:       om skills reject SKILL --author PERSON [--reason TEXT]
   They want no skill for W (said before any draft):
               om skills reject --workload W --author PERSON [--reason TEXT]
+              (for a project not this folder's, add --scope project:KEY)
   "Not now", or no answer: run nothing and do not ask again in this session;
   after 14 days the draft counts as rejected.
 Never approve without the person's own yes.
+Later, when they ask to change where it applies:
+  om skills scope SKILL project:KEY|group:NAME|all   prints what their yes runs
 
 CHANGING IT TOGETHER
 Only when they chose it. Say what the records show, then ask at most 5
@@ -70,8 +76,10 @@ DRAFT
   om skills draft --update SKILL --reason TEXT --file skill.md           a fix to one
   om skills draft --asked (--workload W | --from ID,ID) --file skill.md  the person asked
   om skills draft --update SKILL --asked --reason TEXT --file skill.md  the person asked to change one
-Run it in the project's folder; skill.md may be anywhere. om gathers the
-records itself. skill.md is one SKILL.md:
+Run it in the project's folder, or name the project with --scope project:KEY;
+skill.md may be anywhere. om gathers that project's records itself. When the
+person asks for one from the work of several projects, add --asked and
+--scope group:NAME or --scope all. skill.md is one SKILL.md:
   ---
   name: "ios-testflight-release"
   description: "Use when ... (when to use it, not the steps)"

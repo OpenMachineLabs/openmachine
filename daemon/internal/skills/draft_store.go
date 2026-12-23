@@ -41,6 +41,8 @@ type draft struct {
 	text []byte
 	waiting
 	workloads []string // the workloads its SKILL.md names
+	scope     string   // the scope it names, "" for every project
+	given     string   // the --scope of a draft being made, "" for none
 	broken    string   // why it cannot be read, or ""
 }
 
@@ -59,7 +61,7 @@ func readDraft(dir, name string) *draft {
 	if d.text, err = readLimited(filepath.Join(dir, skillFile), maxFile); err != nil {
 		d.broken = "its SKILL.md cannot be read"
 	} else if f, wrong := frontMatter(d.text); wrong == "" {
-		d.workloads = listed(f.metadata[workloadKey])
+		d.workloads, d.scope = listed(f.metadata[workloadKey]), f.metadata[scopeKey]
 	}
 	return d
 }
@@ -169,6 +171,7 @@ func (s *store) pending() (*draft, error) {
 type rejection struct {
 	Workload string `json:"workload,omitempty"`
 	Skill    string `json:"skill,omitempty"`
+	Scope    string `json:"scope,omitempty"` // of the workload: "" everywhere
 	Name     string `json:"name"`
 	Reason   string `json:"reason"`
 	Author   string `json:"author"`

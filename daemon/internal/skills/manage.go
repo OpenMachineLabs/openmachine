@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
 )
 
 // list is om skills list: one line a skill, with its state, version, source and approval.
@@ -132,6 +134,10 @@ func (c *command) states(l *lock, name string, e *entry) []string {
 	if e.Found != nil && !joined {
 		said = append(said, "its new version waits for review in the Console")
 	}
+	scope := c.scope(name, e)
+	if scope != "" {
+		states = append(states, "for "+memory.Audience(scope))
+	}
 	base := c.version(name, *e.Digest)
 	switch {
 	case !isDir(c.work(name)) && base == nil:
@@ -148,7 +154,7 @@ func (c *command) states(l *lock, name string, e *entry) []string {
 	if e.Review != nil && !joined {
 		states = append(states, waiting)
 	}
-	if !e.Off && isDir(c.work(name)) {
+	if !e.Off && scope == "" && isDir(c.work(name)) {
 		_, claude := os.Stat(filepath.Join(c.home, ".claude"))
 		for i, folder := range c.agents() {
 			path := filepath.Join(folder, name)
@@ -245,6 +251,9 @@ func (c *command) show(which, name string) error {
 			by = " by " + shown(*e.Approved.By)
 		}
 		fmt.Fprintf(c.stdout, "approved: version %s %s%s at %s\n", short(*e.Digest, 7), c.via(e.Approved), by, shown(e.Approved.At))
+	}
+	if scope := c.scope(skill, e); scope != "" {
+		fmt.Fprintf(c.stdout, "scope: %s\n", memory.Audience(scope))
 	}
 	switch {
 	case found == nil:
@@ -352,7 +361,7 @@ func (c *command) turned(name string, e *entry) []rejection {
 		data, _ := readLimited(filepath.Join(c.kept(name, *e.Digest), skillFile), maxFile)
 		if f, wrong := frontMatter(data); wrong == "" {
 			for _, w := range listed(f.metadata[workloadKey]) {
-				turned = append(turned, rejection{Workload: w, Name: name, Reason: "removed", At: stamp(c.sys.Now())})
+				turned = append(turned, rejection{Workload: w, Scope: c.scope(name, e), Name: name, Reason: "removed", At: stamp(c.sys.Now())})
 			}
 		}
 	}
@@ -427,6 +436,8 @@ func (c *command) sync() error {
 				state = "not made (no ~/.claude)"
 			case isGone:
 				state = "not linked: its files are gone"
+			case isScoped:
+				state = "not linked: for " + memory.Audience(at.scope)
 			case isFailed:
 				state = "failed: " + cause(at.err)
 			}

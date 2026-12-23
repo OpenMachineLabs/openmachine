@@ -1,0 +1,456 @@
+package daemon
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// scopeHome is growHome with a second project, web, whose folder it returns.
+func scopeHome(t *testing.T) (*grow, string) {
+	t.Helper()
+	g := growHome(t)
+	web := filepath.Join(g.home, "web")
+	g.m.repo(web, "https://github.com/alice/web.git")
+	g.in("web", func() { g.note(growAt(1, 8), "setup", "verified") }) // a project is one with records
+	g.m.ok("", "project", "link", "web", web)
+	return g, web
+}
+
+// in runs do in the folder and for the records of project.
+func (g *grow) in(project string, do func()) {
+	dir, was := g.dir, g.project
+	g.dir, g.m.dir, g.project = filepath.Join(g.home, project), filepath.Join(g.home, project), project
+	defer func() { g.dir, g.m.dir, g.project = dir, dir, was }()
+	do()
+}
+
+// start is the brief an agent starts with in project's folder.
+func (g *grow) start(project string) (out string) {
+	g.t.Helper()
+	g.in(project, func() { out = g.m.ok("", "brief") })
+	return out
+}
+
+// approve installs the draft name with the arguments given.
+func (g *grow) approve(name string, args ...string) string {
+	g.t.Helper()
+	version := growID(g.read(".openmachine/drafts/" + name + "/SKILL.md"))[:16]
+	return g.ok("", append([]string{"approve", name, "--version", version, "--author", "bella"}, args...)...)
+}
+
+// linked reports whether agents find the skill name in every place om links one: their
+// folders, and what a sandbox home is linked to.
+func (g *grow) linked(name string) bool {
+	g.t.Helper()
+	at := []bool{g.exists(".agents/skills/" + name), g.exists(".claude/skills/" + name), g.exists(".openmachine/skills/.linked/" + name)}
+	if at[0] != at[1] || at[0] != at[2] {
+		g.t.Errorf("%s is linked in some places only: %v", name, at)
+	}
+	return at[0]
+}
+
+// Two projects each learn their own skill for one workload, and an agent hears only of its
+// project's.
+func TestSkillsScopeProjects(t *testing.T) {
+	t.Parallel()
+	g, _ := scopeHome(t)
+	const w = "release"
+	// Records of two projects never add up to one's candidate.
+	g.note(growAt(1, 9), "deploy", "verified")
+	g.in("web", func() {
+		g.note(growAt(2, 9), "deploy", "verified")
+		g.note(growAt(3, 9), "deploy", "verified")
+	})
+	g.three(w, 5)
+	g.in("web", func() { g.three(w, 7) })
+	for _, project := range []string{"app", "web"} {
+		if got := g.start(project); !strings.Contains(got, "For release (new skill), run ") || strings.Contains(got, "deploy (new skill)") {
+			t.Errorf("the brief of %s has not its one candidate:\n%s", project, got)
+		}
+	}
+	before := g.start("web")
+	g.draft(growMD("testflight-release"), "--workload", w)
+	if saved := g.read(".openmachine/drafts/testflight-release/SKILL.md"); strings.Contains(saved, "-00000008") || strings.Count(saved, "NOTE-") != 3 {
+		t.Errorf("app's draft rests on another project's records:\n%s", saved)
+	}
+	if got := g.approve("testflight-release"); got != "installed testflight-release for agents working in project app\n" {
+		t.Errorf("approve printed %q", got)
+	}
+	if g.linked("testflight-release") {
+		t.Error("app's skill is linked for every project")
+	}
+	hint := "Skills for this project: testflight-release. Before a task one may match, run /x/bin/om memory brief --skills --for project:app.\n"
+	shelf := "Skills for this project. When a task matches one, first read /x/bin/om skills show NAME:\n- testflight-release: Use when a build goes to testers.\n"
+	for _, project := range []string{"app", "web"} {
+		if got := g.start(project); strings.Contains(got, hint) != (project == "app") {
+			t.Errorf("the brief of %s is\n%s", project, got)
+		}
+		g.in(project, func() {
+			if got := g.m.ok("", "brief", "--skills", "--for", "project:app"); !strings.HasPrefix(got, shelf) {
+				t.Errorf("in %s brief --skills printed\n%s", project, got)
+			}
+			if got := g.m.ok("", "brief", "--skills"); strings.HasPrefix(got, shelf) != (project == "app") {
+				t.Errorf("in %s brief --skills printed\n%s", project, got)
+			}
+		})
+	}
+	if got := g.start("app"); !strings.Contains(got, hint) || strings.Contains(got, "(new skill)") {
+		t.Errorf("app's brief is\n%s", got)
+	}
+	if got := g.start("web"); got != before {
+		t.Errorf("app's skill changed web's brief to\n%s\nfrom\n%s", got, before)
+	}
+	if got := g.m.ok("", "brief", "--for", "project:web"); strings.Contains(got, "testflight") {
+		t.Errorf("the brief of a switch to web is\n%s", got)
+	}
+	if got := g.ok("", "show", "testflight-release"); !strings.Contains(got, "\nscope: agents working in project app\n") {
+		t.Errorf("show printed\n%s", got)
+	}
+	if got := g.ok("", "sync"); !strings.Contains(got, "not linked: for agents working in project app\n") {
+		t.Errorf("sync printed\n%s", got)
+	}
+
+	// web learns its own, from another folder too when it is named.
+	g.draft(growMD("pypi-release"), "--workload", w, "--scope", "project:web")
+	g.approve("pypi-release")
+	if got := g.start("web"); !strings.Contains(got, "Skills for this project: pypi-release.") || strings.Contains(got, "testflight") {
+		t.Errorf("web's brief is\n%s", got)
+	}
+	if got := g.start("app"); strings.Contains(got, "pypi") {
+		t.Errorf("app's brief is\n%s", got)
+	}
+	// A disabled skill is in no brief.
+	g.ok("", "disable", "pypi-release")
+	if got := g.start("web"); strings.Contains(got, "pypi") {
+		t.Errorf("with its skill disabled web's brief is\n%s", got)
+	}
+
+	// A no in one project is none in the other.
+	g, _ = scopeHome(t)
+	g.three(w, 5)
+	g.in("web", func() { g.three(w, 7) })
+	g.ok("", "reject", "--workload", w, "--author", "bella")
+	if app, web := g.start("app"), g.start("web"); strings.Contains(app, "(new skill)") || !strings.Contains(web, "release (new skill)") {
+		t.Errorf("after app's no its brief is\n%s\nand web's\n%s", app, web)
+	}
+}
+
+// The scope widens and narrows only on the person's yes, stays through a new version, and a
+// version with another says so before it is put in use.
+func TestSkillsScopeChange(t *testing.T) {
+	t.Parallel()
+	g, _ := scopeHome(t)
+	g.three("release", 5)
+	g.in("web", func() { g.note(growAt(5, 9), "other", "verified") })
+	g.draft(growMD("app-release"), "--workload", "release")
+	g.approve("app-release")
+
+	g.refused("no group mobile: om memory groups lists them", "scope", "app-release", "group:mobile")
+	g.refused("--scope takes all, project:KEY or group:NAME", "scope", "app-release", "everywhere")
+	g.refused(`unknown project "nope"; use an existing project or --for none. Do not infer a project from a folder name`, "scope", "app-release", "project:nope")
+	lock := g.read(".openmachine/skills.lock")
+	if got, want := g.ok("", "scope", "app-release", "all"), "  its scope changes: from agents working in project app to every agent on this computer\n"+
+		"Not changed. Show the person the lines above; after their yes:\n  /x/bin/om skills scope app-release all --yes\n"; got != want || g.read(".openmachine/skills.lock") != lock {
+		t.Errorf("scope without a yes printed %q", got)
+	}
+	g.ok("", "scope", "app-release", "all", "--yes")
+	if !g.linked("app-release") || strings.Contains(g.start("app"), "Skills for this project") {
+		t.Error("a skill for every project is not linked, or is in a brief")
+	}
+	// A new version keeps the scope: no key for every project.
+	g.draft(growMD("app-release", "- One more trap."), "--update", "app-release", "--asked")
+	g.approve("app-release")
+	if !g.linked("app-release") {
+		t.Error("a new version narrowed the scope")
+	}
+
+	// A group is its projects now, so one that joins hears of the skill.
+	g.m.ok("", "group", "mobile", "app", "--author", "bella", "--reason", "one team")
+	g.ok("", "scope", "app-release", "group:mobile", "--yes")
+	if g.linked("app-release") || !strings.Contains(g.start("app"), "Skills for this project: app-release.") || strings.Contains(g.start("web"), "app-release") {
+		t.Error("the skill is not only for the group's projects")
+	}
+	g.m.ok("", "group", "mobile", "web", "--author", "bella", "--reason", "one team")
+	if !strings.Contains(g.start("web"), "Skills for this project: app-release.") {
+		t.Error("a project that joined the group does not hear of its skill")
+	}
+	g.draft(growMD("app-release", "- Two more traps."), "--update", "app-release", "--asked")
+	g.approve("app-release")
+	if g.linked("app-release") || !strings.Contains(g.start("web"), "Skills for this project: app-release.") {
+		t.Error("a new version changed the group's scope")
+	}
+
+	// A draft made before the scope changed does not bring the old one back.
+	g.draft(growMD("app-release", "- Three more traps."), "--update", "app-release", "--asked")
+	g.ok("", "scope", "app-release", "project:app", "--yes")
+	stale := growID(g.read(".openmachine/drafts/app-release/SKILL.md"))[:16]
+	g.refused("The scope of app-release changed since the draft. Save it again with draft, and ask about the version that prints.", "approve", "app-release", "--version", stale, "--author", "bella")
+	g.draft(growMD("app-release", "- Three more traps."), "--update", "app-release", "--asked")
+	g.approve("app-release")
+	if g.linked("app-release") || strings.Contains(g.start("web"), "app-release") {
+		t.Error("the new version is wider than the scope set")
+	}
+
+	// A rollback, and an edit kept, to another scope say so before the yes.
+	g.now = g.now.Add(time.Minute)
+	if got := g.ok("", "rollback", "app-release", "--to", growVersionWith(g, "app-release", "- One more trap.")); !strings.Contains(got, "  its scope changes: from agents working in project app to every agent on this computer\nNot rolled back.") {
+		t.Errorf("rollback printed\n%s", got)
+	}
+	path := ".openmachine/skills/personal/app-release/SKILL.md"
+	g.write(path, strings.Replace(g.read(path), "  openmachine-scope: \"project:app\"\n", "", 1))
+	if g.ok("", "sync"); g.linked("app-release") {
+		t.Error("an edit nobody approved widened the scope")
+	}
+	if got := g.ok("", "update", "app-release"); !strings.Contains(got, "  its scope changes: from agents working in project app to every agent on this computer\n") {
+		t.Errorf("update printed\n%s", got)
+	}
+
+	// A skill from elsewhere has no scope, whatever its metadata says.
+	g.write("src/imported/SKILL.md", strings.Replace(growMD("imported"), "testers.\n---\n", "testers.\nmetadata:\n  openmachine-scope: \"project:app\"\n---\n", 1))
+	g.terminal = true
+	g.ok("y\n", "add", g.path("src/imported"))
+	g.terminal = false
+	if !g.linked("imported") {
+		t.Error("an imported skill is not linked")
+	}
+	g.refused("imported is not a skill from memory: only one of those has a scope", "scope", "imported", "all")
+}
+
+// growVersionWith is the first 16 characters of the kept version of name whose SKILL.md holds text.
+func growVersionWith(g *grow, name, text string) string {
+	g.t.Helper()
+	files, _ := filepath.Glob(g.path(".openmachine/skills/personal/.versions/" + name + "/*/SKILL.md"))
+	for _, path := range files {
+		if data, _ := os.ReadFile(path); strings.Contains(string(data), text) {
+			return filepath.Base(filepath.Dir(path))[:16]
+		}
+	}
+	g.t.Fatalf("no kept version of %s holds %q", name, text)
+	return ""
+}
+
+// The person may choose a wider scope as they approve, or ask for a skill from the work of
+// several projects; records of one project alone make it that project's.
+func TestSkillsScopeApprove(t *testing.T) {
+	t.Parallel()
+	g, _ := scopeHome(t)
+	ids := g.three("release", 5)
+	var web []string
+	g.in("web", func() { web = g.three("release", 7) })
+	g.draft(growMD("release"), "--workload", "release")
+	if got := g.approve("release", "--scope", "all"); got != "installed release: ~/.agents/skills, ~/.claude/skills\n" || !g.linked("release") || g.exists(".openmachine/drafts/release") {
+		t.Errorf("approve --scope all printed %q", got)
+	}
+	if strings.Contains(g.read(".openmachine/skills/personal/release/SKILL.md"), "openmachine-scope") {
+		t.Error("the skill for every project names a scope")
+	}
+	// It covers the workload in every project.
+	if got := g.start("web"); strings.Contains(got, "(new skill)") {
+		t.Errorf("web's brief is\n%s", got)
+	}
+	g.ok("", "remove", "release", "--yes")
+
+	if out := g.draft(growMD("both"), "--asked", "--workload", "release", "--scope", "all"); !strings.Contains(out, "  Make \"both\" a skill for every agent on this computer, as you asked?\n") {
+		t.Errorf("draft --scope all printed\n%s", out)
+	}
+	if saved := g.read(".openmachine/drafts/both/SKILL.md"); !strings.Contains(saved, ids[0]) || !strings.Contains(saved, web[0]) {
+		t.Errorf("the draft for every project rests on\n%s", saved)
+	}
+	g.ok("", "reject", "both", "--author", "bella")
+	// Asked in app for records of web alone: web's.
+	if out := g.draft(growMD("webs"), "--asked", "--from", strings.Join(web, ",")); !strings.Contains(out, "a skill for agents working in project web, as you asked?") {
+		t.Errorf("draft --from web's records printed\n%s", out)
+	}
+}
+
+// However many skills a project has, they take no room of its memory: a startup hook has a
+// block of their own, and every other brief one line beside its memory.
+func TestSkillsScopeBrief(t *testing.T) {
+	t.Parallel()
+	for _, decisions := range []int{0, 12, 60, 200} {
+		g := growHome(t)
+		id := g.note(growAt(1, 9), "setup", "verified")
+		for i := range decisions {
+			memPut(t, g.m.store, "coding", "knowledge", fmt.Sprintf("K-20261202T000000.%06dZ-00000000", i), fmt.Sprintf("topic: \"rule-%d\"\nclaim: \"%s\"\nbasis: \"user_stated\"\nproject: \"app\"\n", i, strings.Repeat("Keep this rule. ", 12)))
+			memPut(t, g.m.store, "coding", "knowledge", fmt.Sprintf("K-20261203T000000.%06dZ-00000000", i), fmt.Sprintf("topic: \"found-%d\"\nclaim: \"%s\"\nbasis: \"experiment\"\nproject: \"app\"\n", i, strings.Repeat("It works so. ", 8)))
+		}
+		native := func() string {
+			var all string
+			for i := range 4 {
+				block := g.m.ok("", "hook", fmt.Sprintf("claude-%d", i+1))
+				if len(block) > 9800 {
+					t.Errorf("block %d is %d bytes", i+1, len(block))
+				}
+				all += strings.TrimPrefix(block, fmt.Sprintf("om memory %d/%s", i+1, strings.SplitN(strings.TrimPrefix(block, fmt.Sprintf("om memory %d/", i+1)), "\n", 2)[0]+"\n"))
+			}
+			return all
+		}
+		plain, hook, turn := g.start("app"), native(), g.m.ok("", "brief", "--for", "project:app")
+		long := strings.Replace(growMD("x"), "Use when a build goes to testers.", "Use when "+strings.Repeat("a build goes to testers ", 30), 1)
+		for i := range 40 {
+			name := fmt.Sprintf("skill-number-%02d", i)
+			g.draft(strings.ReplaceAll(strings.Replace(long, "name: x", "name: "+name, 1), "# x", "# "+name), "--asked", "--from", id)
+			g.approve(name)
+		}
+		// without is out with the skills' lines gone, and those.
+		without := func(out string) (memory, skills string) {
+			for _, line := range strings.SplitAfter(out, "\n") {
+				if strings.HasPrefix(line, "Skills for this project") || strings.HasPrefix(line, "More skills for this project") || strings.HasPrefix(line, "- skill-number-") {
+					skills += line
+				} else {
+					memory += line
+				}
+			}
+			return memory, skills
+		}
+		for _, was := range []struct {
+			name, before, after string
+		}{{"plain", plain, g.start("app")}, {"switch", turn, g.m.ok("", "brief", "--for", "project:app")}, {"hook", hook, native()}} {
+			memory, skills := without(was.after)
+			if memory != was.before {
+				t.Errorf("%d decisions, %s: 40 skills changed the memory from\n%s\nto\n%s", decisions, was.name, was.before, memory)
+			}
+			block := was.name == "hook" && decisions < 200
+			if limit := map[bool]int{false: 300, true: 3000}[block]; len(skills) > limit || !strings.Contains(skills, "skill-number-00") || !strings.Contains(skills, " more. Before a task one may match, run /x/bin/om memory brief --skills --for project:app.\n") ||
+				strings.Contains(skills, "- skill-number-00: Use when a build") != block {
+				t.Errorf("%d decisions, %s: the brief's skills are, in %d bytes,\n%s", decisions, was.name, len(skills), skills)
+			}
+		}
+		// The token a hook or a brief ends with still continues it.
+		if _, token, more := strings.Cut(g.start("app"), " --more "); more {
+			g.m.ok("", "brief", "--more", strings.Fields(token)[0])
+		}
+		if _, token, more := strings.Cut(native(), " --more "); more {
+			g.m.ok("", "brief", "--more", strings.Fields(token)[0])
+		} else if decisions == 200 {
+			t.Error("200 decisions fit in four blocks")
+		}
+		if got := g.m.ok("", "brief", "--skills"); strings.Count(got, "\n- skill-number-") != 40 || strings.Contains(got, "...") {
+			t.Errorf("brief --skills printed\n%s", got)
+		}
+	}
+}
+
+// What happens around a scoped skill keeps it usable, and its scope the person's choice.
+func TestSkillsScopeKept(t *testing.T) {
+	t.Parallel()
+	scoped := func() *grow {
+		g, _ := scopeHome(t)
+		g.three("release", 5)
+		g.in("web", func() { g.three("release", 7) })
+		g.draft(growMD("app-release"), "--workload", "release")
+		g.approve("app-release")
+		return g
+	}
+	const named = "Skills for this project: app-release."
+
+	// An agent sent to show for the skill finds it, not only the draft of its next version.
+	g := scoped()
+	g.draft(growMD("app-release", "- One more trap."), "--update", "app-release", "--asked")
+	if got := g.ok("", "show", "app-release"); !strings.Contains(got, "+- One more trap.\n") || !strings.HasSuffix(got, "\nIn use until the draft is approved:\n\n"+g.read(".openmachine/skills/personal/app-release/SKILL.md")) {
+		t.Errorf("show printed\n%s", got)
+	}
+	g.ok("", "reject", "app-release", "--author", "bella")
+
+	// A new scope is no new version of what the skill says: what went wrong still counts.
+	g = scoped()
+	g.now = g.now.Add(48 * time.Hour)
+	for i := range 2 {
+		g.note(g.now.Add(time.Duration(i-10)*time.Hour), "release", "failed", `skill: "app-release"`)
+	}
+	g.ok("", "scope", "app-release", "all", "--yes")
+	if got := g.brief(g.m.dir); !strings.Contains(got, "The skill app-release went wrong 2 times") {
+		t.Errorf("after a change of scope brief printed\n%s", got)
+	}
+
+	// Recover says the scope, and enters a skill that never had links in use.
+	g = scoped()
+	g.write(".openmachine/skills.lock", "{")
+	g.terminal = true
+	if got := g.ok("y\n", "recover"); !strings.Contains(got, "\n  for agents working in project app\n") || strings.Contains(got, "entered off") {
+		t.Errorf("recover printed\n%s", got)
+	}
+	if g.linked("app-release") || !strings.Contains(g.start("app"), named) {
+		t.Error("the recovered skill is not in use in its project alone")
+	}
+	path := ".openmachine/skills/personal/app-release/SKILL.md"
+	g.write(path, strings.Replace(g.read(path), "  openmachine-scope: \"project:app\"\n", "", 1))
+	g.write(".openmachine/skills.lock", "{")
+	if got := g.ok("n\n", "recover"); !strings.Contains(got, "\n  for every agent on this computer\n") {
+		t.Errorf("recover of a copy that lost its scope printed\n%s", got)
+	}
+
+	// A team's skill says its change of scope as one from this memory does.
+	g = scoped()
+	g.ok("", "scope", "app-release", "all", "--yes")
+	g.write(".openmachine/skills.lock", strings.Replace(g.read(".openmachine/skills.lock"), `"promoted"`, `"team"`, 1))
+	if got := g.ok("", "rollback", "app-release"); !strings.Contains(got, "  its scope changes: from every agent on this computer to agents working in project app\n") {
+		t.Errorf("rollback of a team's skill printed\n%s", got)
+	}
+
+	// Nothing is for every project because the folder has none.
+	g, _ = scopeHome(t)
+	g.three("release", 5)
+	g.in("web", func() { g.three("release", 7) })
+	if err := os.MkdirAll(g.path("none"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	g.in("none", func() {
+		g.refused("this folder has no project yet: run it in the project's folder, or name it with --scope project:KEY", "reject", "--workload", "release", "--author", "bella")
+		g.refused("this folder has no project, and the records are not all one project's: name who the skill is for with --scope project:KEY, group:NAME or all",
+			"draft", "--file", g.write("work/skill.md", growMD("both")), "--asked", "--workload", "release")
+	})
+
+	// A no to the workload takes the waiting draft that covers the project with it.
+	g.draft(growMD("both"), "--asked", "--workload", "release", "--scope", "all")
+	if got := g.ok("", "reject", "--workload", "release", "--author", "bella"); got != "rejected the draft both: it is deleted\n" {
+		t.Errorf("reject printed %q", got)
+	}
+
+	// A draft an earlier om saved, with no scope, is replaced by one for its project.
+	g, _ = scopeHome(t)
+	g.three("release", 5)
+	g.draft(growMD("app-release"), "--workload", "release")
+	saved := ".openmachine/drafts/app-release/SKILL.md"
+	g.write(saved, strings.Replace(g.read(saved), "  openmachine-scope: \"project:app\"\n", "", 1))
+	g.draft(growMD("app-release", "- One more trap."), "--workload", "release")
+	if !strings.Contains(g.read(saved), "  openmachine-scope: \"project:app\"\n") {
+		t.Error("the draft of an earlier om was not replaced")
+	}
+}
+
+// The scope is part of the version, so a skill that syncs has it on every machine.
+func TestSkillsScopeSync(t *testing.T) {
+	t.Parallel()
+	n := skNetwork(t)
+	a, b := n.a, n.add("dev_2")
+	g := &grow{sk: a.sk, m: &mem{t: t, home: a.home, store: filepath.Join(a.home, ".openmachine", "memory"), self: "/x/bin/om", dir: filepath.Join(a.home, "app"), now: a.host().Now}}
+	g.m.repo(g.m.dir, "https://github.com/alice/app.git")
+	g.m.use("app")
+	g.m.ok("", "project", "link", "app", g.m.dir)
+	a.dir = g.m.dir
+	for i, outcome := range []string{"failed", "corrected", "verified"} {
+		g.note(a.now.Add(time.Duration(12*i-72)*time.Hour), "release", outcome)
+	}
+	g.draft(growMD("app-release"), "--workload", "release")
+	digest := "sha256:" + growID(g.read(".openmachine/drafts/app-release/SKILL.md"))
+	g.approve("app-release")
+	a.waitForReport("app-release", digest)
+	n.cloud.target("app-release", "*")
+	n.settle()
+	if b.entry("app-release").Digest == nil || *b.entry("app-release").Digest != digest {
+		t.Fatalf("B has not the skill:\n%s", b.tree())
+	}
+	for _, m := range []*skMachine{a, b} {
+		if (&grow{sk: m.sk}).linked("app-release") {
+			t.Errorf("the project's skill is linked for every project:\n%s", m.tree())
+		}
+	}
+	if got := b.ok("", "list"); !strings.HasPrefix(got, "app-release  active; for agents working in project app") {
+		t.Errorf("on B list printed %q", got)
+	}
+}
