@@ -20,7 +20,7 @@ func init() {
 				return daemon.PtyHost(args[1:]), true
 			case "screen":
 				return daemon.Screen(args[1:], os.Stdout, os.Stderr), true
-			case "daemon", "proxy", "git-credential", "github", "memory", "skills":
+			case "daemon", "proxy", "git-credential", "github", "memory", "skills", "communication":
 				return 0, false
 			}
 		}

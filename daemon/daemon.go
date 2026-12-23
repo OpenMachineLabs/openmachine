@@ -46,6 +46,7 @@ type daemon struct {
 	signer    ssh.Signer
 	log       *Log
 	authority *Authority
+	messages  *messages
 	skills    *SkillsSync // keeps this machine's skills with the account
 	memory    *MemorySync // shares this machine's memory with the person's other machines
 	node      atomic.Pointer[connector.Node]
@@ -180,6 +181,11 @@ func run(ctx context.Context, core Core, id *Identity, st *state.Store) error {
 	// Everything below may use the authority; it applies leases, closing
 	// revoked connections, even before the network is up.
 	d.authority = NewAuthority(id.Origin, id.DeviceID, id.Key, d, d.log, CloudClient)
+	if u.Uid != "0" && u.Uid != "S-1-5-18" { // neither root nor LocalSystem
+		d.messages = newMessages(d, u.Uid)
+		d.authority.Messages = d.messages
+		defer d.messages.close()
+	}
 	d.skills = NewSkillsSync(core.Home, id.DeviceID, SkillsHost(), syncMachine{d}, SkillsTimes{})
 	go d.skills.Run(ctx)
 	d.memory = NewMemorySync(core.Home, id.DeviceID, syncMachine{d}, SkillsTimes{})

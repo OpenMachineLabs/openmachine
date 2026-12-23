@@ -35,6 +35,9 @@ func (d *daemon) watch(ctx context.Context) {
 	for {
 		d.log.Expire(time.Now())
 		if d.authority.Recheck() != nil {
+			if d.messages != nil {
+				d.messages.offline()
+			}
 			d.mu.Lock()
 			d.log.Close("offline", nil)
 			var closing []io.Closer
@@ -155,19 +158,45 @@ func (d *daemon) host(host string) (Host, error) {
 // dial connects to target, named host, at its verified node key: an offline
 // one fails.
 func (d *daemon) dial(host string, target Host) (*heldStream, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	c, err := d.dialPeer(ctx, host, target.NodeKey, codePort)
+	if err != nil {
+		return nil, err
+	}
+	d.mu.Lock()
+	if !d.hasHost(target.NodeKey) {
+		d.mu.Unlock()
+		c.Close()
+		return nil, ErrUnreachable
+	}
+	d.streams[c] = struct{}{}
+	d.mu.Unlock()
+	held := &heldStream{c, d}
+	// Register first so a disconnect during the dial is seen here or by watch.
+	if d.id.Admission() != nil {
+		held.Close()
+		return nil, disconnected("this computer")
+	}
+	return held, nil
+}
+
+func (d *daemon) hasHost(nodeKey string) bool {
+	return d.applied != nil && slices.ContainsFunc(d.applied.Hosts, func(h Host) bool { return h.NodeKey == nodeKey })
+}
+
+func (d *daemon) dialPeer(ctx context.Context, host, nodeKey string, port uint16) (*connector.Conn, error) {
 	node := d.node.Load()
 	if node == nil {
 		return nil, errors.New("the Code service is still joining the private network")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
 	st, err := node.Status(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var addr netip.Addr
 	for _, p := range st.Peers {
-		if p.NodeKey == target.NodeKey {
+		if p.NodeKey == nodeKey {
 			for _, a := range p.Addrs {
 				if !addr.IsValid() || a.Is4() {
 					addr = a
@@ -178,24 +207,15 @@ func (d *daemon) dial(host string, target Host) (*heldStream, error) {
 	if !addr.IsValid() {
 		return nil, fmt.Errorf("%s is %w", host, ErrUnreachable)
 	}
-	c, err := node.Dial(ctx, netip.AddrPortFrom(addr, codePort))
+	c, err := node.Dial(ctx, netip.AddrPortFrom(addr, port))
 	if err != nil {
 		return nil, fmt.Errorf("%s is %w: %v", host, ErrUnreachable, err)
 	}
-	if c.Peer().NodeKey != target.NodeKey {
+	if c.Peer().NodeKey != nodeKey {
 		c.Close()
 		return nil, fmt.Errorf("%s answered with another network identity", host)
 	}
-	d.mu.Lock()
-	d.streams[c] = struct{}{}
-	d.mu.Unlock()
-	held := &heldStream{c, d}
-	// Register first so a disconnect during the dial is seen here or by watch.
-	if d.id.Admission() != nil {
-		held.Close()
-		return nil, disconnected("this computer")
-	}
-	return held, nil
+	return c, nil
 }
 
 // dialAs is Dial for the app name the machine's Activity records the connection from.

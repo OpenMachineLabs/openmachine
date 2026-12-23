@@ -38,6 +38,14 @@ func Listen(st *state.Store) (net.Listener, error) {
 // SameUser is true: the pipe's DACL admits only SYSTEM and this account.
 func SameUser(net.Conn) bool { return true }
 
+// PersonalClient excludes SYSTEM too. A service cannot opt in or run a chat
+// on the owner's behalf, even when it can open the pipe.
+func PersonalClient(c net.Conn) bool {
+	var pid uint32
+	p, ok := c.(interface{ Fd() uintptr })
+	return ok && windows.GetNamedPipeClientProcessId(windows.Handle(p.Fd()), &pid) == nil && sameAccount(int(pid))
+}
+
 // Dial connects to the daemon whose state is in dir, through the
 // pipe its state names, when Administrators or SYSTEM own that pipe, as
 // the elevated daemon's are.

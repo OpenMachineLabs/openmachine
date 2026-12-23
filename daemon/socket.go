@@ -57,6 +57,14 @@ func (d *daemon) serveRequest(uc net.Conn, deadline time.Duration) {
 	}
 	line := string(b[:len(b)-1])
 	switch line {
+	case "communication":
+		if local.PersonalClient(uc) {
+			d.messages.settings(uc, r)
+		}
+	case "communication-agent":
+		if d.messages != nil && local.PersonalClient(uc) {
+			d.messages.agent(uc, r)
+		}
 	case "folders":
 		uc.Write(d.folders(uc, r))
 	case "status":

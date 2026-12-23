@@ -25,6 +25,7 @@ import (
 // whose stub Core records the request before admitting the session.
 func TestSessions(t *testing.T) {
 	n := startNetwork(t)
+	t.Run("communication", func(t *testing.T) { testCommunication(t, n) })
 	core := core(t, `case "$*" in
   *" capabilities") echo '{"protocol":4,"version":"1.0.0","team":"include"}'; exit ;;
   *" folders") exec cat ;;

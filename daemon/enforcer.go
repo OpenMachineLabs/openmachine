@@ -34,8 +34,7 @@ type lifetimesFile struct {
 // connections l no longer permits, with their channels and forwards, and drops
 // their lifetimes, so no later session joins them. One network filter gates
 // connections in and out, so it follows the sources and the hosts of the lease
-// applied last; revalidating it closes the streams out
-// to devices that left the lease.
+// applied last. Revoke SSH itself even if the peer remains a message peer.
 func (d *daemon) Apply(l Lease) {
 	allowed := map[string]bool{}
 	for _, s := range l.Sources {
@@ -48,6 +47,12 @@ func (d *daemon) Apply(l Lease) {
 	d.mu.Lock()
 	d.applied = &l
 	d.log.Close("access", &l)
+	for s := range d.streams {
+		if !d.hasHost(s.Peer().NodeKey) {
+			s.Close()
+			delete(d.streams, s)
+		}
+	}
 	var closing []*conn
 	for c := range d.conns {
 		// A connection from before the log started has no place in it: it closes, and the next is recorded.

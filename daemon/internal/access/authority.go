@@ -84,6 +84,7 @@ type leaseVersion struct {
 // the modes Core can enforce and the machine's listening programs. Leases also
 // carry the account view, which is held in memory only.
 type Authority struct {
+	Messages MessageControl // optional, assigned before Run
 	api      deviceapi.Client
 	device   Device
 	log      *Log
@@ -149,7 +150,7 @@ func (a *Authority) Recheck() error {
 	defer a.mu.Unlock()
 	if online := a.listening && err == nil; online != a.online {
 		a.online = online
-		a.ask()
+		a.RequestRenewal()
 	}
 	return err
 }
@@ -172,7 +173,7 @@ func (a *Authority) Core(v string, policies map[string]string) {
 	defer a.mu.Unlock()
 	if (version == nil) != (a.version == nil) || version != nil && *version != *a.version || !maps.Equal(policies, a.policies) {
 		a.version, a.policies = version, policies
-		a.ask()
+		a.RequestRenewal()
 	}
 }
 
@@ -186,7 +187,7 @@ func (a *Authority) Services(list []host.Service) {
 	defer a.mu.Unlock()
 	if !reflect.DeepEqual(list, a.services) { // never nil, as a.services is before the first pass
 		a.services = list
-		a.ask()
+		a.RequestRenewal()
 	}
 }
 
@@ -366,7 +367,7 @@ func (a *Authority) Approval() *Approval {
 	return a.approval
 }
 
-func (a *Authority) ask() {
+func (a *Authority) RequestRenewal() {
 	select {
 	case a.renew <- struct{}{}:
 	default:

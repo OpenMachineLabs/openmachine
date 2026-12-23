@@ -223,6 +223,7 @@ func runFor(t *testing.T, core daemon.Core) (stop func()) {
 // key and SSH host, and over each Code presence leases the target to the client.
 type sessionCloud struct {
 	*httptest.Server
+	editLease func(device string, renewal, lease map[string]any)
 	mu        sync.Mutex
 	hosts     map[string]daemon.Host // what each device registered: its node key, SSH host key and user
 	presences []*websocket.Conn      // told of each registration, so they renew
@@ -314,6 +315,9 @@ func (c *sessionCloud) lease(conn *websocket.Conn, device string, teamWorkspace 
 		f["devices"] = json.RawMessage(`[` +
 			`{"device_id":"dev_target","name":"target","mode":"full_access","alias":"target","state":"online","last_seen_at":null,"core_version":null},` +
 			`{"device_id":"dev_client","name":"client","mode":"full_access","alias":"client","state":"online","last_seen_at":null,"core_version":null}]`)
+		if c.editLease != nil {
+			c.editLease(device, m, f)
+		}
 		wsjson.Write(context.Background(), conn, f)
 	}
 }

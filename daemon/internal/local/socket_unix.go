@@ -32,6 +32,9 @@ func SameUser(c net.Conn) bool {
 	return err == nil && uid == uint32(os.Getuid())
 }
 
+// PersonalClient has the same owner check as every other Unix socket call.
+func PersonalClient(c net.Conn) bool { return SameUser(c) }
+
 // Dial connects to the daemon whose state is in dir.
 func Dial(dir string) (daemonConn, error) {
 	c, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: filepath.Join(dir, socketName), Net: "unix"})

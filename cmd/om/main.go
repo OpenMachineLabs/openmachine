@@ -8,6 +8,7 @@
 //	om proxy [-state DIR] HOST
 //	om git-credential get|store|erase
 //	om github pr create|view|list ... | ci [REF]
+//	om communication on|off|status [--team TEAM]
 //	om memory brief|project|guide|record|propose|mark|get|query|groups|group|forget|restore|sync|export|view|setup ...
 //	om screen status|windows|shot [ID]|press ID TEXT|click ID X Y|key ID KEY...|type ID TEXT   (Windows)
 //
@@ -92,8 +93,7 @@ func main() {
 		os.Exit(daemon.GitCredential(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	case "github":
 		os.Exit(daemon.GitHub(os.Args[2:], os.Stdout, os.Stderr))
-	case "memory", "skills":
-		self := self()
+	case "memory", "skills", "communication":
 		account, err := daemon.AccountHome()
 		if accountHome != "" {
 			account, err = accountHome, nil
@@ -102,6 +102,10 @@ func main() {
 			fmt.Fprintf(os.Stderr, "om: %v\n", err)
 			os.Exit(1)
 		}
+		if os.Args[1] == "communication" {
+			os.Exit(daemon.Communication(account, os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+		}
+		self := self()
 		// The launch folder selects the store, as getcwd names it: $PWD may be stale.
 		dir, _ := syscall.Getwd()
 		if os.Args[1] == "skills" {
@@ -116,6 +120,7 @@ func main() {
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: om daemon -core-python PATH [-core-state DIR] [-core-config FILE]\n       om proxy [-state DIR] HOST\n"+
 		"       om git-credential get|store|erase\n       om github pr create|view|list ... | ci [REF]\n"+
+		"       om communication on|off|status [--team TEAM]\n"+
 		"       om memory brief|project|guide|record|propose|mark|get|query|groups|group|forget|restore|sync|export|view|setup ...\n"+
 		"       om skills add|list|show|update|rollback|remove|disable|enable|sync|recover|draft|approve|reject ...")
 	os.Exit(2)

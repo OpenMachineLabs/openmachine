@@ -399,6 +399,8 @@ func startWindows(t *testing.T) *sessions {
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		t.Skip("NOT RUN: om runs elevated on Windows; run the tests elevated")
 	}
+	n := startNetwork(t)
+	t.Run("communication", func(t *testing.T) { testCommunication(t, n) })
 	// A Hub that never answers the request that exports Windows' roots, which sessions do not wait for.
 	var asked, ended atomic.Bool
 	hub := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
@@ -410,7 +412,6 @@ func startWindows(t *testing.T) *sessions {
 	saved := daemon.HubOrigin
 	daemon.HubOrigin = hub.URL
 	t.Cleanup(func() { daemon.HubOrigin = saved })
-	n := startNetwork(t)
 	profile, err := os.UserHomeDir()
 	if err != nil {
 		t.Fatal(err)

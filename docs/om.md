@@ -13,6 +13,11 @@ access level, with which rules. The machine enforces that decision, and
 rechecks it locally before every admission. When in doubt `om` fails closed:
 missing, stale, malformed or unknown state admits nothing new.
 
+[AI messages](communication.md) let two opted-in personal clients exchange
+text on Connector TCP 47191. Their separate, optional permission travels on
+the same lease. It grants neither SSH nor a forwarding service. Expiry or
+loss of the Cloud connection closes message streams in both directions.
+
 ## Lease
 
 Each machine holds its authority as a lease over a signed WebSocket to Cloud,

@@ -30,11 +30,31 @@ var (
 	moveSecret = regexp.MustCompile(`^ommove_[A-Za-z0-9_-]{43}$`)
 )
 
+// MessageControl shares the presence clock, never the SSH applied revision.
+// A full lease first withdraws old message access, then enables new grants
+// only after the device has applied the rest of the lease.
+type MessageControl interface {
+	Consent(seq int64) *Consent
+	Prepare(seq int64, raw, account json.RawMessage)
+	Renew(seq int64, until time.Time)
+	Suspend()
+}
+
+type Consent struct {
+	Team            string `json:"team"`
+	Membership      string `json:"membership"`
+	ExpectedVersion int64  `json:"expected_version"`
+	Enabled         bool   `json:"enabled"`
+}
+
 // Run holds the lease until ctx ends, reconnecting to Cloud as needed.
 func (a *Authority) Run(ctx context.Context) {
 	wait := deviceapi.Retry
 	for ctx.Err() == nil {
 		err := a.session(ctx)
+		if a.Messages != nil {
+			a.Messages.Suspend()
+		}
 		a.mu.Lock()
 		if a.leased { // A WebSocket alone does not mean Cloud renewed our lease.
 			wait = deviceapi.Retry
@@ -75,6 +95,7 @@ type message struct {
 	TTLms      int64             `json:"ttl_ms"`
 	Epoch      int64             `json:"epoch"`
 	Revision   string            `json:"revision"`
+	Messages   json.RawMessage   `json:"messages"`
 	Target     json.RawMessage   `json:"target"`
 	Sources    []json.RawMessage `json:"sources"`
 	Hosts      []json.RawMessage `json:"hosts"`
@@ -164,6 +185,11 @@ func (a *Authority) session(ctx context.Context) error {
 		a.mu.Lock()
 		renew := map[string]any{"type": "renew", "seq": seq, "online": a.online, "core_version": a.version, "policies": a.policies, "services": a.services}
 		a.mu.Unlock()
+		if a.Messages != nil {
+			if change := a.Messages.Consent(seq); change != nil {
+				renew["message_consent"] = change
+			}
+		}
 		if err := wsjson.Write(ctx, conn, renew); err != nil {
 			return err
 		}
@@ -229,7 +255,7 @@ func (a *Authority) read(ctx context.Context, conn *websocket.Conn, mu *sync.Mut
 				}
 				continue
 			}
-			a.ask()
+			a.RequestRenewal()
 			a.device.Changed()
 			continue
 		case "presence":
@@ -272,6 +298,9 @@ func (a *Authority) read(ctx context.Context, conn *websocket.Conn, mu *sync.Mut
 			a.mu.Lock()
 			a.set(true, a.lease, start, ttl)
 			a.mu.Unlock()
+			if a.Messages != nil {
+				a.Messages.Renew(m.Seq, start.Add(ttl))
+			}
 			a.device.Skills(SkillsFrame{Lease: true, Tag: m.Skills, Memory: m.Memory})
 			continue
 		}
@@ -279,8 +308,18 @@ func (a *Authority) read(ctx context.Context, conn *websocket.Conn, mu *sync.Mut
 		if err != nil {
 			return err
 		}
+		if a.Messages != nil {
+			account := m.Account
+			if l.Target == nil {
+				account = nil
+			}
+			a.Messages.Prepare(m.Seq, m.Messages, account)
+		}
 		if a.apply(l, m, start, ttl) { // acknowledged only after it closed what it must
 			go a.acknowledge(ctx, conn, l)
+		}
+		if a.Messages != nil {
+			a.Messages.Renew(m.Seq, start.Add(ttl))
 		}
 		if !leased { // a session's first lease: changes made while none was open went unannounced
 			a.device.Changed()
@@ -321,6 +360,9 @@ func (a *Authority) dial(ctx context.Context) (*websocket.Conn, error) {
 		return nil, err
 	}
 	h.Set("X-OM-Protocol", "4") // Cloud refuses any other Code protocol
+	if a.Messages != nil {
+		h.Set("X-OM-Messages", "1")
+	}
 	conn, res, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(a.api.Origin, "http")+path, &websocket.DialOptions{HTTPClient: a.api.HTTP, HTTPHeader: h})
 	if err != nil && res != nil && res.StatusCode == http.StatusUpgradeRequired {
 		err = errUpdateRequired
