@@ -33,6 +33,8 @@ func messageFixture(t *testing.T, command, body string) *agentFixture {
 	home := newHome(t)
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", home)
+	t.Setenv("OM_COMMUNICATION_TEAM", "red")
+	t.Setenv("OM_COMMUNICATION_WORK", filepath.Join(home, "project tool"))
 	if err := os.WriteFile(filepath.Join(home, command), []byte("#!/bin/sh\n"+body), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -46,6 +48,15 @@ func messageFixture(t *testing.T, command, body string) *agentFixture {
 	}
 	t.Cleanup(func() { ln.Close() })
 	return &agentFixture{t: t, home: home, listener: ln}
+}
+
+// The space in the executable path and the argument count check the direct
+// invocation of the project tool with one fixed action.
+func (f *agentFixture) project(body string) {
+	f.t.Helper()
+	if err := os.WriteFile(filepath.Join(f.home, "project tool"), []byte("#!/bin/sh\n[ \"$#\" -eq 1 ] || exit 1\n"+body), 0700); err != nil {
+		f.t.Fatal(err)
+	}
 }
 
 func (f *agentFixture) start(command string) net.Conn {
@@ -84,8 +95,8 @@ func (f *agentFixture) call(meta map[string]string, name string, args any) {
 
 type agentOutput struct {
 	chatFrame
-	Report  json.RawMessage
-	Message chatFrame `json:"team_message"`
+	State, Summary, Communication string
+	Message                       chatFrame `json:"team_message"`
 }
 
 func (f *agentFixture) result(want string) agentOutput {
@@ -127,39 +138,45 @@ func (f *agentFixture) disconnected(dec *json.Decoder) {
 	}
 }
 
-func TestCodexAgentPrivateReportAndWake(t *testing.T) {
+const (
+	codexID       = "12345678-1234-1234-1234-123456789abc"
+	publicationID = "123456789abcdef0123456789abcdef0"
+	blockerID     = "abcdef0123456789abcdef0123456789"
+	published     = `{"state":"published","work":"` + publicationID + `","blocker":"` + blockerID + `","summary":"New build"}`
+)
+
+func TestCodexAgentWorkAndWake(t *testing.T) {
 	f := messageFixture(t, "codex", `printf '%s\n' "$@" > "$HOME/queue"`)
+	f.project(`case "$1" in
+ publish) echo '` + published + `';;
+ check) echo '{"state":"blocked","work":"` + publicationID + `","blocker":"` + blockerID + `","summary":"Incompatible schema"}';;
+ *) exit 1;;
+esac`)
 	f.mcp("codex")
-	const thread = "12345678-1234-1234-1234-123456789abc"
-	meta := map[string]string{"threadId": thread, "callId": "export"}
-	export := map[string]any{"title": "Check", "outcome": "pass", "team": "red"}
-	f.call(meta, "export_report", export)
+	meta := map[string]string{"threadId": codexID, "callId": "published"}
+	f.call(meta, "publish", struct{}{})
 	c, d := f.connection()
 	var issued chatFrame
-	if d.Decode(&issued) != nil || issued.Op != "contact" || issued.Team != "red" || len(issued.Work) != 32 {
-		t.Fatal("missing automatic contact")
+	if d.Decode(&issued) != nil || issued != (chatFrame{Op: "publish", Team: "red", Work: publicationID, Blocker: blockerID, Text: "New build"}) {
+		t.Fatal("publication did not bind the project-supplied IDs")
 	}
-	addr := chatContact{V: 1, Team: "red", Member: "writer", Device: "mac", Route: strings.Repeat("1", 32)}
 	e := json.NewEncoder(c)
-	e.Encode(chatFrame{Status: "ok", Contact: &addr})
-	report := f.result("ok").Report
-	meta["callId"] = "ask"
-	f.call(meta, "send", map[string]any{"report": report, "text": "question"})
+	e.Encode(chatFrame{Status: "ok"})
+	if v := f.result(""); v.State != "published" || v.Summary != "New build" || v.Communication != "ok" || v.Work != "" || v.Blocker != "" {
+		t.Fatal("unexpected publication result")
+	}
+	meta["callId"] = "check"
+	f.call(meta, "check", struct{}{})
 	var q chatFrame
-	if d.Decode(&q) != nil || q.Op != "send" || q.Work != issued.Work || q.Contact == nil || *q.Contact != addr || q.Member != addr.Member || q.Text != "question" {
-		t.Fatal("reader did not use the attached origin")
+	if d.Decode(&q) != nil || q != (chatFrame{Op: "ask", Team: "red", Work: publicationID, Blocker: blockerID, Text: "Incompatible schema"}) {
+		t.Fatal("check did not ask about the affected publication")
 	}
 	e.Encode(chatFrame{Status: "pending", ID: "first"})
-	f.result("pending")
-	export["public"] = true
-	meta["callId"] = "public"
-	f.call(meta, "export_report", export)
-	public := string(f.result("public").Report)
-	if strings.Contains(public, "om_contact") || strings.Contains(public, issued.Work) {
-		t.Fatal("public export retained private metadata")
+	if v := f.result(""); v.State != "blocked" || v.Communication != "pending" {
+		t.Fatal("missing check status")
 	}
-	meta["callId"] = "conflict"
-	f.call(meta, "send", map[string]any{"report": report, "reply": "also", "text": "question"})
+	meta["callId"] = "forged"
+	f.call(meta, "send", map[string]string{"work": publicationID, "text": "question"})
 	f.result("needs_context")
 
 	e.Encode(chatFrame{Event: true, Status: "notice", Notice: "internal", Text: "private"})
@@ -173,7 +190,7 @@ func TestCodexAgentPrivateReportAndWake(t *testing.T) {
 	}
 	argv, _ := os.ReadFile(filepath.Join(f.home, "queue"))
 	wake := regexp.MustCompile(`wake ([a-f0-9]{32})`).FindSubmatch(argv)
-	if len(wake) != 2 || !strings.HasPrefix(string(argv), "queue\n--thread\n"+thread+"\n--message\n") || strings.Contains(string(argv), "--resume") || strings.Contains(string(argv), "private") || strings.Contains(string(argv), "internal") {
+	if len(wake) != 2 || !strings.HasPrefix(string(argv), "queue\n--thread\n"+codexID+"\n--message\n") || strings.Contains(string(argv), "--resume") || strings.Contains(string(argv), "private") || strings.Contains(string(argv), "internal") {
 		t.Fatal("unsafe queue arguments")
 	}
 	args := map[string]string{"wake": string(wake[1])}
@@ -197,17 +214,58 @@ func TestCodexAgentPrivateReportAndWake(t *testing.T) {
 	meta["callId"] = "reply"
 	f.call(meta, "send", map[string]string{"reply": "next", "text": "answer"})
 	var reply chatFrame
-	if d.Decode(&reply) != nil || reply.Reply != "next" || reply.Contact != nil {
+	if d.Decode(&reply) != nil || reply != (chatFrame{Op: "send", Reply: "next", Text: "answer"}) {
 		t.Fatal("wrong reply route")
+	}
+	e.Encode(chatFrame{Status: "pending"})
+	f.result("pending")
+	const changed = "456789abcdef0123456789abcdef0123"
+	f.project(`echo '{"state":"passed","work":"` + changed + `","blocker":"` + blockerID + `","summary":"Compatible"}'`)
+	meta["callId"] = "after-fix"
+	f.call(meta, "check", struct{}{})
+	var passed chatFrame
+	if d.Decode(&passed) != nil || passed != (chatFrame{Op: "verified", Team: "red", Work: changed, Blocker: blockerID}) {
+		t.Fatal("passed revision did not verify the original blocker")
 	}
 	f.client.Close()
 	f.disconnected(d)
+}
+
+func TestCodexAgentRejectsInvalidWork(t *testing.T) {
+	f := messageFixture(t, "codex", "exit 1")
+	f.project("exit 1")
+	f.mcp("codex")
+	meta := map[string]string{"threadId": codexID, "callId": "injected"}
+	f.call(meta, "publish", map[string]string{"command": "other", "team": "elsewhere", "work": publicationID})
+	f.result("needs_context")
+	for i, body := range []string{
+		`echo '` + published + `'; exit 1`,
+		`echo '` + strings.Replace(published, "published", "blocked", 1) + `'`,
+		`echo '` + strings.Replace(published, blockerID, "unknown", 1) + `'`,
+		`echo '` + strings.Replace(published, `{"state"`, `{"extra":"raw log","state"`, 1) + `'`,
+	} {
+		meta["callId"] = fmt.Sprint(i)
+		f.project(body)
+		f.call(meta, "publish", struct{}{})
+		if v := f.result("work_failed"); v.Summary != "" || v.Text != "" || v.Communication != "" {
+			t.Fatal("exposed invalid result")
+		}
+	}
+	// Work still runs when the daemon is unavailable.
+	f.listener.Close()
+	f.project(`echo '` + published + `'`)
+	meta["callId"] = "local"
+	f.call(meta, "publish", struct{}{})
+	if v := f.result(""); v.State != "published" || v.Summary != "New build" || v.Communication != "unavailable" {
+		t.Fatal("lost local work result")
+	}
 }
 
 func TestClaudeAgentCurrentHookAndMonitor(t *testing.T) {
 	f := messageFixture(t, "claude", `[ "$1" = "--plugin-dir" ] && [ -r "$2/.claude-plugin/plugin.json" ] || exit 1
 echo "$OM_AGENT_DIR"
 read -r done`)
+	f.project(`echo '` + published + `'`)
 	launch := f.start("claude")
 	line, err := bufio.NewReader(launch).ReadString('\n')
 	if err != nil {
@@ -225,7 +283,7 @@ read -r done`)
 	f.mcp("claude-mcp")
 	hook := func(event, session, call string) {
 		t.Helper()
-		in := fmt.Sprintf(`{"hook_event_name":%q,"session_id":%q,"tool_use_id":%q,"tool_name":"mcp__plugin_openmachine-messages_chat__export_report"}`, event, session, call)
+		in := fmt.Sprintf(`{"hook_event_name":%q,"session_id":%q,"tool_use_id":%q,"tool_name":"mcp__plugin_openmachine-messages_chat__publish"}`, event, session, call)
 		var out strings.Builder
 		if daemon.Communication(f.home, []string{"claude-hook"}, strings.NewReader(in), &out, io.Discard) != 0 || out.Len() != 0 {
 			t.Fatal("hook failed or changed approvals")
@@ -233,40 +291,47 @@ read -r done`)
 	}
 	hook("SessionStart", "original", "")
 	hook("PreToolUse", "original", "one")
-	export := func(id string) {
-		f.call(map[string]string{"claudecode/toolUseId": id}, "export_report", map[string]string{"title": "test", "outcome": "pass", "team": "red"})
+	publish := func(id string) {
+		f.call(map[string]string{"claudecode/toolUseId": id}, "publish", struct{}{})
 	}
-	export("wrong")
-	if strings.Contains(string(f.result("unsupported").Report), "om_contact") {
-		t.Fatal("unverified contact")
-	}
-	export("one")
+	publish("wrong")
+	f.result("unsupported")
+	publish("one")
 	c, d := f.connection()
 	var req chatFrame
-	if d.Decode(&req) != nil || req.Op != "contact" {
-		t.Fatal("no contact")
+	if d.Decode(&req) != nil || req.Op != "publish" {
+		t.Fatal("no publication")
 	}
 	e := json.NewEncoder(c)
-	e.Encode(chatFrame{Status: "unavailable"})
-	f.result("unavailable")
+	e.Encode(chatFrame{Status: "ok"})
+	f.result("")
 	e.Encode(chatFrame{Event: true, Status: "notice", Notice: "internal"})
 	wake, _ := bufio.NewReader(monitor).ReadString('\n')
 	if !strings.Contains(wake, "wake ") || strings.Contains(wake, "internal") {
 		t.Fatal("monitor missing or exposed notice")
 	}
 	hook("PreToolUse", "original", "stale")
+	hook("PreToolUse", "original", "running")
+	f.project(`: > "$HOME/started"
+exec /bin/sleep 10`)
+	publish("running")
+	waitFor(t, time.Second, "project tool started", func() bool { _, err := os.Stat(filepath.Join(f.home, "started")); return err == nil })
 	hook("SessionEnd", "original", "")
 	f.disconnected(d)
+	f.result("unavailable")
 	hook("SessionStart", "cleared", "")
-	export("stale")
+	f.project(`echo '` + published + `'`)
+	publish("stale")
 	f.result("unsupported")
 	hook("PreToolUse", "cleared", "two")
-	export("two")
+	publish("two")
 	_, d = f.connection()
 	if d.Decode(&req) != nil {
 		t.Fatal("no fresh binding")
 	}
 	monitor.Close()
 	f.disconnected(d)
-	f.result("unavailable")
+	if v := f.result("unavailable"); v.Summary != "" {
+		t.Fatal("monitor loss released an old result")
+	}
 }

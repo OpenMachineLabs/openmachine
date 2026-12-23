@@ -87,6 +87,7 @@ type Service struct {
 	pending                        *change
 
 	clients  map[*chat]bool
+	tasks    map[problem]*discussion
 	routes   map[string]*route
 	streams  map[*exchange]bool
 	receipts map[receipt]time.Time
@@ -96,6 +97,7 @@ type Service struct {
 func New(machine Machine, store *state.Store, device, principal, owner string) *Service {
 	m := &Service{
 		machine: machine, store: store, device: device, principal: principal,
+		tasks:   make(map[problem]*discussion),
 		clients: make(map[*chat]bool), routes: make(map[string]*route), streams: make(map[*exchange]bool),
 		receipts: make(map[receipt]time.Time), wakes: make(map[devicePair][]time.Time),
 	}
@@ -351,6 +353,7 @@ func (m *Service) Disable() {
 	m.disabled = true
 	m.suspend()
 	clear(m.routes)
+	clear(m.tasks)
 }
 
 func (m *Service) Close() {

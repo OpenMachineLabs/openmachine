@@ -16,18 +16,20 @@ import (
 var messageID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 type messageFrame struct {
-	V       int    `json:"v"`
-	Type    string `json:"type"`
-	ID      string `json:"id"`
-	Team    string `json:"team,omitempty"`
-	From    string `json:"from_version,omitempty"`
-	ToGrant string `json:"to_version,omitempty"`
-	To      string `json:"to,omitempty"`
-	Return  string `json:"return,omitempty"`
-	Work    string `json:"work,omitempty"`
-	Parent  string `json:"parent,omitempty"`
-	Text    string `json:"text,omitempty"`
-	Status  string `json:"status,omitempty"`
+	V        int    `json:"v"`
+	Type     string `json:"type"`
+	ID       string `json:"id"`
+	Team     string `json:"team,omitempty"`
+	From     string `json:"from_version,omitempty"`
+	ToGrant  string `json:"to_version,omitempty"`
+	To       string `json:"to,omitempty"`
+	Return   string `json:"return,omitempty"`
+	Work     string `json:"work,omitempty"`
+	Blocker  string `json:"blocker,omitempty"`
+	Revision string `json:"revision,omitempty"`
+	Parent   string `json:"parent,omitempty"`
+	Text     string `json:"text,omitempty"`
+	Status   string `json:"status,omitempty"`
 }
 
 func frame(kind, id string) messageFrame { return messageFrame{V: 1, Type: kind, ID: id} }
@@ -56,6 +58,7 @@ type exchange struct {
 	a          *chat
 	id, notice string
 	until      time.Time
+	task       *discussion
 	back       *route // the sender's return address, active only after body release
 	fetching   bool
 	cancel     context.CancelFunc
@@ -81,7 +84,7 @@ func (x *exchange) close() {
 }
 
 func (x *exchange) active() bool {
-	return x.m.streams[x] && !expired(x.until) && x.m.current() && x.m.clients[x.a] && x.m.valid(x.link)
+	return x.m.streams[x] && (x.task == nil || !x.task.closed && !expired(x.task.until)) && !expired(x.until) && x.m.current() && x.m.clients[x.a] && x.m.valid(x.link)
 }
 
 func (x *exchange) write(f messageFrame) bool {
@@ -90,8 +93,8 @@ func (x *exchange) write(f messageFrame) bool {
 }
 
 func (x *exchange) wait(until time.Time) {
-	x.until = until
-	x.c.SetReadDeadline(until)
+	x.until = minTime(until, x.task.until)
+	x.c.SetReadDeadline(x.until)
 }
 
 func (m *Service) Serve(ln net.Listener) {
@@ -122,6 +125,10 @@ func (x *exchange) receive(node string) {
 	defer m.mu.Unlock()
 	defer x.close()
 	m.prune()
+	if offer.Type == "lookup" {
+		x.answerLookup(node, offer)
+		return
+	}
 	r := m.routes[offer.To]
 	if !x.admit(node, offer, r) {
 		if offer.ID != "" {
@@ -145,12 +152,22 @@ func (x *exchange) receive(node string) {
 		return
 	}
 	result := agentResult{Status: "ok", ID: x.id, Team: x.team, Member: x.peer.Member, Device: x.peer.Device, Name: x.peer.Name, Text: body.Text}
+	if offer.Revision != "" {
+		x.task.work = offer.Revision
+	}
 	if offer.Return != "" {
 		if len(m.routes) >= maxRoutes {
 			x.write(frame("refused", x.id))
 			return
 		}
-		result.Reply = m.put(&route{link: x.link, owner: x.a, remote: offer.Return, parent: x.id, turn: r.turn + 1})
+		idle := r.idle + 1
+		if offer.Revision != "" {
+			idle = 1
+		}
+		// r.work is the last version actually communicated by the publisher.
+		// A newer publication while waiting must still count on its next reply.
+		result.Reply = m.put(&route{link: x.link, owner: x.a, remote: offer.Return, parent: x.id, turn: r.turn + 1, task: x.task, work: r.work, idle: idle})
+		x.task.reply = result.Reply
 	}
 	if !x.a.write(result) {
 		return
@@ -174,28 +191,33 @@ func minTime(a, b time.Time) time.Time {
 
 func (x *exchange) admit(node string, f messageFrame, r *route) bool {
 	m := x.m
-	if !m.streams[x] || !m.live() || f.Type != "offer" || f.Text != "" || f.Status != "" || r == nil || r.remote != "" || r.reserved || r.owner.slot != nil ||
-		r.team != f.Team || r.grant != f.ToGrant || f.Work != r.work || f.Parent != r.parent ||
+	l, ok := m.peer(node, f)
+	if !ok || !m.streams[x] || f.Type != "offer" || f.Text != "" || f.Status != "" || r == nil || r.remote != "" || r.reserved || r.owner.slot != nil ||
+		r.team != f.Team || r.grant != f.ToGrant || r.parent != f.Parent ||
 		(r.turn < discussionLimit && !messageID.MatchString(f.Return)) || (r.turn == discussionLimit && f.Return != "") {
 		return false
 	}
-	x.link = r.link
-	if r.work != "" {
-		for _, p := range m.teams[f.Team].Peers {
-			if p.Node == node {
-				x.peer = p
-				break
-			}
-		}
-	}
-	if x.peer.Node != node || x.peer.Device == "" || x.peer.Grant != f.From || x.peer.Device == m.device {
-		return false
-	}
-	pair := devicePair{f.Team, x.peer.Device}
+	pair := devicePair{f.Team, l.peer.Device}
 	id := receipt{pair, f.ID}
 	if _, ok := m.receipts[id]; ok || len(m.receipts) >= maxReceipts || len(m.wakes[pair]) >= 6 {
 		return false
 	}
+	if r.task == nil {
+		key := problem{f.Team, f.Blocker}
+		if f.Work != r.work || f.Blocker != r.blocker || f.Revision != "" || m.tasks[key] != nil || len(m.tasks) >= maxRoutes {
+			return false
+		}
+		x.task = &discussion{link: l, owner: r.owner, work: r.work, until: r.until}
+		m.tasks[key] = x.task
+	} else {
+		if f.Work != "" || f.Blocker != "" || l.peer.Device != r.peer.Device ||
+			(f.Revision == "" && r.idle >= stallLimit) ||
+			(f.Revision != "" && (!r.task.requester || !messageID.MatchString(f.Revision) || f.Revision == r.task.work)) {
+			return false
+		}
+		x.task = r.task
+	}
+	x.link = l
 	m.receipts[id] = r.until
 	m.wakes[pair] = append(m.wakes[pair], time.Now())
 	if r.parent != "" {
@@ -235,6 +257,9 @@ func (x *exchange) send(ctx context.Context, f messageFrame, text, handle string
 		}
 		if status == "not_sent" {
 			delete(m.routes, f.Return)
+			if reply == nil {
+				x.task.closed = true
+			}
 		}
 		if x.back == nil || !x.back.answered {
 			x.a.write(agentResult{Status: status, ID: x.id, Event: pending})

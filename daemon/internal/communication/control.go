@@ -221,7 +221,7 @@ func Main(dir string, timeout time.Duration, args []string, in io.Reader, out, s
 					return fail("turning on AI messages needs interactive confirmation")
 				}
 				fmt.Fprintf(stderr, "Turn on AI messages for %s (%s) on this computer?\n", t.Name, t.Team)
-				fmt.Fprintln(stderr, "Current and future teammates can message your AI while you are away. It may share private data or use your quota. With Full Access it can change files or run commands without asking. Only enable this if you trust everyone. Turning off cannot recall delivered messages or stop actions already taken.")
+				fmt.Fprintln(stderr, "Your AI and teammates’ AIs can find each other by shared work ID and start a conversation automatically, even while you are away. Your AI may share private data or use your quota. With Full Access it can change files or run commands without asking. Only enable this if you trust current and future teammates. Turning off cannot recall messages or undo actions. A queued notice may still use a turn.")
 				fmt.Fprint(stderr, "Turn on? [y/N] ")
 				line, err := bufio.NewReader(in).ReadString('\n')
 				if err != nil || !strings.EqualFold(strings.TrimSpace(line), "y") {

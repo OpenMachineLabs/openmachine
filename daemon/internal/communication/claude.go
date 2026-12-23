@@ -78,7 +78,7 @@ func (a *agent) claude(args []string, in io.Reader, out, stderr io.Writer) int {
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, stderr
 	err = cmd.Run()
 	a.mu.Lock()
-	a.reset()
+	a.endSession()
 	a.mu.Unlock()
 	if err != nil {
 		if e, ok := err.(*exec.ExitError); ok {
@@ -148,7 +148,7 @@ func (a *agent) claudeConnection(c net.Conn) {
 		io.Copy(io.Discard, r)
 		a.mu.Lock()
 		a.monitor = nil
-		a.reset()
+		a.endSession()
 		a.mu.Unlock()
 	case "claude-hook\n":
 		var h claudeHook
@@ -162,11 +162,11 @@ func (a *agent) claudeConnection(c net.Conn) {
 			if h.Source == "fork" && a.session != "" || h.Source == "compact" && h.Session == a.session {
 				return
 			}
-			a.reset()
+			a.endSession()
 			a.session = h.Session
 		case "SessionEnd":
 			if h.Session == a.session {
-				a.reset()
+				a.endSession()
 				a.session = ""
 			}
 		case "PreToolUse":

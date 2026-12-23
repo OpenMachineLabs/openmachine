@@ -8,9 +8,12 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,6 +25,9 @@ import (
 // connection owns all the routes of one uninterrupted client instance.
 func runAgent(dir string, timeout time.Duration, args []string, in io.Reader, out, stderr io.Writer) int {
 	a := &agent{dir: dir, timeout: timeout}
+	if path, team := os.Getenv("OM_COMMUNICATION_WORK"), strings.TrimSpace(os.Getenv("OM_COMMUNICATION_TEAM")); filepath.IsAbs(path) && team != "" {
+		a.program, a.team = path, team
+	}
 	if len(args) != 0 && args[0] == "claude" {
 		return a.claude(args[1:], in, out, stderr)
 	}
@@ -44,17 +50,19 @@ func runAgent(dir string, timeout time.Duration, args []string, in io.Reader, ou
 }
 
 type agent struct {
-	dir, codex string
-	timeout    time.Duration
+	dir, codex    string
+	program, team string
+	timeout       time.Duration
 
 	// Serialize the last live check and local handoff with lifecycle changes.
 	// Waiting for the daemon never holds mu.
-	mu      sync.Mutex
-	out     *json.Encoder
-	session string
-	calls   map[string]bool
-	monitor net.Conn
-	proofs  map[string]claudeHook
+	mu       sync.Mutex
+	out      *json.Encoder
+	session  string
+	calls    map[string]bool
+	monitor  net.Conn
+	proofs   map[string]claudeHook
+	stopWork context.CancelFunc
 
 	conn         net.Conn
 	answer       chan agentResult
@@ -92,7 +100,7 @@ func (a *agent) serve(in io.Reader, out io.Writer) int {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if a.out == enc {
-			a.reset()
+			a.endSession()
 			a.out = nil
 		}
 	}
@@ -134,7 +142,11 @@ func (a *agent) serve(in io.Reader, out io.Writer) int {
 		case "ping", "logging/setLevel":
 			result["result"] = struct{}{}
 		case "tools/list":
-			result["result"] = map[string]any{"tools": agentTools}
+			tools := messageTools
+			if a.program != "" {
+				tools = append(tools, workTools...)
+			}
+			result["result"] = map[string]any{"tools": tools}
 		case "tools/call":
 			value := a.tool(&q, initialized && a.out == enc)
 			text, _ := json.Marshal(value)
@@ -177,13 +189,21 @@ func (a *agent) verified(q *agentRPC) bool {
 	return true
 }
 
+func (a *agent) endSession() {
+	if a.stopWork != nil {
+		a.stopWork()
+		a.stopWork = nil
+	}
+	clear(a.proofs)
+	a.reset()
+}
+
 func (a *agent) reset() {
 	if a.conn != nil {
 		a.cancel()
 		a.conn.Close()
 		a.conn = nil
 	}
-	clear(a.proofs)
 	a.notice, a.wake = "", ""
 }
 

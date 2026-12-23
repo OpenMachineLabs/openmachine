@@ -124,26 +124,19 @@ func TestCommunicationConsent(t *testing.T) {
 
 // Exercise the local wire contract independently of the daemon's private
 // encoders. A fixture can act as either an agent or the local daemon.
-type chatContact struct {
-	V      int    `json:"v"`
-	Team   string `json:"team"`
-	Member string `json:"member"`
-	Device string `json:"device"`
-	Route  string `json:"route"`
-}
 type chatFrame struct {
-	Op      string       `json:"op,omitempty"`
-	Status  string       `json:"status,omitempty"`
-	Event   bool         `json:"event,omitempty"`
-	ID      string       `json:"id,omitempty"`
-	Team    string       `json:"team,omitempty"`
-	Member  string       `json:"member,omitempty"`
-	Device  string       `json:"device,omitempty"`
-	Work    string       `json:"work,omitempty"`
-	Reply   string       `json:"reply,omitempty"`
-	Text    string       `json:"text,omitempty"`
-	Notice  string       `json:"notice,omitempty"`
-	Contact *chatContact `json:"contact,omitempty"`
+	Op      string `json:"op,omitempty"`
+	Status  string `json:"status,omitempty"`
+	Event   bool   `json:"event,omitempty"`
+	ID      string `json:"id,omitempty"`
+	Team    string `json:"team,omitempty"`
+	Member  string `json:"member,omitempty"`
+	Device  string `json:"device,omitempty"`
+	Work    string `json:"work,omitempty"`
+	Reply   string `json:"reply,omitempty"`
+	Text    string `json:"text,omitempty"`
+	Notice  string `json:"notice,omitempty"`
+	Blocker string `json:"blocker,omitempty"`
 }
 
 type chatClient struct {
@@ -240,14 +233,22 @@ func testCommunication(t *testing.T, n *network) {
 	}
 	a, b := messageLab(t, n)
 	q, origin, fork := newChat(t, a), newChat(t, b), newChat(t, b)
-	issue := chatFrame{Op: "contact", Team: "lab", Work: strings.Repeat("a", 32)}
-	c := origin.call(issue, "ok").Contact
-	ask := chatFrame{Op: "send", Contact: c, Member: "@Ada", Work: issue.Work, Text: "which build?"}
+	publication := func(n int) chatFrame {
+		return chatFrame{Op: "publish", Team: "lab", Work: fmt.Sprintf("%032x", n), Blocker: fmt.Sprintf("%032x", n+100)}
+	}
+	check := func(issue chatFrame) chatFrame {
+		issue.Op, issue.Text = "ask", "which build?"
+		return issue
+	}
+	issue := publication(1)
+	origin.call(issue, "ok")
+	ask := check(issue)
 	bad := ask
-	bad.Member = "different"
+	bad.Team = "other"
 	q.call(bad, "needs_context")
 	bad = ask
-	bad.Work = strings.Repeat("b", 32)
+	bad.Work = ""
+	q.call(bad, "needs_context")
 	// Allow the real network map and the other device's changed lease to arrive.
 	waitFor(t, 25*time.Second, "online message peer", func() bool {
 		json.NewEncoder(q.c).Encode(ask)
@@ -261,52 +262,92 @@ func testCommunication(t *testing.T, n *network) {
 	notice := origin.read("notice")
 	take := chatFrame{Op: "take", Notice: notice.Notice}
 	fork.call(take, "closed")
-	q.call(ask, "not_sent") // occupied slot
+	q.call(ask, "active") // no duplicate offer or second wake
+	busy := publication(2)
+	origin.call(busy, "ok")
+	q.call(check(busy), "not_sent")
+	q.call(check(busy), "paused")
 	msg := origin.call(take, "ok")
 	if msg.Text != ask.Text || msg.Member != "dev_client" || msg.Reply == "" {
 		t.Fatal("missing attributed body")
 	}
 	origin.call(take, "closed")
 	q.read("handed")
-	q.call(bad, "not_sent")
-	answer := chatFrame{Op: "send", Reply: msg.Reply, Text: "build 7"}
-	fork.call(answer, "needs_context")
-	origin.call(answer, "pending")
-	got := q.call(chatFrame{Op: "take", Notice: q.read("notice").Notice}, "ok")
-	if got.Text != answer.Text {
-		t.Fatal("wrong answer")
-	}
-	q.read("answered")
-	origin.read("handed")
-	origin.call(answer, "needs_context")
-	for turn := 3; turn <= 6; turn++ {
-		q.call(chatFrame{Op: "send", Reply: got.Reply, Text: "follow-up"}, "pending")
-		got = origin.call(chatFrame{Op: "take", Notice: origin.read("notice").Notice}, "ok")
-		if (got.Reply == "") != (turn == 6) {
-			t.Fatalf("incorrect return address at turn %d", turn)
+	q.call(check(publication(99)), "needs_context")
+	ambiguous := publication(3)
+	origin.call(ambiguous, "ok")
+	fork.call(ambiguous, "needs_context")
+	q.call(check(ambiguous), "needs_context")
+	stale := publication(11)
+	origin.call(stale, "ok")
+	replacement := stale
+	replacement.Work = publication(12).Work
+	origin.call(replacement, "ok")
+	q.call(check(stale), "needs_context")
+	fork.call(chatFrame{Op: "send", Reply: msg.Reply, Text: "wrong writer"}, "needs_context")
+	// A real new publication permits another round. Prose and repeated
+	// publications of the same version cannot reset the stall counter.
+	from, to := origin, q
+	for turn := 2; turn <= 8; turn++ {
+		answer := chatFrame{Op: "send", Reply: msg.Reply, Text: fmt.Sprintf("step %d", turn)}
+		if turn == 8 {
+			from.call(issue, "ok")
+			from.call(answer, "paused")
 		}
-		origin.read("answered")
-		q.read("handed")
-		q, origin = origin, q
+		// The publisher can finish a fix while waiting for the next
+		// question, or just before sending its reply.
+		switch turn {
+		case 3:
+			issue.Work = publication(10 + turn).Work
+			origin.call(issue, "waiting")
+			from.call(answer, "pending")
+		case 7: // turns 5 and 6 clarified the revision without reporting a failure
+			failed := check(issue)
+			failed.Text = answer.Text
+			from.call(failed, "pending")
+			from.call(failed, "active")
+		case 8:
+			issue.Work, issue.Text = publication(18).Work, answer.Text
+			from.call(issue, "pending")
+			from.call(issue, "ok")
+		default:
+			from.call(answer, "pending")
+		}
+		msg = to.call(chatFrame{Op: "take", Notice: to.read("notice").Notice}, "ok")
+		if msg.Text != answer.Text || msg.Reply == "" {
+			t.Fatalf("reply missing on turn %d", turn)
+		}
+		to.read("answered")
+		from.read("handed")
+		from.call(answer, "needs_context")
+		from, to = to, from
 	}
-	bad = ask
-	bad.Text = strings.Repeat("x", 8193)
-	q.call(bad, "not_sent")
+	verified := ask
+	verified.Op, verified.Text = "verified", ""
+	q.call(verified, "needs_context") // obsolete version
+	verified.Work = issue.Work
+	q.call(verified, "verified")
+	q.call(chatFrame{Op: "send", Reply: msg.Reply, Text: "again"}, "needs_context")
+	q.call(check(issue), "paused")
 	if err := daemon.Proxy(daemon.StateDir(a), "target.om", strings.NewReader(""), io.Discard); err == nil {
 		t.Fatal("messaging granted SSH")
 	}
-	// Three earlier wakes in this direction. The seventh must fail even
-	// on a different chat. Reserve the last wake for off before take.
-	for range 2 {
-		q.call(ask, "pending")
-		origin.call(chatFrame{Op: "take", Notice: origin.read("notice").Notice}, "ok")
-		q.read("handed")
+	bad = check(publication(4))
+	bad.Text = strings.Repeat("x", 8193)
+	q.call(bad, "not_sent")
+	// The sixth wake is held until off. Even on a different session the
+	// seventh wake must be refused.
+	for _, n := range []int{5, 6} {
+		origin.call(publication(n), "ok")
+		q.call(check(publication(n)), "pending")
+		if n == 5 {
+			origin.call(chatFrame{Op: "take", Notice: origin.read("notice").Notice}, "ok")
+			q.read("handed")
+		}
 	}
-	q.call(ask, "pending")
 	late := origin.read("notice")
-	other := newChat(t, b)
-	ask.Contact = other.call(issue, "ok").Contact
-	q.call(ask, "not_sent")
+	fork.call(publication(7), "ok")
+	q.call(check(publication(7)), "not_sent")
 	if s := setting(t, b, "off"); s.Teams[0].Enabled {
 		t.Fatal("local off delayed")
 	}

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"net"
-	"strings"
 	"time"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/state"
@@ -18,41 +17,31 @@ const (
 	maxReceipts     = 8192
 	maxText         = 8 << 10
 	maxFrame        = 64 << 10
-	discussionLimit = 6
+	discussionLimit = 24
+	stallLimit      = 4 // two round trips without a new publication
 )
 
-// contact goes in the private handoff. The route is just an address.
-type contact struct {
-	V      int    `json:"v"`
-	Team   string `json:"team"`
-	Member string `json:"member"`
-	Device string `json:"device"`
-	Route  string `json:"route"`
-}
-
 type agentRequest struct {
-	Op      string   `json:"op"`
-	Team    string   `json:"team,omitempty"`
-	Work    string   `json:"work,omitempty"`
-	Member  string   `json:"member,omitempty"`
-	Text    string   `json:"text,omitempty"`
-	Reply   string   `json:"reply,omitempty"`
-	Notice  string   `json:"notice,omitempty"`
-	Contact *contact `json:"contact,omitempty"`
+	Op      string `json:"op"`
+	Team    string `json:"team,omitempty"`
+	Work    string `json:"work,omitempty"`
+	Blocker string `json:"blocker,omitempty"`
+	Text    string `json:"text,omitempty"`
+	Reply   string `json:"reply,omitempty"`
+	Notice  string `json:"notice,omitempty"`
 }
 
 type agentResult struct {
-	Status  string   `json:"status"`
-	Event   bool     `json:"event,omitempty"`
-	ID      string   `json:"id,omitempty"`
-	Team    string   `json:"team,omitempty"`
-	Member  string   `json:"member,omitempty"`
-	Name    string   `json:"name,omitempty"`
-	Device  string   `json:"device,omitempty"`
-	Reply   string   `json:"reply,omitempty"`
-	Text    string   `json:"text,omitempty"`
-	Notice  string   `json:"notice,omitempty"`
-	Contact *contact `json:"contact,omitempty"`
+	Status string `json:"status"`
+	Event  bool   `json:"event,omitempty"`
+	ID     string `json:"id,omitempty"`
+	Team   string `json:"team,omitempty"`
+	Member string `json:"member,omitempty"`
+	Name   string `json:"name,omitempty"`
+	Device string `json:"device,omitempty"`
+	Reply  string `json:"reply,omitempty"`
+	Text   string `json:"text,omitempty"`
+	Notice string `json:"notice,omitempty"`
 }
 
 // The socket, never an ID supplied by a model, owns one client activation.
@@ -101,7 +90,7 @@ func (m *Service) Agent(c net.Conn, r *bufio.Reader) {
 type link struct {
 	team  string
 	grant string    // local
-	peer  peerGrant // empty until a contact gets an offer
+	peer  peerGrant // empty for a published origin
 }
 
 func (m *Service) valid(l link) bool {
@@ -120,32 +109,60 @@ func (m *Service) valid(l link) bool {
 	return false
 }
 
-// One of a published work address, a return address (parent), or its
-// local, single-use reply handle (parent + remote). All die with the chat.
+// Only a publication by a verified live client creates an origin. Subsequent
+// turns use single-use return routes bound to the same two chat instances.
 type route struct {
 	link
-	owner                *chat
-	until                time.Time
-	work, parent, remote string
-	turn                 int
-	reserved, answered   bool
+	owner              *chat
+	until              time.Time
+	work, blocker      string
+	parent, remote     string
+	task               *discussion
+	turn, idle         int
+	reserved, answered bool
 }
 
 func (m *Service) put(r *route) string {
 	id := state.RandomHex(16)
-	r.until = time.Now().Add(24 * time.Hour)
+	if r.task != nil {
+		r.until = r.task.until
+	} else {
+		r.until = time.Now().Add(24 * time.Hour)
+	}
 	m.routes[id] = r
 	return id
 }
 
+// One budget per blocker, including revised artifacts and repeated checks.
+// Closed entries remain until expiry to prevent a fresh automatic conversation.
+type problem struct{ team, blocker string }
+type discussion struct {
+	link
+	owner             *chat
+	until             time.Time
+	work, reply       string
+	requester, closed bool
+}
+
 func (m *Service) prune() {
+	for k, t := range m.tasks {
+		if expired(t.until) {
+			delete(m.tasks, k)
+		} else if !m.clients[t.owner] || !m.valid(t.link) {
+			t.closed, t.owner = true, nil
+		}
+	}
 	for id, r := range m.routes {
-		if !m.clients[r.owner] || expired(r.until) || !m.valid(r.link) {
+		if expired(r.until) || !m.valid(r.link) || r.task != nil && r.task.closed {
 			delete(m.routes, id)
+		} else if r.task == nil && !m.clients[r.owner] {
+			// An ended or conflicting publication cannot be claimed by a
+			// successor. Retain only a negative answer until expiry.
+			r.owner, r.reserved = nil, true
 		}
 	}
 	for x := range m.streams {
-		if x.a != nil && (!m.clients[x.a] || !m.valid(x.link) || expired(x.until)) {
+		if x.a != nil && (!m.clients[x.a] || !m.valid(x.link) || expired(x.until) || x.task != nil && x.task.closed) {
 			x.close()
 		}
 	}
@@ -180,69 +197,97 @@ func (m *Service) request(a *chat, q agentRequest) {
 		a.write(agentResult{Status: "unavailable"})
 		return
 	}
-	switch q.Op {
-	case "contact":
-		t := m.teams[q.Team]
-		if !m.enabled(t) || !messageID.MatchString(q.Work) || len(m.routes) >= maxRoutes {
-			break
-		}
-		id := m.put(&route{link: link{team: t.Team, grant: t.Grant}, owner: a, work: q.Work, turn: 1})
-		a.write(agentResult{Status: "ok", Contact: &contact{1, t.Team, t.Member, m.device, id}})
-		return
-	case "send":
-		l, to, turn, reservation := m.destination(a, q)
-		if turn == 0 {
+	if q.Op == "send" {
+		r := m.routes[q.Reply]
+		if r == nil || r.owner != a || r.remote == "" || r.reserved || q.Team != "" || q.Work != "" || q.Blocker != "" {
 			a.write(agentResult{Status: "needs_context"})
 			return
 		}
-		if len(q.Text) == 0 || len(q.Text) > maxText || len(m.streams) >= maxStreams || len(m.routes) >= maxRoutes {
+		m.send(q, r, r.remote)
+		return
+	}
+	t := m.teams[q.Team]
+	if !m.enabled(t) || !messageID.MatchString(q.Work) || !messageID.MatchString(q.Blocker) {
+		a.write(agentResult{Status: "needs_context"})
+		return
+	}
+	status := "needs_context"
+	key := problem{q.Team, q.Blocker}
+	task := m.tasks[key]
+	switch q.Op {
+	case "publish":
+		status = m.publish(a, t, q, task)
+	case "ask":
+		if len(q.Text) == 0 || len(q.Text) > maxText {
 			a.write(agentResult{Status: "not_sent"})
 			return
 		}
-		msg := frame("offer", state.RandomHex(16))
-		msg.Team, msg.From, msg.ToGrant, msg.To = l.team, l.grant, l.peer.Grant, to
-		msg.Work = q.Work
-		if reservation != nil {
-			reservation.reserved = true
-			msg.Parent = reservation.parent
+		if task == nil {
+			m.discover(a, t, q, key)
+			return
 		}
-		x := &exchange{m: m, link: l, a: a, id: msg.ID, until: time.Now().Add(10 * time.Second)}
-		if turn < discussionLimit {
-			x.back = &route{link: l, owner: a, parent: msg.ID, turn: turn + 1, reserved: true}
-			msg.Return = m.put(x.back)
+		status = "active"
+		if task.closed || task.owner != a || !task.requester {
+			status = "paused"
 		}
-		m.streams[x] = true
-		ctx, cancel := context.WithDeadline(context.Background(), x.until)
-		x.cancel = cancel
-		go x.send(ctx, msg, q.Text, q.Reply, reservation)
-		return
+	case "verified":
+		if task != nil && !task.closed && task.requester && task.owner == a && task.work == q.Work {
+			task.closed = true
+			m.prune()
+			status = "verified"
+		}
 	}
-	a.write(agentResult{Status: "unavailable"})
+	// A revised publication or a failed check of that revision is itself
+	// the reply. Consume the same one-use handle as a manual clarification.
+	if task != nil && !task.closed && task.owner == a && task.work == q.Work && len(q.Text) > 0 &&
+		(task.requester && status == "active" || !task.requester && status == "ok") {
+		if r := m.routes[task.reply]; r != nil && !r.reserved && r.work != q.Work {
+			q.Reply = task.reply
+			m.send(q, r, r.remote)
+			return
+		}
+	}
+	a.write(agentResult{Status: status})
 }
 
-func (m *Service) destination(a *chat, q agentRequest) (link, string, int, *route) {
-	c := q.Contact
-	if q.Reply != "" {
-		r := m.routes[q.Reply]
-		if c == nil && q.Work == "" && q.Member == "" && q.Team == "" && r != nil && r.owner == a && r.remote != "" && !r.reserved {
-			return r.link, r.remote, r.turn, r
+func (m *Service) send(q agentRequest, r *route, to string) {
+	if len(q.Text) == 0 || len(q.Text) > maxText || len(m.streams) >= maxStreams || len(m.routes) >= maxRoutes {
+		if r.parent == "" {
+			r.task.closed = true
 		}
-	} else if c != nil && c.V == 1 && (q.Team == "" || q.Team == c.Team) && messageID.MatchString(q.Work) && messageID.MatchString(c.Route) {
-		t := m.teams[c.Team]
-		if m.enabled(t) && q.Member != "" {
-			var dest peerGrant
-			for _, peer := range t.Peers {
-				if q.Member != c.Member && strings.EqualFold(strings.TrimPrefix(q.Member, "@"), peer.Name) && peer.Member != c.Member {
-					return link{}, "", 0, nil
-				}
-				if peer.Device == c.Device && peer.Member == c.Member && (q.Member == c.Member || strings.EqualFold(strings.TrimPrefix(q.Member, "@"), peer.Name)) {
-					dest = peer
-				}
-			}
-			if dest.Device != "" {
-				return link{t.Team, t.Grant, dest}, c.Route, 1, nil
-			}
-		}
+		r.owner.write(agentResult{Status: "not_sent"})
+		return
 	}
-	return link{}, "", 0, nil
+	msg := frame("offer", state.RandomHex(16))
+	msg.Team, msg.From, msg.ToGrant, msg.To = r.team, r.grant, r.peer.Grant, to
+	idle := r.idle
+	var reservation *route
+	if r.parent == "" {
+		msg.Work, msg.Blocker = q.Work, q.Blocker
+	} else {
+		if !r.task.requester && r.task.work != r.work {
+			msg.Revision = r.task.work
+			idle = 0
+		} else if idle >= stallLimit {
+			r.owner.write(agentResult{Status: "paused"})
+			return
+		}
+		reservation = r
+		r.reserved = true
+		r.task.reply = "" // never automatically retry an attempted reply
+		msg.Parent = r.parent
+	}
+	x := &exchange{m: m, link: r.link, a: r.owner, task: r.task, id: msg.ID, until: minTime(r.task.until, time.Now().Add(10*time.Second))}
+	if r.turn < discussionLimit {
+		work := r.task.work
+		if q.Op == "send" && r.task.requester {
+			work = r.work // asking for clarification did not report a failed check
+		}
+		x.back = &route{link: r.link, owner: r.owner, parent: msg.ID, task: r.task, turn: r.turn + 1, idle: idle + 1, work: work, reserved: true}
+		msg.Return = m.put(x.back)
+	}
+	m.streams[x] = true
+	ctx, cancel := context.WithDeadline(context.Background(), x.until)
+	x.cancel = cancel
+	go x.send(ctx, msg, q.Text, q.Reply, reservation)
 }
