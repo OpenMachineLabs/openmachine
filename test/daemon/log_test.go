@@ -634,6 +634,7 @@ func TestApp(t *testing.T) {
 		"Claude Code": {100: ssh, 99: {98, "node", []string{"node", "/usr/local/bin/claude"}}, 98: {1, "Code", nil}},
 		"Cursor":      {100: ssh, 99: {98, "zsh", nil}, 98: {1, "Cursor Helper (Plugin)", []string{"/Applications/Cursor.app/Contents/Frameworks/Cursor Helper (Plugin).app/Contents/MacOS/Cursor Helper (Plugin)"}}},
 		"Antigravity": {100: ssh, 99: {98, "zsh", nil}, 98: {97, "language_server", nil}, 97: {1, "/Applications/An", []string{"/Applications/Antigravity.app/Contents/MacOS/Antigravity"}}},
+		"Oh My Pi":    {100: ssh, 99: {98, "bash", nil}, 98: {1, "bun", []string{"bun", "/root/.bun/bin/omp"}}},
 		"VS Code":     {100: ssh, 99: {98, "bash", []string{"/bin/bash"}}, 98: {1, "exe", []string{"/usr/share/code/code-insiders", "--type=utility"}}},
 		"Terminal":    {100: ssh, 99: {98, "zsh", []string{"-zsh"}}, 98: {1, "Terminal", []string{"/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal"}}},
 	} {

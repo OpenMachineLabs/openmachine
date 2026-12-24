@@ -45,6 +45,7 @@ var (
 		{"Zed", "Zed", "zed"},
 		{"Gemini CLI", "gemini"},
 		{"OpenCode", "opencode"},
+		{"Oh My Pi", "omp"},
 		{"Aider", "aider"},
 		{"Goose", "goose"},
 		{"Amp", "amp"},

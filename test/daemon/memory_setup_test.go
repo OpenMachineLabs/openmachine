@@ -19,7 +19,7 @@ import (
 // runs the tests has set, into a folder of theirs: they are unset for this whole test
 // binary before any test runs, and only TestMemorySetupMoved sets them, to folders in its
 // own home, while no other test runs.
-var memMoved = []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_CLI_HOME", "COPILOT_HOME", "QWEN_HOME"}
+var memMoved = []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_CLI_HOME", "COPILOT_HOME", "PI_CODING_AGENT_DIR", "QWEN_HOME"}
 
 func init() {
 	for _, name := range memMoved {
@@ -32,7 +32,7 @@ func init() {
 var memAgents = [][3]string{
 	{"Claude Code", ".claude", ".claude/CLAUDE.md"}, {"Codex", ".codex", ".codex/AGENTS.md"}, {"Gemini CLI", ".gemini", ".gemini/GEMINI.md"},
 	{"Antigravity", ".gemini/antigravity", ".gemini/GEMINI.md"}, {"Antigravity IDE", ".gemini/antigravity-ide", ".gemini/GEMINI.md"}, {"Antigravity CLI", ".gemini/antigravity-cli", ".gemini/GEMINI.md"},
-	{"GitHub Copilot", ".copilot", ".copilot/copilot-instructions.md"}, {"OpenCode", ".config/opencode", ".config/opencode/AGENTS.md"}, {"Qwen Code", ".qwen", ".qwen/QWEN.md"},
+	{"GitHub Copilot", ".copilot", ".copilot/copilot-instructions.md"}, {"OpenCode", ".config/opencode", ".config/opencode/AGENTS.md"}, {"Oh My Pi", ".omp/agent", ".omp/agent/AGENTS.md"}, {"Qwen Code", ".qwen", ".qwen/QWEN.md"},
 	{"Goose", ".config/goose", ".config/goose/.goosehints"}, {"Factory Droid", ".factory", ".factory/AGENTS.md"}, {"Amp", ".config/amp", ".config/amp/AGENTS.md"},
 	{"Crush", ".config/crush", ".config/crush/CRUSH.md"}, {"Zed", ".config/zed", ".config/zed/AGENTS.md"}, {"Kiro", ".kiro", ".kiro/steering/om-memory.md"}, {"Auggie", ".augment", ".augment/rules/om-memory.md"},
 }
@@ -354,6 +354,7 @@ func TestMemorySetup(t *testing.T) {
 		{".gemini/GEMINI.md", "a\r\nb\r\n", "\r\n" + memLine + "\r\n"}, // one line serves Antigravity, Antigravity IDE and Antigravity CLI too
 		{".copilot/copilot-instructions.md", "", memLine + "\n"},
 		{".config/opencode/AGENTS.md", "mine\n", "\n" + memLine + "\n"},
+		{".omp/agent/AGENTS.md", "mine", "\n\n" + memLine},
 		{".qwen/QWEN.md", "a\r\nb", "\r\n\r\n" + memLine},
 		{".factory/AGENTS.md", "\n", "\n" + memLine + "\n"},
 		{".config/amp/AGENTS.md", "x\n\n", "\n" + memLine + "\n"},
@@ -627,6 +628,71 @@ func TestMemorySetupAgents(t *testing.T) {
 		if m.get(".config/opencode/AGENTS.md") != "(no file)" {
 			t.Errorf("--remove made OpenCode's file")
 		}
+	}
+
+	// Oh My Pi reads the first of these that is not empty, so the line goes there: in a file of
+	// its own it would hide the person's shared one.
+	const own, agent, agents = ".omp/agent/AGENTS.md", ".agent/AGENTS.md", ".agents/AGENTS.md"
+	for _, c := range []struct {
+		holds map[string]string
+		reads string
+	}{
+		{nil, own},
+		{map[string]string{agents: "Mine.\n"}, agents},
+		{map[string]string{own: "", agent: "", agents: "Mine.\n"}, agents},
+		{map[string]string{agent: "Mine.\n", agents: "Mine too.\n"}, agent},
+		{map[string]string{own: "\n", agent: "Mine.\n"}, own},
+	} {
+		m = memSetup(t, "Oh My Pi")
+		for name, text := range c.holds {
+			m.put(name, text)
+		}
+		m.all("on", map[string]string{"Oh My Pi": c.reads})
+		for _, name := range []string{own, agent, agents} {
+			was, there := c.holds[name]
+			want := was
+			switch {
+			case name == c.reads && was == "":
+				want = memLine + "\n"
+			case name == c.reads:
+				want = was + "\n" + memLine + "\n"
+			case !there:
+				want = "(no file)"
+			}
+			if got := m.get(name); got != want {
+				t.Errorf("Oh My Pi with %q: %s holds %q, want %q", c.holds, name, got, want)
+			}
+		}
+	}
+	// It passes over what is no file, as Oh My Pi does.
+	m = memSetup(t, "Oh My Pi")
+	if err := os.MkdirAll(filepath.Join(m.home, agent), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m.put(agents, "Mine.\n")
+	m.all("on", map[string]string{"Oh My Pi": agents})
+	// --remove cleans the shared file even once Oh My Pi is gone.
+	m = memSetup(t, "Oh My Pi")
+	m.put(agents, "Mine.\n")
+	m.all("on", map[string]string{"Oh My Pi": agents})
+	if err := os.RemoveAll(filepath.Join(m.home, ".omp")); err != nil {
+		t.Fatal(err)
+	}
+	if code, stands, errs := m.unchanged(); code != 0 || errs != "" || stands["Oh My Pi"] != "not found "+own {
+		t.Errorf("setup without Oh My Pi: exit %d, %q, %q", code, stands["Oh My Pi"], errs)
+	}
+	if code, _, errs := m.setup("--remove"); code != 0 || errs != "" || m.get(agents) != "Mine.\n" {
+		t.Errorf("--remove without Oh My Pi: exit %d, %q, %q", code, errs, m.get(agents))
+	}
+	// --remove also takes the line out of a shared file Oh My Pi no longer reads.
+	m = memSetup(t, "Oh My Pi")
+	m.put(agents, "Mine.\n")
+	m.all("on", map[string]string{"Oh My Pi": agents})
+	m.put(own, "New.\n")
+	m.all("on", nil)
+	m.all("off", nil, "--remove")
+	if m.get(own) != "New.\n" || m.get(agents) != "Mine.\n" || m.get(agent) != "(no file)" {
+		t.Errorf("--remove left Oh My Pi %q, %q, %q", m.get(own), m.get(agent), m.get(agents))
 	}
 
 	// An agent is on while its line is there, which is what has it use the store, even with an
@@ -1219,7 +1285,7 @@ func TestMemorySetupName(t *testing.T) {
 	m.put(".codex/AGENTS.md", "")
 	code, out, errs := m.run("", "setup")
 	shown := strings.NewReplacer("\t", `\t`, "\n", `\n`, "\x1b", `\x1b`).Replace(m.home)
-	if lines := memLines(out); code != 1 || len(lines) != len(memAgents) || len(lines[0]) != 3 || lines[0][2] != shown+"/.claude/CLAUDE.md" || lines[1][1] != "on" || lines[15][2] != shown+"/.augment/rules/om-memory.md" ||
+	if lines := memLines(out); code != 1 || len(lines) != len(memAgents) || len(lines[0]) != 3 || lines[0][2] != shown+"/.claude/CLAUDE.md" || lines[1][1] != "on" || lines[len(lines)-1][2] != shown+"/.augment/rules/om-memory.md" ||
 		errs != "om: cannot write "+shown+"/.claude/settings.json: not a JSON object\n" {
 		t.Errorf("setup in a folder of such a name: exit %d, %q, %q", code, out, errs)
 	}
@@ -1228,14 +1294,14 @@ func TestMemorySetupName(t *testing.T) {
 // A variable that an agent's folder follows moves its files, and om started by a bare name
 // is named by where PATH has it. This test alone sets them, so it is not parallel.
 func TestMemorySetupMoved(t *testing.T) {
-	m := memSetup(t, "Claude Code", "Codex", "Gemini CLI", "GitHub Copilot", "Qwen Code")
+	m := memSetup(t, "Claude Code", "Codex", "Gemini CLI", "GitHub Copilot", "Oh My Pi", "Qwen Code")
 	bin := filepath.Join(m.home, "bin")
 	self, om := memOnPath(t, bin)
 	t.Setenv("PATH", bin)
 	m.self = self
 	moved := map[string]string{}
 	for i, name := range memMoved {
-		agent := memAgents[[]int{0, 1, 2, 6, 8}[i]]
+		agent := memAgents[[]int{0, 1, 2, 6, 8, 9}[i]]
 		dir := filepath.Join(m.home, "moved", agent[1])
 		t.Setenv(name, dir)
 		if name == "GEMINI_CLI_HOME" {

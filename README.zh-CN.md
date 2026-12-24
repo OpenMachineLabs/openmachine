@@ -27,7 +27,7 @@
   <img src="assets/readme-hero.webp" width="1000" alt="Claude Code 在 gpu-01 和 gpu-02 上微调 vision-v5，从 om memory 已有的内容出发；它学到的东西会出现在 om memory view 中。" />
 </p>
 
-<p align="center">支持 Claude Code、Codex、Gemini CLI、GitHub Copilot、OpenCode 以及<a href="https://openmachine.app/docs/features/memory#the-agents">另外 9 个</a>。</p>
+<p align="center">支持 Claude Code、Codex、Gemini CLI、GitHub Copilot、OpenCode 以及<a href="https://openmachine.app/docs/features/memory#the-agents">另外 10 个</a>。</p>
 
 ## 工作原理
 

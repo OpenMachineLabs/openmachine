@@ -136,6 +136,8 @@ type agent struct {
 	text        string // all that file holds, when it is om's own; else om adds its values to it
 	hooks       string // the file that has its program run om memory hook: Claude Code's is allow
 	antigravity bool   // uses the shared Antigravity SessionStart hook
+	// the files in the home of which it reads the first that is not empty while its own is
+	shared []string
 }
 
 var agents = []agent{
@@ -149,6 +151,7 @@ var agents = []agent{
 	{name: "Antigravity CLI", folder: ".gemini/antigravity-cli", file: "../GEMINI.md", antigravity: true},
 	{name: "GitHub Copilot", variable: "COPILOT_HOME", folder: ".copilot", file: "copilot-instructions.md"},
 	{name: "OpenCode", folder: ".config/opencode", file: "AGENTS.md", instead: ".claude/CLAUDE.md"},
+	{name: "Oh My Pi", variable: "PI_CODING_AGENT_DIR", folder: ".omp/agent", file: "AGENTS.md", shared: []string{".agent/AGENTS.md", ".agents/AGENTS.md"}},
 	{name: "Qwen Code", variable: "QWEN_HOME", folder: ".qwen", file: "QWEN.md", hooks: "settings.json"},
 	{name: "Goose", folder: ".config/goose", file: ".goosehints"},
 	{name: "Factory Droid", folder: ".factory", file: "AGENTS.md", hooks: "settings.json"},
@@ -177,25 +180,39 @@ const (
 )
 
 // instructions chooses the file the agent reads before any write can move the
-// line. An absent agent has no dir. Setup also removes the line from old.
-func (a agent) instructions(home string) (dir, path, old string) {
+// line. An absent agent has no dir. Setup also removes the line from old, which for an
+// absent agent is the shared files that outlive it.
+func (a agent) instructions(home string) (dir, path string, old []string) {
 	dir = filepath.Join(home, a.folder)
 	if moved := os.Getenv(a.variable); moved != "" {
 		dir = filepath.Join(moved, a.under)
 	}
 	path = filepath.Join(dir, a.file)
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-		return "", path, ""
+		for _, name := range a.shared {
+			old = append(old, filepath.Join(home, name))
+		}
+		return "", path, old
 	}
 	if a.override != "" {
-		old = filepath.Join(dir, a.override)
-		if !blank(old) {
-			path, old = old, path
+		override := filepath.Join(dir, a.override)
+		if !blank(override) {
+			path, override = override, path
 		}
+		old = []string{override}
 	} else if a.instead != "" && !there(path) {
 		if instead := filepath.Join(home, a.instead); there(instead) {
 			path = instead
 		}
+	}
+	// A shared file that cannot be read is passed over, as the agent does.
+	for _, name := range a.shared {
+		file := filepath.Join(home, name)
+		text, _, err := contents(file)
+		if empty(path) && err == nil && len(text) > 0 {
+			path, file = file, path
+		}
+		old = append(old, file)
 	}
 	return dir, path, old
 }
@@ -277,6 +294,9 @@ func Setup(started, home string, remove, status bool, row func(agent, state, pat
 			if row != nil {
 				row(a.name, "not found", path)
 			}
+			for _, file := range old {
+				turn(kept{path: file, old: true})
+			}
 			continue
 		}
 		antigravityFound = antigravityFound || a.antigravity
@@ -284,8 +304,8 @@ func Setup(started, home string, remove, status bool, row func(agent, state, pat
 		if a.own {
 			files[0].kind, files[0].text = ours, line+"\n"
 		}
-		if old != "" {
-			files = append(files, kept{path: old, old: true})
+		for _, file := range old {
+			files = append(files, kept{path: file, old: true})
 		}
 		if a.text != "" {
 			files = append(files, kept{path: filepath.Join(dir, a.allow), kind: ours, text: texts.Replace(a.text)})
@@ -395,6 +415,13 @@ func oneLine(path string) string {
 func there(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// empty reports whether the file at path has no bytes, or is missing. One that cannot be
+// read is not known to be empty.
+func empty(path string) bool {
+	data, _, err := contents(path)
+	return err == nil && len(data) == 0
 }
 
 // blank reports whether the file at path holds no text, or is missing. One that cannot be

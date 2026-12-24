@@ -373,6 +373,7 @@ func TestMemoryTool(t *testing.T) {
 	agyCLI := map[int]proc{10: {9, "sh", nil}, 9: {1, "agy", nil}}
 	droid := map[int]proc{10: {9, "sh", nil}, 9: {1, "droid", nil}}
 	aider := map[int]proc{10: {9, "sh", nil}, 9: {1, "python3", []string{"python3", "/usr/local/bin/aider"}}}
+	omp := map[int]proc{10: {9, "bash", nil}, 9: {8, "omp", nil}, 8: {1, "claude", nil}}
 	none := map[int]proc{}
 	for _, c := range []struct {
 		procs map[int]proc
@@ -388,6 +389,8 @@ func TestMemoryTool(t *testing.T) {
 		{agyCLI, nil, "antigravity"},
 		{droid, nil, "factory-droid"},
 		{aider, nil, "aider"},
+		{omp, nil, "omp"},
+		{none, map[string]string{"OMPCODE": "1", "CLAUDECODE": "1"}, "omp"}, // Oh My Pi sets both
 		{none, map[string]string{"CLAUDE_CODE_CHILD_SESSION": "1"}, "claude-code"},
 		{none, map[string]string{"AMP_CURRENT_THREAD_ID": "t", "CLAUDE_CODE_SESSION_ID": "x"}, "amp"},
 		{none, map[string]string{"QWEN_CODE": "1", "GEMINI_CLI": "1"}, "qwen-code"},

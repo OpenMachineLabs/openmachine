@@ -205,6 +205,7 @@ var tools = []struct {
 	{"antigravity", "agy", []string{"ANTIGRAVITY_AGENT"}},
 	{"gemini-cli", "gemini", []string{"GEMINI_CLI"}},
 	{"opencode", "opencode", []string{"OPENCODE", "OPENCODE_SESSION_ID"}},
+	{"omp", "omp", []string{"OMPCODE"}},
 	{"crush", "crush", []string{"CRUSH"}},
 	{"auggie", "auggie", []string{"AUGMENT_AGENT"}},
 	{"kiro", "kiro-cli", []string{"KIRO_SESSION_ID"}},

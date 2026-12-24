@@ -524,6 +524,7 @@ than one, the others come out as with `--remove`. On Linux, run
 | Antigravity CLI | `~/.gemini/antigravity-cli` | `~/.gemini/GEMINI.md`, Gemini CLI's too unless `GEMINI_CLI_HOME` is set | | |
 | GitHub Copilot | `$COPILOT_HOME`, else `~/.copilot` | `copilot-instructions.md` | | |
 | OpenCode | `~/.config/opencode` | `AGENTS.md`; while it has none and `~/.claude/CLAUDE.md` exists, that file, which OpenCode then reads | | |
+| Oh My Pi | `$PI_CODING_AGENT_DIR`, else `~/.omp/agent` | `AGENTS.md`; while that is empty or missing, the first of `~/.agent/AGENTS.md` and `~/.agents/AGENTS.md` that is not empty, which Oh My Pi then reads | | |
 | Qwen Code | `$QWEN_HOME`, else `~/.qwen` | `QWEN.md` | | |
 | Goose | `~/.config/goose` | `.goosehints` | | |
 | Factory Droid | `~/.factory` | `AGENTS.md` | | |
@@ -582,6 +583,11 @@ than one, the others come out as with `--remove`. On Linux, run
   Linux lets a command write only a folder that is there when the session
   starts. `--remove` leaves them. `setup` never reads or writes what is in
   them.
+- Oh My Pi reads only one `AGENTS.md` of the person's, the one the table names,
+  beside a project's own. Each named profile has its own folder: for one, run
+  `setup` with
+  `PI_CODING_AGENT_DIR=~/.omp/profiles/<name>/agent`. Its task subagents read
+  no `AGENTS.md`, so the line does not reach them.
 - An agent too old to read the file named here prints `on` all the same;
   Crush and Zed read theirs only in recent versions.
 
