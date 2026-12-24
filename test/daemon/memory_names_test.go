@@ -373,6 +373,8 @@ func TestMemoryTool(t *testing.T) {
 	agyCLI := map[int]proc{10: {9, "sh", nil}, 9: {1, "agy", nil}}
 	droid := map[int]proc{10: {9, "sh", nil}, 9: {1, "droid", nil}}
 	aider := map[int]proc{10: {9, "sh", nil}, 9: {1, "python3", []string{"python3", "/usr/local/bin/aider"}}}
+	pi := map[int]proc{10: {9, "bash", nil}, 9: {8, "pi", []string{"pi", ""}}, 8: {1, "claude", nil}}
+	piUser := map[int]proc{10: {9, "bash", nil}, 9: {8, "su", []string{"su", "pi"}}, 8: {1, "bash", []string{"bash", "/home/pi"}}}
 	none := map[int]proc{}
 	for _, c := range []struct {
 		procs map[int]proc
@@ -388,6 +390,10 @@ func TestMemoryTool(t *testing.T) {
 		{agyCLI, nil, "antigravity"},
 		{droid, nil, "factory-droid"},
 		{aider, nil, "aider"},
+		{pi, map[string]string{"CLAUDE_CODE_SESSION_ID": "x"}, "pi"},
+		{map[int]proc{10: {9, "bash", nil}, 9: {8, "pi-rpc", []string{"pi-rpc"}}, 8: {1, "claude", nil}}, nil, "pi"},
+		{piUser, nil, "unknown"}, // a Raspberry Pi's account is no program
+		{none, map[string]string{"PI_CODING_AGENT": "true", "ZED_TERM": "true"}, "pi"},
 		{none, map[string]string{"CLAUDE_CODE_CHILD_SESSION": "1"}, "claude-code"},
 		{none, map[string]string{"AMP_CURRENT_THREAD_ID": "t", "CLAUDE_CODE_SESSION_ID": "x"}, "amp"},
 		{none, map[string]string{"QWEN_CODE": "1", "GEMINI_CLI": "1"}, "qwen-code"},

@@ -644,6 +644,12 @@ func TestApp(t *testing.T) {
 	if got := app(map[int]proc{100: ssh, 99: {98, "zsh", nil}, 98: {97, "language_server", nil}, 97: {1, "antigravity", []string{"/usr/share/antigravity/antigravity"}}}); got != "Antigravity" {
 		t.Errorf("Linux Antigravity named %s", got)
 	}
+	if got := app(map[int]proc{100: ssh, 99: {98, "bash", nil}, 98: {1, "node", []string{"pi", ""}}}); got != "Pi" { // as macOS shows it
+		t.Errorf("Pi named %s", got)
+	}
+	if got := app(map[int]proc{100: ssh, 99: {98, "bash", nil}, 98: {1, "su", []string{"su", "pi"}}}); got != "Terminal" {
+		t.Errorf("the account pi named %s", got)
+	}
 	// Only the 8 processes above ssh are read.
 	deep := map[int]proc{100: ssh, 91: {1, "codex", nil}}
 	for pid := 99; pid > 91; pid-- {
