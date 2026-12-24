@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
 )
 
 // A linked is how one skill stands in one of the agents' folders.
@@ -32,12 +34,18 @@ const (
 )
 
 // target is where the link at path points, as an absolute path, or "" when path is no link.
+// A relative link starts at the folder that really holds it, which an agents' folder that is
+// itself a link only names.
 func target(path string) string {
 	to, err := os.Readlink(path)
 	if err != nil {
 		return ""
 	} else if !filepath.IsAbs(to) {
-		to = filepath.Join(filepath.Dir(path), to)
+		dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+		if err != nil {
+			return ""
+		}
+		to = filepath.Join(dir, to)
 	}
 	return filepath.Clean(to)
 }
@@ -63,6 +71,7 @@ func (s *store) link(path, work string, recorded bool) (string, error) {
 	}
 	if _, err := os.Lstat(path); err == nil {
 		if target(path) == work {
+			makePortable(path, work)
 			return isLinked, nil
 		} else if !s.ours(path, recorded) {
 			return isConflict, nil
@@ -72,10 +81,29 @@ func (s *store) link(path, work string, recorded bool) (string, error) {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return isFailed, err
 	}
-	if err := newLink(work, path); err != nil {
+	to, err := portableTarget(work, path)
+	if err != nil {
+		return isFailed, err
+	} else if err := newLink(to, path); err != nil {
 		return isFailed, err
 	}
 	return isLinked, nil
+}
+
+// makePortable replaces path, an absolute link to work an earlier om made, with the one link
+// makes now, whole. Where it cannot, the link is left: it works as it is.
+func makePortable(path, work string) {
+	if was, err := os.Readlink(path); err != nil || !filepath.IsAbs(was) {
+		return
+	}
+	to, err := portableTarget(work, path)
+	if err != nil || filepath.IsAbs(to) {
+		return
+	}
+	temporary := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+"."+random()+".tmp")
+	if newLink(to, temporary) == nil && fsys.Rename(temporary, path) != nil {
+		os.Remove(temporary)
+	}
 }
 
 // cause is why a file operation failed, without the paths its error names or the period that

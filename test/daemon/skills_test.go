@@ -117,10 +117,17 @@ func (s *sk) exists(name string) bool {
 	return err == nil
 }
 
-// link is where the link name in the home points, "" when it is no link.
+// link is where the link name in the home points, as an absolute path, "" when it is no link.
 func (s *sk) link(name string) string {
 	to, _ := os.Readlink(s.path(name))
-	return to
+	if to == "" || filepath.IsAbs(to) {
+		return to
+	}
+	dir, err := filepath.EvalSymlinks(filepath.Dir(s.path(name)))
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return filepath.Join(dir, to)
 }
 
 // run runs om skills with stdin, and returns its exit status and what it printed.
