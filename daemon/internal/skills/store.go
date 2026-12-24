@@ -15,7 +15,7 @@ import (
 )
 
 // A store is the folders of one home: .openmachine/skills, where versions and working copies
-// are kept, skills.lock beside it, and the two folders agents read.
+// are kept, skills.lock beside it, and the folders agents read.
 type store struct {
 	home string // the account home
 	base string // home/.openmachine
@@ -51,10 +51,16 @@ func (s *store) tilde(path string) string {
 	return path
 }
 
-// agents are the two folders skills are linked into: every agent's but Claude Code's, and
-// Claude Code's own, used only while ~/.claude exists.
+// agents are the folders skills are linked into: every agent's but Claude Code's; Claude
+// Code's own, used only while ~/.claude exists; and, while ~/.omp/agent exists, Oh My Pi's
+// own, which it reads also where the person turned its reading of ~/.agents off.
 func (s *store) agents() []string {
-	return []string{filepath.Join(s.home, ".agents", "skills"), filepath.Join(s.home, ".claude", "skills")}
+	folders := []string{filepath.Join(s.home, ".agents", "skills"), filepath.Join(s.home, ".claude", "skills")}
+	omp := filepath.Join(s.home, ".omp", "agent")
+	if info, err := os.Stat(omp); err == nil && info.IsDir() {
+		folders = append(folders, filepath.Join(omp, "skills"))
+	}
+	return folders
 }
 
 // within reports whether path is inside the store's folder.

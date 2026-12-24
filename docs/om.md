@@ -587,7 +587,9 @@ than one, the others come out as with `--remove`. On Linux, run
   beside a project's own. Each named profile has its own folder: for one, run
   `setup` with
   `PI_CODING_AGENT_DIR=~/.omp/profiles/<name>/agent`. Its task subagents read
-  no `AGENTS.md`, so the line does not reach them.
+  no `AGENTS.md`, so the line does not reach them. With `agents` in its
+  `disabledProviders` it reads neither shared file, and `setup` does not read
+  that setting: put some text in its own `AGENTS.md` first, then run `setup`.
 - An agent too old to read the file named here prints `on` all the same;
   Crush and Zed read theirs only in recent versions.
 
@@ -830,9 +832,13 @@ sign-in or rebuilding the lock.
   one in use; `.staged/<id>/<name>/`, a version waiting for review. An ID is
   a SHA-256 of the files' paths, modes and content; `rollback --to` and
   `show NAME@VERSION` take its first 7 characters or more.
-- **Links:** each skill in use is linked at `~/.agents/skills/<name>`, and at
-  `~/.claude/skills/<name>` while `~/.claude` exists. A name another program
-  holds there is left and shown. A deleted link is made again; `disable`
+- **Links:** each skill in use is linked at `~/.agents/skills/<name>`, at
+  `~/.claude/skills/<name>` while `~/.claude` exists, and at
+  `~/.omp/agent/skills/<name>` while `~/.omp/agent` exists: Oh My Pi reads
+  that one also with `agents` in its `disabledProviders`. Its named profiles
+  and a folder `PI_CODING_AGENT_DIR` names get no links. A name another
+  program holds there is left and shown; a person's own link that leads to
+  the skill counts as linked and is left. A deleted link is made again; `disable`
   keeps a skill from agents. A link that cannot be written leaves the skill
   installed, exits 1, and `sync` makes it later.
 - **Edits** made through a link are kept and shown as `edited`; no version is

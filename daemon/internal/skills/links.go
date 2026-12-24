@@ -56,6 +56,20 @@ func (s *store) ours(path string, recorded bool) bool {
 	return recorded && errors.Is(err, fs.ErrNotExist)
 }
 
+// leads reports whether path is a link that reaches work, also through another link, such as
+// one a person made to om's link in ~/.agents/skills.
+func leads(path, work string) bool {
+	if target(path) == "" {
+		return false
+	}
+	to, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	at, err := os.Stat(work)
+	return err == nil && os.SameFile(to, at)
+}
+
 // link makes path a link to work, the skill's working copy.
 func (s *store) link(path, work string, recorded bool) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -65,6 +79,9 @@ func (s *store) link(path, work string, recorded bool) (string, error) {
 		if target(path) == work {
 			return isLinked, nil
 		} else if !s.ours(path, recorded) {
+			if leads(path, work) {
+				return isLinked, nil
+			}
 			return isConflict, nil
 		} else if err := os.Remove(path); err != nil {
 			return isFailed, err
@@ -188,7 +205,8 @@ func (c *command) reconcile(l *lock) map[string][]linked {
 			default:
 				at.state, at.err = c.link(path, work, recorded)
 			}
-			if at.state == isLinked {
+			// A person's own link that leads to the skill is not recorded, so it is never removed.
+			if at.state == isLinked && c.ours(path, true) {
 				links = append(links, c.tilde(path))
 			}
 			report[name] = append(report[name], at)

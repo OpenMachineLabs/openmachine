@@ -152,7 +152,7 @@ func (c *command) states(l *lock, name string, e *entry) []string {
 		_, claude := os.Stat(filepath.Join(c.home, ".claude"))
 		for i, folder := range c.agents() {
 			path := filepath.Join(folder, name)
-			if _, err := os.Lstat(path); err == nil && (i == 0 || claude == nil) && target(path) != c.work(name) && !c.ours(path, slices.Contains(e.Links, c.tilde(path))) {
+			if _, err := os.Lstat(path); err == nil && (i == 0 || claude == nil) && !leads(path, c.work(name)) && !c.ours(path, slices.Contains(e.Links, c.tilde(path))) {
 				states = append(states, "conflict in "+c.tilde(folder)+" ("+shown(c.tilde(path))+")")
 			}
 		}

@@ -147,6 +147,58 @@ func TestSkillsLinksWithoutClaude(t *testing.T) {
 	}
 }
 
+// While ~/.omp/agent exists, Oh My Pi's own folder is linked too. A person's link there to
+// om's link counts as linked, and is never replaced, recorded or removed.
+func TestSkillsLinksOhMyPi(t *testing.T) {
+	t.Parallel()
+	s := skHome(t)
+	s.install(s.skill("src/pdf"))
+	if s.exists(".omp") {
+		t.Fatal("om made ~/.omp")
+	}
+	if err := os.MkdirAll(s.path(".omp/agent"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	synced := "pdf\n  ~/.agents/skills  linked\n  ~/.claude/skills  linked\n  ~/.omp/agent/skills  linked\n"
+	if out := s.ok("", "sync"); out != synced {
+		t.Errorf("sync printed:\n%s", out)
+	}
+	link := ".omp/agent/skills/pdf"
+	if e := s.lock().Skills["personal/pdf"]; s.link(link) != s.path(".openmachine/skills/personal/pdf") || !slices.Equal(e.Links, []string{"~/.agents/skills/pdf", "~/.claude/skills/pdf", "~/" + link}) {
+		t.Errorf("the link is %q, and the lock records %v", s.link(link), e.Links)
+	}
+	s.ok("", "disable", "pdf")
+	if s.exists(link) {
+		t.Error("disable left the link")
+	}
+
+	own := s.path(".agents/skills/pdf")
+	if err := os.Symlink(own, s.path(link)); err != nil {
+		t.Fatal(err)
+	}
+	if out := s.ok("", "enable", "pdf"); out != "enabled pdf: "+skBoth+", ~/.omp/agent/skills\n" {
+		t.Errorf("enable printed:\n%s", out)
+	}
+	if out := s.ok("", "sync"); out != synced {
+		t.Errorf("sync with the person's link printed:\n%s", out)
+	}
+	if out := s.ok("", "list"); !strings.Contains(out, "pdf  active  version ") {
+		t.Errorf("list printed:\n%s", out)
+	}
+	if e := s.lock().Skills["personal/pdf"]; s.link(link) != own || len(e.Links) != 2 {
+		t.Errorf("the person's link is %q, and the lock records %v", s.link(link), e.Links)
+	}
+	s.ok("", "disable", "pdf")
+	if s.link(link) != own {
+		t.Error("disable removed the person's link")
+	}
+	s.ok("", "enable", "pdf")
+	s.ok("", "remove", "pdf", "--yes")
+	if s.link(link) != own {
+		t.Error("remove removed the person's link")
+	}
+}
+
 // Each machine keeps a skill's ten last used versions, each once; show reads any of them,
 // rollback names one, and remove takes the skill off this machine.
 func TestSkillsVersions(t *testing.T) {
