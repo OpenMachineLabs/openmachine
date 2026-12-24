@@ -16,9 +16,18 @@ import (
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
 )
 
-// Setup writes the first line around om's name and recognizes older lines on upgrade and removal.
+const (
+	claudeSearch = "In Claude Code, start each substantive project task, including a change of topic in the same session, by searching both project decisions (`knowledge`) and past work (`records`) for the relevant component or symptom. Even with the startup brief loaded, open relevant originals and check what still applies before proposing a plan or editing code."
+	claudeReport = "If a past finding changes your approach, explain what changed and why in one sentence. Skip routine announcements. Answer self-contained questions directly."
+	claudePrefix = claudeSearch + " " + claudeReport + " "
+)
+
+var setupLine = [2]string{"At the start of every task and after compaction, reuse the current folder's full memory brief. If missing, truncated or stale, run ", " memory brief. Use that executable for all memory commands. For another project use memory brief --for project:KEY, path:PATH or task:ID. Follow the decisions and any --more and matching --workload commands. After compaction recheck any other project and workload still needed. Before a project decision, unless self-contained or already answered, run memory query knowledge project=KEY --text TERM and memory query records project=KEY --text TERM separately for the same component or error. Try another term if needed. Check relevant results with memory get ID. Save to the requested target. Omit --binding for project:KEY. Use it only with the here or path target that supplied it. Before ending a turn save in om memory lasting preferences, requested memories and what you found or did. For fixes include the symptom, conditions and solution."}
+
+// Setup recognizes both current lines and older lines on upgrade and removal.
 var lineTexts = [][2]string{
-	{"At the start of every task and after compaction, reuse the current folder's full memory brief. If missing, truncated or stale, run ", " memory brief. Use that executable for all memory commands. For another project use memory brief --for project:KEY, path:PATH or task:ID. Follow the decisions and any --more and matching --workload commands. After compaction recheck any other project and workload still needed. Before a project decision, unless self-contained or already answered, run memory query knowledge project=KEY --text TERM and memory query records project=KEY --text TERM separately for the same component or error. Try another term if needed. Check relevant results with memory get ID. Save to the requested target. Omit --binding for project:KEY. Use it only with the here or path target that supplied it. Before ending a turn save in om memory lasting preferences, requested memories and what you found or did. For fixes include the symptom, conditions and solution."},
+	setupLine,
+	{claudePrefix + setupLine[0], setupLine[1]},
 	{"At the start of every task and after your context is compacted, run ", " memory brief and follow it, unless its output is in your context now. Before a project decision, search the selected project's knowledge and records by component or error unless the answer is already in context. Before you end a turn, keep in om memory what the person decided or prefers beyond this task or asked you to remember, and what your work found or did. For fixes, name the symptom, conditions and what worked."},
 	{"At the start of every task and after your context is compacted, run ", " memory brief and follow it, unless its output is in your context now. Before you end a turn, keep in om memory what the person decided or prefers beyond this task or asked you to remember, and what your work found or did."},
 	{"At the start of every task, and when I ask you to remember something, run ", " memory brief and follow it."},
@@ -262,7 +271,7 @@ func Setup(started, home string, remove, status bool, row func(agent, state, pat
 		pruneSessions(sessionDir(home), true)
 	}
 	self := word(om)
-	line := lineTexts[0][0] + self + lineTexts[0][1]
+	line := setupLine[0] + self + setupLine[1]
 	// Codex's rules name om's path as it is, and the commands; Gemini CLI's name each command
 	// whole, with om as one shell word. Both ask also for om found on PATH.
 	joined := func(prefix string, names []string) string {
@@ -289,6 +298,7 @@ func Setup(started, home string, remove, status bool, row func(agent, state, pat
 	}
 	// On Windows only Claude Code's hooks are known to run, in Git Bash: the others' are only taken out.
 	windows := runtime.GOOS == "windows"
+	var claudePath string
 	antigravityFound := false
 	for _, a := range agents {
 		dir, path, old := a.instructions(home)
@@ -300,6 +310,13 @@ func Setup(started, home string, remove, status bool, row func(agent, state, pat
 		}
 		antigravityFound = antigravityFound || a.antigravity
 		files := []kept{{path: path, text: line}}
+		// OpenCode falls back to Claude Code's file. Other agents can link to it.
+		if a.name == "Claude Code" {
+			claudePath = path
+		}
+		if path == claudePath || claudePath != "" && sameFile(claudePath, path) {
+			files[0].text = claudePrefix + line
+		}
 		if a.own {
 			files[0].kind, files[0].text = ours, line+"\n"
 		}
@@ -621,6 +638,10 @@ func spelled(om string) (string, bool) {
 // unlined; with none, the line is added at the end after an empty line. Every other byte
 // stays, and the text ends in a line break only if it did.
 func lined(text, line string) string {
+	// Leave instructions already written as separate paragraphs in the person's hands.
+	if plain, ok := strings.CutPrefix(line, claudePrefix); ok && strings.Contains(strings.ReplaceAll(text, "\r\n", "\n"), claudeSearch+"\n\n"+claudeReport) {
+		line = plain
+	}
 	if holdsLine(text) {
 		return unlined(text, line)
 	}
