@@ -511,6 +511,19 @@ func TestSkillsScopeWidenLeast(t *testing.T) {
 		g.in(project, func() { out = g.m.ok("", "brief", "--skills") })
 		return out
 	}
+	// A name om memory group refuses never reaches a command, though a file holds it.
+	const bad = "x; touch pwned"
+	for i, project := range []string{"app", "web"} {
+		memPut(t, g.m.store, "coding", "knowledge", fmt.Sprintf("K-20991201T000000.00000%dZ-00000000", i), "topic: \"group\"\nclaim: \"c\"\nbasis: \"user_stated\"\nproject: \""+project+"\"\ngroups: [\""+bad+"\"]\n")
+	}
+	if got := skills("web"); !strings.Contains(got, "skills scope app-release all\n") || strings.Contains(got, bad) {
+		t.Errorf("with a bad group name web is offered\n%s", got)
+	}
+	for i := range 2 {
+		if err := os.Remove(filepath.Join(g.m.store, "coding", "knowledge", fmt.Sprintf("K-20991201T000000.00000%dZ-00000000.md", i))); err != nil {
+			t.Fatal(err)
+		}
+	}
 	path := ".openmachine/skills/personal/app-release/SKILL.md"
 	text := g.read(path)
 	g.write(path, text+"\nAn edit.\n")

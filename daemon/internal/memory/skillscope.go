@@ -62,6 +62,10 @@ func (c *command) wider(g Grown, w, p string) (skill, to string) {
 			now = in[name]
 		}
 		for _, group := range groupsIn(current[foldProject(p)]) {
+			// A file edited by hand or synced may hold any text, and this goes into a command.
+			if !domainName.MatchString(group) {
+				continue
+			}
 			lost := slices.ContainsFunc(now, func(q string) bool { return !covers("group:"+group, q) })
 			if n := len(in[group]); !lost && (size == 0 || n < size) {
 				skill, to, size = s.Name, "group:"+group, n
