@@ -70,12 +70,3 @@ instructions.
 Run the checks in [CONTRIBUTING.md](CONTRIBUTING.md#test-your-change) for what
 you changed, and report PASS, FAIL and NOT RUN separately. Sign off every
 commit (`git commit -s`); the `dco` check fails without it.
-
-## Lessons
-
-- `om memory` and `om skills` find the home in the user database, never in
-  `$HOME`. Try `om memory setup` by hand only where that home is disposable,
-  such as a bubblewrap sandbox with a tmpfs over it: a temporary `HOME` alone
-  changes the person's own agent files.
-- Run `go test ./test/daemon` with `TMPDIR` unset: its temporary-folder tests
-  fail when `TMPDIR` is outside the system's temporary folders.
