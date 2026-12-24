@@ -127,15 +127,16 @@ type agent struct {
 	name        string
 	variable    string // moves its folder when set: to its value, then under
 	under       string
-	folder      string // its folder in the home, otherwise
-	file        string // the file the line goes in
-	own         bool   // that file, and its hooks file, are om's own, not the person's
-	override    string // the file it reads in place of file, while that holds text
-	instead     string // the file in the home it reads while it has no file
-	allow       string // the file that says which om memory commands run unasked
-	text        string // all that file holds, when it is om's own; else om adds its values to it
-	hooks       string // the file that has its program run om memory hook: Claude Code's is allow
-	antigravity bool   // uses the shared Antigravity SessionStart hook
+	folder      string   // its folder in the home, otherwise
+	file        string   // the file the line goes in
+	own         bool     // that file, and its hooks file, are om's own, not the person's
+	override    string   // the file it reads in place of file, while that holds text
+	instead     string   // the file in the home it reads while it has no file
+	reads       []string // the files in its folder of which it reads only the first there, even a blank one; file is made when none is
+	allow       string   // the file that says which om memory commands run unasked
+	text        string   // all that file holds, when it is om's own; else om adds its values to it
+	hooks       string   // the file that has its program run om memory hook: Claude Code's is allow
+	antigravity bool     // uses the shared Antigravity SessionStart hook
 }
 
 var agents = []agent{
@@ -157,6 +158,7 @@ var agents = []agent{
 	{name: "Zed", folder: ".config/zed", file: "AGENTS.md"},
 	{name: "Kiro", folder: ".kiro", file: "steering/om-memory.md", own: true, hooks: "hooks/om-memory.json"},
 	{name: "Auggie", folder: ".augment", file: "rules/om-memory.md", own: true},
+	{name: "Pi", variable: "PI_CODING_AGENT_DIR", folder: ".pi/agent", file: "AGENTS.md", reads: []string{"AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"}},
 }
 
 // A kept file is one that turns memory on for an agent.
@@ -178,19 +180,36 @@ const (
 
 // instructions chooses the file the agent reads before any write can move the
 // line. An absent agent has no dir. Setup also removes the line from old.
-func (a agent) instructions(home string) (dir, path, old string) {
+func (a agent) instructions(home string) (dir, path string, old []string) {
 	dir = filepath.Join(home, a.folder)
 	if moved := os.Getenv(a.variable); moved != "" {
+		// Pi expands a leading ~ itself.
+		if rest, ok := strings.CutPrefix(moved, "~"); ok && a.name == "Pi" && (rest == "" || os.IsPathSeparator(rest[0])) {
+			moved = filepath.Join(home, rest)
+		}
 		dir = filepath.Join(moved, a.under)
 	}
 	path = filepath.Join(dir, a.file)
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-		return "", path, ""
+		return "", path, nil
 	}
 	if a.override != "" {
-		old = filepath.Join(dir, a.override)
-		if !blank(old) {
-			path, old = old, path
+		override := filepath.Join(dir, a.override)
+		if !blank(override) {
+			path, override = override, path
+		}
+		old = []string{override}
+	} else if a.reads != nil {
+		found := false
+		for _, name := range a.reads {
+			file := filepath.Join(dir, name)
+			if info, err := os.Stat(file); err != nil || !info.Mode().IsRegular() {
+				continue
+			} else if found {
+				old = append(old, file)
+			} else {
+				path, found = file, true
+			}
 		}
 	} else if a.instead != "" && !there(path) {
 		if instead := filepath.Join(home, a.instead); there(instead) {
@@ -284,8 +303,8 @@ func Setup(started, home string, remove, status bool, row func(agent, state, pat
 		if a.own {
 			files[0].kind, files[0].text = ours, line+"\n"
 		}
-		if old != "" {
-			files = append(files, kept{path: old, old: true})
+		for _, path := range old {
+			files = append(files, kept{path: path, old: true})
 		}
 		if a.text != "" {
 			files = append(files, kept{path: filepath.Join(dir, a.allow), kind: ours, text: texts.Replace(a.text)})

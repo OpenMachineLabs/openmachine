@@ -213,6 +213,8 @@ var tools = []struct {
 	{"cursor", "cursor-agent", []string{"CURSOR_AGENT"}},
 	{"goose", "goose", []string{"GOOSE_TERMINAL"}},
 	{"github-copilot", "copilot", []string{"COPILOT_CLI", "COPILOT_AGENT_SESSION_ID", "COPILOT_AGENT"}},
+	{"pi", "pi", []string{"PI_CODING_AGENT"}},
+	{"pi", "pi-rpc", nil},
 	{"zed", "", []string{"ZED_TERM"}},
 }
 
@@ -225,10 +227,7 @@ var toolSlug = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 func Tool(pid int, getenv func(string) string, process func(pid int) (parent int, name string, args []string)) string {
 	for i := 0; i < 16 && pid > 1; i++ {
 		parent, name, args := process(pid)
-		names := []string{name}
-		for _, arg := range args[:min(2, len(args))] {
-			names = append(names, filepath.Base(arg))
-		}
+		names := programs(name, args)
 		for _, t := range tools {
 			if t.program != "" && slices.Contains(names, t.program) {
 				return t.name

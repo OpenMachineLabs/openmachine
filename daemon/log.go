@@ -50,8 +50,23 @@ var (
 		{"Amp", "amp"},
 		{"Factory Droid", "droid"},
 		{"GitHub Copilot", "copilot"},
+		{"Pi", "pi", "pi-rpc"},
 	}
 )
+
+// programs are the names of the program a process may run: the process's own, and the last
+// path segment of its first and second arguments, as an interpreter's second is its script.
+// pi, the usual account on a Raspberry Pi, names no program as the second, as in su pi:
+// Pi names its own process, except on Windows, where npm's Pi shows as node.
+func programs(name string, args []string) []string {
+	names := []string{name}
+	for i, arg := range args[:min(2, len(args))] {
+		if base := filepath.Base(arg); i == 0 || base != "pi" {
+			names = append(names, base)
+		}
+	}
+	return names
+}
 
 // App names the app that ran the ssh whose process is pid: the nearest of up
 // to 8 processes, from ssh's parent upward, whose name, or the last path
@@ -61,10 +76,7 @@ func App(pid int, process func(pid int) (parent int, name string, args []string)
 	pid, _, _ = process(pid)
 	for i := 0; i < 8 && pid > 0; i++ {
 		parent, name, args := process(pid)
-		names := []string{name}
-		for _, arg := range args[:min(2, len(args))] {
-			names = append(names, filepath.Base(arg))
-		}
+		names := programs(name, args)
 		for _, app := range apps {
 			for _, match := range app[1:] {
 				prefix, any := strings.CutSuffix(match, "*")

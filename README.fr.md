@@ -27,7 +27,7 @@ Pour les esprits les plus créatifs du monde.
   <img src="assets/readme-hero.webp" width="1000" alt="Claude Code affine vision-v5 sur gpu-01 et gpu-02 en partant de ce que contient om memory ; ce qu'il apprend apparaît dans om memory view." />
 </p>
 
-<p align="center">Fonctionne avec Claude Code, Codex, Gemini CLI, GitHub Copilot, OpenCode et <a href="https://openmachine.app/docs/features/memory#the-agents">9 autres</a>.</p>
+<p align="center">Fonctionne avec Claude Code, Codex, Gemini CLI, GitHub Copilot, OpenCode et <a href="https://openmachine.app/docs/features/memory#the-agents">10 autres</a>.</p>
 
 ## Comment ça marche
 
