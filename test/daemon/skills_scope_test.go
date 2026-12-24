@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -384,14 +385,30 @@ func TestSkillsScopeKept(t *testing.T) {
 		t.Errorf("recover of a copy that lost its scope printed\n%s", got)
 	}
 
-	// A team's skill says its change of scope as one from this memory does.
+	// A linked skill with a scope is a copy from a team: recover keeps it for every project.
+	g = scoped()
+	g.write(".openmachine/skills.lock", strings.Replace(g.read(".openmachine/skills.lock"), `"promoted"`, `"team"`, 1))
+	g.ok("", "sync")
+	if !g.linked("app-release") {
+		t.Fatal("the team's copy is not linked")
+	}
+	g.write(".openmachine/skills.lock", "{")
+	g.terminal = true
+	if got := g.ok("y\n", "recover"); strings.Contains(got, "for agents working in") {
+		t.Errorf("recover of a team's copy printed\n%s", got)
+	}
+	g.ok("", "sync")
+	if !g.linked("app-release") {
+		t.Error("recover took the team's copy from agents")
+	}
+
+	// A copy from a team has no scope here, whatever its versions say: a rollback changes none.
 	g = scoped()
 	g.ok("", "scope", "app-release", "all", "--yes")
 	g.write(".openmachine/skills.lock", strings.Replace(g.read(".openmachine/skills.lock"), `"promoted"`, `"team"`, 1))
-	if got := g.ok("", "rollback", "app-release"); !strings.Contains(got, "  its scope changes: from every agent on this computer to agents working in project app\n") {
+	if got := g.ok("", "rollback", "app-release"); strings.Contains(got, "its scope changes") {
 		t.Errorf("rollback of a team's skill printed\n%s", got)
 	}
-
 	// Nothing is for every project because the folder has none.
 	g, _ = scopeHome(t)
 	g.three("release", 5)
@@ -452,5 +469,41 @@ func TestSkillsScopeSync(t *testing.T) {
 	}
 	if got := b.ok("", "list"); !strings.HasPrefix(got, "app-release  active; for agents working in project app") {
 		t.Errorf("on B list printed %q", got)
+	}
+}
+
+// A skill a team or a member shares is for every project of who gets it: the scope in it names
+// a project or group of the person who made it.
+func TestSkillsScopeShared(t *testing.T) {
+	t.Parallel()
+	n := skNetwork(t)
+	for _, each := range []struct{ name, scope, source string }{
+		{"team-project", "project:app", "team"},
+		{"team-group", "group:mobile", "team"},
+		{"shared-project", "project:app", "shared"},
+	} {
+		text := strings.Replace(growMD(each.name), "testers.\n---\n", "testers.\nmetadata:\n  openmachine-scope: \""+each.scope+"\"\n---\n", 1)
+		n.cloud.put(each.name, skTar(t, false, skEntry{name: each.name + "/SKILL.md", text: text}))
+		n.cloud.set(func() {
+			s := n.cloud.skills["personal/"+each.name]
+			s.copy, s.source = true, json.RawMessage(`{"type":"`+each.source+`"}`)
+		})
+	}
+	b := n.add("dev_2")
+	for _, name := range []string{"team-project", "team-group", "shared-project"} {
+		n.cloud.target(name, "dev_2")
+		n.settle()
+		if !strings.Contains(b.read(".openmachine/skills/personal/"+name+"/SKILL.md"), "openmachine-scope") {
+			t.Fatalf("the copy of %s has no scope to ignore", name)
+		}
+		if !(&grow{sk: b.sk}).linked(name) {
+			t.Errorf("%s is not linked:\n%s", name, b.tree())
+		}
+		if got := b.ok("", "show", name); strings.Contains(got, "\nscope: ") {
+			t.Errorf("show printed\n%s", got)
+		}
+	}
+	if got := b.ok("", "list"); strings.Contains(got, "for agents working in") {
+		t.Errorf("list printed\n%s", got)
 	}
 }

@@ -8,15 +8,11 @@ import (
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
 )
 
-// fromMemory are the sources whose skills have a scope: this machine's memory, and an
-// account, whose skills may be from a memory.
-var fromMemory = []string{"promoted", "team", "shared"}
-
 // scope is where agents learn of the skill name, as the version in use says: "" for every
-// project. Only a skill from memory, or a team's, which may be one, has another. One whose
-// SKILL.md cannot be read is linked nowhere.
+// project. Only a skill from this person's memory has another: one from a team names a project
+// or group of whoever made it. One whose SKILL.md cannot be read is linked nowhere.
 func (s *store) scope(name string, e *entry) string {
-	if e == nil || e.Digest == nil || !slices.Contains(fromMemory, e.Source.Type) {
+	if e == nil || e.Digest == nil || e.Source.Type != "promoted" {
 		return ""
 	}
 	for _, dir := range []string{s.kept(name, *e.Digest), s.work(name)} {
@@ -52,7 +48,7 @@ func (c *command) scopeChange(name string, v *version) {
 		return
 	}
 	e := l.Skills[key(name)]
-	if e == nil || e.Digest == nil || !slices.Contains(fromMemory, e.Source.Type) {
+	if e == nil || e.Digest == nil || e.Source.Type != "promoted" {
 		return
 	}
 	if was, now := c.scope(name, e), v.metadata[scopeKey]; was != now {
