@@ -27,7 +27,7 @@
   <img src="assets/readme-hero.webp" width="1000" alt="Claude Code が om memory にある内容から始めて、gpu-01 と gpu-02 で vision-v5 をファインチューニングする。学んだことは om memory view に表示される。" />
 </p>
 
-<p align="center">Claude Code、Codex、Gemini CLI、GitHub Copilot、OpenCode と<a href="https://openmachine.app/docs/features/memory#the-agents">ほか 9 種</a>に対応。</p>
+<p align="center">Claude Code、Codex、Gemini CLI、GitHub Copilot、OpenCode と<a href="https://openmachine.app/docs/features/memory#the-agents">ほか 10 種</a>に対応。</p>
 
 ## 仕組み
 

@@ -27,7 +27,7 @@ Für die kreativsten Menschen der Welt.
   <img src="assets/readme-hero.webp" width="1000" alt="Claude Code feintunt vision-v5 auf gpu-01 und gpu-02 und beginnt mit dem, was om memory enthält; was es lernt, erscheint in om memory view." />
 </p>
 
-<p align="center">Funktioniert mit Claude Code, Codex, Gemini CLI, GitHub Copilot, OpenCode und <a href="https://openmachine.app/docs/features/memory#the-agents">9 weiteren</a>.</p>
+<p align="center">Funktioniert mit Claude Code, Codex, Gemini CLI, GitHub Copilot, OpenCode und <a href="https://openmachine.app/docs/features/memory#the-agents">10 weiteren</a>.</p>
 
 ## So funktioniert es
 

@@ -532,6 +532,7 @@ than one, the others come out as with `--remove`. On Linux, run
 | Zed | `~/.config/zed` | `AGENTS.md` | | |
 | Kiro | `~/.kiro` | `om`'s own `steering/om-memory.md` | | |
 | Auggie | `~/.augment` | `om`'s own `rules/om-memory.md` | | |
+| [Pi](https://pi.dev) | `$PI_CODING_AGENT_DIR`, else `~/.pi/agent` | the first there of `AGENTS.override.md`, `AGENTS.md`, `AGENTS.MD`, `CLAUDE.md` and `CLAUDE.MD`, the one Pi reads, else `AGENTS.md` | | |
 
 - Runs without asking: `brief`, `guide`, `get`, `query`, `record`, `propose`,
   `mark`, `groups` and `group`, by `om`'s full path. Asks first: `forget`,

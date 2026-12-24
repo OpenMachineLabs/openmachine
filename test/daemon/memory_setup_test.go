@@ -19,7 +19,7 @@ import (
 // runs the tests has set, into a folder of theirs: they are unset for this whole test
 // binary before any test runs, and only TestMemorySetupMoved sets them, to folders in its
 // own home, while no other test runs.
-var memMoved = []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_CLI_HOME", "COPILOT_HOME", "QWEN_HOME"}
+var memMoved = []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_CLI_HOME", "COPILOT_HOME", "PI_CODING_AGENT_DIR", "QWEN_HOME"}
 
 func init() {
 	for _, name := range memMoved {
@@ -35,6 +35,7 @@ var memAgents = [][3]string{
 	{"GitHub Copilot", ".copilot", ".copilot/copilot-instructions.md"}, {"OpenCode", ".config/opencode", ".config/opencode/AGENTS.md"}, {"Qwen Code", ".qwen", ".qwen/QWEN.md"},
 	{"Goose", ".config/goose", ".config/goose/.goosehints"}, {"Factory Droid", ".factory", ".factory/AGENTS.md"}, {"Amp", ".config/amp", ".config/amp/AGENTS.md"},
 	{"Crush", ".config/crush", ".config/crush/CRUSH.md"}, {"Zed", ".config/zed", ".config/zed/AGENTS.md"}, {"Kiro", ".kiro", ".kiro/steering/om-memory.md"}, {"Auggie", ".augment", ".augment/rules/om-memory.md"},
+	{"Pi", ".pi/agent", ".pi/agent/AGENTS.md"},
 }
 
 // The line setup writes for an om started as memOM, earlier lines, and what
@@ -234,7 +235,7 @@ func (m *mem) get(name string) string {
 func (m *mem) setup(args ...string) (int, map[string]string, string) {
 	m.t.Helper()
 	for _, name := range memMoved {
-		if dir := os.Getenv(name); dir != "" && !strings.HasPrefix(dir, m.home) {
+		if dir := os.Getenv(name); dir != "" && !strings.HasPrefix(dir, m.home) && !strings.HasPrefix(dir, "~/") {
 			m.t.Fatalf("%s is %s, outside this test's home", name, dir)
 		}
 	}
@@ -359,6 +360,7 @@ func TestMemorySetup(t *testing.T) {
 		{".config/amp/AGENTS.md", "x\n\n", "\n" + memLine + "\n"},
 		{".config/crush/CRUSH.md", "\xff\xfe not text\x00\n", "\n" + memLine + "\n"},
 		{".config/zed/AGENTS.md", "  ", "\n\n" + memLine},
+		{".pi/agent/AGENTS.md", "mine\n", "\n" + memLine + "\n"},
 	}
 	for _, file := range theirs {
 		m.put(file[0], file[1])
@@ -626,6 +628,36 @@ func TestMemorySetupAgents(t *testing.T) {
 		m.all("off", map[string]string{"OpenCode": ".claude/CLAUDE.md"}, "--remove")
 		if m.get(".config/opencode/AGENTS.md") != "(no file)" {
 			t.Errorf("--remove made OpenCode's file")
+		}
+	}
+
+	// Pi reads only the first of its files that is there, even a blank one, so the line goes there,
+	// never in a new file that would hide the person's.
+	m = memSetup(t, "Pi")
+	os.Mkdir(filepath.Join(m.home, ".pi/agent/AGENTS.override.md"), 0o755) // a folder is no file
+	m.put(".pi/agent/CLAUDE.md", "Mine.\n")
+	m.all("on", map[string]string{"Pi": ".pi/agent/CLAUDE.md"})
+	if m.get(".pi/agent/CLAUDE.md") != "Mine.\n\n"+memLine+"\n" || m.get(".pi/agent/AGENTS.md") != "(no file)" {
+		t.Errorf("Pi with CLAUDE.md alone: %q, %q", m.get(".pi/agent/CLAUDE.md"), m.get(".pi/agent/AGENTS.md"))
+	}
+	m.all("off", map[string]string{"Pi": ".pi/agent/CLAUDE.md"}, "--remove")
+	m.all("on", map[string]string{"Pi": ".pi/agent/CLAUDE.md"})
+	os.Remove(filepath.Join(m.home, ".pi/agent/AGENTS.override.md"))
+	for _, name := range []string{"AGENTS.md", "AGENTS.override.md"} {
+		m.put(".pi/agent/"+name, "")
+		if _, stands, _ := m.unchanged("--status"); stands["Pi"] != "off .pi/agent/"+name {
+			t.Errorf("with a blank %s, Pi is %q", name, stands["Pi"])
+		}
+		m.all("on", map[string]string{"Pi": ".pi/agent/" + name})
+		if m.get(".pi/agent/"+name) != memLine+"\n" {
+			t.Errorf("Pi's blank %s holds %q", name, m.get(".pi/agent/"+name))
+		}
+	}
+	// --remove also takes the line out of the files Pi no longer reads.
+	m.all("off", map[string]string{"Pi": ".pi/agent/AGENTS.override.md"}, "--remove")
+	for name, want := range map[string]string{"AGENTS.override.md": "", "AGENTS.md": "", "CLAUDE.md": "Mine.\n"} {
+		if got := m.get(".pi/agent/" + name); got != want {
+			t.Errorf("after --remove, Pi's %s holds %q, want %q", name, got, want)
 		}
 	}
 
@@ -1228,18 +1260,21 @@ func TestMemorySetupName(t *testing.T) {
 // A variable that an agent's folder follows moves its files, and om started by a bare name
 // is named by where PATH has it. This test alone sets them, so it is not parallel.
 func TestMemorySetupMoved(t *testing.T) {
-	m := memSetup(t, "Claude Code", "Codex", "Gemini CLI", "GitHub Copilot", "Qwen Code")
+	m := memSetup(t, "Claude Code", "Codex", "Gemini CLI", "GitHub Copilot", "Pi", "Qwen Code")
 	bin := filepath.Join(m.home, "bin")
 	self, om := memOnPath(t, bin)
 	t.Setenv("PATH", bin)
 	m.self = self
 	moved := map[string]string{}
 	for i, name := range memMoved {
-		agent := memAgents[[]int{0, 1, 2, 6, 8}[i]]
+		agent := memAgents[[]int{0, 1, 2, 6, 16, 8}[i]]
 		dir := filepath.Join(m.home, "moved", agent[1])
 		t.Setenv(name, dir)
 		if name == "GEMINI_CLI_HOME" {
 			dir = filepath.Join(dir, ".gemini")
+		}
+		if name == "PI_CODING_AGENT_DIR" { // Pi expands ~ itself
+			t.Setenv(name, "~/moved/"+agent[1])
 		}
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
