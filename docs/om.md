@@ -549,6 +549,11 @@ than one, the others come out as with `--remove`. On Linux, run
   `view` unasked. `group` runs unasked, so only the guide's text has an agent
   group projects on the person's word alone.
 
+- In Claude Code, the line also asks the agent to search project decisions
+  and past work when starting a substantive task or changing topics, even
+  with the brief loaded. It asks Claude to check the original notes before
+  planning or editing, mention history only when it changes the approach,
+  and answer self-contained questions directly.
 - The line names `om` by the full path it was started by, or the one `PATH`
   gives a bare name, as one shell word. `setup` refuses a name it cannot make
   a full path of.
