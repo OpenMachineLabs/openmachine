@@ -62,6 +62,10 @@ func (c *command) recover() error {
 			continue
 		}
 		each := candidate{v: v, links: links[name]}
+		if each.scoped() && len(each.links) > 0 {
+			// One from this memory with a scope has no links: this is a copy of a team's.
+			v.source = source{Type: "dir", Path: c.work(name)}
+		}
 		found = append(found, each)
 		c.describe(v, v.source.from(), nil)
 		if v.source.Type == "promoted" {

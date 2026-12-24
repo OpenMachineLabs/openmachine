@@ -866,7 +866,8 @@ sign-in or rebuilding the lock.
   links it as any other skill. `openmachine-scope` in its `SKILL.md` holds the
   scope, so a change is a new version and syncs as one. A new version from
   memory keeps it, and `update` and `rollback` say when it changes. A skill
-  without the key, as every one approved before scopes, is for every project. An
+  without the key, as every one approved before scopes, is for every project, and
+  so is a copy a team or its member shares: its key names the maker's project. An
   `om` from before scopes ignores the key and links the skill everywhere: update
   `om` on each machine.
 - **Widening:** where a new skill is a candidate and a skill from memory already
