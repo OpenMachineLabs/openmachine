@@ -830,6 +830,49 @@ func TestSkillsDraftChecks(t *testing.T) {
 	}
 }
 
+// A team's skill that covers a workload is named with no --update, which om refuses for it; a
+// skill from memory that covers the workload too is the one to update.
+func TestSkillsDraftCoveredByTeam(t *testing.T) {
+	t.Parallel()
+	g := growHome(t)
+	const w = "release"
+	g.three(w, 6)
+	approve := func(name string) {
+		t.Helper()
+		out := g.draft(growMD(name), "--workload", w)
+		g.ok("", "approve", name, "--version", growVersion(t, out), "--author", "bella")
+	}
+	approve("app-release")
+	g.sk.entry("app-release", func(e map[string]any) { e["source"] = map[string]any{"type": "team"} })
+	file := g.write("work/skill.md", growMD("my-release"))
+	covered := "the skill app-release covers release: use it as it is; only a skill from memory takes a new version from a draft"
+	g.refused(covered, "draft", "--file", file, "--workload", w)
+	g.refused(covered, "draft", "--file", file, "--workload", w, "--asked")
+
+	// my-release was approved before the team's skill arrived.
+	skills := func(change func(map[string]json.RawMessage)) {
+		t.Helper()
+		g.edit(func(top map[string]json.RawMessage) {
+			var held map[string]json.RawMessage
+			if err := json.Unmarshal(top["skills"], &held); err != nil {
+				t.Fatal(err)
+			}
+			change(held)
+			top["skills"], _ = json.Marshal(held)
+		})
+	}
+	var team json.RawMessage
+	skills(func(held map[string]json.RawMessage) {
+		team = held["personal/app-release"]
+		delete(held, "personal/app-release")
+	})
+	approve("my-release")
+	skills(func(held map[string]json.RawMessage) { held["personal/app-release"] = team })
+	g.refused("no candidate yet: the skill my-release covers release: draft its new version with --update my-release", "draft", "--file", file, "--workload", w)
+	g.refused("the skill my-release covers release: use --update my-release --asked", "draft", "--file", file, "--workload", w, "--asked")
+	g.draft(growMD("my-release", "- The build is not listed -> it is still processing -> wait."), "--update", "my-release", "--asked")
+}
+
 // What om cannot read leaves no candidate, and a draft it cannot read is never installed.
 func TestSkillsGrowUnreadable(t *testing.T) {
 	t.Parallel()
