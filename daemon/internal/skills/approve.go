@@ -33,8 +33,8 @@ type proposal struct {
 }
 
 // version reads the version of name kept under digest, nil when it is not kept whole.
-func (c *command) version(name, digest string) *version {
-	files, ok := load(c.kept(name, digest), digest)
+func (s *store) version(name, digest string) *version {
+	files, ok := load(s.kept(name, digest), digest)
 	if !ok {
 		return nil
 	}
@@ -48,13 +48,13 @@ func (c *command) version(name, digest string) *version {
 // altered reports whether the working copy of name may hold other than version digest:
 // edited here, or, with that version's kept files gone or damaged, other than its ID. A
 // copy that is not there is made again from the version, and is no edit of it.
-func (c *command) altered(name, digest string) bool {
-	if _, err := os.Lstat(c.work(name)); errors.Is(err, fs.ErrNotExist) {
+func (s *store) altered(name, digest string) bool {
+	if _, err := os.Lstat(s.work(name)); errors.Is(err, fs.ErrNotExist) {
 		return false
-	} else if base := c.version(name, digest); base != nil {
-		return edited(c.work(name), base.files)
+	} else if base := s.version(name, digest); base != nil {
+		return edited(s.work(name), base.files)
 	}
-	files, err := readTree(c.work(name))
+	files, err := readTree(s.work(name))
 	if err != nil {
 		return true
 	}

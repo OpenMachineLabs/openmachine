@@ -423,6 +423,119 @@ func TestSkillsScopeKept(t *testing.T) {
 	}
 }
 
+// A workload that comes back in another project brings the offer to widen the skill there is,
+// no further than it must, beside the one to learn its own; only a yes widens it.
+func TestSkillsScopeWiden(t *testing.T) {
+	t.Parallel()
+	for _, group := range []bool{false, true} {
+		g, _ := scopeHome(t)
+		g.three("release", 5)
+		g.draft(growMD("app-release"), "--workload", "release")
+		g.approve("app-release")
+		to := "all"
+		if group {
+			g.m.ok("", "group", "mobile", "app", "web", "--author", "bella", "--reason", "one team")
+			to = "group:mobile"
+		}
+		offer := "The skill app-release does release elsewhere: read /x/bin/om skills show app-release first. Only if it fits here as it is, ask them to widen it instead: /x/bin/om skills scope app-release " + to + "\n"
+		skills := func(project string) (out string) {
+			g.in(project, func() { out = g.m.ok("", "brief", "--skills") })
+			return out
+		}
+		g.in("web", func() {
+			g.note(growAt(7, 9), "release", "failed")
+			g.note(growAt(7, 15), "release", "corrected")
+		})
+		if got := g.start("web") + skills("web"); strings.Contains(got, "app-release") {
+			t.Errorf("two records already brought app's skill to web:\n%s", got)
+		}
+		g.in("web", func() {
+			g.note(growAt(8, 10), "release", "verified")
+			if got := g.m.ok(memDoc(memNote, `workload: "release"`), "record", "--for", "project:web"); !strings.HasSuffix(got, offer) {
+				t.Errorf("record printed\n%s", got)
+			}
+		})
+		// The brief an agent starts with is as it is without app's skill.
+		if got := g.start("web"); !strings.Contains(got, "For release (new skill), run ") || strings.Contains(got, "app-release") {
+			t.Errorf("web's brief is\n%s", got)
+		}
+		if got := skills("web"); !strings.Contains(got, offer) {
+			t.Errorf("web's skills are\n%s\nwant\n%s", got, offer)
+		}
+		if got := g.start("app") + skills("app"); strings.Contains(got, "widen") {
+			t.Errorf("app's brief is\n%s", got)
+		}
+		// The offer widens nothing; a no ends it in web alone, until 3 more records.
+		if g.linked("app-release") || strings.Contains(g.start("web"), "Skills for this project") {
+			t.Error("the offer widened the skill")
+		}
+		if group {
+			g.ok("", "scope", "app-release", to, "--yes")
+			if got := g.start("web"); !strings.Contains(got, "Skills for this project: app-release.") || strings.Contains(got, "(new skill)") {
+				t.Errorf("after the yes web's brief is\n%s", got)
+			}
+			continue
+		}
+		// One nobody may use is not offered.
+		g.ok("", "disable", "app-release")
+		if got := skills("web"); strings.Contains(got, "app-release") || !strings.Contains(got, "A skill for release is worth drafting") {
+			t.Errorf("with app's skill disabled web's are\n%s", got)
+		}
+		g.ok("", "enable", "app-release")
+		g.in("web", func() { g.ok("", "reject", "--workload", "release", "--author", "bella") })
+		if got := g.start("web") + skills("web"); strings.Contains(got, "app-release") {
+			t.Errorf("after the no web's brief is\n%s", got)
+		}
+	}
+}
+
+// The offer reaches no further than it must, asks nothing again after the yes, and names no
+// skill the command would refuse.
+func TestSkillsScopeWidenLeast(t *testing.T) {
+	t.Parallel()
+	g, _ := scopeHome(t)
+	api := filepath.Join(g.home, "api")
+	g.m.repo(api, "https://github.com/alice/api.git")
+	g.in("api", func() { g.note(growAt(1, 8), "setup", "verified") })
+	g.m.ok("", "project", "link", "api", api)
+	g.three("release", 1)
+	g.now = growAt(4, 12)
+	g.draft(growMD("app-release"), "--workload", "release")
+	g.approve("app-release")
+	g.in("web", func() { g.three("release", 5) })
+	g.now = growAt(8, 12)
+	for _, group := range [][]string{{"company", "app", "web", "api"}, {"mobile", "app", "web"}} {
+		g.m.ok("", append(append([]string{"group"}, group...), "--also", "--author", "bella", "--reason", "one team")...)
+	}
+	skills := func(project string) (out string) {
+		g.in(project, func() { out = g.m.ok("", "brief", "--skills") })
+		return out
+	}
+	path := ".openmachine/skills/personal/app-release/SKILL.md"
+	text := g.read(path)
+	g.write(path, text+"\nAn edit.\n")
+	if got := skills("web"); strings.Contains(got, "skills scope app-release") {
+		t.Errorf("an edited skill is offered:\n%s", got)
+	}
+	g.write(path, text)
+	if got := skills("web"); !strings.Contains(got, "skills scope app-release group:mobile\n") {
+		t.Errorf("web is not offered the smallest group:\n%s", got)
+	}
+	g.ok("", "scope", "app-release", "group:mobile", "--yes")
+	if got := g.start("web") + skills("web"); strings.Contains(got, "update") {
+		t.Errorf("the records behind the offer ask again after the yes:\n%s", got)
+	}
+	g.in("api", func() { g.three("release", 9) })
+	g.now = growAt(12, 12)
+	if got := skills("api"); !strings.Contains(got, "skills scope app-release group:company\n") {
+		t.Errorf("api is not offered the group that holds all three:\n%s", got)
+	}
+	g.in("web", func() { g.three("release", 9) })
+	if got := skills("web"); !strings.Contains(got, "The skill app-release has 3 more records of release") {
+		t.Errorf("records since the yes propose no update:\n%s", got)
+	}
+}
+
 // The scope is part of the version, so a skill that syncs has it on every machine.
 func TestSkillsScopeSync(t *testing.T) {
 	t.Parallel()

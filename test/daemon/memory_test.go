@@ -1299,6 +1299,8 @@ it, and write it there only after the person's yes. Only how to do a kind of
 task, and its traps, becomes a skill.
 
 STEPS
+For a new skill brief names, first run om memory brief --skills --for
+project:KEY: it may name one from another project to widen instead (below).
 1 Read the project's records: om memory query records workload=W project=KEY,
   om memory get ID. Leave out project= only for a skill they want beyond it.
   Write the skill yourself, settling what the records settle.
@@ -1344,6 +1346,16 @@ each, your recommendation first with "(Recommended)". Without one: one
 question a message, numbered options, your recommendation first, then "or
 say it your own way". If your rules forbid options written as text, ask one
 plain question that names your recommendation.
+
+A SKILL FROM ANOTHER PROJECT
+When brief --skills or om names one to widen, read it before you draft. The
+same name may be another way to work: if a step or a value differs here, do
+not offer it; draft this project's own. If it fits as it is, ask once: widen it
+(Recommended); a skill of this project's own; no skill. Say who would get it.
+  widen:    om skills scope SKILL SCOPE   as named; it prints what their yes runs
+  own:      STEPS
+  no:       om skills reject --workload W --scope project:KEY --author PERSON
+Never widen it without their yes.
 
 A FIX
 For a fix brief or om names, use draft --update and show only the change. It

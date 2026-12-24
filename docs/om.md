@@ -869,6 +869,12 @@ sign-in or rebuilding the lock.
   without the key, as every one approved before scopes, is for every project. An
   `om` from before scopes ignores the key and links the skill everywhere: update
   `om` on each machine.
+- **Widening:** where a new skill is a candidate and a skill from memory already
+  does that workload in another project, `om memory brief --skills` and
+  `om memory record` also offer to widen that one: to the smallest group that
+  holds both projects, else to every project. The agent reads it first and asks
+  only if it fits as it is. `om` widens nothing without a yes, after which the
+  records from before it propose no update. `reject --workload` turns down both.
 - **A draft** is one `SKILL.md` in `~/.openmachine/drafts/<name>/`, beside
   `draft.json`, which says what it is for; it is in no agent's folder and not
   in `skills.lock`. One waits at a time. A project brief names it until it is

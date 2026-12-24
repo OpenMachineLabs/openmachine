@@ -45,6 +45,43 @@ func (s *store) scopes() func(scope, project string) bool {
 	}
 }
 
+// wider is a skill from memory in use for the workload w outside project p, and the narrowest
+// scope that would bring it there and keep it where it is: the smallest group that holds p and
+// all it is for now, else every project. "" for none.
+func (c *command) wider(g Grown, w, p string) (skill, to string) {
+	in, current := c.grouped()
+	covers := c.scopes()
+	size := 0
+	for _, s := range g.Skills {
+		kind, name, _ := strings.Cut(s.Scope, ":")
+		if !s.Promoted || !s.Active || s.Edited || kind != "project" && kind != "group" || !slices.Contains(s.Workloads, w) {
+			continue
+		}
+		now := []string{name}
+		if kind == "group" {
+			now = in[name]
+		}
+		for _, group := range groupsIn(current[foldProject(p)]) {
+			lost := slices.ContainsFunc(now, func(q string) bool { return !covers("group:"+group, q) })
+			if n := len(in[group]); !lost && (size == 0 || n < size) {
+				skill, to, size = s.Name, "group:"+group, n
+			}
+		}
+		if skill == "" {
+			skill, to = s.Name, "all"
+		}
+	}
+	return skill, to
+}
+
+// widen is the line that offers a skill from elsewhere beside a new one, "" for none.
+func (n Candidate) widen(self string) string {
+	if n.Wider == "" {
+		return ""
+	}
+	return fmt.Sprintf("The skill %s does %s elsewhere: read %s skills show %s first. Only if it fits here as it is, ask them to widen it instead: %s skills scope %s %s\n", n.Wider, n.Workload, self, n.Wider, self, n.Wider, n.To)
+}
+
 // Includes reports whether a skill of the scope wide is already for all that scope is.
 func (r *Records) Includes(wide, scope string) bool {
 	p, one := strings.CutPrefix(scope, "project:")

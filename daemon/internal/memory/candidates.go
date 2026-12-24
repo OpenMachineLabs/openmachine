@@ -37,13 +37,15 @@ type Grown struct {
 }
 
 // A Skill is an installed skill: the workloads and the records and conclusions its metadata
-// names, when the version in use was approved, whether it was grown from memory, the scope
+// names, when the version in use was approved and when it was put in use, as with a new scope,
+// whether it was grown from memory, the scope
 // it is for, and whether agents may use it now.
 type Skill struct {
 	Name, Description  string
 	Workloads, Sources []string
-	Approved           time.Time
+	Approved, Used     time.Time
 	Promoted, Active   bool
+	Edited             bool // its copy here is not the version in use
 	Scope              string
 }
 
@@ -68,6 +70,7 @@ type Candidate struct {
 	Kind            string
 	Workload, Skill string
 	Project         string // of a new skill
+	Wider, To       string // a skill for Workload elsewhere, and the scope that would bring it to Project
 	Count           int
 	Since           time.Time
 	Verified, Wrong int
@@ -232,7 +235,9 @@ func (c *command) candidates(g Grown) []Candidate {
 			continue
 		}
 		since := func(w string) []tally {
-			return of(func(r tally) bool { return r.workload == w && r.at.After(s.Approved) && covers(s.Scope, r.project()) })
+			return of(func(r tally) bool {
+				return r.workload == w && r.at.After(s.Approved) && r.at.After(s.Used) && covers(s.Scope, r.project())
+			})
 		}
 		more := slices.IndexFunc(s.Workloads, func(w string) bool {
 			records := since(w)
@@ -260,6 +265,7 @@ func (c *command) candidates(g Grown) []Candidate {
 		if last := rejected(w, p, ""); enough(records) && (last.IsZero() || len(after(records, last)) >= NewRecords) {
 			n := made(New, w, "", records, records[0].at)
 			n.Project = p
+			n.Wider, n.To = c.wider(g, w, p)
 			fresh = append(fresh, n)
 		}
 	}
@@ -326,6 +332,7 @@ func (c *command) grownLines(w io.Writer) {
 		switch n.Kind {
 		case New:
 			fmt.Fprintf(w, "A skill for %s is worth drafting (%d records since %s, %d verified): when you finish a task of that kind with the person answering you, read %s before your final message.\n", n.Workload, n.Count, day(n.Since), n.Verified, guide)
+			fmt.Fprint(w, n.widen(c.self))
 		case Failures:
 			fmt.Fprintf(w, "The skill %s went wrong %d times since %s: when you finish a task that used it with the person answering you, read %s before your final message to propose a fix.\n", n.Skill, n.Count, day(n.Since), guide)
 		case More:
@@ -371,6 +378,7 @@ func (c *command) candidate(d *doc) {
 		switch {
 		case n.Kind == New && same(n.Workload):
 			fmt.Fprintf(c.stdout, "om memory: a skill for %s is now worth drafting (%d records since %s, %d verified). If the person is answering you in this session, then before your final message read %s and do as it says: draft, try, then ask them once. In a run nobody watches, do nothing.\n", n.Workload, n.Count, day(n.Since), n.Verified, guide)
+			fmt.Fprint(c.stdout, n.widen(c.self))
 		case n.Kind == Failures && of:
 			fmt.Fprintf(c.stdout, "om memory: the skill %s went wrong %d times since %s. If the person is answering you in this session, then before your final message read %s to propose a fix, and ask them once. In a run nobody watches, do nothing.\n", n.Skill, n.Count, day(n.Since), guide)
 		case n.Kind == More && of:

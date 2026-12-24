@@ -101,6 +101,10 @@ func (s *store) grown(l *lock, now time.Time) memory.Grown {
 		if e.Approved != nil {
 			installed.Approved, _ = time.Parse(time.RFC3339, e.Approved.At)
 		}
+		if i := slices.IndexFunc(e.Versions, func(k kept) bool { return k.Digest == *e.Digest }); i >= 0 {
+			installed.Used, _ = time.Parse(time.RFC3339, e.Versions[i].At)
+		}
+		installed.Edited = installed.Promoted && installed.Scope != "" && s.altered(name, *e.Digest)
 		data, err := readLimited(filepath.Join(s.kept(name, *e.Digest), skillFile), maxFile)
 		if f, wrong := frontMatter(data); err == nil && wrong == "" {
 			installed.Description = f.description
