@@ -76,7 +76,7 @@ func (c *command) scopeChange(p *proposal, e *entry, bound, named bool) error {
 		return &refusal{name: p.name, text: "cannot verify the group members. Check om memory groups"}
 	}
 	fmt.Fprintln(c.stdout, "  group members: "+shown(strings.Join(p.members, ", ")))
-	if bound && !slices.Contains(c.members, p.memberList(named)) {
+	if bound && !p.review && !slices.Contains(c.members, p.memberList(named)) {
 		return staleGroup(p.name)
 	}
 	return nil
