@@ -262,10 +262,11 @@ func (c *command) waits(l *lock) {
 func (c *command) outcome(did, name string, report map[string][]linked) {
 	var folders, conflicts []string
 	for _, at := range report[name] {
-		switch at.state {
-		case isScoped:
+		if at.scope != "" {
 			fmt.Fprintf(c.stdout, "%s %s for %s\n", did, name, memory.Audience(at.scope))
 			return
+		}
+		switch at.state {
 		case isLinked:
 			folders = append(folders, c.tilde(at.folder))
 		case isConflict:
@@ -282,18 +283,22 @@ func (c *command) outcome(did, name string, report map[string][]linked) {
 	}
 }
 
-// complain prints each link a commit could not make, and reports whether there was one: the
-// skill is installed, and sync makes the link once it can.
+// complain reports link failures after a commit. Sync retries them.
 func (c *command) complain(report map[string][]linked) bool {
 	failed := false
 	for _, name := range slices.Sorted(maps.Keys(report)) {
 		for _, at := range report[name] {
-			if at.state == isFailed && at.scope != "" {
+			if at.state != isFailed {
+				continue
+			}
+			failed = true
+			switch {
+			case at.folder == c.linkedDir():
+				fmt.Fprintf(c.stderr, "om: cannot update the sandbox link %s: %s. %s skills sync tries again.\n", shown(c.tilde(at.path)), cause(at.err), c.self)
+			case at.scope != "":
 				fmt.Fprintf(c.stderr, "om: cannot take off the link %s: %s. %s skills sync tries again.\n", shown(c.tilde(at.path)), cause(at.err), c.self)
-				failed = true
-			} else if at.state == isFailed {
+			default:
 				fmt.Fprintf(c.stderr, "om: cannot link %s: %s. %s skills sync makes it once it can.\n", shown(c.tilde(at.path)), cause(at.err), c.self)
-				failed = true
 			}
 		}
 	}

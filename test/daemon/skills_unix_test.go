@@ -59,6 +59,148 @@ func TestSkillsUnstorableVersionLoads(t *testing.T) {
 	}
 }
 
+// stored is what the link name in the home holds, as Git keeps it.
+func (s *sk) stored(name string) string {
+	s.t.Helper()
+	to, err := os.Readlink(s.path(name))
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return to
+}
+
+// relink makes name in the home a link that holds to.
+func (s *sk) relink(name, to string) {
+	s.t.Helper()
+	os.Remove(s.path(name))
+	if err := os.Symlink(to, s.path(name)); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+// An agents' folder holds relative links, also where it, or .claude, is itself a link. sync
+// makes an earlier om's absolute link relative, and leaves a relative one, and another
+// program's, as it is.
+func TestSkillsRelativeLinks(t *testing.T) {
+	t.Parallel()
+	const work = ".openmachine/skills/personal/pdf"
+	for _, test := range []struct {
+		name           string
+		links          map[string]string // the home's links, made before the skill is added
+		agents, claude string            // what the links to the skill hold
+	}{
+		{"folders", nil, "../../" + work, "../../" + work},
+		{"linked folders", map[string]string{".agents/skills": "dotfiles/a/agents/skills", ".claude": "dotfiles/claude"},
+			"../../../../" + work, "../../../" + work},
+		{"one folder", map[string]string{".claude/skills": ".agents/skills"}, "../../" + work, "../../" + work},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			s := skHome(t)
+			for name, to := range test.links {
+				os.Remove(s.path(name)) // .claude, which skHome made
+				for _, dir := range []string{s.path(to), filepath.Dir(s.path(name))} {
+					if err := os.MkdirAll(dir, 0o755); err != nil {
+						t.Fatal(err)
+					}
+				}
+				s.relink(name, s.path(to))
+			}
+			s.install(s.skill("src/pdf"))
+			folders := map[string]string{".agents/skills/": test.agents, ".claude/skills/": test.claude}
+			check := func(when string) {
+				t.Helper()
+				for folder, want := range folders {
+					if got := s.stored(folder + "pdf"); got != want || s.read(folder+"pdf/SKILL.md") == "" {
+						t.Errorf("%s, %spdf holds %q, want %q", when, folder, got, want)
+					}
+					entries, _ := os.ReadDir(s.path(folder))
+					for _, e := range entries {
+						if strings.HasSuffix(e.Name(), ".tmp") {
+							t.Errorf("%s, %s%s is left", when, folder, e.Name())
+						}
+					}
+				}
+			}
+			check("installed")
+
+			s.write("elsewhere/other/SKILL.md", "another program's\n")
+			s.relink(".agents/skills/other", s.path("elsewhere/other"))
+			for folder := range folders {
+				s.relink(folder+"pdf", s.path(work))
+			}
+			const synced = "pdf\n  ~/.agents/skills  linked\n  ~/.claude/skills  linked\n"
+			if out := s.ok("", "sync"); out != synced {
+				t.Errorf("sync printed:\n%s", out)
+			}
+			check("after sync")
+			if got := s.stored(".agents/skills/other"); got != s.path("elsewhere/other") {
+				t.Errorf("another program's link now holds %q", got)
+			}
+
+			before, err := os.Lstat(s.path(".agents/skills/pdf"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out := s.ok("", "sync"); out != synced {
+				t.Errorf("a second sync printed:\n%s", out)
+			}
+			if after, err := os.Lstat(s.path(".agents/skills/pdf")); err != nil || !os.SameFile(before, after) {
+				t.Errorf("a second sync made the link again: %v", err)
+			}
+
+			s.ok("", "disable", "pdf")
+			for folder := range folders {
+				if s.exists(folder + "pdf") {
+					t.Errorf("disable left %spdf", folder)
+				}
+			}
+			s.ok("", "enable", "pdf")
+			check("enabled")
+			s.ok("", "remove", "pdf", "--yes")
+			for folder := range folders {
+				if s.exists(folder + "pdf") {
+					t.Errorf("remove left %spdf", folder)
+				}
+			}
+		})
+	}
+}
+
+// The links copied to another home, as a dotfiles repository does, lead to that home's skill.
+func TestSkillsLinksCopied(t *testing.T) {
+	t.Parallel()
+	first, second := skHome(t), skHome(t)
+	first.install(first.skill("src/pdf"))
+	second.install(second.skill("src/pdf"))
+	second.write(".openmachine/skills/personal/pdf/mine.md", "second\n")
+	for _, name := range []string{".agents/skills/pdf", ".claude/skills/pdf"} {
+		second.relink(name, first.stored(name))
+		if got := second.read(name + "/mine.md"); got != "second\n" {
+			t.Errorf("%s in the second home reads %q", name, got)
+		}
+	}
+}
+
+// An absolute link in a folder om cannot write still works: it is left and is no failure.
+func TestSkillsAbsoluteLinkKept(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root writes any folder")
+	}
+	s := skHome(t)
+	s.install(s.skill("src/pdf"))
+	work := s.path(".openmachine/skills/personal/pdf")
+	s.relink(".agents/skills/pdf", work)
+	if err := os.Chmod(s.path(".agents/skills"), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(s.path(".agents/skills"), 0o755)
+	if out := s.ok("", "sync"); out != "pdf\n  ~/.agents/skills  linked\n  ~/.claude/skills  linked\n" || s.stored(".agents/skills/pdf") != work {
+		t.Errorf("sync printed:\n%s\nand the link holds %q", out, s.stored(".agents/skills/pdf"))
+	}
+}
+
 // A link that cannot be written is reported after the commit: the skill is installed, the
 // command exits 1, and sync makes the link once it can.
 func TestSkillsLinkNotWritten(t *testing.T) {
@@ -91,6 +233,46 @@ func TestSkillsLinkNotWritten(t *testing.T) {
 	}
 	if out := s.ok("", "sync"); out != "pdf\n  ~/.agents/skills  linked\n  ~/.claude/skills  linked\n" {
 		t.Errorf("sync printed:\n%s", out)
+	}
+}
+
+// Narrowing a global skill must report a stale sandbox link until sync removes it.
+func TestSkillsScopeSandboxLink(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root writes any folder")
+	}
+	g := growHome(t)
+	g.three("release", 5)
+	g.draft(growMD("release"), "--workload", "release")
+	g.approve("release", "--scope", "all")
+	const dir = ".openmachine/skills/.linked"
+	if err := os.Chmod(g.path(dir), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	narrow := []string{"scope", "release", "project:app", "--yes"}
+	// Even a retry with the same scope must report the link it could not remove.
+	for _, args := range [][]string{narrow, narrow, {"sync"}} {
+		code, out, errs := g.run("", args...)
+		if code != 1 || !strings.Contains(errs, "~/"+dir+"/release") || !strings.Contains(errs, "skills sync") {
+			t.Errorf("%v: exit %d\n%s%s", args, code, out, errs)
+		}
+		if !g.exists(dir+"/release/SKILL.md") || g.exists(".agents/skills/release") || g.exists(".claude/skills/release") {
+			t.Fatal("expected only the stale sandbox link")
+		}
+	}
+	if err := os.Chmod(g.path(dir), 0o111); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errs := g.run("", "sync"); code != 1 || !strings.Contains(errs, "~/"+dir+"/release") {
+		t.Errorf("sync with an unreadable link folder: exit %d, %q", code, errs)
+	}
+	if err := os.Chmod(g.path(dir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	g.ok("", "sync")
+	if g.linked("release") || !strings.Contains(g.discover("app", "release"), "skills show release") {
+		t.Fatal("sync did not finish narrowing the skill to app")
 	}
 }
 

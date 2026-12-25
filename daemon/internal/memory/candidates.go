@@ -45,7 +45,7 @@ type Skill struct {
 	Workloads, Sources []string
 	Approved, Used     time.Time
 	Promoted, Active   bool
-	Edited             bool // its copy here is not the version in use
+	Edited             func() bool // its copy here is not the version in use
 	Scope              string
 }
 
@@ -322,9 +322,8 @@ func (b *brief) skillHint(self string) string {
 }
 
 // grownLines is the detailed output of brief --skills.
-func (c *command) grownLines(w io.Writer) {
+func (c *command) grownLines(w io.Writer, here []Candidate, g Grown) {
 	guide := c.self + " memory guide skill"
-	here, g := c.briefed()
 	if draft := g.Draft; draft != "" {
 		fmt.Fprintf(w, "The draft of the skill %s waits for the person's answer: when you finish a task of its kind with the person answering you, read %s before your final message and ask them once.\n", draft, guide)
 	}

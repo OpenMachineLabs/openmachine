@@ -120,9 +120,10 @@ func samePath(a, b string) bool {
 	if a == b {
 		return true
 	}
-	if !strings.EqualFold(a, b) {
-		return false
-	}
+	return strings.EqualFold(a, b) && sameFile(a, b)
+}
+
+func sameFile(a, b string) bool {
 	x, err := os.Stat(a)
 	if err != nil {
 		return false

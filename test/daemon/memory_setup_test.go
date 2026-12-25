@@ -38,6 +38,12 @@ var memAgents = [][3]string{
 	{"Pi", ".pi/agent", ".pi/agent/AGENTS.md"},
 }
 
+const (
+	memSearch = "In Claude Code, start each substantive project task, including a change of topic in the same session, by searching both project decisions (`knowledge`) and past work (`records`) for the relevant component or symptom. Even with the startup brief loaded, open relevant originals and check what still applies before proposing a plan or editing code."
+	memReport = "If a past finding changes your approach, explain what changed and why in one sentence. Skip routine announcements. Answer self-contained questions directly."
+	memClaude = memSearch + " " + memReport + " " + memLine
+)
+
 // The line setup writes for an om started as memOM, earlier lines, and what
 // has that om run unasked, or ask first.
 const (
@@ -350,7 +356,7 @@ func TestMemorySetup(t *testing.T) {
 	// Each person's file, what it first holds, and what setup adds to it: the line after
 	// an empty line, and a line break at the end only where the file had one.
 	theirs := [][3]string{
-		{".claude/CLAUDE.md", "# Mine\n\nUse tabs.\n", "\n" + memLine + "\n"},
+		{".claude/CLAUDE.md", "# Mine\n\nUse tabs.\n", "\n" + memClaude + "\n"},
 		{".codex/AGENTS.md", "No line break at its end", "\n\n" + memLine},
 		{".gemini/GEMINI.md", "a\r\nb\r\n", "\r\n" + memLine + "\r\n"}, // one line serves Antigravity, Antigravity IDE and Antigravity CLI too
 		{".copilot/copilot-instructions.md", "", memLine + "\n"},
@@ -479,7 +485,7 @@ func TestMemorySetupUpgrade(t *testing.T) {
 	for name, want := range map[string]string{
 		".claude/settings.json":        "{\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(npm test)\",\n      " + memAllow + "\n    ],\n    \"ask\": [\n      \"Bash(git push *)\",\n      " + memAsk + "\n    ]\n  },\n  \"sandbox\": {\n    \"filesystem\": {\n      \"allowWrite\": [\n        " + memWrite + "\n      ]\n    }\n  },\n  " + memHooks + "\n}\n",
 		".codex/rules/om-memory.rules": memRule, ".gemini/policies/om-memory.toml": memPolicy,
-		".claude/CLAUDE.md": "Mine.\n\n" + memLine + "\nMine too.\n", ".codex/AGENTS.md": "Mine.\n\n" + memLine + "\nMine too.\n", ".gemini/GEMINI.md": "Mine.\n\n" + memLine + "\nMine too.\n",
+		".claude/CLAUDE.md": "Mine.\n\n" + memClaude + "\nMine too.\n", ".codex/AGENTS.md": "Mine.\n\n" + memLine + "\nMine too.\n", ".gemini/GEMINI.md": "Mine.\n\n" + memLine + "\nMine too.\n",
 	} {
 		if got := m.get(name); got != want {
 			t.Errorf("%s holds %q, want %q", name, got, want)
@@ -494,6 +500,27 @@ func TestMemorySetupUpgrade(t *testing.T) {
 	m.all("off", nil, "--remove")
 	if got := m.get(".claude/settings.json"); got != "{\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(npm test)\"\n    ],\n    \"ask\": [\n      \"Bash(git push *)\"\n    ]\n  }\n}\n" {
 		t.Errorf("--remove left %q", got)
+	}
+}
+
+func TestMemorySetupClaudeHistory(t *testing.T) {
+	t.Parallel()
+	const file = ".claude/CLAUDE.md"
+	for _, c := range []struct{ mine, want string }{
+		{"Mine.", memClaude},
+		{memSearch + "\r\n\r\n" + memReport, memLine},
+	} {
+		m := memSetup(t, "Claude Code", "OpenCode")
+		m.put(file, c.mine+"\r\n\r\n"+memLine)
+		m.all("on", map[string]string{"OpenCode": file})
+		if got := m.get(file); got != c.mine+"\r\n\r\n"+c.want {
+			t.Errorf("upgrade left %q", got)
+		}
+		m.unchanged()
+		m.all("off", map[string]string{"OpenCode": file}, "--remove")
+		if got := m.get(file); got != c.mine {
+			t.Errorf("removal left %q, want %q", got, c.mine)
+		}
 	}
 }
 
@@ -622,7 +649,7 @@ func TestMemorySetupAgents(t *testing.T) {
 			}
 		}
 		m.all("on", map[string]string{"OpenCode": ".claude/CLAUDE.md"})
-		if m.get(".config/opencode/AGENTS.md") != "(no file)" || !strings.HasSuffix(m.get(".claude/CLAUDE.md"), memLine+"\n") {
+		if m.get(".config/opencode/AGENTS.md") != "(no file)" || !strings.HasSuffix(m.get(".claude/CLAUDE.md"), memClaude+"\n") {
 			t.Errorf("OpenCode beside Claude Code: %q, %q", m.get(".config/opencode/AGENTS.md"), m.get(".claude/CLAUDE.md"))
 		}
 		m.all("off", map[string]string{"OpenCode": ".claude/CLAUDE.md"}, "--remove")
@@ -1133,7 +1160,7 @@ func TestMemorySetupCannotWrite(t *testing.T) {
 	// The agent's other file is still written, so it is on, and a run after the fault is mended writes the rest.
 	m := memSetup(t, "Claude Code")
 	m.put(".claude/settings.json", "not JSON")
-	if code, stands, _ := m.setup(); code != 1 || stands["Claude Code"] != "on .claude/CLAUDE.md" || m.get(".claude/CLAUDE.md") != memLine+"\n" || m.get(".claude/settings.json") != "not JSON" {
+	if code, stands, _ := m.setup(); code != 1 || stands["Claude Code"] != "on .claude/CLAUDE.md" || m.get(".claude/CLAUDE.md") != memClaude+"\n" || m.get(".claude/settings.json") != "not JSON" {
 		t.Errorf("setup with settings that are not JSON: exit %d, %q, %q", code, stands["Claude Code"], m.get(".claude/CLAUDE.md"))
 	}
 	m.put(".claude/settings.json", "{}")
@@ -1176,10 +1203,28 @@ func TestMemorySetupLinks(t *testing.T) {
 		}
 	}
 	m.all("on", nil)
-	check("Mine.\n\n"+memLine+"\n", memMade, "Mine too.\n\n"+memLine, memRule)
+	check("Mine.\n\n"+memClaude+"\n", memMade, "Mine too.\n\n"+memLine, memRule)
 	m.unchanged()
 	m.all("off", nil, "--remove")
 	check("Mine.\n", "{}\n", "Mine too.", "(no file)")
+
+	// Both agents can also link their instructions to the same file.
+	m = memSetup(t, "Claude Code", "Codex")
+	m.put("shared", "Mine.\n")
+	for _, file := range []string{".claude/CLAUDE.md", ".codex/AGENTS.md"} {
+		if err := os.Symlink("../shared", filepath.Join(m.home, file)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.all("on", nil)
+	if got := m.get("shared"); got != "Mine.\n\n"+memClaude+"\n" {
+		t.Errorf("shared instructions hold %q", got)
+	}
+	m.unchanged()
+	m.all("off", nil, "--remove")
+	if got := m.get("shared"); got != "Mine.\n" {
+		t.Errorf("removal left %q", got)
+	}
 }
 
 // The line and the entries name om by its full path, each as its reader takes it.
@@ -1197,7 +1242,7 @@ func TestMemorySetupName(t *testing.T) {
 	m.put(".claude/CLAUDE.md", "Mine.\n")
 	m.all("on", map[string]string{"OpenCode": ".claude/CLAUDE.md"})
 	for name, want := range map[string]string{
-		".claude/CLAUDE.md": "Mine.\n\n" + line + "\n", ".kiro/steering/om-memory.md": line + "\n",
+		".claude/CLAUDE.md": "Mine.\n\n" + strings.Replace(memClaude, memWord, word, 1) + "\n", ".kiro/steering/om-memory.md": line + "\n",
 		".claude/settings.json":           strings.ReplaceAll(memMade, memWord, "'"+in(`/Users/a/Library/Application Support/Bob'\\''s \"om\"`)+"'"),
 		".gemini/policies/om-memory.toml": strings.ReplaceAll(memPolicy, memWord, "'"+in(`/Users/a/Library/Application Support/Bob'\\''s \"om\"`)+"'"),
 		".codex/rules/om-memory.rules":    strings.ReplaceAll(memRule, memOM, in(`/Users/a/Library/Application Support/Bob's \"om\"`)),
@@ -1214,7 +1259,7 @@ func TestMemorySetupName(t *testing.T) {
 	// Its hooks are replaced where they are, and never added a second time.
 	m.all("on", map[string]string{"OpenCode": ".claude/CLAUDE.md"}, "--status")
 	m.all("on", map[string]string{"OpenCode": ".claude/CLAUDE.md"})
-	if m.get(".claude/CLAUDE.md") != "Mine.\n\n"+memLine+"\n" || m.get(".codex/rules/om-memory.rules") != memRule || !strings.Contains(m.get(".claude/settings.json"), `Bob'\\''s`) || !strings.Contains(m.get(".claude/settings.json"), `"Bash(`+memWord+` memory brief *)"`) ||
+	if m.get(".claude/CLAUDE.md") != "Mine.\n\n"+memClaude+"\n" || m.get(".codex/rules/om-memory.rules") != memRule || !strings.Contains(m.get(".claude/settings.json"), `Bob'\\''s`) || !strings.Contains(m.get(".claude/settings.json"), `"Bash(`+memWord+` memory brief *)"`) ||
 		!strings.HasSuffix(m.get(".claude/settings.json"), ",\n  "+memHooks+"\n}\n") || m.get(".codex/hooks.json") != memHook(memCodex) || m.get(".kiro/hooks/om-memory.json") != memHook(memKiro) || m.get(".gemini/config/hooks.json") != memHook(memAntigravity) {
 		t.Errorf("as another om: %q, %q, %q, %q, %q", m.get(".claude/CLAUDE.md"), m.get(".codex/rules/om-memory.rules"), m.get(".claude/settings.json"), m.get(".codex/hooks.json"), m.get(".gemini/config/hooks.json"))
 	}
@@ -1293,7 +1338,11 @@ func TestMemorySetupMoved(t *testing.T) {
 		t.Errorf("setup: exit %d, %q", code, errs)
 	}
 	for agent, file := range moved {
-		if stands[agent] != "on "+file || m.get(file) != line+"\n" {
+		want := line
+		if agent == "Claude Code" {
+			want = strings.Replace(memClaude, memOM, om, 1)
+		}
+		if stands[agent] != "on "+file || m.get(file) != want+"\n" {
 			t.Errorf("%s is %q, and %s holds %q", agent, stands[agent], file, m.get(file))
 		}
 	}

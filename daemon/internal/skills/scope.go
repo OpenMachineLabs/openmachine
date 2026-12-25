@@ -2,7 +2,6 @@ package skills
 
 import (
 	"fmt"
-	"path/filepath"
 	"slices"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
@@ -15,13 +14,29 @@ func (s *store) scope(name string, e *entry) string {
 	if e == nil || e.Digest == nil || e.Source.Type != "promoted" {
 		return ""
 	}
-	for _, dir := range []string{s.kept(name, *e.Digest), s.work(name)} {
-		data, err := readLimited(filepath.Join(dir, skillFile), maxFile)
-		if f, wrong := frontMatter(data); err == nil && wrong == "" {
-			return f.metadata[scopeKey]
-		}
+	if f := s.promoted(name, *e.Digest); f != nil {
+		return f.metadata[scopeKey]
 	}
 	return "unread"
+}
+
+// Only the approved bytes establish scope. A working copy that has lost
+// its metadata must not turn a damaged project skill into a global link.
+func (s *store) promoted(name, digest string) *front {
+	for _, dir := range []string{s.kept(name, digest), s.work(name)} {
+		files, ok := load(dir, digest)
+		if !ok {
+			continue
+		}
+		for _, file := range files {
+			if file.path == skillFile {
+				if f, wrong := frontMatter(file.data); wrong == "" {
+					return f
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // scoped is v with its scope set to scope, as a new version.
@@ -80,6 +95,16 @@ func (c *command) rescope(name, to string, yes bool) error {
 	if err != nil {
 		return err
 	} else if scope == c.scope(name, e) {
+		// The previous attempt may have saved the scope but failed to update a link.
+		if yes {
+			report, err := c.commit(nil)
+			if err != nil {
+				return err
+			}
+			if c.complain(report) {
+				return errSaid
+			}
+		}
 		fmt.Fprintf(c.stdout, "%s is for %s already.\n", name, memory.Audience(scope))
 		return nil
 	}

@@ -97,16 +97,25 @@ func (s *store) grown(l *lock, now time.Time) memory.Grown {
 		if e.Digest == nil {
 			continue
 		}
-		installed := memory.Skill{Name: name, Promoted: e.Source.Type == "promoted", Active: !e.Off && !e.stopped(), Scope: s.scope(name, e)}
+		installed := memory.Skill{Name: name, Promoted: e.Source.Type == "promoted", Active: !e.Off && !e.stopped()}
 		if e.Approved != nil {
 			installed.Approved, _ = time.Parse(time.RFC3339, e.Approved.At)
 		}
 		if i := slices.IndexFunc(e.Versions, func(k kept) bool { return k.Digest == *e.Digest }); i >= 0 {
 			installed.Used, _ = time.Parse(time.RFC3339, e.Versions[i].At)
 		}
-		installed.Edited = installed.Promoted && installed.Scope != "" && s.altered(name, *e.Digest)
-		data, err := readLimited(filepath.Join(s.kept(name, *e.Digest), skillFile), maxFile)
-		if f, wrong := frontMatter(data); err == nil && wrong == "" {
+		installed.Edited = func() bool { return s.altered(name, *e.Digest) }
+		var f *front
+		if installed.Promoted {
+			installed.Scope = "unread"
+			f = s.promoted(name, *e.Digest)
+			if f != nil {
+				installed.Scope = f.metadata[scopeKey]
+			}
+		} else if data, err := readLimited(filepath.Join(s.kept(name, *e.Digest), skillFile), maxFile); err == nil {
+			f, _ = frontMatter(data)
+		}
+		if f != nil {
 			installed.Description = f.description
 			installed.Workloads, installed.Sources = listed(f.metadata[workloadKey]), listed(f.metadata[sourcesKey])
 		} else if installed.Promoted {
@@ -244,6 +253,9 @@ func (c *command) examine(d *draft, l *lock, r *memory.Records, g memory.Grown) 
 	case update != "" && v.name != update:
 		return nil, &refusal{name: v.name, text: "the name in SKILL.md must be " + update + ", the skill this updates"}
 	case update == "" && e != nil && e.Source.Type == "promoted":
+		if scope := c.scope(v.name, e); scope != "" && scope != d.scope {
+			return nil, &refusal{name: v.name, text: v.name + " is already a skill for " + memory.Audience(scope) + ". Choose another name in SKILL.md."}
+		}
 		return nil, &refusal{name: v.name, text: "a skill named " + v.name + " is installed: draft its new version with --update " + v.name}
 	case update == "" && e != nil:
 		return nil, &refusal{name: v.name, text: "a skill named " + v.name + " is installed: an imported skill updates from its source"}
@@ -603,17 +615,18 @@ func (c *command) question(d *draft, m *measured) {
 		change += "s"
 	}
 	n := m.candidate
+	who := memory.Audience(d.scope)
 	switch {
 	case d.Update != nil && d.Asked:
-		fmt.Fprintf(c.stdout, "  Use the new version of %q, as you asked? %s.\n", d.name, change)
+		fmt.Fprintf(c.stdout, "  Use the new version of %q for %s, as you asked? %s.\n", d.name, who, change)
 	case d.Update != nil && n.Kind == memory.Failures:
-		fmt.Fprintf(c.stdout, "  Use the new version of %q? It went wrong %d times; %s.\n", d.name, n.Count, change)
+		fmt.Fprintf(c.stdout, "  Use the new version of %q for %s? It went wrong %d times; %s.\n", d.name, who, n.Count, change)
 	case d.Update != nil:
-		fmt.Fprintf(c.stdout, "  Use the new version of %q? %d more records of %s since %s; %s.\n", d.name, n.Count, n.Workload, memory.Day(n.Since), change)
+		fmt.Fprintf(c.stdout, "  Use the new version of %q for %s? %d more records of %s since %s; %s.\n", d.name, who, n.Count, n.Workload, memory.Day(n.Since), change)
 	case d.Asked:
-		fmt.Fprintf(c.stdout, "  Make %q a skill for %s, as you asked?\n", d.name, memory.Audience(d.scope))
+		fmt.Fprintf(c.stdout, "  Make %q a skill for %s, as you asked?\n", d.name, who)
 	default:
-		fmt.Fprintf(c.stdout, "  Make %q a skill for %s? Done %d times since %s; %d went wrong.\n", d.name, memory.Audience(d.scope), n.Count, memory.Day(n.Since), n.Wrong)
+		fmt.Fprintf(c.stdout, "  Make %q a skill for %s? Done %d times since %s; %d went wrong.\n", d.name, who, n.Count, memory.Day(n.Since), n.Wrong)
 	}
 	fmt.Fprintln(c.stdout, "options: install; show me a summary first; I want to change it together")
 	fmt.Fprintf(c.stdout, "install: %s skills approve %s --version %s --author PERSON\n", c.self, d.name, short(m.v.digest, 16))

@@ -1274,8 +1274,8 @@ no longer holds.
 SKILLS
 A skill is how to do a kind of task that comes back, and where it goes wrong;
 agents read it when a task matches its description. One memory taught is for its
-project unless the person chose a group or every project: brief names those of
-your project, and om skills show NAME prints one.
+project unless the person chose a group or every project. Look up a procedure
+with om memory brief --skills --text WORDS and read it with om skills show NAME.
 - brief, or om after a write, names a skill candidate and your task was of
   that kind, or the person asks you to make a skill: om memory guide skill
 - the person gives you a skill to add (a link or a file): om skills add SOURCE
@@ -1285,8 +1285,8 @@ your project, and om skills show NAME prints one.
 `
 	// memSkillGuide is the page on drafting a skill, word for word.
 	memSkillGuide = `A skill is how to do one kind of task that comes back, and where it goes
-wrong. Agents working in its project learn of it from brief, and read it when
-a task matches its description.
+wrong. Agents can find it with om memory brief --skills --text WORDS in its
+project and read it when a task matches its description.
 Draft one only when brief, or om after a write, names a skill candidate and
 your task was of that kind, or when the person asks for one, and only while
 the person is there to answer: never in a run nobody watches. An unanswered
@@ -1374,8 +1374,10 @@ DRAFT
   om skills draft --update SKILL --reason TEXT --file skill.md           a fix to one
   om skills draft --asked (--workload W | --from ID,ID) --file skill.md  the person asked
   om skills draft --update SKILL --asked --reason TEXT --file skill.md  the person asked to change one
-Run it in the project's folder, or name the project with --scope project:KEY;
-skill.md may be anywhere. om gathers that project's records itself. When the
+For a new skill, run draft in the project's folder or add --scope project:KEY.
+If another project uses the name, choose a different name in SKILL.md.
+Use --update only to change the existing skill. Check the audience in the
+approval question. The file may be anywhere. om gathers the records. When the
 person asks for one from the work of several projects, add --asked and
 --scope group:NAME or --scope all. skill.md is one SKILL.md:
   ---
@@ -1389,8 +1391,8 @@ person asks for one from the work of several projects, add --asked and
 Write only what you would not know otherwise: no dates outside code, no
 story of what happened, no command that reads a key or pipes a download
 into a shell; aim for 150 lines. In a fix, change only what must change, and
-give a reason for anything removed. One draft waits at a time; a new draft
-for the same skill replaces it.
+give a reason for anything removed. Only one draft can wait. A new draft
+for the same skill and audience replaces it.
 `
 	memExperimentGuide = `RECORDING RUNS
 Record each job that ran on a GPU: a training, an evaluation, a probe, a
@@ -2426,7 +2428,7 @@ func TestMemoryUsage(t *testing.T) {
 		{"query"}, {"query", "events"}, {"query", "records", "status"}, {"query", "records", "Status=x"}, {"query", "records", "--domain", "a"},
 		{"get"}, {"get", "K-1", "K-2"}, {"get", "K-1", "--history"}, {"brief", "now"}, {"guide", "--text", "x"}, {"guide", "--unknown"}, {"guide", "--status"}, {"brief", "--remove"},
 		{"record", "--domain", "a", "--file"}, {"get", "K-1", "--file", "x"}, {"mark", "archive", "K-1", "--author", "a", "--reason", "r", "--file", "x"},
-		{"brief", "--more", ""}, {"brief", "--workload", "invalid name"}, {"brief", "--skills", "--more", "token"}, {"brief", "--skills", "--workload", "release"},
+		{"brief", "--more", ""}, {"brief", "--workload", "invalid name"}, {"brief", "--skills", "--more", "token"}, {"brief", "--text", "x"}, {"brief", "--skills", "--text", " "}, {"brief", "--skills", "--workload", "release"},
 		{"setup", "now"}, {"setup", "--remove", "--status"}, {"setup", "--history"}, {"setup", "--domain", "a"}, {"setup", "--all"},
 		{"view", "now"}, {"view", "--history"}, {"view", "--text", "x"}, {"guide", "other"}, {"guide", "experiment", "x"}, {"guide", "--history"},
 		{"groups", "x"}, {"groups", "--also"}, {"groups", "--undo", "x"}, {"group"}, {"group", "g"}, {"group", "alone", "p", "--also"},
@@ -2456,7 +2458,7 @@ func TestMemoryUsage(t *testing.T) {
 }
 
 // memUsage is what om memory prints for a command line it does not have.
-const memUsage = `usage: om memory brief [--for TARGET] [--skills | [--workload NAME] [--more TOKEN]]
+const memUsage = `usage: om memory brief [--for TARGET] [--skills [--text WORDS] | [--workload NAME] [--more TOKEN]]
        om memory project create|link|unlink NAME FOLDER   only on explicit request
        om memory guide [experiment|skill]                 how to keep what a task learned
        om memory record [--global | --for TARGET [--binding REV]] [--new-name NAME]... [--file FILE]

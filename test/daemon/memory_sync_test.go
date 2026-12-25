@@ -1111,7 +1111,7 @@ func TestMemorySyncWant(t *testing.T) {
 	if r := n.cloud.memLast("dev_2"); r.Memory != "on" || r.Sync || !r.Removed {
 		t.Errorf("after w2: %+v", r)
 	}
-	want := strings.Replace(memLine, memWord, om, 1) + "\n"
+	want := strings.Replace(memClaude, memWord, om, 1) + "\n"
 	if line := b.read(".claude/CLAUDE.md"); line != want {
 		t.Errorf("setup wrote %q, want %q", line, want)
 	}
@@ -1199,7 +1199,7 @@ func TestMemorySyncPartialChange(t *testing.T) {
 			t.Fatalf("partial setup: %+v, %s", r, logs.String())
 		}
 		for _, home := range []*mem{cli, m} {
-			if home.get(claude) != memLine+"\n" || home.mode(claude) != 0o400 ||
+			if home.get(claude) != memClaude+"\n" || home.mode(claude) != 0o400 ||
 				home.get(copilot) != "keep me\n" || home.mode(copilot) != 0o644 || home.ok("", "sync") != "off\n" {
 				t.Fatalf("unexpected files or switch in %s: %q %q", home.home, home.get(claude), home.get(copilot))
 			}

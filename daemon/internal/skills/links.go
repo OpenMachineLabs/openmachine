@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
 )
 
 // A linked is how one skill stands in one of the agents' folders.
@@ -30,16 +32,22 @@ const (
 	isWaiting  = "waiting for review"
 	isGone     = "gone"   // its files are gone
 	isFailed   = "failed" // the link could not be written
-	isScoped   = "scoped" // for some projects only: their briefs name it, and no agents' folder does
+	isScoped   = "scoped" // for some projects only: their prompts can find it, and no agents' folder does
 )
 
 // target is where the link at path points, as an absolute path, or "" when path is no link.
+// A relative link starts at the folder that really holds it, which an agents' folder that is
+// itself a link only names.
 func target(path string) string {
 	to, err := os.Readlink(path)
 	if err != nil {
 		return ""
 	} else if !filepath.IsAbs(to) {
-		to = filepath.Join(filepath.Dir(path), to)
+		dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+		if err != nil {
+			return ""
+		}
+		to = filepath.Join(dir, to)
 	}
 	return filepath.Clean(to)
 }
@@ -65,6 +73,7 @@ func (s *store) link(path, work string, recorded bool) (string, error) {
 	}
 	if _, err := os.Lstat(path); err == nil {
 		if target(path) == work {
+			makePortable(path, work)
 			return isLinked, nil
 		} else if !s.ours(path, recorded) {
 			return isConflict, nil
@@ -74,10 +83,29 @@ func (s *store) link(path, work string, recorded bool) (string, error) {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return isFailed, err
 	}
-	if err := newLink(work, path); err != nil {
+	to, err := portableTarget(work, path)
+	if err != nil {
+		return isFailed, err
+	} else if err := newLink(to, path); err != nil {
 		return isFailed, err
 	}
 	return isLinked, nil
+}
+
+// makePortable replaces path, an absolute link to work an earlier om made, with the one link
+// makes now, whole. Where it cannot, the link is left: it works as it is.
+func makePortable(path, work string) {
+	if was, err := os.Readlink(path); err != nil || !filepath.IsAbs(was) {
+		return
+	}
+	to, err := portableTarget(work, path)
+	if err != nil || filepath.IsAbs(to) {
+		return
+	}
+	temporary := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+"."+random()+".tmp")
+	if newLink(to, temporary) == nil && fsys.Rename(temporary, path) != nil {
+		os.Remove(temporary)
+	}
 }
 
 // cause is why a file operation failed, without the paths its error names or the period that
@@ -160,7 +188,9 @@ func (c *command) reconcile(l *lock) map[string][]linked {
 		}
 		wanted := e.Digest != nil && !e.Off && !e.stopped() && isDir(work)
 		scope := c.scope(name, e)
-		active[name] = wanted && scope == ""
+		if wanted && scope == "" {
+			active[name] = true
+		}
 		links := []string{}
 		for i, folder := range c.agents() {
 			path := filepath.Join(folder, name)
@@ -210,7 +240,7 @@ func (c *command) reconcile(l *lock) map[string][]linked {
 			os.Remove(stray.path)
 		}
 	}
-	c.relink(active)
+	c.relink(active, report)
 	now := c.sys.Now()
 	if l.Recovered != nil {
 		// A lock recover made prunes nothing for 7 days: it no longer knows what the account keeps.
@@ -225,18 +255,34 @@ func (c *command) reconcile(l *lock) map[string][]linked {
 }
 
 // relink makes .linked hold one link per skill reconcile links, to its working copy, and
-// nothing else. It is om's own folder: whatever else is there goes.
-func (c *command) relink(active map[string]bool) {
+// nothing else. Only failures in this private folder belong in the agents' link report.
+func (c *command) relink(active map[string]bool, report map[string][]linked) {
 	dir := c.linkedDir()
-	entries, _ := os.ReadDir(dir)
+	failed := func(name string, err error) {
+		report[name] = append(report[name], linked{folder: dir, path: filepath.Join(dir, name), state: isFailed, err: err})
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		for name := range report {
+			failed(name, err)
+		}
+		return
+	}
 	for _, e := range entries {
-		if path := filepath.Join(dir, e.Name()); !active[e.Name()] || target(path) != c.work(e.Name()) {
-			os.RemoveAll(path)
+		name := e.Name()
+		path := filepath.Join(dir, name)
+		if active[name] && target(path) == c.work(name) {
+			delete(active, name)
+		} else if err := os.RemoveAll(path); err != nil {
+			failed(name, err)
+			delete(active, name)
 		}
 	}
-	for name, wanted := range active {
-		if path := filepath.Join(dir, name); wanted && target(path) == "" && os.MkdirAll(dir, 0o755) == nil {
-			newLink(c.work(name), path)
+	for name := range active {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			failed(name, err)
+		} else if err := newLink(c.work(name), filepath.Join(dir, name)); err != nil {
+			failed(name, err)
 		}
 	}
 }

@@ -63,18 +63,22 @@ func (c *command) recover() error {
 		}
 		each := candidate{v: v, links: links[name]}
 		if each.scoped() && len(each.links) > 0 {
-			// One from this memory with a scope has no links: this is a copy of a team's.
+			// Linked copies are normally shared. A stale link can look the same.
 			v.source = source{Type: "dir", Path: c.work(name)}
 		}
 		found = append(found, each)
 		c.describe(v, v.source.from(), nil)
-		if v.source.Type == "promoted" {
+		if v.source.Type != "promoted" && v.metadata[scopeKey] != "" {
+			fmt.Fprintln(c.stdout, "  linked copy for every agent on this computer, ignoring its saved scope")
+		} else if v.source.Type == "promoted" {
 			// The folder may have lost the scope the skill had: the yes is to this one.
 			fmt.Fprintf(c.stdout, "  for %s\n", memory.Audience(v.metadata[scopeKey]))
 		}
 		if len(each.links) > 0 {
 			fmt.Fprintf(c.stdout, "  linked: %s\n", shown(strings.Join(each.links, ", ")))
-		} else if !each.scoped() {
+		} else if each.scoped() {
+			fmt.Fprintln(c.stdout, "  previous enabled state unknown. It is entered in use unless held for review.")
+		} else {
 			fmt.Fprintln(c.stdout, "  no link names it: it is entered off")
 		}
 		if !c.sys.Terminal {

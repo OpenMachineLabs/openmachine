@@ -440,7 +440,7 @@ while `om memory sync` is on ([Sync](#sync)).
   keeps a project apart, `groups --history` lists explicit changes and
   `group --undo CHANGE` reverses one. Keep `no-project` out of groups.
 - The first block holds the project and general context within 9,500
-  bytes, beside which one line may name [skills](#skills). Each scope gets half of the available space and can use what
+  bytes. Each scope gets half of the available space and can use what
   the other leaves, up to 8 KiB. The brief includes current, undisputed
   user decisions, applicable machine facts and references to group
   findings. It counts unassigned items without showing their text.
@@ -549,6 +549,11 @@ than one, the others come out as with `--remove`. On Linux, run
   `view` unasked. `group` runs unasked, so only the guide's text has an agent
   group projects on the person's word alone.
 
+- In Claude Code, the line also asks the agent to search project decisions
+  and past work when starting a substantive task or changing topics, even
+  with the brief loaded. It asks Claude to check the original notes before
+  planning or editing, mention history only when it changes the approach,
+  and answer self-contained questions directly.
 - The line names `om` by the full path it was started by, or the one `PATH`
   gives a bare name, as one shell word. `setup` refuses a name it cannot make
   a full path of.
@@ -588,7 +593,7 @@ than one, the others come out as with `--remove`. On Linux, run
 
 Codex and Claude Code load the brief on `startup`, `clear` and `compact`.
 On each submission, including after a resume, they check for changes to
-the current folder's decisions. An unchanged set adds no context. New
+the current folder's decisions. Unchanged decisions add no context. New
 and revised decisions replace earlier values in the same scope. Removed
 ones are marked unset. A changed kind of work gets a fresh lookup reminder.
 Notes and other projects remain available by query. Reselect a different
@@ -613,8 +618,10 @@ The clients control hook execution and the model can overlook a decision.
 
 Both clients keep lookup instructions in their instructions file. Setup
 replaces the old prompt reminder with the change check. Other
-clients with prompt hooks get a short reminder. Hooks ignore prompt text,
-never open the transcript and always exit 0.
+clients with prompt hooks get a short reminder. Codex and Claude Code hooks
+match prompt text locally against [skills](#skills) without saving it.
+Prompts over 64 KiB skip matching. Hooks never open the transcript and
+always exit 0.
 
 | Agent | The hooks go in |
 | --- | --- |
@@ -829,7 +836,9 @@ sign-in or rebuilding the lock.
 - **Links:** each skill in use, but one from memory with a narrower scope
   (below), is linked at `~/.agents/skills/<name>`, and at
   `~/.claude/skills/<name>` while `~/.claude` exists. A name another program
-  holds there is left and shown. A deleted link is made again; `disable`
+  holds there is left and shown. On macOS and Linux the link is relative, so
+  it works when copied to another home; `sync` makes an absolute one of an
+  earlier `om` relative. A deleted link is made again; `disable`
   keeps a skill from agents. A link that cannot be written leaves the skill
   installed, exits 1, and `sync` makes it later.
 - **Edits** made through a link are kept and shown as `edited`; no version is
@@ -853,24 +862,34 @@ sign-in or rebuilding the lock.
   command their yes runs. `draft --asked` saves one the person asked for,
   with no candidate, from the records `--from` names too; a new version
   they ask for also rests on the records the skill was approved on.
-- **Scope:** a skill from memory is for the one project its records come from.
-  Agents learn of it only from that project's brief, and read it with
-  `om skills show NAME`. These skills take no room of the brief's memory: Codex
-  and Claude Code get their descriptions at startup as a block of its own, up to
-  3,000 bytes, while one of the four is free; every other brief adds one line of
-  their names, about 300 bytes. `om memory brief --skills --for project:KEY`
-  describes them all. A skill from memory is linked into no
-  agent's folder, so it needs the hooks of `om memory setup`. Another project
-  can learn its own skill for the same workload, under another name. After the
-  person's yes, `--scope` on `approve`, or `om skills scope` later, widens it to
-  a memory group, whatever projects are in it then, or to every project, which
-  links it as any other skill. `openmachine-scope` in its `SKILL.md` holds the
-  scope, so a change is a new version and syncs as one. A new version from
-  memory keeps it, and `update` and `rollback` say when it changes. A skill
-  without the key, as every one approved before scopes, is for every project, and
-  so is a copy a team or its member shares: its key names the maker's project. An
-  `om` from before scopes ignores the key and links the skill everywhere: update
-  `om` on each machine.
+- **Scope:** a new skill from one project's memory defaults to that project.
+  Two projects can learn different skills for the same workload. Give each
+  skill a distinct name in `SKILL.md`, such as `ios-release` and `pypi-release`.
+  `draft --update NAME` changes the named skill even from another folder.
+  Check the audience in the approval question.
+  With the person's approval, use `approve --scope` or later `om skills scope`
+  to select a project, the current members of a memory group, or `all`.
+  The scope controls discovery. Anyone who can read the store can still run
+  `om skills show NAME`.
+- **Discovery:** project and group skills stay out of global agent folders
+  and startup briefs. Run `om memory setup` for Codex or Claude Code. When
+  you send a prompt, the local hook looks for names, workloads and words in
+  descriptions. It suggests up to three matching names in the current folder
+  and saves no prompt. It sends no catalogue on a miss or a broad match.
+  A paraphrase or a change of language can miss. Search explicitly with
+  `om memory brief --skills --text "build testers"` (all words, ignoring
+  case), or omit `--text` for the full list. Add `--for project:KEY` when
+  working on another project. Read a procedure with `om skills show NAME`.
+- **Versions:** changing `openmachine-scope` in `SKILL.md` creates a version
+  that syncs with the skill. On another machine, discovery needs the same
+  project key or group membership. Check `om memory brief` there, especially
+  for manually linked projects. A new draft version keeps the scope.
+  `update` and `rollback` report scope changes. Older skills without the key,
+  skills scoped to `all` and copies shared by a team or member stay global.
+  Update `om` on each machine. Older versions ignore the key.
+  During recovery check the displayed audience. A scoped skill with no
+  links can be reactivated. An old link can make a copy appear global.
+  Decline recovery if the audience is wrong.
 - **Widening:** where a new skill is a candidate and a skill from memory already
   does that workload in another project, `om memory brief --skills` and
   `om memory record` also offer to widen that one: to the smallest group that
@@ -909,7 +928,12 @@ sign-in or rebuilding the lock.
   links it as `.agents/skills` and `.claude/skills` in the sandbox home of a
   person's own machine, and in every sandbox home of a team's machine, or,
   where a session keeps a real folder there, links each skill whose name is
-  free in it; what the session keeps is never changed. On a Mac, as on
+  free in it; what the session keeps is never changed. If a sandbox link
+  cannot be updated, the scope is saved but the command exits 1. The old link
+  can remain visible. Restore write access and run `om skills sync` or repeat
+  the confirmed `scope` command. For project skills in a session without
+  prompt hooks, run `om memory brief --skills` in the project folder.
+  On a Mac, as on
   Linux, a Workspace folder inside or holding `~/.openmachine` is refused.
 
 ### Across machines

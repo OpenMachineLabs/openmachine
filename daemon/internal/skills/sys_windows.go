@@ -28,6 +28,10 @@ func newLink(work, path string) error {
 	return nil
 }
 
+// portableTarget is what a link at path to the folder work holds: work, as a junction holds
+// only an absolute path.
+func portableTarget(work, _ string) (string, error) { return work, nil }
+
 // junction makes the empty folder path a mount point to the absolute folder work.
 func junction(work, path string) error {
 	name, err := windows.UTF16PtrFromString(path)

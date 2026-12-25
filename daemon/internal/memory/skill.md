@@ -1,6 +1,6 @@
 A skill is how to do one kind of task that comes back, and where it goes
-wrong. Agents working in its project learn of it from brief, and read it when
-a task matches its description.
+wrong. Agents can find it with om memory brief --skills --text WORDS in its
+project and read it when a task matches its description.
 Draft one only when brief, or om after a write, names a skill candidate and
 your task was of that kind, or when the person asks for one, and only while
 the person is there to answer: never in a run nobody watches. An unanswered
@@ -88,8 +88,10 @@ DRAFT
   om skills draft --update SKILL --reason TEXT --file skill.md           a fix to one
   om skills draft --asked (--workload W | --from ID,ID) --file skill.md  the person asked
   om skills draft --update SKILL --asked --reason TEXT --file skill.md  the person asked to change one
-Run it in the project's folder, or name the project with --scope project:KEY;
-skill.md may be anywhere. om gathers that project's records itself. When the
+For a new skill, run draft in the project's folder or add --scope project:KEY.
+If another project uses the name, choose a different name in SKILL.md.
+Use --update only to change the existing skill. Check the audience in the
+approval question. The file may be anywhere. om gathers the records. When the
 person asks for one from the work of several projects, add --asked and
 --scope group:NAME or --scope all. skill.md is one SKILL.md:
   ---
@@ -103,5 +105,5 @@ person asks for one from the work of several projects, add --asked and
 Write only what you would not know otherwise: no dates outside code, no
 story of what happened, no command that reads a key or pipes a download
 into a shell; aim for 150 lines. In a fix, change only what must change, and
-give a reason for anything removed. One draft waits at a time; a new draft
-for the same skill replaces it.
+give a reason for anything removed. Only one draft can wait. A new draft
+for the same skill and audience replaces it.
