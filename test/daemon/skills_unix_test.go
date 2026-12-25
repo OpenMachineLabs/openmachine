@@ -271,7 +271,7 @@ func TestSkillsScopeSandboxLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	g.ok("", "sync")
-	if g.linked("release") || !strings.Contains(g.start("app"), "Skills for this project: release.") {
+	if g.linked("release") || !strings.Contains(g.discover("app", "release"), "skills show release") {
 		t.Fatal("sync did not finish narrowing the skill to app")
 	}
 }

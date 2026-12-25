@@ -1,10 +1,14 @@
 package memory
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // A skill's scope says where agents learn of it: "" for every project, project:KEY for one, or
@@ -114,65 +118,129 @@ func (r *Records) Default(e Evidence) string {
 	return ScopeOf(r.project)
 }
 
-// shelf are the skills agents learn of only from the brief of project p: those in use whose
-// scope holds there. The others are linked into the agents' own folders.
-func (c *command) shelf(g Grown, p string) []Skill {
+// listSkills is the explicit catalogue. A search omits unrelated draft advice.
+func (c *command) listSkills(skills []Skill, project, text string) {
 	covers := c.scopes()
-	return slices.DeleteFunc(slices.Clone(g.Skills), func(s Skill) bool { return !s.Active || s.Scope == "" || !covers(s.Scope, p) })
-}
-
-// A brief of skills has bounds of its own, so that however many there are they take no room
-// of memory's: shelfLine beside a block of memory, shelfBytes as a block a startup hook adds.
-const (
-	shelfLine  = 300
-	shelfBytes = 3000
-)
-
-// shelfHint is the line a brief of memory of project ends its first block with, "" for no skill.
-func shelfHint(skills []Skill, self, project string) string {
-	if len(skills) == 0 {
-		return ""
-	}
-	of := ""
-	if project != "" {
-		of = " --for project:" + word(project)
-	}
-	first, last := "Skills for this project: ", ". Before a task one may match, run "+self+" memory brief --skills"+of+".\n"
-	return first + nameSkills(skills, shelfLine-len(first)-len(last)) + last
-}
-
-// nameSkills names the skills in room bytes: those that fit, and how many more there are.
-func nameSkills(skills []Skill, room int) string {
-	var names []string
+	words := strings.Fields(strings.ToLower(text))
+	first := true
 	for _, s := range skills {
-		names = append(names, s.Name)
+		if !s.Active || s.Scope == "" || !covers(s.Scope, project) {
+			continue
+		}
+		lower := strings.ToLower(s.Name + " " + strings.Join(s.Workloads, " ") + " " + s.Description)
+		if slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(lower, w) }) {
+			continue
+		}
+		if first {
+			fmt.Fprintf(c.stdout, "Skills for this project. When a task matches one, first read %s skills show NAME:\n", c.self)
+			first = false
+		}
+		fmt.Fprintf(c.stdout, "- %s: %s\n", s.Name, printable(oneLine(s.Description)))
 	}
-	list := strings.Join(names, ", ")
-	for n := len(names) - 1; len(list) > room && n >= 0; n-- {
-		list = strings.Join(append(slices.Clone(names[:n]), fmt.Sprintf("%d more", len(names)-n)), ", ")
-	}
-	return list
 }
 
-// shelfBlock describes the skills, each on one line: all of them whole for room 0, else as
-// many as fit in room bytes, shortened, and the names of the rest.
-func shelfBlock(skills []Skill, self, project string, room int) string {
-	first := "Skills for this project. When a task matches one, first read " + self + " skills show NAME:\n"
-	for n := len(skills); n > 0; n-- {
-		text := first
-		for _, s := range skills[:n] {
-			about := printable(oneLine(s.Description))
-			if start := cut(about, 200); room > 0 && start != about {
-				about = start + "..."
-			}
-			text += "- " + s.Name + ": " + about + "\n"
+// Match locally before opening Memory on an otherwise unchanged turn.
+// Only the command for a matching name leaves the hook, never the prompt
+// or a skill's description. Keep identifiers next to CJK text distinct.
+var skillWords = regexp.MustCompile(`[\p{Latin}\p{M}\p{N}]+|\p{Han}+|[^\P{L}\p{Latin}\p{Han}]+`)
+
+// Chinese text often has no spaces between words. Compare adjacent pairs
+// so a different sentence containing the same term still matches.
+func skillTerms(text string) []string {
+	var terms []string
+	for _, w := range skillWords.FindAllString(strings.ToLower(text), -1) {
+		r, n := utf8.DecodeRuneInString(w)
+		if !unicode.Is(unicode.Han, r) || len(w) <= n {
+			terms = append(terms, w)
+			continue
 		}
-		if more := shelfHint(skills[n:], self, project); more != "" {
-			text += "More s" + more[1:]
-		}
-		if room == 0 || len(text) <= room {
-			return text
+		for len(w) > n {
+			_, size := utf8.DecodeRuneInString(w[n:])
+			terms = append(terms, w[:n+size])
+			w = w[n:]
+			n = size
 		}
 	}
-	return shelfHint(skills, self, project)
+	return terms
+}
+
+type skillMatch struct {
+	name, scope     string
+	priority, terms int
+}
+
+func matchSkills(skills []Skill, prompt string) []skillMatch {
+	if len(skills) == 0 || len(prompt) > 64<<10 {
+		return nil
+	}
+	words := map[string]bool{}
+	for _, w := range skillTerms(prompt) {
+		words[w] = true
+	}
+	all := func(name string) bool {
+		parts := skillWords.FindAllString(strings.ToLower(name), -1)
+		return len(parts) > 0 && !slices.ContainsFunc(parts, func(w string) bool { return !words[w] })
+	}
+	var matches []skillMatch
+	for _, s := range skills {
+		if !s.Active || s.Scope == "" {
+			continue
+		}
+		m := skillMatch{name: s.Name, scope: s.Scope}
+		switch {
+		case all(s.Name):
+			m.priority = 3
+		case slices.ContainsFunc(s.Workloads, all):
+			m.priority = 2
+		default:
+			m.priority = 1
+		}
+		// Prefer more specific matches within each tier. Two occurrences
+		// of one term, or two overlapping Han pairs, are not two clues.
+		seen := map[string]bool{}
+		previous := -2
+		for i, w := range skillTerms(s.Description) {
+			if len(w) < 4 || !words[w] || seen[w] || oneOf("when|with|this|that|from|your|into|what|where|which|have|will|only|then|should|using|project|skill|please|需要|使用|可以|时候|这个|一个|进行|如何", w) {
+				continue
+			}
+			if r, _ := utf8.DecodeRuneInString(w); unicode.Is(unicode.Han, r) {
+				if i == previous+1 {
+					continue
+				}
+				previous = i
+			}
+			seen[w] = true
+		}
+		m.terms = len(seen)
+		if m.priority > 1 || m.terms >= 2 {
+			matches = append(matches, m)
+		}
+	}
+	return matches
+}
+
+// Resolve scope before preferring a name or checking ambiguity. An unrelated
+// project's skills must never mask a match in this one.
+func (c *command) suggest(matches []skillMatch, project string) string {
+	covers := c.scopes()
+	var names []string
+	var best skillMatch
+	for _, m := range matches {
+		order := cmp.Or(cmp.Compare(m.priority, best.priority), cmp.Compare(m.terms, best.terms))
+		if !covers(m.scope, project) || order < 0 {
+			continue
+		}
+		if order > 0 {
+			best = m
+			names = nil
+		}
+		names = append(names, word(m.name))
+	}
+	switch len(names) {
+	case 1:
+		return "Keep the requested reply format. If relevant, read " + c.self + " skills show " + names[0] + "\n"
+	case 2, 3:
+		return "Possible project skills: " + strings.Join(names, ", ") + ". Read the matching one with " + c.self + " skills show NAME.\n"
+	}
+	return ""
 }

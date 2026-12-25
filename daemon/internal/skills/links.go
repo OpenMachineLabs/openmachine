@@ -32,7 +32,7 @@ const (
 	isWaiting  = "waiting for review"
 	isGone     = "gone"   // its files are gone
 	isFailed   = "failed" // the link could not be written
-	isScoped   = "scoped" // for some projects only: their briefs name it, and no agents' folder does
+	isScoped   = "scoped" // for some projects only: their prompts can find it, and no agents' folder does
 )
 
 // target is where the link at path points, as an absolute path, or "" when path is no link.

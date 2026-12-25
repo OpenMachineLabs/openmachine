@@ -1,6 +1,6 @@
 A skill is how to do one kind of task that comes back, and where it goes
-wrong. Agents working in its project learn of it from brief, and read it when
-a task matches its description.
+wrong. Agents can find it with om memory brief --skills --text WORDS in its
+project and read it when a task matches its description.
 Draft one only when brief, or om after a write, names a skill candidate and
 your task was of that kind, or when the person asks for one, and only while
 the person is there to answer: never in a run nobody watches. An unanswered

@@ -321,10 +321,10 @@ func (c *command) decide(l *lock, proposals []*proposal, yes bool, versions []st
 // changes prints what p's version changes against the one in use: the files added, removed
 // and changed, and how SKILL.md differs.
 func (c *command) changes(p *proposal) {
+	c.scopeChange(p.name, p.v)
 	if p.base == nil {
 		return
 	}
-	c.scopeChange(p.name, p.v)
 	added, removed, changed := p.v.against(p.base)
 	fmt.Fprintf(c.stdout, "  against version %s, in use:\n", short(p.base.digest, 7))
 	for _, group := range []struct {

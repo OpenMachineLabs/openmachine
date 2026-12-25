@@ -19,9 +19,9 @@ const startBytes = 9500
 
 // Startup reads the store once. An explicit target switches projects without
 // repeating the common instructions already in the conversation.
-func (c *command) brief(skillsOnly bool, selector, more, workload string) error {
+func (c *command) brief(skillsOnly bool, selector, more, workload, text string) error {
 	session, skip := c.checkSession()
-	if skip {
+	if skip && (session == nil || len(session.matches) == 0) {
 		return nil
 	}
 	c.load(nil, c.stderr)
@@ -47,14 +47,25 @@ func (c *command) brief(skillsOnly bool, selector, more, workload string) error 
 		b = binding{Key: noProject}
 	}
 	c.project = b.Key
-	if skillsOnly {
-		_, g := c.briefed()
-		p := b.Key
-		if p == "" {
-			p = b.Repository // a fresh checkout's first save takes this key
+	project := cmp.Or(b.Key, b.Repository) // A fresh checkout's first save takes its repository key.
+	if session != nil && len(session.matches) > 0 {
+		c.suggestion = c.suggest(session.matches, project)
+		if skip {
+			if c.suggestion == "" {
+				return nil
+			}
+			return c.sendContext("UserPromptSubmit", "")
 		}
-		fmt.Fprint(c.stdout, shelfBlock(c.shelf(g, p), c.self, b.Key, 0))
-		c.grownLines(c.stdout)
+	}
+	if skillsOnly {
+		here, g := c.briefed()
+		if text != "" && g.Unread {
+			fmt.Fprintln(c.stderr, "om: skill list may be incomplete. Check", c.self, "skills list")
+		}
+		c.listSkills(g.Skills, project, text)
+		if text == "" {
+			c.grownLines(c.stdout, here, g)
+		}
 		return nil
 	}
 	command := c.self + " memory brief"
@@ -86,7 +97,6 @@ func (c *command) brief(skillsOnly bool, selector, more, workload string) error 
 		var g Grown
 		local.candidates, g = c.briefed()
 		local.draft = g.Draft
-		c.skills, c.skillsOf = c.shelf(g, local.project), local.project
 		local.workloads = c.workloads(local.project)
 		if !start {
 			return c.pages(command, more, true, func(space int) section { return local.render(c, briefBytes-space) })
@@ -104,11 +114,6 @@ func (c *command) brief(skillsOnly bool, selector, more, workload string) error 
 	default:
 		fmt.Fprintln(c.stdout, hint)
 		return nil
-	}
-	if local.project == "" && b.Repository != "" {
-		// A fresh checkout's first save takes this key, which a skill that synced here may name.
-		_, g := c.briefed()
-		c.skills = c.shelf(g, b.Repository)
 	}
 	general.workloads = c.workloads("")
 	general.header = "om memory: common context, this computer " + cmp.Or(c.names.self, "unknown") + "."
@@ -237,35 +242,19 @@ func (c *command) pages(command, token string, expand bool, render func(int) sec
 		count = 3
 	}
 
-	// Skills go beside memory, never in its room: a block of their own where a hook has one
-	// left, else a line. Neither moves a page's boundary, so a token holds in both.
-	hint := shelfHint(c.skills, c.self, c.skillsOf)
-	own := count == len(claudeStart) && hint != ""
-
 	part := first
 	var blocks []string
 	for i := 0; ; i++ {
 		if i >= start {
 			blocks = append(blocks, part.text)
-			if i == 0 && !own {
-				blocks[0] += hint
-			}
 		}
 		if len(part.rest) == 0 {
 			if i < start {
 				return fmt.Errorf("invalid or stale continuation; restart with %s", command)
 			}
-			if own && len(blocks) < count {
-				blocks = append(blocks, shelfBlock(c.skills, c.self, c.skillsOf, shelfBytes))
-			} else if own {
-				blocks[count-1] += hint
-			}
 			return c.sendBrief(blocks)
 		}
 		if len(blocks) == count {
-			if own {
-				blocks[count-1] += hint
-			}
 			blocks[count-1] += fmt.Sprintf(next, command, cursor(i+1))
 			return c.sendBrief(blocks)
 		}

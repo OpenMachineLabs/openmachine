@@ -238,6 +238,9 @@ func TestSkillsGrowBrief(t *testing.T) {
 	}
 	g.now = growAt(20, 12)
 	g.write(".openmachine/skills.lock", "{")
+	if code, out, errs := g.m.run("", "brief", "--skills", "--text", "release"); code != 0 || out != "" || !strings.Contains(errs, "skill list may be incomplete") {
+		t.Errorf("unreadable search: %d %q %q", code, out, errs)
+	}
 	if got := g.brief(g.m.dir); strings.Contains(got, "worth drafting") || !strings.HasPrefix(got, "workloads noted here: ") {
 		t.Errorf("with a lock it cannot read brief printed\n%s", got)
 	}

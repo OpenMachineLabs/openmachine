@@ -97,12 +97,21 @@ func (s *store) grown(l *lock, now time.Time) memory.Grown {
 		if e.Digest == nil {
 			continue
 		}
-		installed := memory.Skill{Name: name, Promoted: e.Source.Type == "promoted", Active: !e.Off && !e.stopped(), Scope: s.scope(name, e)}
+		installed := memory.Skill{Name: name, Promoted: e.Source.Type == "promoted", Active: !e.Off && !e.stopped()}
 		if e.Approved != nil {
 			installed.Approved, _ = time.Parse(time.RFC3339, e.Approved.At)
 		}
-		data, err := readLimited(filepath.Join(s.kept(name, *e.Digest), skillFile), maxFile)
-		if f, wrong := frontMatter(data); err == nil && wrong == "" {
+		var f *front
+		if installed.Promoted {
+			installed.Scope = "unread"
+			f = s.promoted(name, *e.Digest)
+			if f != nil {
+				installed.Scope = f.metadata[scopeKey]
+			}
+		} else if data, err := readLimited(filepath.Join(s.kept(name, *e.Digest), skillFile), maxFile); err == nil {
+			f, _ = frontMatter(data)
+		}
+		if f != nil {
 			installed.Description = f.description
 			installed.Workloads, installed.Sources = listed(f.metadata[workloadKey]), listed(f.metadata[sourcesKey])
 		} else if installed.Promoted {
