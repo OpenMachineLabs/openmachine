@@ -880,8 +880,9 @@ sign-in or rebuilding the lock.
   the skill follows group membership. To change an installed skill to a
   group, preview with `om skills scope NAME group:NAME`. Run its printed
   command with `--yes --members` only after checking the projects. If they
-  change, preview again. No suggestion changes an
-  installed skill or selects global use. A rejection here needs three more
+  change, preview again. The same check applies to an `update` or
+  `rollback` that changes the audience to a group. No suggestion changes
+  an installed skill or selects global use. A rejection here needs three more
   local records before another suggestion here.
 - **Scope:** a new skill from one project's memory defaults to that project.
   Two projects can learn different skills for the same workload. Give each

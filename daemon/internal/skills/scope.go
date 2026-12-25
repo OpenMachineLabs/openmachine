@@ -56,25 +56,54 @@ func scoped(v *version, scope string) (*version, error) {
 	return changed, nil
 }
 
-// scopeChange prints how the scope of v differs from that of the version of name in use, so
-// that a yes to v is one to its scope too.
-func (c *command) scopeChange(name string, v *version) {
-	l, err := c.current()
-	if err != nil {
-		return
-	}
-	e := l.Skills[key(name)]
+// For every command that changes a skill's audience, bind a group
+// confirmation to the members the person was shown. Bulk updates name
+// each skill just as they do for --version.
+func (c *command) scopeChange(p *proposal, e *entry, bound, named bool) error {
 	if e == nil || e.Digest == nil || e.Source.Type != "promoted" {
-		return
+		return nil
 	}
-	if was, now := c.scope(name, e), v.metadata[scopeKey]; was != now {
-		fmt.Fprintf(c.stdout, "  its scope changes: from %s to %s\n", memory.Audience(was), memory.Audience(now))
+	was, now := c.scope(p.name, e), p.v.metadata[scopeKey]
+	if was == now {
+		return nil
 	}
+	fmt.Fprintf(c.stdout, "  its scope changes: from %s to %s\n", memory.Audience(was), memory.Audience(now))
+	if !strings.HasPrefix(now, "group:") {
+		return nil
+	}
+	p.members = memory.Read(c.home, c.dir, memory.Grown{}).Members(now)
+	if len(p.members) == 0 {
+		return &refusal{name: p.name, text: "cannot verify the group members. Check om memory groups"}
+	}
+	fmt.Fprintln(c.stdout, "  group members: "+shown(strings.Join(p.members, ", ")))
+	if bound && !slices.Contains(c.members, p.memberList(named)) {
+		return staleGroup(p.name)
+	}
+	return nil
+}
+
+func staleGroup(name string) error {
+	return &refusal{name: name, text: "run the command without --yes and confirm the current group members"}
+}
+
+func (p *proposal) memberList(named bool) string {
+	list := strings.Join(p.members, ",")
+	if named {
+		return p.name + "@" + list
+	}
+	return list
+}
+
+func (p *proposal) memberFlag(named bool) string {
+	if len(p.members) == 0 {
+		return ""
+	}
+	return " --members " + word(p.memberList(named))
 }
 
 // rescope is om skills scope: the skill from memory name made one for the scope to, after a
 // yes, as a new version of this machine's own.
-func (c *command) rescope(name, to string, yes bool, expected string) error {
+func (c *command) rescope(name, to string, yes bool) error {
 	if err := c.writable(); err != nil {
 		return err
 	}
@@ -92,8 +121,7 @@ func (c *command) rescope(name, to string, yes bool, expected string) error {
 	} else if c.altered(name, *e.Digest) {
 		return editedHere(name, c.self, short(*e.Digest, 7))
 	}
-	records := memory.Read(c.home, c.dir, memory.Grown{})
-	scope, err := records.Scope(to)
+	scope, err := memory.Read(c.home, c.dir, memory.Grown{}).Scope(to)
 	if err != nil {
 		return err
 	} else if scope == c.scope(name, e) {
@@ -128,24 +156,14 @@ func (c *command) rescope(name, to string, yes bool, expected string) error {
 	} else if !v.fits(base) {
 		return recordTooLarge
 	}
-	again := c.self + " skills scope " + name + " " + word(to) + " --yes"
-	members := records.Members(scope)
-	stale := &refusal{name: name, text: "run scope without --yes and confirm the current group members"}
-	if strings.HasPrefix(scope, "group:") {
-		if len(members) == 0 || yes && expected != strings.Join(members, ",") {
-			return stale
-		}
-		fmt.Fprintln(c.stdout, "  group members: "+shown(strings.Join(members, ", ")))
-		again += " --members " + word(strings.Join(members, ","))
+	p := &proposal{name: name, v: v, was: decided(e), flags: flags}
+	if err := c.scopeChange(p, e, yes, false); err != nil {
+		return err
 	}
-	c.scopeChange(name, v)
+	again := c.self + " skills scope " + name + " " + word(to) + " --yes" + p.memberFlag(false)
 	if !c.agreed(yes, "Make "+name+" a skill for "+memory.Audience(scope)+"?", "Not changed", again) {
 		return nil
 	}
-	if !yes && len(members) > 0 && !slices.Equal(members, memory.Read(c.home, c.dir, memory.Grown{}).Members(scope)) {
-		return stale
-	}
-	p := &proposal{name: name, v: v, was: decided(e), flags: flags}
 	if e.Approved != nil {
 		p.at = e.Approved.At
 	}

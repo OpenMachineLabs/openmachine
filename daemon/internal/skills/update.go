@@ -291,7 +291,10 @@ func (c *command) rollback(name, to string, yes bool) error {
 	from := v.source
 	p := &proposal{name: name, v: v, was: decided(e), source: &from, commit: target.Commit, flags: recorded, review: !covers(recorded, v.findings)}
 	c.describe(v, from.from(), recorded)
-	c.scopeChange(name, v)
+	if err := c.scopeChange(p, e, yes && to != "", false); err != nil {
+		return err
+	}
+	again += p.memberFlag(false)
 	if p.review {
 		if err := c.hold(p); err != nil {
 			return err

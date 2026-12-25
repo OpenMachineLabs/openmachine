@@ -628,7 +628,7 @@ func TestSkillsGroupScopeConfirmation(t *testing.T) {
 	}
 	g.in("api", func() { g.note(growAt(4, 9), "publish", "verified") })
 	g.m.ok("", "group", "mobile", "api", "--author", "bella", "--reason", "new member")
-	g.refused("run scope without --yes and confirm the current group members", "scope", "publish", "group:mobile", "--yes", "--members", "app,web")
+	g.refused("run the command without --yes and confirm the current group members", "scope", "publish", "group:mobile", "--yes", "--members", "app,web")
 	if got := g.discover("api", "publish"); got != "" {
 		t.Errorf("widened without consent: %s", got)
 	}
@@ -637,6 +637,45 @@ func TestSkillsGroupScopeConfirmation(t *testing.T) {
 	g.m.ok("", "group", "alone", "app", "--author", "bella", "--reason", "separate")
 	if got := g.start("app"); strings.Contains(got, "publish (new skill)") {
 		t.Errorf("removal forgotten: %s", got)
+	}
+}
+
+// Rolling back or updating to a group-scoped version is also a change
+// of audience. An old confirmation cannot include a new project.
+func TestSkillsGroupVersionAudience(t *testing.T) {
+	t.Parallel()
+	for _, verb := range []string{"update", "rollback"} {
+		t.Run(verb, func(t *testing.T) {
+			g, _ := scopeHome(t)
+			g.three("publish", 1)
+			g.m.ok("", "group", "mobile", "app", "--author", "bella", "--reason", "one team")
+			g.draft(growMD("publish"), "--workload", "publish")
+			g.approve("publish", "--scope", "group:mobile")
+			path := ".openmachine/skills/personal/publish/SKILL.md"
+			group := g.read(path)
+			g.now = g.now.Add(time.Hour)
+			g.ok("", "scope", "publish", "project:app", "--yes")
+			if verb == "update" {
+				g.write(path, group)
+			}
+			preview := g.ok("", verb, "publish")
+			_, cmd, ok := strings.Cut(preview, "/x/bin/om skills ")
+			if !ok || !strings.Contains(cmd, "--members app") {
+				t.Fatalf("missing audience: %s", preview)
+			}
+			g.m.ok("", "group", "mobile", "web", "--author", "bella", "--reason", "second project")
+			if code, _, _ := g.run("", strings.Fields(cmd)...); code == 0 {
+				t.Fatalf("accepted outdated %s", cmd)
+			}
+			if got := g.discover("web", "publish"); got != "" {
+				t.Fatalf("unapproved scope: %s", got)
+			}
+			_, cmd, _ = strings.Cut(g.ok("", verb, "publish"), "/x/bin/om skills ")
+			g.ok("", strings.Fields(cmd)...)
+			if got := g.discover("web", "publish"); !strings.Contains(got, "skills show publish") {
+				t.Fatalf("approved scope missing: %s", got)
+			}
+		})
 	}
 }
 

@@ -21,9 +21,9 @@ const usage = `usage: om skills add SOURCE [--skill NAME]... [--all] [--yes [--v
                                                 a link, a folder, a SKILL.md or an archive
        om skills list                           the skills on this computer
        om skills show NAME[@VERSION] [FILE]     a skill's SKILL.md, or another of its files
-       om skills update [NAME] [--yes [--version [NAME@]ID]...]
+       om skills update [NAME] [--yes [--version [NAME@]ID]... [--members [NAME@]PROJECTS]...]
                                                 from its source, or keep an edit made here
-       om skills rollback NAME [--to VERSION] [--yes]
+       om skills rollback NAME [--to VERSION] [--yes [--members PROJECTS]]
        om skills remove NAME [--yes]            from this computer only
        om skills disable NAME                   take its links off; its files stay
        om skills enable NAME
@@ -62,6 +62,7 @@ type command struct {
 	sys            System
 	stdin          *bufio.Reader
 	stdout, stderr io.Writer
+	members        []string       // group membership shown by a previous run
 	after          []func() error // what a commit does once the lock is written: the working copies it puts in place
 	ssh            string         // the person's own ssh command for Git, read once a repository is fetched
 	private        *private       // set where the daemon fetches, for the account and not for a person at a command line
@@ -107,7 +108,13 @@ func (c *command) run(args []string) error {
 	path, workload, update, why := flags.String("file", "", ""), flags.String("workload", "", ""), flags.String("update", "", ""), flags.String("reason", "", "")
 	asked, from, author := flags.Bool("asked", false, ""), flags.String("from", "", ""), flags.String("author", "", "")
 	scope := flags.String("scope", "", "")
-	members := flags.String("members", "", "")
+	flags.Func("members", "", func(v string) error {
+		if v == "" {
+			return errUsage
+		}
+		c.members = append(c.members, v)
+		return nil
+	})
 	// Flags and words may come in any order.
 	var words []string
 	for rest := args[1:]; ; {
@@ -142,8 +149,10 @@ func (c *command) run(args []string) error {
 	case command == "reject" && has(0, 1, "workload", "author", "reason", "scope") && (len(words) == 1) != (*workload != "") && *author != "" &&
 		(!given["scope"] || *workload != "" && *scope != ""):
 		return c.reject(word(0), *workload, *scope, *author, *why)
-	case command == "scope" && has(2, 2, "yes", "members") && (!given["members"] || *yes && *members != "" && strings.HasPrefix(words[1], "group:")):
-		return c.rescope(words[0], words[1], *yes, *members)
+	case given["members"] && !*yes:
+		return errUsage
+	case command == "scope" && has(2, 2, "yes", "members") && (!given["members"] || len(c.members) == 1 && strings.HasPrefix(words[1], "group:")):
+		return c.rescope(words[0], words[1], *yes)
 	case given["version"] && !*yes, given["all"] && given["skill"]:
 		return errUsage
 	case command == "add" && has(1, 1, "skill", "all", "yes", "version"):
@@ -152,9 +161,9 @@ func (c *command) run(args []string) error {
 		return c.list()
 	case command == "show" && has(1, 2):
 		return c.show(words[0], word(1))
-	case command == "update" && has(0, 1, "yes", "version"):
+	case command == "update" && has(0, 1, "yes", "version", "members"):
 		return c.update(word(0), *yes, versions)
-	case command == "rollback" && has(1, 1, "to", "yes"):
+	case command == "rollback" && has(1, 1, "to", "yes", "members") && len(c.members) <= 1:
 		return c.rollback(words[0], *to, *yes)
 	case command == "remove" && has(1, 1, "yes"):
 		return c.remove(words[0], *yes)
