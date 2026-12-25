@@ -549,6 +549,11 @@ than one, the others come out as with `--remove`. On Linux, run
   `view` unasked. `group` runs unasked, so only the guide's text has an agent
   group projects on the person's word alone.
 
+- In Claude Code, the line also asks the agent to search project decisions
+  and past work when starting a substantive task or changing topics, even
+  with the brief loaded. It asks Claude to check the original notes before
+  planning or editing, mention history only when it changes the approach,
+  and answer self-contained questions directly.
 - The line names `om` by the full path it was started by, or the one `PATH`
   gives a bare name, as one shell word. `setup` refuses a name it cannot make
   a full path of.
@@ -829,7 +834,9 @@ sign-in or rebuilding the lock.
 - **Links:** each skill in use, but one from memory with a narrower scope
   (below), is linked at `~/.agents/skills/<name>`, and at
   `~/.claude/skills/<name>` while `~/.claude` exists. A name another program
-  holds there is left and shown. A deleted link is made again; `disable`
+  holds there is left and shown. On macOS and Linux the link is relative, so
+  it works when copied to another home; `sync` makes an absolute one of an
+  earlier `om` relative. A deleted link is made again; `disable`
   keeps a skill from agents. A link that cannot be written leaves the skill
   installed, exits 1, and `sync` makes it later.
 - **Edits** made through a link are kept and shown as `edited`; no version is
