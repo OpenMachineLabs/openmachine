@@ -80,6 +80,16 @@ func (c *command) rescope(name, to string, yes bool) error {
 	if err != nil {
 		return err
 	} else if scope == c.scope(name, e) {
+		// The previous attempt may have saved the scope but failed to update a link.
+		if yes {
+			report, err := c.commit(nil)
+			if err != nil {
+				return err
+			}
+			if c.complain(report) {
+				return errSaid
+			}
+		}
 		fmt.Fprintf(c.stdout, "%s is for %s already.\n", name, memory.Audience(scope))
 		return nil
 	}

@@ -853,24 +853,30 @@ sign-in or rebuilding the lock.
   command their yes runs. `draft --asked` saves one the person asked for,
   with no candidate, from the records `--from` names too; a new version
   they ask for also rests on the records the skill was approved on.
-- **Scope:** a skill from memory is for the one project its records come from.
-  Agents learn of it only from that project's brief, and read it with
-  `om skills show NAME`. These skills take no room of the brief's memory: Codex
-  and Claude Code get their descriptions at startup as a block of its own, up to
-  3,000 bytes, while one of the four is free; every other brief adds one line of
-  their names, about 300 bytes. `om memory brief --skills --for project:KEY`
-  describes them all. A skill from memory is linked into no
-  agent's folder, so it needs the hooks of `om memory setup`. Another project
-  can learn its own skill for the same workload, under another name. After the
-  person's yes, `--scope` on `approve`, or `om skills scope` later, widens it to
-  a memory group, whatever projects are in it then, or to every project, which
-  links it as any other skill. `openmachine-scope` in its `SKILL.md` holds the
-  scope, so a change is a new version and syncs as one. A new version from
-  memory keeps it, and `update` and `rollback` say when it changes. A skill
-  without the key, as every one approved before scopes, is for every project, and
-  so is a copy a team or its member shares: its key names the maker's project. An
-  `om` from before scopes ignores the key and links the skill everywhere: update
-  `om` on each machine.
+- **Scope:** a new skill from one project's memory defaults to that project.
+  Two projects can learn different skills for the same workload. Give each
+  skill a distinct name in `SKILL.md`, such as `ios-release` and `pypi-release`.
+  `draft --update NAME` changes the named skill even from another folder.
+  Check the audience in the approval question.
+  With the person's approval, use `approve --scope` or later `om skills scope`
+  to select a project, the current members of a memory group, or `all`.
+  The scope controls discovery. Anyone who can read the store can still run
+  `om skills show NAME`.
+- **Discovery:** project and group skills appear in the matching memory briefs
+  instead of the agents' global folders. Run `om memory setup` for automatic
+  discovery. At startup, Codex and Claude Code get descriptions in a separate
+  block of up to 3,000 bytes when one of four blocks is free. Otherwise the
+  brief adds a line of names (about 300 bytes). Both leave the memory budget
+  intact. In an open session, run `om memory brief --skills` after changes,
+  or add `--for project:KEY` when switching projects. Read the matching
+  instructions with `om skills show NAME`.
+- **Versions:** changing `openmachine-scope` in `SKILL.md` creates a version
+  that syncs with the skill. On another machine, discovery needs the same
+  project key or group membership. Check `om memory brief` there, especially
+  for manually linked projects. A new draft version keeps the scope.
+  `update` and `rollback` report scope changes. Older skills without the key,
+  skills scoped to `all` and copies shared by a team or member stay global.
+  Update `om` on each machine. Older versions ignore the key.
 - **A draft** is one `SKILL.md` in `~/.openmachine/drafts/<name>/`, beside
   `draft.json`, which says what it is for; it is in no agent's folder and not
   in `skills.lock`. One waits at a time. A project brief names it until it is
@@ -903,7 +909,12 @@ sign-in or rebuilding the lock.
   links it as `.agents/skills` and `.claude/skills` in the sandbox home of a
   person's own machine, and in every sandbox home of a team's machine, or,
   where a session keeps a real folder there, links each skill whose name is
-  free in it; what the session keeps is never changed. On a Mac, as on
+  free in it; what the session keeps is never changed. If a sandbox link
+  cannot be updated, the scope is saved but the command exits 1. The old link
+  can remain visible. Restore write access and run `om skills sync` or repeat
+  the confirmed `scope` command. For project skills in a session without
+  startup hooks, run `om memory brief --skills` in the project folder.
+  On a Mac, as on
   Linux, a Workspace folder inside or holding `~/.openmachine` is refused.
 
 ### Across machines

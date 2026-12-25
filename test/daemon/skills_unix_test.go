@@ -94,6 +94,46 @@ func TestSkillsLinkNotWritten(t *testing.T) {
 	}
 }
 
+// Narrowing a global skill must report a stale sandbox link until sync removes it.
+func TestSkillsScopeSandboxLink(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root writes any folder")
+	}
+	g := growHome(t)
+	g.three("release", 5)
+	g.draft(growMD("release"), "--workload", "release")
+	g.approve("release", "--scope", "all")
+	const dir = ".openmachine/skills/.linked"
+	if err := os.Chmod(g.path(dir), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	narrow := []string{"scope", "release", "project:app", "--yes"}
+	// Even a retry with the same scope must report the link it could not remove.
+	for _, args := range [][]string{narrow, narrow, {"sync"}} {
+		code, out, errs := g.run("", args...)
+		if code != 1 || !strings.Contains(errs, "~/"+dir+"/release") || !strings.Contains(errs, "skills sync") {
+			t.Errorf("%v: exit %d\n%s%s", args, code, out, errs)
+		}
+		if !g.exists(dir+"/release/SKILL.md") || g.exists(".agents/skills/release") || g.exists(".claude/skills/release") {
+			t.Fatal("expected only the stale sandbox link")
+		}
+	}
+	if err := os.Chmod(g.path(dir), 0o111); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errs := g.run("", "sync"); code != 1 || !strings.Contains(errs, "~/"+dir+"/release") {
+		t.Errorf("sync with an unreadable link folder: exit %d, %q", code, errs)
+	}
+	if err := os.Chmod(g.path(dir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	g.ok("", "sync")
+	if g.linked("release") || !strings.Contains(g.start("app"), "Skills for this project: release.") {
+		t.Fatal("sync did not finish narrowing the skill to app")
+	}
+}
+
 // A link that cannot be deleted leaves the skill in the lock, and nothing is said to be
 // removed.
 func TestSkillsRemoveLinkNotDeleted(t *testing.T) {

@@ -160,7 +160,9 @@ func (c *command) reconcile(l *lock) map[string][]linked {
 		}
 		wanted := e.Digest != nil && !e.Off && !e.stopped() && isDir(work)
 		scope := c.scope(name, e)
-		active[name] = wanted && scope == ""
+		if wanted && scope == "" {
+			active[name] = true
+		}
 		links := []string{}
 		for i, folder := range c.agents() {
 			path := filepath.Join(folder, name)
@@ -210,7 +212,7 @@ func (c *command) reconcile(l *lock) map[string][]linked {
 			os.Remove(stray.path)
 		}
 	}
-	c.relink(active)
+	c.relink(active, report)
 	now := c.sys.Now()
 	if l.Recovered != nil {
 		// A lock recover made prunes nothing for 7 days: it no longer knows what the account keeps.
@@ -225,18 +227,34 @@ func (c *command) reconcile(l *lock) map[string][]linked {
 }
 
 // relink makes .linked hold one link per skill reconcile links, to its working copy, and
-// nothing else. It is om's own folder: whatever else is there goes.
-func (c *command) relink(active map[string]bool) {
+// nothing else. Only failures in this private folder belong in the agents' link report.
+func (c *command) relink(active map[string]bool, report map[string][]linked) {
 	dir := c.linkedDir()
-	entries, _ := os.ReadDir(dir)
+	failed := func(name string, err error) {
+		report[name] = append(report[name], linked{folder: dir, path: filepath.Join(dir, name), state: isFailed, err: err})
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		for name := range report {
+			failed(name, err)
+		}
+		return
+	}
 	for _, e := range entries {
-		if path := filepath.Join(dir, e.Name()); !active[e.Name()] || target(path) != c.work(e.Name()) {
-			os.RemoveAll(path)
+		name := e.Name()
+		path := filepath.Join(dir, name)
+		if active[name] && target(path) == c.work(name) {
+			delete(active, name)
+		} else if err := os.RemoveAll(path); err != nil {
+			failed(name, err)
+			delete(active, name)
 		}
 	}
-	for name, wanted := range active {
-		if path := filepath.Join(dir, name); wanted && target(path) == "" && os.MkdirAll(dir, 0o755) == nil {
-			newLink(c.work(name), path)
+	for name := range active {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			failed(name, err)
+		} else if err := newLink(c.work(name), filepath.Join(dir, name)); err != nil {
+			failed(name, err)
 		}
 	}
 }

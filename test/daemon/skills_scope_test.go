@@ -140,6 +140,26 @@ func TestSkillsScopeProjects(t *testing.T) {
 	}
 }
 
+// Projects can repeat a workload, but a name still identifies one skill on the machine.
+func TestSkillsScopeNameCollision(t *testing.T) {
+	t.Parallel()
+	g, _ := scopeHome(t)
+	g.three("release", 5)
+	g.draft(growMD("release"), "--workload", "release")
+	g.approve("release")
+	g.in("web", func() {
+		g.three("release", 7)
+		file := g.write("work/skill.md", growMD("release", "- Check the package index."))
+		g.refused("release is already a skill for agents working in project app. Choose another name in SKILL.md.",
+			"draft", "--file", file, "--workload", "release", "--asked")
+		// An intentional update from another folder still names the project it will change.
+		out := g.ok("", "draft", "--file", file, "--update", "release", "--asked")
+		if !strings.Contains(out, "Use the new version of \"release\" for agents working in project app, as you asked?") {
+			t.Errorf("update from web printed %q", out)
+		}
+	})
+}
+
 // The scope widens and narrows only on the person's yes, stays through a new version, and a
 // version with another says so before it is put in use.
 func TestSkillsScopeChange(t *testing.T) {

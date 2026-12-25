@@ -240,6 +240,9 @@ func (c *command) examine(d *draft, l *lock, r *memory.Records, g memory.Grown) 
 	case update != "" && v.name != update:
 		return nil, &refusal{name: v.name, text: "the name in SKILL.md must be " + update + ", the skill this updates"}
 	case update == "" && e != nil && e.Source.Type == "promoted":
+		if scope := c.scope(v.name, e); scope != "" && scope != d.scope {
+			return nil, &refusal{name: v.name, text: v.name + " is already a skill for " + memory.Audience(scope) + ". Choose another name in SKILL.md."}
+		}
 		return nil, &refusal{name: v.name, text: "a skill named " + v.name + " is installed: draft its new version with --update " + v.name}
 	case update == "" && e != nil:
 		return nil, &refusal{name: v.name, text: "a skill named " + v.name + " is installed: an imported skill updates from its source"}
@@ -599,17 +602,18 @@ func (c *command) question(d *draft, m *measured) {
 		change += "s"
 	}
 	n := m.candidate
+	who := memory.Audience(d.scope)
 	switch {
 	case d.Update != nil && d.Asked:
-		fmt.Fprintf(c.stdout, "  Use the new version of %q, as you asked? %s.\n", d.name, change)
+		fmt.Fprintf(c.stdout, "  Use the new version of %q for %s, as you asked? %s.\n", d.name, who, change)
 	case d.Update != nil && n.Kind == memory.Failures:
-		fmt.Fprintf(c.stdout, "  Use the new version of %q? It went wrong %d times; %s.\n", d.name, n.Count, change)
+		fmt.Fprintf(c.stdout, "  Use the new version of %q for %s? It went wrong %d times; %s.\n", d.name, who, n.Count, change)
 	case d.Update != nil:
-		fmt.Fprintf(c.stdout, "  Use the new version of %q? %d more records of %s since %s; %s.\n", d.name, n.Count, n.Workload, memory.Day(n.Since), change)
+		fmt.Fprintf(c.stdout, "  Use the new version of %q for %s? %d more records of %s since %s; %s.\n", d.name, who, n.Count, n.Workload, memory.Day(n.Since), change)
 	case d.Asked:
-		fmt.Fprintf(c.stdout, "  Make %q a skill for %s, as you asked?\n", d.name, memory.Audience(d.scope))
+		fmt.Fprintf(c.stdout, "  Make %q a skill for %s, as you asked?\n", d.name, who)
 	default:
-		fmt.Fprintf(c.stdout, "  Make %q a skill for %s? Done %d times since %s; %d went wrong.\n", d.name, memory.Audience(d.scope), n.Count, memory.Day(n.Since), n.Wrong)
+		fmt.Fprintf(c.stdout, "  Make %q a skill for %s? Done %d times since %s; %d went wrong.\n", d.name, who, n.Count, memory.Day(n.Since), n.Wrong)
 	}
 	fmt.Fprintln(c.stdout, "options: install; show me a summary first; I want to change it together")
 	fmt.Fprintf(c.stdout, "install: %s skills approve %s --version %s --author PERSON\n", c.self, d.name, short(m.v.digest, 16))

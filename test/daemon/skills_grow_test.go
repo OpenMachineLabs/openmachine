@@ -945,7 +945,7 @@ func TestSkillsGrowUpdate(t *testing.T) {
 	// A pitfall removed with no reason is pointed out; the question gives the change.
 	out := g.draft(one, "--update", "ios-release")
 	lines := strings.Count(g.read(".openmachine/drafts/ios-release/SKILL.md"), "\n")
-	question := "  Use the new version of \"ios-release\"? It went wrong 2 times; 1 line changes.\noptions: install; show me a summary first; I want to change it together\n"
+	question := "  Use the new version of \"ios-release\" for agents working in project app? It went wrong 2 times; 1 line changes.\noptions: install; show me a summary first; I want to change it together\n"
 	if want := fmt.Sprintf("remark: a pitfall or step is removed; say why with --reason\ndraft ios-release saved: version %s, %d lines, 2 steps, 1 pitfall. Try it, then ask once, at the end of your final message:\n", growVersion(t, out), lines) + question +
 		"install: /x/bin/om skills approve ios-release --version " + growVersion(t, out) + " --author PERSON\n"; out != want {
 		t.Errorf("draft --update printed\n%s\nwant\n%s", out, want)
@@ -995,7 +995,7 @@ func TestSkillsGrowUpdate(t *testing.T) {
 		t.Errorf("brief printed\n%s\nwant\n%s", got, more(3)+"\n"+workloads)
 	}
 	changed := strings.Replace(one, "2. Archive, then upload.\n", "2. Archive, then upload.\n3. Wait for processing.\n", 1)
-	if out = g.draft(changed, "--update", "ios-release"); !strings.Contains(out, ", 3 steps, 1 pitfall. Try it, then ask once, at the end of your final message:\n  Use the new version of \"ios-release\"? 3 more records of "+w+" since "+approved+"; 1 line changes.\n") {
+	if out = g.draft(changed, "--update", "ios-release"); !strings.Contains(out, ", 3 steps, 1 pitfall. Try it, then ask once, at the end of your final message:\n  Use the new version of \"ios-release\" for agents working in project app? 3 more records of "+w+" since "+approved+"; 1 line changes.\n") {
 		t.Errorf("draft --update printed\n%s", out)
 	}
 	// A rejected update: again only after three more.
@@ -1038,7 +1038,7 @@ func TestSkillsGrowAskedUpdate(t *testing.T) {
 	g.ok("", "approve", "ios-release", "--version", growID(g.read(".openmachine/drafts/ios-release/SKILL.md"))[:16], "--author", "bella")
 	file := g.write("work/skill.md", growMD("ios-release", "- The upload fails with an old team ID -> the export options are stale -> generate them again.", "- The build is not listed -> it is still processing -> wait."))
 	g.refused("no candidate yet: nothing proposes a new version of ios-release", "draft", "--file", file, "--update", "ios-release")
-	if out := g.ok("", "draft", "--file", file, "--update", "ios-release", "--asked"); !strings.Contains(out, "  Use the new version of \"ios-release\", as you asked? 1 line changes.\n") {
+	if out := g.ok("", "draft", "--file", file, "--update", "ios-release", "--asked"); !strings.Contains(out, "  Use the new version of \"ios-release\" for agents working in project app, as you asked? 1 line changes.\n") {
 		t.Errorf("draft --update --asked printed\n%s", out)
 	}
 	if saved := g.read(".openmachine/drafts/ios-release/SKILL.md"); !strings.Contains(saved, "  openmachine-sources: \""+strings.Join(ids, ",")+"\"\n") {
