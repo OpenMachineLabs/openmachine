@@ -5,6 +5,7 @@ package skills
 import (
 	"io/fs"
 	"os"
+	"path/filepath"
 	"syscall"
 )
 
@@ -17,8 +18,18 @@ func lockFile(f *os.File) error {
 	}
 }
 
-// newLink makes path a symbolic link to the folder work.
-func newLink(work, path string) error { return os.Symlink(work, path) }
+// newLink makes path a symbolic link to to.
+func newLink(to, path string) error { return os.Symlink(to, path) }
+
+// portableTarget is what a link at path to the folder work holds: work from the folder that
+// really holds path, so that the link works under another home and names no account.
+func portableTarget(work, path string) (string, error) {
+	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		return "", err
+	}
+	return filepath.Rel(dir, work)
+}
 
 // executable says whether a file of the tree dir may be executed: its mode says.
 func executable(string) func(name string, info fs.FileInfo) bool {
