@@ -358,10 +358,15 @@ func (c *command) remove(name string, yes bool) error {
 func (c *command) turned(name string, e *entry) []rejection {
 	var turned []rejection
 	if e != nil && e.Digest != nil && e.Source.Type == "promoted" {
-		data, _ := readLimited(filepath.Join(c.kept(name, *e.Digest), skillFile), maxFile)
-		if f, wrong := frontMatter(data); wrong == "" {
+		if f := c.promoted(name, *e.Digest); f != nil {
+			scope := f.metadata[scopeKey]
+			var members []string
+			if strings.HasPrefix(scope, "group:") {
+				members = memory.Read(c.home, c.dir, memory.Grown{}).Members(scope)
+			}
 			for _, w := range listed(f.metadata[workloadKey]) {
-				turned = append(turned, rejection{Workload: w, Scope: c.scope(name, e), Name: name, Reason: "removed", At: stamp(c.sys.Now())})
+				r := rejection{Workload: w, Scope: scope, Name: name, Reason: "removed", At: stamp(c.sys.Now())}
+				turned = append(turned, r.projects(members)...)
 			}
 		}
 	}

@@ -243,7 +243,7 @@ func TestSkillsScopeChange(t *testing.T) {
 
 	// A group is its projects now, so one that joins hears of the skill.
 	g.m.ok("", "group", "mobile", "app", "--author", "bella", "--reason", "one team")
-	g.ok("", "scope", "app-release", "group:mobile", "--yes")
+	g.ok("", "scope", "app-release", "group:mobile", "--yes", "--members", "app")
 	if g.linked("app-release") || !strings.Contains(g.discover("app", "app-release"), "skills show app-release") || strings.Contains(g.discover("web", "app-release"), "app-release") {
 		t.Error("the skill is not only for the group's projects")
 	}
@@ -532,6 +532,154 @@ func TestSkillsScopeKept(t *testing.T) {
 	}
 }
 
+// Pool one directly confirmed group without making its skills global.
+func TestSkillsGroupEvidence(t *testing.T) {
+	t.Parallel()
+	for _, scope := range []string{"", "project:app", "group:mobile"} {
+		t.Run(scope, func(t *testing.T) {
+			g, _ := scopeHome(t)
+			g.note(growAt(1, 9), "lint", "verified")
+			g.note(growAt(1, 10), "lint", "verified")
+			var other string
+			g.in("web", func() { other = g.note(growAt(2, 10), "lint", "verified") })
+			if got := g.start("app"); strings.Contains(got, "lint (new skill)") {
+				t.Fatal("pooled ungrouped projects")
+			}
+			g.m.ok("", "group", "mobile", "app", "web", "--author", "bella", "--reason", "one team")
+			if got := g.m.ok("", "brief", "--skills"); strings.Count(got, "A skill for lint") != 1 || !strings.Contains(got, "--scope group:mobile") || !strings.Contains(got, "app, web") {
+				t.Fatalf("group offer: %s", got)
+			}
+			if got := g.m.ok("", "brief", "--skills", "--text", "lint"); !strings.Contains(got, "--scope group:mobile") || strings.Contains(got, "workloads noted") {
+				t.Errorf("focused offer %q", got)
+			}
+			if scope == "project:app" {
+				g.refused("no candidate yet: lint needs more records for a skill", "draft", "--workload", "lint", "--scope", scope, "--file", g.write("lint.md", growMD("lint-now")))
+				g.note(growAt(3, 9), "lint", "verified")
+			}
+			const gid = "K-20261201T000000.000001Z-00000000"
+			memPut(t, g.m.store, "global", "knowledge", gid, "topic: \"misc\"\nworkload: \"lint\"\nclaim: \"A global tip.\"\nbasis: \"user_stated\"\n")
+			args := []string{"--workload", "lint"}
+			if scope != "" {
+				args = append(args, "--scope", scope)
+			}
+			out := g.draft(growMD("lint-now"), args...)
+			shared := scope == "group:mobile"
+			if scope == "project:app" && !strings.Contains(out, "Done 3 times") {
+				t.Errorf("count includes another project: %s", out)
+			}
+			if strings.Contains(out, "group mobile") != shared || shared && !strings.Contains(out, "app, web") {
+				t.Errorf("audience: %s", out)
+			}
+			saved := g.read(".openmachine/drafts/lint-now/SKILL.md")
+			if strings.Contains(saved, other) != (scope != "project:app") || scope != "project:app" && strings.Contains(saved, gid) {
+				t.Errorf("sources: %s", saved)
+			}
+			if got := g.discover("web", "lint-now"); got != "" {
+				t.Errorf("draft is active: %s", got)
+			}
+			g.approve("lint-now")
+			if got := g.discover("web", "lint-now"); strings.Contains(got, "skills show lint-now") != shared || g.linked("lint-now") {
+				t.Errorf("wrong scope: %s", got)
+			}
+		})
+	}
+}
+
+func TestSkillsGroupDraftMembers(t *testing.T) {
+	t.Parallel()
+	g, _ := scopeHome(t)
+	g.three("release", 1)
+	g.in("web", func() { g.note(growAt(4, 9), "release", "verified") })
+	g.m.ok("", "group", "mobile", "app", "web", "--author", "bella", "--reason", "one team")
+	for i := 0; i < 4; i++ {
+		g.three(fmt.Sprintf("other-%d", i), 6+i)
+	}
+	if got := g.m.ok("", "brief", "--skills", "--text", "release"); !strings.Contains(got, "--scope group:mobile") {
+		t.Fatalf("filtered out older suggestion: %q", got)
+	}
+	g.draft(growMD("publish"), "--workload", "release", "--scope", "group:mobile")
+	if got := g.ok("", "show", "publish"); !strings.Contains(got, "app, web") {
+		t.Fatal(got)
+	}
+	g.in("api", func() { g.note(growAt(4, 9), "release", "verified") })
+	g.m.ok("", "group", "mobile", "api", "--author", "bella", "--reason", "one team")
+	stale := growID(g.read(".openmachine/drafts/publish/SKILL.md"))[:16]
+	g.refused("the group changed or cannot be verified. Save the draft again and confirm its audience", "approve", "publish", "--version", stale, "--author", "bella")
+	g.draft(growMD("publish"), "--workload", "release", "--scope", "project:app")
+	g.approve("publish")
+	if got := g.discover("web", "publish"); got != "" {
+		t.Fatal(got)
+	}
+}
+
+func TestSkillsGroupScopeConfirmation(t *testing.T) {
+	t.Parallel()
+	g, _ := scopeHome(t)
+	g.three("publish", 1)
+	g.in("web", func() { g.note(growAt(3, 9), "publish", "verified") })
+	g.m.ok("", "group", "mobile", "app", "web", "--author", "bella", "--reason", "one team")
+	g.draft(growMD("publish"), "--workload", "publish", "--scope", "group:mobile")
+	g.approve("publish", "--scope", "project:app")
+	if got := g.m.ok("", "brief", "--skills", "--for", "project:web"); strings.Contains(got, "skills scope publish") {
+		t.Fatal("immediate widening offer after project-only approval")
+	}
+	if got := g.ok("", "scope", "publish", "group:mobile"); !strings.Contains(got, "--yes --members app,web") {
+		t.Fatal(got)
+	}
+	g.in("api", func() { g.note(growAt(4, 9), "publish", "verified") })
+	g.m.ok("", "group", "mobile", "api", "--author", "bella", "--reason", "new member")
+	g.refused("run scope without --yes and confirm the current group members", "scope", "publish", "group:mobile", "--yes", "--members", "app,web")
+	if got := g.discover("api", "publish"); got != "" {
+		t.Errorf("widened without consent: %s", got)
+	}
+	g.ok("", "scope", "publish", "group:mobile", "--yes", "--members", "api,app,web")
+	g.ok("", "remove", "publish", "--yes")
+	g.m.ok("", "group", "alone", "app", "--author", "bella", "--reason", "separate")
+	if got := g.start("app"); strings.Contains(got, "publish (new skill)") {
+		t.Errorf("removal forgotten: %s", got)
+	}
+}
+
+func TestSkillsGroupReject(t *testing.T) {
+	t.Parallel()
+	g, _ := scopeHome(t)
+	g.three("publish", 1)
+	g.in("web", func() { g.note(growAt(2, 9), "publish", "verified") })
+	g.m.ok("", "group", "mobile", "app", "web", "--author", "bella", "--reason", "one team")
+	g.draft(growMD("publish"), "--workload", "publish", "--scope", "group:mobile")
+	g.ok("", "reject", "publish", "--author", "bella")
+	g.m.ok("", "group", "desktop", "app", "web", "--author", "bella", "--reason", "renamed")
+	if got := g.start("app"); strings.Contains(got, "publish (new skill)") {
+		t.Fatalf("regrouping erased rejection: %s", got)
+	}
+}
+
+func TestSkillsGroupIsolation(t *testing.T) {
+	t.Parallel()
+	g, _ := scopeHome(t)
+	g.in("api", func() { g.note(growAt(2, 10), "lint", "verified") })
+	g.note(growAt(1, 9), "lint", "verified")
+	g.in("web", func() { g.note(growAt(2, 9), "lint", "verified") })
+	g.m.ok("", "group", "one", "app", "web", "--author", "bella", "--reason", "one")
+	g.m.ok("", "group", "two", "app", "api", "--also", "--author", "bella", "--reason", "two")
+	if got := g.start("app"); strings.Contains(got, "lint (new skill)") {
+		t.Fatalf("combined groups: %s", got)
+	}
+	g.m.ok("", "group", "one", "api", "--also", "--author", "bella", "--reason", "three")
+	g.in("web", func() { g.note(growAt(3, 9), "format", "verified") })
+	g.note(growAt(1, 9), "format", "verified")
+	g.note(growAt(2, 9), "format", "verified")
+	if got := g.m.ok("", "brief", "--skills"); !strings.Contains(got, "A skill for format") || strings.Contains(got, "--workload format --scope group:one") {
+		t.Errorf("unverified third project: %s", got)
+	}
+	g.refused("no candidate yet: format needs more records for a skill", "draft", "--workload", "format", "--scope", "group:one", "--file", g.write("format.md", growMD("format-repo")))
+	g.ok("", "reject", "--workload", "format", "--author", "bella")
+	g.in("web", func() { g.note(growAt(4, 9), "format", "verified") })
+	if got := g.start("app"); strings.Contains(got, "format (new skill)") {
+		t.Fatalf("other project bypassed rejection: %s", got)
+	}
+}
+
 // A workload that comes back in another project brings the offer to widen the skill there is,
 // no further than it must, beside the one to learn its own; only a yes widens it.
 func TestSkillsScopeWiden(t *testing.T) {
@@ -539,8 +687,10 @@ func TestSkillsScopeWiden(t *testing.T) {
 	for _, group := range []bool{false, true} {
 		g, _ := scopeHome(t)
 		g.three("release", 5)
+		g.now = growAt(6, 12)
 		g.draft(growMD("app-release"), "--workload", "release")
 		g.approve("app-release")
+		g.now = growAt(9, 12)
 		to := "all"
 		if group {
 			g.m.ok("", "group", "mobile", "app", "web", "--author", "bella", "--reason", "one team")
@@ -560,7 +710,7 @@ func TestSkillsScopeWiden(t *testing.T) {
 		}
 		g.in("web", func() {
 			g.note(growAt(8, 10), "release", "verified")
-			if got := g.m.ok(memDoc(memNote, `workload: "release"`), "record", "--for", "project:web"); !strings.HasSuffix(got, offer) {
+			if got := g.m.ok(memDoc(memNote, `workload: "release"`), "record", "--for", "project:web"); strings.Contains(got, offer) != group || !group && strings.Contains(got, "app-release") {
 				t.Errorf("record printed\n%s", got)
 			}
 		})
@@ -568,7 +718,7 @@ func TestSkillsScopeWiden(t *testing.T) {
 		if got := g.start("web"); !strings.Contains(got, "For release (new skill), run ") || strings.Contains(got, "app-release") {
 			t.Errorf("web's brief is\n%s", got)
 		}
-		if got := skills("web"); !strings.Contains(got, offer) {
+		if got := skills("web"); strings.Contains(got, offer) != group || !group && strings.Contains(got, "app-release") {
 			t.Errorf("web's skills are\n%s\nwant\n%s", got, offer)
 		}
 		if got := g.start("app") + skills("app"); strings.Contains(got, "widen") {
@@ -579,7 +729,7 @@ func TestSkillsScopeWiden(t *testing.T) {
 			t.Error("the offer widened the skill")
 		}
 		if group {
-			g.ok("", "scope", "app-release", to, "--yes")
+			g.ok("", "scope", "app-release", to, "--yes", "--members", "app,web")
 			if got := g.start("web"); !strings.Contains(g.discover("web", "release"), "skills show app-release") || strings.Contains(got, "(new skill)") {
 				t.Errorf("after the yes web's brief is\n%s", got)
 			}
@@ -625,7 +775,7 @@ func TestSkillsScopeWidenLeast(t *testing.T) {
 	for i, project := range []string{"app", "web"} {
 		memPut(t, g.m.store, "coding", "knowledge", fmt.Sprintf("K-20991201T000000.00000%dZ-00000000", i), "topic: \"group\"\nclaim: \"c\"\nbasis: \"user_stated\"\nproject: \""+project+"\"\ngroups: [\""+bad+"\"]\n")
 	}
-	if got := skills("web"); !strings.Contains(got, "skills scope app-release all\n") || strings.Contains(got, bad) {
+	if got := skills("web"); strings.Contains(got, "skills scope app-release") || strings.Contains(got, bad) {
 		t.Errorf("with a bad group name web is offered\n%s", got)
 	}
 	for i := range 2 {
@@ -643,7 +793,7 @@ func TestSkillsScopeWidenLeast(t *testing.T) {
 	if got := skills("web"); !strings.Contains(got, "skills scope app-release group:mobile\n") {
 		t.Errorf("web is not offered the smallest group:\n%s", got)
 	}
-	g.ok("", "scope", "app-release", "group:mobile", "--yes")
+	g.ok("", "scope", "app-release", "group:mobile", "--yes", "--members", "app,web")
 	if got := g.start("web") + skills("web"); strings.Contains(got, "update") {
 		t.Errorf("the records behind the offer ask again after the yes:\n%s", got)
 	}

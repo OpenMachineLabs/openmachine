@@ -3,6 +3,7 @@ package skills
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
 )
@@ -73,7 +74,7 @@ func (c *command) scopeChange(name string, v *version) {
 
 // rescope is om skills scope: the skill from memory name made one for the scope to, after a
 // yes, as a new version of this machine's own.
-func (c *command) rescope(name, to string, yes bool) error {
+func (c *command) rescope(name, to string, yes bool, expected string) error {
 	if err := c.writable(); err != nil {
 		return err
 	}
@@ -91,7 +92,8 @@ func (c *command) rescope(name, to string, yes bool) error {
 	} else if c.altered(name, *e.Digest) {
 		return editedHere(name, c.self, short(*e.Digest, 7))
 	}
-	scope, err := memory.Read(c.home, c.dir, memory.Grown{}).Scope(to)
+	records := memory.Read(c.home, c.dir, memory.Grown{})
+	scope, err := records.Scope(to)
 	if err != nil {
 		return err
 	} else if scope == c.scope(name, e) {
@@ -126,9 +128,22 @@ func (c *command) rescope(name, to string, yes bool) error {
 	} else if !v.fits(base) {
 		return recordTooLarge
 	}
+	again := c.self + " skills scope " + name + " " + word(to) + " --yes"
+	members := records.Members(scope)
+	stale := &refusal{name: name, text: "run scope without --yes and confirm the current group members"}
+	if strings.HasPrefix(scope, "group:") {
+		if len(members) == 0 || yes && expected != strings.Join(members, ",") {
+			return stale
+		}
+		fmt.Fprintln(c.stdout, "  group members: "+shown(strings.Join(members, ", ")))
+		again += " --members " + word(strings.Join(members, ","))
+	}
 	c.scopeChange(name, v)
-	if !c.agreed(yes, "Make "+name+" a skill for "+memory.Audience(scope)+"?", "Not changed", c.self+" skills scope "+name+" "+word(to)+" --yes") {
+	if !c.agreed(yes, "Make "+name+" a skill for "+memory.Audience(scope)+"?", "Not changed", again) {
 		return nil
+	}
+	if !yes && len(members) > 0 && !slices.Equal(members, memory.Read(c.home, c.dir, memory.Grown{}).Members(scope)) {
+		return stale
 	}
 	p := &proposal{name: name, v: v, was: decided(e), flags: flags}
 	if e.Approved != nil {

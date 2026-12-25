@@ -134,13 +134,28 @@ func (s *store) grown(l *lock, now time.Time) memory.Grown {
 		g.Unread = true
 	} else if d != nil {
 		if end, over := d.expired(now); over {
-			r := d.turned()
-			g.Rejected = append(g.Rejected, memory.Rejection{Workload: r.Workload, Skill: r.Skill, Scope: r.Scope, At: end})
+			for _, r := range d.turned().projects(d.Members) {
+				g.Rejected = append(g.Rejected, memory.Rejection{Workload: r.Workload, Skill: r.Skill, Scope: r.Scope, At: end})
+			}
 		} else {
 			g.Draft = d.name
 		}
 	}
 	return g
+}
+
+// Keep a refusal with the projects that were shown to the person, even
+// if those projects move to another group later.
+func (r rejection) projects(members []string) []rejection {
+	if r.Workload == "" || len(members) == 0 {
+		return []rejection{r}
+	}
+	var out []rejection
+	for _, project := range members {
+		r.Scope = memory.ScopeOf(project)
+		out = append(out, r)
+	}
+	return out
 }
 
 // expire records a draft unanswered for 14 days as rejected, and deletes it. Where it
@@ -156,7 +171,7 @@ func (c *command) expire() {
 	}
 	turned := d.turned()
 	turned.Reason, turned.At = "unanswered", stamp(end)
-	c.turnDown(d, turned)
+	c.turnDown(d, turned.projects(d.Members)...)
 }
 
 // A measured is a draft that passed its checks: the SKILL.md approve would install, its
@@ -365,7 +380,7 @@ func (c *command) rests(d *draft, m *measured, r *memory.Records, g memory.Grown
 	case g.Unread:
 		return nil, evidence, noCandidate("the skills and rejections on this machine cannot all be read")
 	}
-	candidates := r.Candidates()
+	candidates := r.Candidates(d.given)
 	if _, update := d.target(); update != "" {
 		// grown lists every skill of the lock that has files, so the one examine checked is here.
 		updated := &g.Skills[slices.IndexFunc(g.Skills, func(s memory.Skill) bool { return s.Name == update })]
@@ -409,7 +424,16 @@ func (c *command) rests(d *draft, m *measured, r *memory.Records, g memory.Grown
 		if !memory.WorkloadName(w) {
 			return nil, evidence, &refusal{text: "workload " + shown(w) + " must be 1 to 64 of a-z, 0-9, _ and -"}
 		}
-		records := r.Workload(w, d.scope)
+		learn := d.scope
+		if !d.Asked && d.given == "" && i == 0 {
+			for _, n := range candidates {
+				if n.Kind == memory.New && n.Workload == w && n.Here && n.Group != "" {
+					learn = "group:" + n.Group
+					break
+				}
+			}
+		}
+		records := r.Workload(w, learn)
 		if i > 0 && records.Records == 0 {
 			return nil, evidence, &refusal{text: "the workload " + w + " has no record: leave it out"}
 		}
@@ -433,9 +457,11 @@ func (c *command) rests(d *draft, m *measured, r *memory.Records, g memory.Grown
 			by = g.Skills[j].Name
 		}
 		j := slices.IndexFunc(candidates, func(n memory.Candidate) bool {
-			return n.Kind == memory.New && n.Workload == w && strings.EqualFold(memory.ScopeOf(n.Project), d.scope)
+			return n.Kind == memory.New && n.Workload == w && (strings.EqualFold(memory.ScopeOf(n.Project), d.scope) || n.Share && d.scope == "group:"+n.Group)
 		})
 		switch {
+		case !d.Asked && i > 0 && strings.HasPrefix(d.scope, "group:") && j < 0:
+			return nil, evidence, noCandidate(w + " has not been verified across the group")
 		case by != "" && i == 0 && d.Asked:
 			return nil, evidence, &refusal{text: "the skill " + by + " covers " + w + ": use --update " + by + " --asked"}
 		case by != "" && i == 0:
@@ -552,13 +578,19 @@ func (c *command) draft(path string, workloads []string, update, reason, scope s
 			return err
 		}
 		g := c.grown(l, c.sys.Now())
-		if m, err = c.examine(in, l, memory.Read(c.home, c.dir, g), g); err != nil {
+		records := memory.Read(c.home, c.dir, g)
+		if m, err = c.examine(in, l, records, g); err != nil {
 			return err
-		} else if prior != nil && prior.broken == "" && update == "" && prior.scope != in.scope && (prior.scope != "" || prior.Asked) {
+		} else if prior != nil && prior.broken == "" && update == "" && prior.scope != in.scope && (prior.scope != "" || prior.Asked) &&
+			!(prior.name == name && strings.HasPrefix(prior.scope, "group:") && strings.HasPrefix(scope, "project:") && slices.Contains(prior.Members, strings.TrimPrefix(in.scope, "project:"))) {
 			// One with no scope that nobody asked for is an earlier om's: it is replaced.
 			return &refusal{name: prior.name, text: "the draft " + prior.name + " waits, for " + memory.Audience(prior.scope) + ": approve or reject it first"}
 		}
 		d = *in
+		d.Members = records.Members(d.scope)
+		if strings.HasPrefix(d.scope, "group:") && len(d.Members) == 0 {
+			return &refusal{text: "cannot verify the group members. Check om memory groups"}
+		}
 		d.name, d.text, d.At = m.v.name, m.final, stamp(c.sys.Now())
 		if prior != nil && prior.broken == "" {
 			d.At = prior.At // a draft that replaces another keeps its 14 days
@@ -607,6 +639,14 @@ func (c *command) remarks(d *draft, m *measured) {
 	}
 }
 
+func (d *draft) audience() string {
+	who := memory.Audience(d.scope)
+	if len(d.Members) > 0 {
+		who += " (" + shown(strings.Join(d.Members, ", ")) + ")"
+	}
+	return who
+}
+
 // question prints the one question to ask the person about d, its three options, and the
 // command their yes runs.
 func (c *command) question(d *draft, m *measured) {
@@ -615,7 +655,7 @@ func (c *command) question(d *draft, m *measured) {
 		change += "s"
 	}
 	n := m.candidate
-	who := memory.Audience(d.scope)
+	who := d.audience()
 	switch {
 	case d.Update != nil && d.Asked:
 		fmt.Fprintf(c.stdout, "  Use the new version of %q for %s, as you asked? %s.\n", d.name, who, change)
@@ -630,7 +670,9 @@ func (c *command) question(d *draft, m *measured) {
 	}
 	fmt.Fprintln(c.stdout, "options: install; show me a summary first; I want to change it together")
 	fmt.Fprintf(c.stdout, "install: %s skills approve %s --version %s --author PERSON\n", c.self, d.name, short(m.v.digest, 16))
-	if d.scope != "" && d.Update == nil {
+	if len(d.Members) > 0 && d.Update == nil {
+		fmt.Fprintln(c.stdout, "for a project only, add --scope project:KEY to the approval command")
+	} else if d.scope != "" && d.Update == nil {
 		fmt.Fprintln(c.stdout, "only if they want it wider: add --scope group:NAME, or --scope all for every project")
 	}
 }
@@ -666,6 +708,12 @@ func (c *command) approve(name, version, author, scope string) error {
 	}
 	if err != nil {
 		return err
+	}
+	if strings.HasPrefix(d.scope, "group:") && (scope == "" || strings.EqualFold(scope, d.scope)) {
+		current := memory.Read(c.home, c.dir, memory.Grown{}).Members(d.scope)
+		if len(current) == 0 || !slices.Equal(current, d.Members) {
+			return &refusal{name: name, text: "the group changed or cannot be verified. Save the draft again and confirm its audience"}
+		}
 	}
 	if scope != "" {
 		to, err := memory.Read(c.home, c.dir, memory.Grown{}).Scope(scope)
@@ -711,6 +759,7 @@ func (c *command) reject(name, workload, scope, author, reason string) error {
 		return err
 	}
 	var gone *draft
+	var members []string
 	if workload != "" {
 		if !memory.WorkloadName(workload) {
 			return &refusal{text: "workload " + shown(workload) + " must be 1 to 64 of a-z, 0-9, _ and -"}
@@ -718,6 +767,7 @@ func (c *command) reject(name, workload, scope, author, reason string) error {
 		r := memory.Read(c.home, c.dir, memory.Grown{})
 		if scope != "" {
 			turned.Scope, err = r.Scope(scope)
+			members = r.Members(turned.Scope)
 		} else if project, unknown := r.Project(); unknown != nil {
 			err = unknown
 		} else if project == "" {
@@ -733,13 +783,14 @@ func (c *command) reject(name, workload, scope, author, reason string) error {
 		}
 	} else if d != nil && d.name == name {
 		gone, turned = d, d.turned()
+		members = d.Members
 		turned.Reason, turned.Author, turned.At = reason, author, stamp(c.sys.Now())
 	} else if e := l.Skills[key(name)]; e != nil && e.Digest != nil && e.Source.Type == "promoted" {
 		turned.Skill = name
 	} else {
 		return &refusal{name: name, text: "no draft waits as " + shown(name) + ", and no skill from memory has that name"}
 	}
-	if err := c.turnDown(gone, turned); err != nil {
+	if err := c.turnDown(gone, turned.projects(members)...); err != nil {
 		return err
 	}
 	switch {
@@ -770,7 +821,7 @@ func (c *command) showDraft(d *draft, l *lock) error {
 		fmt.Fprintf(c.stdout, "for: %s\n", strings.Join(d.workloads, ", "))
 	}
 	if d.scope != "" {
-		fmt.Fprintf(c.stdout, "scope: %s\n", memory.Audience(d.scope))
+		fmt.Fprintf(c.stdout, "scope: %s\n", d.audience())
 	}
 	saved := "saved: " + shown(d.At)
 	if d.Asked {

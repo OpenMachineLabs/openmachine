@@ -58,13 +58,19 @@ func (c *command) brief(skillsOnly bool, selector, more, workload, text string) 
 		}
 	}
 	if skillsOnly {
-		here, g := c.briefed()
+		here, g := c.briefed(text)
 		if text != "" && g.Unread {
 			fmt.Fprintln(c.stderr, "om: skill list may be incomplete. Check", c.self, "skills list")
 		}
 		c.listSkills(g.Skills, project, text)
 		if text == "" {
 			c.grownLines(c.stdout, here, g)
+		} else {
+			for _, n := range here {
+				if n.Kind == New {
+					fmt.Fprint(c.stdout, n.groupAdvice(c.self))
+				}
+			}
 		}
 		return nil
 	}
@@ -95,7 +101,7 @@ func (c *command) brief(skillsOnly bool, selector, more, workload, text string) 
 	case local.project != "":
 		local.kinds = kinds
 		var g Grown
-		local.candidates, g = c.briefed()
+		local.candidates, g = c.briefed("")
 		local.draft = g.Draft
 		local.workloads = c.workloads(local.project)
 		if !start {

@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -49,45 +50,52 @@ func (s *store) scopes() func(scope, project string) bool {
 	}
 }
 
-// wider is a skill from memory in use for the workload w outside project p, and the narrowest
-// scope that would bring it there and keep it where it is: the smallest group that holds p and
-// all it is for now, else every project. "" for none.
-func (c *command) wider(g Grown, w, p string) (skill, to string) {
-	in, current := c.grouped()
-	covers := c.scopes()
-	size := 0
-	for _, s := range g.Skills {
-		kind, name, _ := strings.Cut(s.Scope, ":")
-		if !s.Promoted || !s.Active || kind != "project" && kind != "group" || !slices.Contains(s.Workloads, w) || s.Edited != nil && s.Edited() {
+// A group with different skills for the same workload cannot presume
+// either is shared. Never move a skill away from one of its projects.
+func groupOffer(skills []Skill, workload string, members []string, groups map[string][]string, covers func(string, string) bool, latest time.Time) (share bool, wider string) {
+	for _, s := range skills {
+		if !slices.Contains(s.Workloads, workload) || !slices.ContainsFunc(members, func(p string) bool { return covers(s.Scope, p) }) {
 			continue
 		}
-		now := []string{name}
-		if kind == "group" {
-			now = in[name]
+		if wider != "" || !s.Promoted || !s.Active || !latest.After(s.Used) || s.Edited != nil && s.Edited() {
+			return false, ""
 		}
-		for _, group := range groupsIn(current[foldProject(p)]) {
-			// A file edited by hand or synced may hold any text, and this goes into a command.
-			if !domainName.MatchString(group) {
-				continue
-			}
-			lost := slices.ContainsFunc(now, func(q string) bool { return !covers("group:"+group, q) })
-			if n := len(in[group]); !lost && (size == 0 || n < size) {
-				skill, to, size = s.Name, "group:"+group, n
+		if name, ok := strings.CutPrefix(s.Scope, "group:"); ok {
+			for _, p := range groups[name] {
+				if !slices.Contains(members, p) {
+					return false, ""
+				}
 			}
 		}
-		if skill == "" {
-			skill, to = s.Name, "all"
-		}
+		wider = s.Name
 	}
-	return skill, to
+	return wider == "", wider
 }
 
-// widen is the line that offers a skill from elsewhere beside a new one, "" for none.
-func (n Candidate) widen(self string) string {
-	if n.Wider == "" {
+func (n Candidate) groupAdvice(self string) string {
+	if n.Group == "" {
 		return ""
 	}
-	return fmt.Sprintf("The skill %s does %s elsewhere: read %s skills show %s first. Only if it fits here as it is, ask them to widen it instead: %s skills scope %s %s\n", n.Wider, n.Workload, self, n.Wider, self, n.Wider, n.To)
+	scope := "group:" + n.Group
+	text := "Compare " + scope + " records for " + n.Workload + " (" + printable(oneLine(strings.Join(n.Members, ", "))) + "). "
+	switch {
+	case n.Wider != "":
+		return text + fmt.Sprintf("The skill %s does %s elsewhere: read %s skills show %s first. Only if it fits here as it is, ask them to widen it instead: %s skills scope %s %s\n", n.Wider, n.Workload, self, n.Wider, self, n.Wider, scope)
+	case n.Share:
+		return text + "Only if the steps and prerequisites match everywhere, prefer draft --workload " + n.Workload + " --scope " + scope + ". For different steps use --scope project:KEY with local records only.\n"
+	default:
+		return text + "Keep the project scope. For different steps use --scope project:KEY.\n"
+	}
+}
+
+// Members returns the current projects a group approval would cover.
+func (r *Records) Members(scope string) []string {
+	name, ok := strings.CutPrefix(scope, "group:")
+	if !ok || r.c.unread {
+		return nil
+	}
+	in, _ := r.c.grouped()
+	return in[name]
 }
 
 // Includes reports whether a skill of the scope wide is already for all that scope is.

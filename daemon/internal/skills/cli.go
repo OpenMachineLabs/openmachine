@@ -35,7 +35,8 @@ const usage = `usage: om skills add SOURCE [--skill NAME]... [--all] [--yes [--v
        om skills approve NAME --version ID --author PERSON [--scope SCOPE]
                                                 after the person's yes: install a draft
        om skills reject (NAME | --workload W [--scope SCOPE]) --author PERSON [--reason R]
-       om skills scope NAME SCOPE [--yes]       where agents find a skill from memory: SCOPE is
+       om skills scope NAME SCOPE [--yes [--members PROJECTS]]
+                                                where agents find a skill from memory: SCOPE is
                                                 project:KEY, group:NAME or all`
 
 // errUsage is a command line om skills does not have; errSaid, a failure it already printed.
@@ -106,6 +107,7 @@ func (c *command) run(args []string) error {
 	path, workload, update, why := flags.String("file", "", ""), flags.String("workload", "", ""), flags.String("update", "", ""), flags.String("reason", "", "")
 	asked, from, author := flags.Bool("asked", false, ""), flags.String("from", "", ""), flags.String("author", "", "")
 	scope := flags.String("scope", "", "")
+	members := flags.String("members", "", "")
 	// Flags and words may come in any order.
 	var words []string
 	for rest := args[1:]; ; {
@@ -140,8 +142,8 @@ func (c *command) run(args []string) error {
 	case command == "reject" && has(0, 1, "workload", "author", "reason", "scope") && (len(words) == 1) != (*workload != "") && *author != "" &&
 		(!given["scope"] || *workload != "" && *scope != ""):
 		return c.reject(word(0), *workload, *scope, *author, *why)
-	case command == "scope" && has(2, 2, "yes"):
-		return c.rescope(words[0], words[1], *yes)
+	case command == "scope" && has(2, 2, "yes", "members") && (!given["members"] || *yes && *members != "" && strings.HasPrefix(words[1], "group:")):
+		return c.rescope(words[0], words[1], *yes, *members)
 	case given["version"] && !*yes, given["all"] && given["skill"]:
 		return errUsage
 	case command == "add" && has(1, 1, "skill", "all", "yes", "version"):

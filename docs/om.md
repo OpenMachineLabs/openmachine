@@ -777,7 +777,7 @@ their other machines.
 | `om skills draft --file FILE [--workload W[,W...] \| --update NAME [--reason TEXT]] [--asked [--from ID,ID...]] [--scope SCOPE]` | For an agent: checks a skill it wrote from memory and saves it as a draft |
 | `om skills approve NAME --version ID --author PERSON [--scope SCOPE]` | After the person's yes: installs the draft |
 | `om skills reject (NAME \| --workload W [--scope SCOPE]) --author PERSON [--reason R]` | After the person's no: deletes the draft and records the answer |
-| `om skills scope NAME SCOPE [--yes]` | Changes where agents find a skill from memory: `project:KEY`, `group:NAME` or `all` |
+| `om skills scope NAME SCOPE [--yes [--members PROJECTS]]` | Changes where agents find a skill from memory: `project:KEY`, `group:NAME` or `all` |
 
 A command exits 0; 1 after `om: <sentence>`; or 2 with the usage. `export`
 exits 3, printing nothing, for a version this machine does not hold or may
@@ -854,7 +854,8 @@ sign-in or rebuilding the lock.
   their task's kind as `workload`. A project brief names a candidate for
   the selected subject, and `om memory record` names one that the record it
   just wrote concerns: a new skill, for a workload that no skill covers in that
-  project and that has 3 standing records there in the last 90 days, on 2 dates, 8 hours or more apart, 1
+  project and that has 3 standing records in the last 90 days, on 2 dates,
+  8 hours or more apart, 1
   of them verified; or a new version of a skill from memory, when since its
   approval it went wrong twice or one of its workloads has such records again.
   The agent writes a `SKILL.md` as `om memory guide skill` says and saves it
@@ -862,6 +863,26 @@ sign-in or rebuilding the lock.
   command their yes runs. `draft --asked` saves one the person asked for,
   with no candidate, from the records `--from` names too; a new version
   they ask for also rests on the records the skill was approved on.
+- **Learning across projects:** the same workload can meet that threshold
+  in one confirmed group, with verified examples here and in at least one
+  other member. Use the smallest qualifying group (by name on a tie).
+  Groups are never combined. An ordinary draft learns from that group for
+  this project only. It uses recent records, a verified example per contributing
+  project and matching group members' conclusions. Use `--scope project:KEY`
+  to use just that project's evidence when procedures differ. In that case
+  the project must meet the threshold alone.
+- **Sharing a procedure:** run `om memory brief --skills --text WORKLOAD`.
+  If every member has verified the workload, compare their actual steps and
+  prerequisites. Only when they agree, prefer the suggested group draft
+  (`om skills draft --workload WORKLOAD --scope group:NAME --file SKILL.md`)
+  or widen the existing skill as shown. Review the listed projects before
+  approving. If membership changes first, save the draft again. Once approved,
+  the skill follows group membership. To change an installed skill to a
+  group, preview with `om skills scope NAME group:NAME`. Run its printed
+  command with `--yes --members` only after checking the projects. If they
+  change, preview again. No suggestion changes an
+  installed skill or selects global use. A rejection here needs three more
+  local records before another suggestion here.
 - **Scope:** a new skill from one project's memory defaults to that project.
   Two projects can learn different skills for the same workload. Give each
   skill a distinct name in `SKILL.md`, such as `ios-release` and `pypi-release`.
@@ -890,12 +911,6 @@ sign-in or rebuilding the lock.
   During recovery check the displayed audience. A scoped skill with no
   links can be reactivated. An old link can make a copy appear global.
   Decline recovery if the audience is wrong.
-- **Widening:** where a new skill is a candidate and a skill from memory already
-  does that workload in another project, `om memory brief --skills` and
-  `om memory record` also offer to widen that one: to the smallest group that
-  holds both projects, else to every project. The agent reads it first and asks
-  only if it fits as it is. `om` widens nothing without a yes, after which the
-  records from before it propose no update. `reject --workload` turns down both.
 - **A draft** is one `SKILL.md` in `~/.openmachine/drafts/<name>/`, beside
   `draft.json`, which says what it is for; it is in no agent's folder and not
   in `skills.lock`. One waits at a time. A project brief names it until it is

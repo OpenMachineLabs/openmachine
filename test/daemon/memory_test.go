@@ -1299,11 +1299,20 @@ it, and write it there only after the person's yes. Only how to do a kind of
 task, and its traps, becomes a skill.
 
 STEPS
-For a new skill brief names, first run om memory brief --skills --for
-project:KEY: it may name one from another project to widen instead (below).
-1 Read the project's records: om memory query records workload=W project=KEY,
-  om memory get ID. Leave out project= only for a skill they want beyond it.
-  Write the skill yourself, settling what the records settle.
+1 For a new candidate, check om memory brief --skills --text W --for project:KEY.
+  Read om memory query records workload=W project=KEY and om memory get ID.
+  If a group is named, compare the verified examples in each listed project.
+  Check prerequisites, commands, values and outcomes. A workload name alone
+  cannot tell you the procedure. Never mix groups or infer global use.
+  - If a skill is offered for widening, read it first (below).
+  - If the same procedure works everywhere and the offer names a group
+    draft, prefer draft --workload W --scope group:NAME. Show the members
+    and offer project-only use instead. Never install without approval.
+  - If steps differ, use --scope project:KEY and count only that project's
+    records. If fewer than three qualify locally, wait. Do not pool them
+    or use --asked to bypass eligibility.
+  - For a transferable procedure needed only here, omit --scope to use
+    group evidence for this project alone.
 2 Save it with draft (below). Fix what om refuses.
 3 Try it on at most 3 of those records, the failed or corrected ones first.
   If you can start a fresh agent, give it the skill and, for each record,
@@ -1353,7 +1362,7 @@ same name may be another way to work: if a step or a value differs here, do
 not offer it; draft this project's own. If it fits as it is, ask once: widen it
 (Recommended); a skill of this project's own; no skill. Say who would get it.
   widen:    om skills scope SKILL SCOPE   as named; it prints what their yes runs
-  own:      STEPS
+  own:      draft with --scope project:KEY
   no:       om skills reject --workload W --scope project:KEY --author PERSON
 Never widen it without their yes.
 
@@ -1374,12 +1383,13 @@ DRAFT
   om skills draft --update SKILL --reason TEXT --file skill.md           a fix to one
   om skills draft --asked (--workload W | --from ID,ID) --file skill.md  the person asked
   om skills draft --update SKILL --asked --reason TEXT --file skill.md  the person asked to change one
-For a new skill, run draft in the project's folder or add --scope project:KEY.
+For a new skill, run draft in the project's folder. Adding --scope project:KEY
+requires that project's records to qualify on their own.
 If another project uses the name, choose a different name in SKILL.md.
 Use --update only to change the existing skill. Check the audience in the
 approval question. The file may be anywhere. om gathers the records. When the
-person asks for one from the work of several projects, add --asked and
---scope group:NAME or --scope all. skill.md is one SKILL.md:
+person explicitly requests one beyond the suggested scope, add --asked
+and the requested --scope group:NAME or --scope all. skill.md is one SKILL.md:
   ---
   name: "ios-testflight-release"
   description: "Use when ... (when to use it, not the steps)"
