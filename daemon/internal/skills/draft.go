@@ -335,13 +335,14 @@ func (c *command) rests(d *draft, m *measured, r *memory.Records, g memory.Grown
 	case g.Unread:
 		return nil, evidence, noCandidate("the skills and rejections on this machine cannot all be read")
 	}
-	covering := func(w string) string {
+	// covering is the skill that covers w, one from memory first: only that takes an --update.
+	covering := func(w string) (by string, promoted bool) {
 		for _, s := range g.Skills {
-			if slices.Contains(s.Workloads, w) {
-				return s.Name
+			if slices.Contains(s.Workloads, w) && (by == "" || s.Promoted && !promoted) {
+				by, promoted = s.Name, s.Promoted
 			}
 		}
-		return ""
+		return by, promoted
 	}
 	candidates := r.Candidates()
 	var updated *memory.Skill
@@ -358,11 +359,14 @@ func (c *command) rests(d *draft, m *measured, r *memory.Records, g memory.Grown
 	}
 	// A new version takes its skill's workloads: draft names none with --update.
 	for i, w := range d.workloads {
-		by, records := covering(w), r.Workload(w)
+		by, promoted := covering(w)
+		records := r.Workload(w)
 		j := slices.IndexFunc(candidates, func(n memory.Candidate) bool { return n.Kind == memory.New && n.Workload == w })
 		switch {
 		case !memory.WorkloadName(w):
 			return nil, evidence, &refusal{text: "workload " + shown(w) + " must be 1 to 64 of a-z, 0-9, _ and -"}
+		case by != "" && i == 0 && !promoted:
+			return nil, evidence, &refusal{text: "the skill " + by + " covers " + w + ": use it as it is; only a skill from memory takes a new version from a draft"}
 		case by != "" && i == 0 && d.Asked:
 			return nil, evidence, &refusal{text: "the skill " + by + " covers " + w + ": use --update " + by + " --asked"}
 		case by != "" && i == 0:
