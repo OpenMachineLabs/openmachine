@@ -437,8 +437,10 @@ func TestSkillsJoiningATeam(t *testing.T) {
 	if line := b.line("pdf"); strings.Contains(line, "review") {
 		t.Fatalf("B lists pdf as %q", line)
 	}
+	// As before joining, keep a sync pass from changing the review
+	// entry between the preview and the version-bound command.
+	b.halt()
 	b.times.Day = 0
-	b.start()
 
 	// What is added after joining is the team's, with findings too.
 	notes := b.added("notes", "# Notes\n")
@@ -448,6 +450,7 @@ func TestSkillsJoiningATeam(t *testing.T) {
 		"Not installed: a skill with findings is installed only after it is reviewed in the Console,\nunder Knowledge › Review. --yes does not apply to it.\n") {
 		t.Fatalf("add of a skill with findings on a team's machine printed:\n%s", out)
 	}
+	b.start()
 	n.settle()
 	var proposed string
 	n.cloud.set(func() { proposed = n.cloud.skills["personal/risky"].proposed["dev_9"] })

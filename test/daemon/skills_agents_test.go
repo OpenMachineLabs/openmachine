@@ -18,7 +18,9 @@ func TestSkillsGuide(t *testing.T) {
 	code := daemon.Memory("/x/bin/om", m.home, m.dir, []string{"guide"}, m.now, strings.NewReader(""), &out, &errs)
 	want := "\nSKILLS\n" +
 		"A skill is how to do a kind of task that comes back, and where it goes wrong;\n" +
-		"every agent on this computer reads it when a task matches its description.\n" +
+		"agents read it when a task matches its description. One memory taught is for its\n" +
+		"project unless the person chose a group or every project. Look up a procedure\n" +
+		"with /x/bin/om memory brief --skills --text WORDS and read it with /x/bin/om skills show NAME.\n" +
 		"- brief, or om after a write, names a skill candidate and your task was of\n" +
 		"  that kind, or the person asks you to make a skill: /x/bin/om memory guide skill\n" +
 		"- the person gives you a skill to add (a link or a file): /x/bin/om skills add SOURCE\n" +

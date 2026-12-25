@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-const usage = `usage: om memory brief [--for TARGET] [--skills | [--workload NAME] [--more TOKEN]]
+const usage = `usage: om memory brief [--for TARGET] [--skills [--text WORDS] | [--workload NAME] [--more TOKEN]]
        om memory project create|link|unlink NAME FOLDER   only on explicit request
        om memory guide [experiment|skill]                 how to keep what a task learned
        om memory record [--global | --for TARGET [--binding REV]] [--new-name NAME]... [--file FILE]
@@ -62,6 +62,7 @@ type command struct {
 	tty            *Terminal // standard input and output, when they are a terminal, for view
 	sharer         func() (Sharer, error)
 	grown          func() Grown // what om skills holds, for brief's lines on skills
+	suggestion     string       // only for a matching user prompt
 	rollbackLink   func() error
 	groupHint      string       // shown only after a successful association
 	ready          func() error // validated first write, immediately before commit
@@ -153,7 +154,7 @@ func Main(self, home, dir, tool, version string, args []string, stdin io.Reader,
 		if c.refreshing() {
 			c.stdout = &changes
 		}
-		if err := c.brief(false, "", "", ""); err != nil {
+		if err := c.brief(false, "", "", "", ""); err != nil {
 			fmt.Fprintln(stderr, "om:", err)
 		} else if changes.Len() > 0 {
 			changes.WriteTo(stdout)
@@ -203,7 +204,7 @@ func (c *command) sendBrief(blocks []string) error {
 }
 
 func (c *command) sendContext(event, text string) error {
-	_, err := fmt.Fprintf(c.stdout, `{"hookSpecificOutput":{"hookEventName":%s,"additionalContext":%s}}`+"\n", quote(event), quote(text))
+	_, err := fmt.Fprintf(c.stdout, `{"hookSpecificOutput":{"hookEventName":%s,"additionalContext":%s}}`+"\n", quote(event), quote(text+c.suggestion))
 	return err
 }
 
@@ -289,11 +290,11 @@ func (c *command) run(args []string) error {
 		return c.get(words[0])
 	case command == "view" && has(0, nil):
 		return c.view()
-	case command == "brief" && has(0, nil, "skills", "for", "more", "workload"):
-		if given["skills"] && (given["more"] || given["workload"]) || given["more"] && *more == "" || given["workload"] && !workloadName.MatchString(*workload) {
+	case command == "brief" && has(0, nil, "skills", "for", "more", "workload", "text"):
+		if given["text"] && (!*skills || strings.TrimSpace(*text) == "") || given["skills"] && (given["more"] || given["workload"]) || given["more"] && *more == "" || given["workload"] && !workloadName.MatchString(*workload) {
 			return errUsage
 		}
-		return c.brief(*skills, o.target, *more, *workload)
+		return c.brief(*skills, o.target, *more, *workload, *text)
 	case command == "project" && has(3, nil) && oneOf("create|link|unlink", words[0]):
 		return c.projectFolder(words[0], words[1], words[2])
 	case command == "guide" && has(0, nil):

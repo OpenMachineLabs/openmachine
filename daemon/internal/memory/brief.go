@@ -19,9 +19,9 @@ const startBytes = 9500
 
 // Startup reads the store once. An explicit target switches projects without
 // repeating the common instructions already in the conversation.
-func (c *command) brief(skillsOnly bool, selector, more, workload string) error {
+func (c *command) brief(skillsOnly bool, selector, more, workload, text string) error {
 	session, skip := c.checkSession()
-	if skip {
+	if skip && (session == nil || len(session.matches) == 0) {
 		return nil
 	}
 	c.load(nil, c.stderr)
@@ -47,8 +47,25 @@ func (c *command) brief(skillsOnly bool, selector, more, workload string) error 
 		b = binding{Key: noProject}
 	}
 	c.project = b.Key
+	project := cmp.Or(b.Key, b.Repository) // A fresh checkout's first save takes its repository key.
+	if session != nil && len(session.matches) > 0 {
+		c.suggestion = c.suggest(session.matches, project)
+		if skip {
+			if c.suggestion == "" {
+				return nil
+			}
+			return c.sendContext("UserPromptSubmit", "")
+		}
+	}
 	if skillsOnly {
-		c.grownLines(c.stdout)
+		here, g := c.briefed()
+		if text != "" && g.Unread {
+			fmt.Fprintln(c.stderr, "om: skill list may be incomplete. Check", c.self, "skills list")
+		}
+		c.listSkills(g.Skills, project, text)
+		if text == "" {
+			c.grownLines(c.stdout, here, g)
+		}
 		return nil
 	}
 	command := c.self + " memory brief"
@@ -77,7 +94,9 @@ func (c *command) brief(skillsOnly bool, selector, more, workload string) error 
 	switch {
 	case local.project != "":
 		local.kinds = kinds
-		local.candidates, _, local.draft = c.briefed()
+		var g Grown
+		local.candidates, g = c.briefed()
+		local.draft = g.Draft
 		local.workloads = c.workloads(local.project)
 		if !start {
 			return c.pages(command, more, true, func(space int) section { return local.render(c, briefBytes-space) })

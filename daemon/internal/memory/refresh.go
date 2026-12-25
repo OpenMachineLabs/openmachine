@@ -24,6 +24,7 @@ type snapshot struct {
 type session struct {
 	dir, name  string
 	last, next snapshot
+	matches    []skillMatch
 }
 
 func sessionDir(home string) string { return filepath.Join(home, ".openmachine", "memory-sessions") }
@@ -58,12 +59,19 @@ func (c *command) checkSession() (*session, bool) {
 		return nil, false
 	}
 	var in struct {
-		ID string `json:"session_id"`
+		ID     string          `json:"session_id"`
+		Prompt json.RawMessage `json:"prompt"`
 	}
 	if c.stdin == nil || json.NewDecoder(io.LimitReader(c.stdin, 8<<20)).Decode(&in) != nil || in.ID == "" {
 		return nil, refresh
 	}
 	s := &session{dir: sessionDir(c.home), name: "session-" + digest([]byte(in.ID))}
+	// A client may submit structured content. Keep decision delivery
+	// independent of the optional text used for skill discovery.
+	var prompt string
+	if refresh && c.grown != nil && c.place.key == "" && json.Unmarshal(in.Prompt, &prompt) == nil && prompt != "" {
+		s.matches = matchSkills(c.grown().Skills, prompt)
+	}
 	// Take the stamp before loading so a concurrent change is retried.
 	times := folderStamp(c.root, "knowledge", "events")
 	s.next.Stamp = digest([]byte(strings.Join([]string{c.root, c.place.dir, readComputer(c.home).self, times}, "\x00")))
@@ -75,7 +83,7 @@ func (c *command) checkSession() (*session, bool) {
 		if err != nil || json.Unmarshal(data, &s.last) != nil {
 			s.last = snapshot{}
 		} else if s.last.Seen != nil && s.last.Stamp == s.next.Stamp {
-			return nil, true
+			return s, true
 		}
 	}
 	return s, false
@@ -89,7 +97,7 @@ func (s *session) deliver(c *command, b binding, decided []*doc, workloads map[s
 	switch {
 	case !ok || len(changed) > briefBytes || changed != "" && len(changed) >= len(render(0).text):
 		err = c.pages(c.self+" memory brief", "", false, render)
-	case changed != "":
+	case changed != "" || c.suggestion != "":
 		err = c.sendContext("UserPromptSubmit", changed)
 	}
 	if err != nil {
