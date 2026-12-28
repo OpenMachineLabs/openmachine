@@ -79,15 +79,23 @@ func (c *command) checkSession() (*session, bool) {
 	// The skill lock is atomically replaced on install, sync, scope and
 	// enable/disable. Use its file stamp, never the skill store on a hit.
 	if c.grown != nil && c.place.key == "" {
-		if info, err := os.Stat(filepath.Join(c.home, ".openmachine", "skills.lock")); err == nil {
-			times += fmt.Sprintf("skills %d %d", info.ModTime().UnixNano(), info.Size())
+		path := filepath.Join(c.home, ".openmachine", "skills.lock")
+		if info, err := os.Stat(path); err == nil {
+			dev, ino, _, _ := fileID(path)
+			times += fmt.Sprintf(" skills %d %d %d %d", dev, ino, info.ModTime().UnixNano(), info.Size())
 		}
 	}
 	dev, ino, _, _ := fileID(c.place.top)
 	times += fmt.Sprintf(" top %d %d", dev, ino)
 	if c.place.repo != "" {
-		if info, err := os.Stat(filepath.Join(c.place.top, ".git", "config")); err == nil {
-			times += fmt.Sprintf(" git %d", info.ModTime().UnixNano())
+		git := filepath.Join(c.place.top, ".git")
+		if c.place.repo != c.place.top && !isFile(filepath.Join(git, "HEAD")) {
+			git = c.place.top // a worktree of a bare repository
+		}
+		for _, name := range []string{"config", "HEAD", "shallow", "refs/heads"} {
+			if info, err := os.Stat(filepath.Join(git, name)); err == nil {
+				times += fmt.Sprintf(" %s %d", name, info.ModTime().UnixNano())
+			}
 		}
 	}
 	s.next.Stamp = digest([]byte(strings.Join([]string{c.root, c.place.dir, c.place.repo, c.place.top, readComputer(c.home).self, times}, "\x00")))
