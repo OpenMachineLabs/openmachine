@@ -35,40 +35,43 @@ func TestLogNamesAnExportedSkill(t *testing.T) {
 	t.Parallel()
 	id := strings.Repeat("0123456789abcdef", 4)
 	skill := "pdf@sha256:" + id
-	export := "om skills export " + skill
+	export := "om skill export " + skill
 	syncs := skillsLogHome(t, `{"format":1,"skills":{},"account":{"code":null},"recovered":null}`)
 
 	t.Run("an exec of exactly the export, on a machine that syncs skills", func(t *testing.T) {
+		if got := daemon.ExportedSkill("exec", "om skills export "+skill, syncs); got != skill {
+			t.Fatalf("older export no longer recognized: %q", got)
+		}
 		long := strings.Repeat("a", 64)
 		for _, name := range []string{"pdf", "a-b", "7zip", "a", long} {
 			want := name + "@sha256:" + id
-			if got := daemon.ExportedSkill("exec", "om skills export "+want, syncs); got != want {
+			if got := daemon.ExportedSkill("exec", "om skill export "+want, syncs); got != want {
 				t.Errorf("%s: skill %q, want %q", name, got, want)
 			}
 		}
 	})
 	t.Run("any other command names none", func(t *testing.T) {
 		for _, command := range []string{
-			"/usr/bin/om skills export " + skill,
-			"./om skills export " + skill,
+			"/usr/bin/om skill export " + skill,
+			"./om skill export " + skill,
 			export + " extra",
 			export + " ",
 			export + "\n",
 			" " + export,
-			"om  skills export " + skill,
-			"om skills export '" + skill + "'",
-			"om skills export " + skill + "; id",
-			"om skills show " + skill,
-			"om skills export pdf@" + id,
-			"om skills export pdf@sha256:" + id[:63],
-			"om skills export pdf@sha256:" + id + "0",
-			"om skills export pdf@sha256:" + strings.ToUpper(id),
-			"om skills export -pdf@sha256:" + id,
-			"om skills export pdf-@sha256:" + id,
-			"om skills export a--b@sha256:" + id,
-			"om skills export Pdf@sha256:" + id,
-			"om skills export @sha256:" + id,
-			"om skills export " + strings.Repeat("a", 65) + "@sha256:" + id,
+			"om  skill export " + skill,
+			"om skill export '" + skill + "'",
+			"om skill export " + skill + "; id",
+			"om skill show " + skill,
+			"om skill export pdf@" + id,
+			"om skill export pdf@sha256:" + id[:63],
+			"om skill export pdf@sha256:" + id + "0",
+			"om skill export pdf@sha256:" + strings.ToUpper(id),
+			"om skill export -pdf@sha256:" + id,
+			"om skill export pdf-@sha256:" + id,
+			"om skill export a--b@sha256:" + id,
+			"om skill export Pdf@sha256:" + id,
+			"om skill export @sha256:" + id,
+			"om skill export " + strings.Repeat("a", 65) + "@sha256:" + id,
 		} {
 			if got := daemon.ExportedSkill("exec", command, syncs); got != "" {
 				t.Errorf("%q: skill %q, want none", command, got)

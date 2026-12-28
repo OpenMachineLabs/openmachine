@@ -15,6 +15,8 @@ func TestSkillsSyncFromMemory(t *testing.T) {
 	a, b := n.a, n.add("dev_2")
 	g := &grow{sk: a.sk, m: &mem{t: t, home: a.home, store: filepath.Join(a.home, ".openmachine", "memory"), self: "/x/bin/om", dir: filepath.Join(a.home, "app"), now: a.host().Now}}
 	g.m.repo(g.m.dir, "https://github.com/alice/app.git")
+	g.m.use("app")
+	g.m.ok("", "project", "link", "app", g.m.dir)
 	a.dir = g.m.dir
 	const w = "ios-testflight-release"
 	for i, outcome := range []string{"failed", "corrected", "verified"} {
@@ -23,8 +25,8 @@ func TestSkillsSyncFromMemory(t *testing.T) {
 	approve := func(text string, args ...string) string {
 		t.Helper()
 		g.draft(text, args...)
-		digest := "sha256:" + growID(g.read(".openmachine/drafts/ios-release/SKILL.md"))
-		g.ok("", "approve", "ios-release", "--version", short(digest), "--author", "bella")
+		g.approve("ios-release", "--scope", "all")
+		digest := "sha256:" + growID(g.read(".openmachine/skills/personal/ios-release/SKILL.md"))
 		a.waitForReport("ios-release", digest)
 		n.settle()
 		return digest

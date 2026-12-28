@@ -1,4 +1,4 @@
-// Package skills is om skills: Agent Skills added once on this computer, checked, kept by
+// Package skills is om skill: Agent Skills added once on this computer, checked, kept by
 // version under the home's .openmachine/skills and linked into the folders coding agents
 // read. It never edits a skill and never runs what one holds.
 package skills

@@ -1,6 +1,6 @@
 package daemon
 
-// A stub Cloud for skills sync and memory sync: it takes a machine's signed reports strictly,
+// A stub Cloud for skill sync and memory sync: it takes a machine's signed reports strictly,
 // as the device routes' JSON is written down, keeps the account's skills as the report rules
 // say, and answers. A test plays the Console on it.
 
@@ -688,7 +688,7 @@ func (c *stubCloud) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// scExport reads a tar as the store route takes it, the tar om skills export writes: regular
+// scExport reads a tar as the store route takes it, the tar om skill export writes: regular
 // files of mode 644 or 755, with no owner and no time, named <name>/<path> with one name for
 // all, the paths strictly increasing, a long one in a USTAR prefix or a PAX path record alone.
 // It returns the name and the files' ID.

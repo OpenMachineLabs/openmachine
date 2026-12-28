@@ -78,7 +78,7 @@ func TestSkillsSeveral(t *testing.T) {
 		"2 skills in a folder on this machine. None installed; name the ones to add:\n" +
 		"  alpha  beta\n" +
 		"  cannot be added: old-tools: old-tools/extra holds another SKILL.md; a skill cannot hold a skill.\n" +
-		"  /x/bin/om skills add " + skWord(dir) + " --skill alpha --skill beta      or --all\n"
+		"  /x/bin/om skill add " + skWord(dir) + " --skill alpha --skill beta      or --all\n"
 	if out != want {
 		t.Fatalf("add printed:\n%s\nwant:\n%s", out, want)
 	}
@@ -100,7 +100,7 @@ func TestSkillsSeveral(t *testing.T) {
 		"alpha from a folder on this machine\n",
 		"beta from a folder on this machine\n",
 		"    script   run.sh\n",
-		"Not installed. Show the person the lines above; after their yes:\n  /x/bin/om skills add " + skWord(dir) + " --all --yes --version alpha@" + alpha + "\n",
+		"Not installed. Show the person the lines above; after their yes:\n  /x/bin/om skill add " + skWord(dir) + " --all --yes --version alpha@" + alpha + "\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("add --all printed:\n%s\nwithout %q", out, want)
@@ -154,7 +154,7 @@ func TestSkillsDownloads(t *testing.T) {
 	s.refused("Could not fetch "+v.URL+"/locked/private.md: the server answered 401 Unauthorized.", "add", secret+"/locked/private.md")
 	v.files["public.md"] = []byte(skMD("public", "# public\n"))
 	out := s.ok("", "add", secret+"/files/public.md")
-	if !strings.HasPrefix(out, "public from "+v.URL+"/files/public.md\n") || strings.Contains(out, "secret") || !strings.Contains(out, "\n  /x/bin/om skills add "+v.URL+"/files/public.md --yes ") {
+	if !strings.HasPrefix(out, "public from "+v.URL+"/files/public.md\n") || strings.Contains(out, "secret") || !strings.Contains(out, "\n  /x/bin/om skill add "+v.URL+"/files/public.md --yes ") {
 		t.Errorf("add of a link with a password printed:\n%s", out)
 	}
 	s.ok("", "add", secret+"/files/public.md", "--yes", "--version", s.version(out))

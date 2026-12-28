@@ -31,7 +31,7 @@ var (
 	envName  = regexp.MustCompile(`^(LANG|LC_[A-Z]{1,32})$`)
 	envValue = regexp.MustCompile(`^[A-Za-z0-9._@-]{0,128}$`)
 	// skillExport is the one command that fetches a skill's version from this machine.
-	skillExport = regexp.MustCompile(`^om skills export (([a-z0-9]+(?:-[a-z0-9]+)*)@sha256:[0-9a-f]{64})$`)
+	skillExport = regexp.MustCompile(`^om skills? export (([a-z0-9]+(?:-[a-z0-9]+)*)@sha256:[0-9a-f]{64})$`)
 )
 
 // session is one session channel: at most one command, through Core.
@@ -194,7 +194,7 @@ func (s *session) hold() []byte {
 }
 
 // ExportedSkill names the skill version a session of kind exports with command,
-// as NAME@sha256:HEX: an exec of exactly om skills export NAME@sha256:HEX, on
+// as NAME@sha256:HEX: an exec of exactly om skill export NAME@sha256:HEX (also the original plural form), on
 // a machine that syncs skills, whose home is home. Any other session's is "".
 func ExportedSkill(kind, command, home string) string {
 	m := skillExport.FindStringSubmatch(command)

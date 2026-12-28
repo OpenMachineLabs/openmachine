@@ -644,12 +644,10 @@ func TestHuggingFaceRefusesBeforeCloud(t *testing.T) {
 	status, header, out = hfDo(t, client, "GET", h.URL+"/api/models/a/b", own, nil)
 	refused(t, "GET", status, header, out, 502, "Open Machine could not reach Cloud, so nothing reached Hugging Face. Try again.", true)
 	c.next(t, "hub GET /api/models/a/b Bearer ticket-1")
-	select { // Go's client sends a GET once more when a connection it reused closes
-	case got := <-c.calls:
-		if got != "hub GET /api/models/a/b Bearer ticket-1" {
-			t.Fatalf("Cloud got %q", got)
-		}
-	case <-time.After(300 * time.Millisecond):
+	// Go's client sends a GET again each time a connection it reused closes, and can have several idle.
+	// Each call is in calls before its connection closes, so all are there once the client gives up.
+	for len(c.calls) > 0 {
+		c.next(t, "hub GET /api/models/a/b Bearer ticket-1")
 	}
 	status, header, out = hfDo(t, client, "POST", h.URL+"/api/models/a/b/commit/main", own, []byte(`{"key":"header"}`))
 	refused(t, "POST", status, header, out, 502, "Hugging Face may have saved this. Check the repository before running it again.", false)

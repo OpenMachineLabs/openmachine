@@ -2,6 +2,7 @@ package skills
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -9,11 +10,14 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
 )
 
 // A proposal is a version a command would put in use for a skill, decided from the lock as
 // it was read with no lock held.
 type proposal struct {
+	members []string // verified again after an interactive confirmation
 	name    string
 	v       *version  // the version, with the findings found now
 	base    *version  // the version in use, which it is shown against; nil for a first
@@ -28,11 +32,12 @@ type proposal struct {
 	fresh   bool      // it was read from the skill's source, where a version not taken is still newer
 	via     string    // how it was approved, when not on this machine's command line: draft
 	by      *string   // and by whom
+	at      string    // when what it says was approved, "" for now: records since may call for a new version
 }
 
 // version reads the version of name kept under digest, nil when it is not kept whole.
-func (c *command) version(name, digest string) *version {
-	files, ok := load(c.kept(name, digest), digest)
+func (s *store) version(name, digest string) *version {
+	files, ok := load(s.kept(name, digest), digest)
 	if !ok {
 		return nil
 	}
@@ -46,13 +51,13 @@ func (c *command) version(name, digest string) *version {
 // altered reports whether the working copy of name may hold other than version digest:
 // edited here, or, with that version's kept files gone or damaged, other than its ID. A
 // copy that is not there is made again from the version, and is no edit of it.
-func (c *command) altered(name, digest string) bool {
-	if _, err := os.Lstat(c.work(name)); errors.Is(err, fs.ErrNotExist) {
+func (s *store) altered(name, digest string) bool {
+	if _, err := os.Lstat(s.work(name)); errors.Is(err, fs.ErrNotExist) {
 		return false
-	} else if base := c.version(name, digest); base != nil {
-		return edited(c.work(name), base.files)
+	} else if base := s.version(name, digest); base != nil {
+		return edited(s.work(name), base.files)
 	}
-	files, err := readTree(c.work(name))
+	files, err := readTree(s.work(name))
 	if err != nil {
 		return true
 	}
@@ -83,6 +88,9 @@ func (c *command) still(l *lock, p *proposal) (*entry, error) {
 // install puts p's version in use: kept under its ID, entered in the lock as approved on
 // this machine, then put in place as the working copy and linked.
 func (c *command) install(p *proposal) (map[string][]linked, error) {
+	if len(p.members) > 0 && !slices.Equal(p.members, memory.Read(c.home, c.dir, memory.Grown{}).Members(p.v.metadata[scopeKey])) {
+		return nil, staleGroup(p.name)
+	}
 	return c.commit(func(l *lock) error {
 		e, err := c.still(l, p)
 		if err != nil {
@@ -100,7 +108,7 @@ func (c *command) install(p *proposal) (map[string][]linked, error) {
 		}
 		now := stamp(c.sys.Now())
 		c.own(l, e, p.name, p.v.digest)
-		approved := approval{Via: "local", By: c.by(), At: now, Flags: append([]finding{}, p.flags...)}
+		approved := approval{Via: "local", By: c.by(), At: cmp.Or(p.at, now), Flags: append([]finding{}, p.flags...)}
 		if p.via != "" {
 			approved.Via, approved.By = p.via, p.by
 		}
@@ -268,6 +276,9 @@ func (c *command) decide(l *lock, proposals []*proposal, yes bool, versions []st
 	failed := false
 	for _, p := range proposals {
 		c.describe(p.v, p.heading, p.before)
+		if err := c.scopeChange(p, l.Skills[key(p.name)], bound, named || len(proposals) > 1); err != nil {
+			return err
+		}
 		c.changes(p)
 		switch {
 		case p.review:
@@ -303,6 +314,7 @@ func (c *command) decide(l *lock, proposals []*proposal, yes bool, versions []st
 			} else {
 				fmt.Fprintf(c.stdout, " --version %s", short(p.v.digest, 16))
 			}
+			fmt.Fprint(c.stdout, p.memberFlag(named || len(proposals) > 1))
 		}
 		fmt.Fprintln(c.stdout)
 		if yes {

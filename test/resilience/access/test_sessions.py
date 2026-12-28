@@ -523,7 +523,7 @@ class RestrictedSessionTests(SessionFixture, unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("go"), "builds om with Go")
     def test_om_skills_cannot_write_its_store_in_a_read_only_session(self):
-        """om skills writes the skills every agent reads, so a Read only session's om says it cannot, and writes nothing."""
+        """om skill writes the skills every agent reads, so a Read only session's om says it cannot, and writes nothing."""
         account, om, skill = self.root / "account", self.root / "om", self.root / "pdf"
         (account / ".openmachine").mkdir(parents=True)
         skill.mkdir()
@@ -532,13 +532,13 @@ class RestrictedSessionTests(SessionFixture, unittest.TestCase):
         subprocess.run(["go", "build", "-o", str(om), "-ldflags", f"-X main.accountHome={account}", "./cmd/om"],
                        cwd=Path(__file__).resolve().parents[3], check=True, capture_output=True, timeout=600)
         reply, code, out, err = self.session(self.lifetime(), command=(
-            f"{om} skills add {skill}; echo add=$?; {om} skills sync; echo sync=$?; {om} skills list"))
+            f"{om} skill add {skill}; echo add=$?; {om} skill sync; echo sync=$?; {om} skill list"))
         self.assertEqual((reply["status"], code), ("admitted", 0), err)
         self.assertEqual(err, "om: cannot write ~/.openmachine/skills here: run this command outside the sandbox\n" * 2)
-        self.assertEqual(out, f"add=1\nsync=1\nNo skills on this machine. Add one: {om} skills add SOURCE\n")
+        self.assertEqual(out, f"add=1\nsync=1\nNo skills on this machine. Add one: {om} skill add SOURCE\n")
         self.assertEqual(list((account / ".openmachine").iterdir()), [])
         # Outside the session the same command reads the skill and makes the store.
-        shown = subprocess.run([str(om), "skills", "add", str(skill)], capture_output=True, text=True, timeout=60)
+        shown = subprocess.run([str(om), "skill", "add", str(skill)], capture_output=True, text=True, timeout=60)
         self.assertEqual((shown.returncode, shown.stderr), (0, ""), shown.stdout)
         self.assertTrue(shown.stdout.startswith("pdf from a folder on this machine\n"), shown.stdout)
         self.assertTrue((account / ".openmachine/skills").is_dir())

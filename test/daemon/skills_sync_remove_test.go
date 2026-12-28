@@ -50,12 +50,12 @@ func TestSkillsStatusReachesTheLinks(t *testing.T) {
 		if m.linked("pdf") || m.exists(".claude/skills/pdf") || m.exists(".openmachine/skills/.linked/pdf") || m.digest("pdf") != version {
 			t.Fatalf("%s: a disabled skill stays linked, or is gone", m.id)
 		}
-		m.says("pdf", "disabled in your account")
+		m.says("pdf", "pdf  off", "disabled in your account")
 		// Offline too: a command's own reconciling keeps the links off.
 		m.halt()
 		m.ok("", "sync")
 		if m.linked("pdf") {
-			t.Fatalf("%s: om skills sync linked a skill the account disabled", m.id)
+			t.Fatalf("%s: om skill sync linked a skill the account disabled", m.id)
 		}
 		m.start()
 	}
@@ -142,7 +142,7 @@ func TestSkillsEditedCopiesAreKept(t *testing.T) {
 
 		// Undo the edit and rollback over an edited copy keep the edit.
 		edit = a.editCopy("pdf", "# PDF 2, edited on A twice\n")
-		a.refused("pdf was edited here. Keep the edit with /x/bin/om skills update pdf, or drop it with /x/bin/om skills rollback pdf --to "+short(own)[:7]+".",
+		a.refused("pdf was edited here. Keep the edit with /x/bin/om skill update pdf, or drop it with /x/bin/om skill rollback pdf --to "+short(own)[:7]+".",
 			"rollback", "pdf", "--yes", "--to", short(v1))
 		n.cloud.undo("pdf", "dev_1")
 		n.settle()

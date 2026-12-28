@@ -14,12 +14,12 @@ func (m *skMachine) updated(name, body string) string {
 	return m.update(name)
 }
 
-// update runs om skills update for name as an agent does, and returns the version it made.
+// update runs om skill update for name as an agent does, and returns the version it made.
 func (m *skMachine) update(name string) string {
 	m.t.Helper()
 	short := m.version(m.ok("", "update", name))
 	if code, out, errs := m.run("", "update", name, "--yes", "--version", short); code != 0 {
-		m.t.Fatalf("om skills update %s: exit %d\n%s%s", name, code, out, errs)
+		m.t.Fatalf("om skill update %s: exit %d\n%s%s", name, code, out, errs)
 	}
 	e := m.entry(name)
 	for _, digest := range []*string{e.Digest, reviewed(e)} {

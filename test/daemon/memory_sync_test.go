@@ -1520,7 +1520,7 @@ func TestMemorySyncReadsOthers(t *testing.T) {
 	if !strings.Contains(ga.brief(ga.m.dir), candidate) || !strings.Contains(gb.brief(gb.m.dir), candidate) {
 		t.Errorf("A's brief %q, B's %q", ga.brief(ga.m.dir), gb.brief(gb.m.dir))
 	}
-	ga.ok("", "reject", "--workload", "deploy", "--author", "bella", "--reason", "not worth it")
+	ga.ok("", "reject", "--workload", "deploy", "--scope", "project:app", "--author", "bella", "--reason", "not worth it")
 	if strings.Contains(ga.brief(ga.m.dir), "worth drafting") || !strings.Contains(gb.brief(gb.m.dir), candidate) {
 		t.Errorf("after a rejection on A: A's brief %q, B's %q", ga.brief(ga.m.dir), gb.brief(gb.m.dir))
 	}
@@ -1561,7 +1561,7 @@ func TestLogNamesAMemoryExport(t *testing.T) {
 		t.Errorf("an export names %q", got)
 	}
 	for _, command := range []string{"/usr/bin/om memory export", "./om memory export", export + " ", " " + export, export + "\n",
-		"om  memory export", export + " x", "om memory export; id", "om memory sync", "om skills export pdf@sha256:" + strings.Repeat("0", 64)} {
+		"om  memory export", export + " x", "om memory export; id", "om memory sync", "om skill export pdf@sha256:" + strings.Repeat("0", 64)} {
 		if got := daemon.ExportedMemory("exec", command, m.home); got != "" {
 			t.Errorf("%q names %q", command, got)
 		}

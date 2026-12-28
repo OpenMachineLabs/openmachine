@@ -19,9 +19,15 @@ const startBytes = 9500
 
 // Startup reads the store once. An explicit target switches projects without
 // repeating the common instructions already in the conversation.
-func (c *command) brief(skillsOnly bool, selector, more, workload string) error {
+func (c *command) brief(skillsOnly bool, selector, more, workload, text string) error {
 	session, skip := c.checkSession()
 	if skip {
+		if session != nil {
+			c.suggestion = c.suggest(session.last.Skills, session.prompt)
+			if c.suggestion != "" {
+				return c.sendContext("UserPromptSubmit", "")
+			}
+		}
 		return nil
 	}
 	c.load(nil, c.stderr)
@@ -47,8 +53,22 @@ func (c *command) brief(skillsOnly bool, selector, more, workload string) error 
 		b = binding{Key: noProject}
 	}
 	c.project = b.Key
+	project := cmp.Or(b.Key, b.Repository) // A fresh checkout's first save takes its repository key.
 	if skillsOnly {
-		c.grownLines(c.stdout)
+		here, g := c.briefed(text)
+		if g.Unread {
+			fmt.Fprintln(c.stderr, "om: skill list may be incomplete. Check", c.self, "skill list")
+		}
+		c.listSkills(g.Skills, project, text)
+		if text == "" {
+			c.grownLines(c.stdout, here, g)
+		} else {
+			for _, n := range here {
+				if n.Kind == New {
+					fmt.Fprint(c.stdout, n.groupAdvice(c.self))
+				}
+			}
+		}
 		return nil
 	}
 	command := c.self + " memory brief"
@@ -74,16 +94,22 @@ func (c *command) brief(skillsOnly bool, selector, more, workload string) error 
 	}
 	// A switch gets just the selected project. A personal read only
 	// lists global work types. Startup gets both scopes.
+	var g Grown
 	switch {
 	case local.project != "":
 		local.kinds = kinds
-		local.candidates, _, local.draft = c.briefed()
+		local.candidates, g = c.briefed("")
+		local.draft = g.Draft
 		local.workloads = c.workloads(local.project)
 		if !start {
 			return c.pages(command, more, true, func(space int) section { return local.render(c, briefBytes-space) })
 		}
 	case start:
 		general.kinds = kinds
+		// A new checkout can already have a synced project skill.
+		if session != nil && b.Repository != "" && c.grown != nil && c.place.key == "" {
+			g = c.grown()
+		}
 	case b.Key == noProject && len(kinds) > 0:
 		return c.pages(command, more, true, func(space int) section {
 			personal := brief{left: briefBytes - space, kinds: kinds}
@@ -103,6 +129,12 @@ func (c *command) brief(skillsOnly bool, selector, more, workload string) error 
 	}
 	render := func(space int) section { return c.startPage(general, local, space) }
 	if session != nil {
+		if g.Unread || c.unread || err != nil {
+			session.next.Stamp = ""
+		} else {
+			session.next.Skills = c.skillCues(g.Skills, project)
+			c.suggestion = c.suggest(session.next.Skills, session.prompt)
+		}
 		return session.deliver(c, b, slices.Concat(general.decided, local.decided), kinds, render)
 	}
 	return c.pages(command, more, false, render)

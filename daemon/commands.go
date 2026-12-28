@@ -30,7 +30,7 @@ import (
 // candidates at. Only a project export asks for the current local account view.
 func Memory(self, home, dir string, args []string, now func() time.Time, stdin io.Reader, stdout, stderr io.Writer) int {
 	tool, release := MemoryBy()
-	// brief counts skill candidates against what om skills holds, which memory never reads itself.
+	// brief counts skill candidates against what om skill holds, which memory never reads itself.
 	grown := func() memory.Grown { return skills.Grown(home, now()) }
 	share := func() (memory.Sharer, error) {
 		data, err := Ask(StateDir(home), "memory-share")
@@ -131,7 +131,7 @@ func terminal(w io.Writer) bool {
 	return ok && term.IsTerminal(int(f.Fd()))
 }
 
-// Skills is om skills: Agent Skills added once on this computer, checked, kept by version
+// Skills is om skill: Agent Skills added once on this computer, checked, kept by version
 // under home's .openmachine/skills and linked into the folders coding agents read. self is
 // how om was started, and dir the folder it runs in, where a draft of a skill grown from
 // memory is counted; host is the computer it runs on. It never asks the running daemon, and
@@ -147,7 +147,7 @@ func Skills(self, home, dir string, args []string, host SkillsSystem, stdin io.R
 	return skills.Main(self, home, dir, args, sys, stdin, stdout, stderr)
 }
 
-// A SkillsSystem is what om skills takes from the computer it runs on.
+// A SkillsSystem is what om skill takes from the computer it runs on.
 type SkillsSystem struct {
 	Git         string                                       // the git to run
 	XcodeSelect string                                       // on a Mac, what says whether Git is installed
@@ -165,7 +165,7 @@ func (h SkillsSystem) system() skills.System {
 	return skills.System{Git: h.Git, XcodeSelect: h.XcodeSelect, Transport: h.Transport, Now: h.Now, Env: h.Env}
 }
 
-// SkillsHost is this computer for om skills.
+// SkillsHost is this computer for om skill.
 func SkillsHost() SkillsSystem {
 	host := SkillsSystem{Git: "git", Now: time.Now, Terminal: func(stdin io.Reader, stdout io.Writer) bool {
 		in, _ := stdin.(*os.File)
