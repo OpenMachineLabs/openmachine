@@ -725,7 +725,7 @@ func (c *command) approve(name, version, author, scope string) error {
 		return &refusal{name: name, text: "The scope of " + name + " changed since the draft. Save it again with draft, and ask about the version that prints."}
 	}
 	if d.Update != nil && scope != "" {
-		return &refusal{name: name, text: "this update keeps its scope. To change it separately, use " + c.self + " skill scope " + name}
+		return &refusal{name: name, text: "this update keeps its scope. To change it separately, use " + c.self + " skill scope " + name + " SCOPE"}
 	}
 	if scope != "" {
 		to, err := memory.Read(c.home, c.dir, memory.Grown{}).Scope(scope)

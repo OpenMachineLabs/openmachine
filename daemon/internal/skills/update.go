@@ -121,6 +121,11 @@ func (c *command) proposeUpdate(l *lock, name string) (*proposal, error) {
 		return nil, recordTooLarge
 	}
 	p.review = len(p.v.findings) > 0
+	if to := p.v.metadata[scopeKey]; e.Source.Type == "promoted" && strings.HasPrefix(to, "group:") && to != c.scope(name, e) {
+		if err := c.groupMembers(p, to); err != nil {
+			return nil, err
+		}
+	}
 	return p, nil
 }
 
@@ -196,7 +201,7 @@ func pick(name, prefix string, digests []string) (string, error) {
 // before by default. --to the version in use only restores a copy edited here, and drops a
 // version of this machine's that waits for review. Over an edited copy no other version is
 // put: the edit is kept or dropped first.
-func (c *command) rollback(name, to string, yes bool) error {
+func (c *command) rollback(name, to, current string, yes bool) error {
 	if err := c.writable(); err != nil {
 		return err
 	}
@@ -253,6 +258,16 @@ func (c *command) rollback(name, to string, yes bool) error {
 		v.source.Commit = *target.Commit
 	}
 	again := fmt.Sprintf("%s skill rollback %s --yes --to %s", c.self, name, short(v.digest, 7))
+	// Another session can narrow a skill between preview and confirmation.
+	// A rollback to the same bytes could now widen its audience.
+	if e.Source.Type == "promoted" {
+		again += " --from " + short(*e.Digest, 16)
+		if yes && to != "" && (!versionForm.MatchString(current) || !strings.HasPrefix(id(*e.Digest), current)) {
+			return &refusal{name: name, text: "preview the current version of " + name + " without --yes and confirm it again"}
+		}
+	} else if current != "" {
+		return errUsage
+	}
 	if inUse {
 		if !changed && e.Review == nil {
 			fmt.Fprintf(c.stdout, "%s is at version %s, and was not edited.\n", name, short(v.digest, 7))

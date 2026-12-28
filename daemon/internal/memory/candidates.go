@@ -249,13 +249,17 @@ func (c *command) candidates(g Grown, localOnly bool) []Candidate {
 		})
 		if more >= 0 {
 			w := s.Workloads[more]
-			found = append(found, made(More, w, s.Name, since(w), s.Approved))
+			start := s.Approved
+			if s.Used.After(start) {
+				start = s.Used
+			}
+			found = append(found, made(More, w, s.Name, since(w), start))
 		}
 	}
 	// Count each project once. A direct group can supply the missing
 	// evidence, but a refusal here still needs new work here.
 	groups, memberships := c.grouped()
-	if localOnly {
+	if localOnly || c.unread || len(c.hidden) > 0 || c.later > 0 {
 		memberships = nil
 	}
 	var fresh []Candidate
@@ -308,13 +312,10 @@ func (c *command) candidates(g Grown, localOnly bool) []Candidate {
 				}
 				return count < NewRecords
 			})
-			if blocked {
-				continue
-			}
 			n = made(New, w, "", pooled, pooled[0].at)
 			n.Project, n.Here = p, strings.EqualFold(c.project, p)
 			n.Group, n.Members, n.Local = name, members, len(records)
-			if len(verified) == len(members) {
+			if !blocked && len(verified) == len(members) {
 				n.Share, n.Wider = groupOffer(g.Skills, w, members, groups, covers, records[len(records)-1].at)
 			}
 		}
@@ -525,30 +526,32 @@ func (e *Evidence) Add(more Evidence) {
 	e.Records, e.Verified, e.Wrong = e.Records+more.Records, e.Verified+more.Verified, e.Wrong+more.Wrong
 }
 
-// Workload is the evidence of a workload within scope: its 10 newest counted records, its
-// newest verified one per group member, and the applicable live conclusions.
-// Keep the current project's own window even when a busy peer filled the group's.
+// Workload keeps the latest records and a verified example per member.
+// Group evidence must be independent of the folder that requested it.
 func (r *Records) Workload(w, scope string) Evidence {
 	covers := r.c.scopes()
 	group := strings.HasPrefix(scope, "group:")
-	var records, local []tally
-	for _, n := range after(r.c.counts(), r.g.Now.Add(-Window)) {
-		if n.workload == w && covers(scope, n.project()) {
-			records = append(records, n)
-			if group && strings.EqualFold(n.project(), r.project) {
-				local = append(local, n)
-			}
+	count := map[string]int{}
+	verified := map[string]bool{}
+	var newest []tally
+	for _, n := range slices.Backward(after(r.c.counts(), r.g.Now.Add(-Window))) {
+		if n.workload != w || !covers(scope, n.project()) {
+			continue
 		}
-	}
-	newest := records[max(0, len(records)-EvidenceNewest):]
-	// A busy member must not hide another's only verified example.
-	for _, n := range slices.Backward(records[:len(records)-len(newest)]) {
-		if n.outcome == "verified" && !slices.ContainsFunc(newest, func(r tally) bool {
-			return r.outcome == "verified" && (!group || strings.EqualFold(n.project(), r.project()))
-		}) {
-			newest = append([]tally{n}, newest...)
+		bucket := ""
+		if group {
+			bucket = foldProject(n.project())
 		}
+		if count[bucket] >= EvidenceNewest && (n.outcome != "verified" || verified[bucket]) {
+			continue
+		}
+		count[bucket]++
+		if n.outcome == "verified" {
+			verified[bucket] = true
+		}
+		newest = append(newest, n)
 	}
+	slices.Reverse(newest)
 	var conclusions []*doc
 	for _, d := range r.c.docs {
 		if p := d.str("project"); d.folder == "knowledge" && live(d) && d.str("workload") == w && (p == "" && !group || covers(scope, p)) {
@@ -556,18 +559,18 @@ func (r *Records) Workload(w, scope string) Evidence {
 		}
 	}
 	var e Evidence
-	e.add(local[max(0, len(local)-EvidenceNewest):])
 	e.add(newest, conclusions...)
 	return e
 }
 
 // Update is the evidence of a new version of the skill s: the records that name it and its
-// workloads' records within its scope, since its version in use was approved.
+// workloads' records within its scope, since approval. Moving a skill
+// resets the prompt for more work, not the evidence for a later revision.
 func (r *Records) Update(s Skill) Evidence {
 	covers := r.c.scopes()
 	var records []tally
 	for _, n := range after(r.c.counts(), r.g.Now.Add(-Window)) {
-		if n.at.After(s.Approved) && (n.skill == s.Name || n.at.After(s.Used) && n.workload != "" && slices.Contains(s.Workloads, n.workload) && covers(s.Scope, n.project())) {
+		if n.at.After(s.Approved) && (n.skill == s.Name || n.workload != "" && slices.Contains(s.Workloads, n.workload) && covers(s.Scope, n.project())) {
 			records = append(records, n)
 		}
 	}

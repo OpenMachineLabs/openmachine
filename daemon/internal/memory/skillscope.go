@@ -80,7 +80,7 @@ func (n Candidate) groupAdvice(self string) string {
 	scope := "group:" + n.Group
 	project := printable(oneLine(n.Project))
 	text := "Compare " + scope + " records for " + n.Workload + " (" + printable(oneLine(strings.Join(n.Members, ", "))) + ")."
-	text += " Draft from the " + project + " folder. Omit --scope to learn from the group. Use --scope " + word("project:"+project) + " for local records only."
+	text += " Draft from the " + project + " folder. Omit --scope to learn from the group. Use --scope project:" + word(project) + " for local records only."
 	switch {
 	case n.Wider != "":
 		text += fmt.Sprintf(" Optional: %s does %s elsewhere. Read %s skill show %s SKILL.md. Only if it fits as it is and the person chooses to widen it: %s skill scope %s %s", n.Wider, n.Workload, self, n.Wider, self, n.Wider, scope)
@@ -93,7 +93,7 @@ func (n Candidate) groupAdvice(self string) string {
 // Members returns the current projects a group approval would cover.
 func (r *Records) Members(scope string) []string {
 	name, ok := strings.CutPrefix(scope, "group:")
-	if !ok || r.c.unread {
+	if !ok || r.c.unread || len(r.c.hidden) > 0 || r.c.later > 0 {
 		return nil
 	}
 	in, _ := r.c.grouped()

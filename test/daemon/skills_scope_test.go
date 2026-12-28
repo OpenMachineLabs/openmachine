@@ -555,6 +555,32 @@ func TestSkillsScopeKept(t *testing.T) {
 
 // Rolling back or updating to a group-scoped version is also a change
 // of audience. An old confirmation cannot include a new project.
+func TestSkillsRollbackAudienceChanged(t *testing.T) {
+	t.Parallel()
+	g, _ := scopeHome(t)
+	g.three("publish", 1)
+	g.draft(growMD("publish"), "--workload", "publish")
+	g.approve("publish", "--scope", "all")
+	g.draft(growMD("publish", "- Another step."), "--update", "publish", "--asked")
+	g.approve("publish")
+	_, old, ok := strings.Cut(g.ok("", "rollback", "publish"), "/x/bin/om skill ")
+	if !ok {
+		t.Fatal("missing rollback confirmation")
+	}
+	g.ok("", g.moveScope("publish", "project:app")...)
+	if code, _, _ := g.run("", strings.Fields(old)...); code == 0 || g.linked("publish") {
+		t.Fatalf("stale rollback widened the skill: %s", old)
+	}
+	_, retry, _ := strings.Cut(g.ok("", "rollback", "publish", "--to", strings.Fields(old)[4]), "/x/bin/om skill ")
+	if !strings.Contains(retry, "--from ") {
+		t.Fatalf("missing current version: %s", retry)
+	}
+	g.ok("", strings.Fields(retry)...)
+	if !g.linked("publish") {
+		t.Fatal("confirmed rollback did not restore global scope")
+	}
+}
+
 func TestSkillsGroupVersionAudience(t *testing.T) {
 	t.Parallel()
 	for _, verb := range []string{"update", "rollback"} {
@@ -712,7 +738,12 @@ func TestSkillsGroupKeepsLocalPitfalls(t *testing.T) {
 		}
 	})
 	g.m.ok("", "group", "mobile", "app", "web", "--author", "bella", "--reason", "one team")
-	g.refused("## Known pitfalls is empty, and a record of this failed or was corrected: say what goes wrong", "draft", "--workload", "publish", "--file", g.write("empty.md", growMD("publish", "")))
+	empty := g.write("empty.md", growMD("publish", ""))
+	const missing = "## Known pitfalls is empty, and a record of this failed or was corrected: say what goes wrong"
+	g.in("web", func() {
+		g.refused(missing, "draft", "--workload", "publish", "--file", empty, "--scope", "group:mobile")
+	})
+	g.refused(missing, "draft", "--workload", "publish", "--file", empty)
 	out := g.draft(growMD("publish"), "--workload", "publish")
 	if !strings.Contains(out, "for agents working in project app? Done 13 times across group:mobile (3 in app)") || !strings.Contains(out, "2 went wrong") {
 		t.Errorf("unclear source of group counts: %s", out)
@@ -722,6 +753,24 @@ func TestSkillsGroupKeepsLocalPitfalls(t *testing.T) {
 		if strings.Count(saved, id) != 1 {
 			t.Fatalf("expected %s exactly once: %s", id, saved)
 		}
+	}
+}
+
+func TestSkillsGroupPeerDeclinesSharing(t *testing.T) {
+	t.Parallel()
+	g, _ := scopeHome(t)
+	g.note(growAt(1, 9), "publish", "verified")
+	g.note(growAt(2, 9), "publish", "verified")
+	g.in("web", func() {
+		g.note(growAt(3, 9), "publish", "verified")
+		g.ok("", "reject", "--workload", "publish", "--author", "bella")
+	})
+	g.m.ok("", "group", "mobile", "app", "web", "--author", "bella", "--reason", "one team")
+	if got := g.m.ok("", "brief", "--skill", "--text", "publish"); !strings.Contains(got, "Compare group:mobile records for publish") || strings.Contains(got, "--scope group:mobile") {
+		t.Fatalf("a peer's refusal should suppress sharing only: %s", got)
+	}
+	if got := g.start("web"); strings.Contains(got, "publish (new skill)") {
+		t.Fatalf("repeated the suggestion in web: %s", got)
 	}
 }
 
@@ -926,6 +975,7 @@ func TestSkillsScopeWidenLeast(t *testing.T) {
 	g.now = growAt(4, 12)
 	g.draft(growMD("app-release"), "--workload", "release")
 	g.approve("app-release")
+	beforeMove := g.note(growAt(5, 8), "release", "failed")
 	g.in("web", func() { g.three("release", 5) })
 	g.now = growAt(8, 12)
 	for _, group := range [][]string{{"company", "app", "web", "api"}, {"mobile", "app", "web"}} {
@@ -970,6 +1020,10 @@ func TestSkillsScopeWidenLeast(t *testing.T) {
 	g.in("web", func() { g.three("release", 9) })
 	if got := skills("web"); !strings.Contains(got, "The skill app-release has 3 more records of release") {
 		t.Errorf("records since the yes propose no update:\n%s", got)
+	}
+	g.draft(growMD("app-release", "- Check the previous export."), "--update", "app-release")
+	if saved := g.read(".openmachine/drafts/app-release/SKILL.md"); !strings.Contains(saved, beforeMove) {
+		t.Errorf("moving a skill discarded evidence from before the move: %s", saved)
 	}
 }
 
@@ -1041,6 +1095,30 @@ func TestSkillsScopeShared(t *testing.T) {
 	}
 }
 
+func TestSkillsUnknownGroupUpdate(t *testing.T) {
+	t.Parallel()
+	g, _ := scopeHome(t)
+	id := g.note(growAt(1, 9), "setup", "verified")
+	for _, name := range []string{"missing", "ordinary"} {
+		g.draft(growMD(name), "--asked", "--from", id)
+		g.approve(name)
+		path := ".openmachine/skills/personal/" + name + "/SKILL.md"
+		text := g.read(path)
+		if name == "missing" {
+			text = strings.Replace(text, "project:app", "group:unknown", 1)
+		}
+		g.write(path, text+"\nCheck the result.\n")
+	}
+	code, out, errs := g.run("", "update")
+	_, retry, ok := strings.Cut(out, "/x/bin/om skill ")
+	if code != 1 || !strings.Contains(errs, "cannot verify") || !ok || !strings.Contains(retry, "ordinary@") || strings.Contains(retry, "missing@") {
+		t.Fatalf("unrelated update missing: %s, %s", out, errs)
+	}
+	if code, _, _ := g.run("", strings.Fields(retry)...); code != 1 || len(g.entry("ordinary")["versions"].([]any)) != 2 || len(g.entry("missing")["versions"].([]any)) != 1 {
+		t.Fatal("the invalid group must fail only its own update")
+	}
+}
+
 func TestSkillsScopeConsent(t *testing.T) {
 	t.Parallel()
 	g, _ := scopeHome(t)
@@ -1061,7 +1139,7 @@ func TestSkillsScopeConsent(t *testing.T) {
 	all := g.moveScope("publish", "all")
 	g.draft(growMD("publish", "- Use another lane."), "--asked", "--update", "publish")
 	version := growID(g.read(".openmachine/drafts/publish/SKILL.md"))[:16]
-	g.refused("this update keeps its scope. To change it separately, use /x/bin/om skill scope publish", "approve", "publish", "--version", version, "--author", "bella", "--scope", "all")
+	g.refused("this update keeps its scope. To change it separately, use /x/bin/om skill scope publish SCOPE", "approve", "publish", "--version", version, "--author", "bella", "--scope", "all")
 	if got := g.discover("web", "publish"); !strings.Contains(got, "skill show publish SKILL.md") {
 		t.Fatalf("agent was directed to an unapproved draft: %s", got)
 	}
@@ -1119,6 +1197,25 @@ func TestSkillsPromptScopeAndName(t *testing.T) {
 
 // Re-saving an unchanged group draft can change its audience without
 // changing SKILL.md. An agent cannot replay the earlier approval.
+func TestSkillsGroupIncompleteMemory(t *testing.T) {
+	t.Parallel()
+	for _, basis := range []string{"", "future_basis"} {
+		t.Run(basis, func(t *testing.T) {
+			g, _ := scopeHome(t)
+			g.three("publish", 1)
+			g.draft(growMD("publish"), "--workload", "publish")
+			g.approve("publish")
+			g.m.ok("", "group", "mobile", "app", "--author", "bella", "--reason", "one team")
+			confirm := g.moveScope("publish", "group:mobile")
+			memPut(t, g.m.store, "web", "knowledge", "K-20261202T000000.000001Z-00000000", "topic: \"membership\"\nbasis: \""+basis+"\"\n")
+			g.refused("cannot verify the group members. Check om memory groups", confirm...)
+			if !strings.Contains(g.ok("", "show", "publish"), "scope: agents working in project app") {
+				t.Fatal("unverifiable members changed scope")
+			}
+		})
+	}
+}
+
 func TestSkillsDraftAudience(t *testing.T) {
 	t.Parallel()
 	g, _ := scopeHome(t)

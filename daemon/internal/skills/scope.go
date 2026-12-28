@@ -56,6 +56,16 @@ func scoped(v *version, scope string) (*version, error) {
 	return changed, nil
 }
 
+// Collect members before a bulk update asks for any approvals. An unreadable
+// group then fails just that item, like an unreadable source.
+func (c *command) groupMembers(p *proposal, scope string) error {
+	p.members = memory.Read(c.home, c.dir, memory.Grown{}).Members(scope)
+	if len(p.members) == 0 {
+		return &refusal{name: p.name, text: "cannot verify the group members. Check om memory groups"}
+	}
+	return nil
+}
+
 // For every command that changes a skill's audience, bind a group
 // confirmation to the members the person was shown. Bulk updates name
 // each skill just as they do for --version.
@@ -71,9 +81,10 @@ func (c *command) scopeChange(p *proposal, e *entry, bound, named bool) error {
 	if !strings.HasPrefix(now, "group:") {
 		return nil
 	}
-	p.members = memory.Read(c.home, c.dir, memory.Grown{}).Members(now)
 	if len(p.members) == 0 {
-		return &refusal{name: p.name, text: "cannot verify the group members. Check om memory groups"}
+		if err := c.groupMembers(p, now); err != nil {
+			return err
+		}
 	}
 	fmt.Fprintln(c.stdout, "  group members: "+shown(strings.Join(p.members, ", "))+". Future members will also get this skill.")
 	if bound && !p.review && !slices.Contains(c.members, p.memberList(named)) {

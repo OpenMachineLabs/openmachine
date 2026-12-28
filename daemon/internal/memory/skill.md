@@ -40,8 +40,9 @@ STEPS
               you decided yourself, its size; then ask again. The full text
               if they ask: om skill show SKILL
     change:   CHANGING IT TOGETHER
-    wider:    only at their request, use --scope all or review the projects
-              in om memory groups and use --scope group:NAME --members KEY1,KEY2.
+    wider:    for a new skill only, at their request, use --scope all or review
+              om memory groups and use --scope group:NAME --members KEY1,KEY2.
+              For an update, change the scope separately after approval.
               Future members will also get the skill. Never widen it on your own.
     no:       om skill reject SKILL --author PERSON [--reason TEXT]
   They want no skill for W (said before any draft):
