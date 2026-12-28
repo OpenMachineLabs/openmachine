@@ -58,6 +58,10 @@ func markdown(body string, w int) [][]span {
 		case item != nil:
 			mark := map[bool]string{true: item[2], false: "•"}[item[2][0] >= '0' && item[2][0] <= '9']
 			indent := 2 + len(item[1])/2*2
+			if indent+cells(mark)+1 >= w {
+				lines = append(lines, wrap(inline(trim, fg(252)), w)...)
+				continue
+			}
 			for i, l := range wrap(inline(item[3], fg(252)), w-indent-cells(mark)-1) {
 				lead := strings.Repeat(" ", indent+cells(mark)+1)
 				if i == 0 {
@@ -132,8 +136,11 @@ func wrap(spans []span, w int) [][]span {
 			if n > 0 && n+cells(t) > w {
 				next(map[bool]string{true: " "}[strings.HasSuffix(line[len(line)-1].s, " ")])
 			}
-			for cells(t) > w {
+			// A minified skill file can be one long token. Do not
+			// measure the entire remaining suffix again on each line.
+			for width := cells(t); width > w; {
 				head := cut(t, w)
+				width -= cells(head)
 				add(head, sp.style)
 				next("")
 				t = t[len(head):]
