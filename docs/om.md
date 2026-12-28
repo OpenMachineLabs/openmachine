@@ -907,8 +907,8 @@ sign-in or rebuilding the lock.
   Decline recovery if the audience is wrong.
 - **A draft** is one `SKILL.md` in `~/.openmachine/drafts/<name>/`, beside
   `draft.json`, which says what it is for; it is in no agent's folder and not
-  in `skills.lock`. One waits at a time. A project brief names it until it is
-  answered or its 14 days end, so a later task of its kind asks again.
+  in `skills.lock`. One waits at a time on a machine. Only projects
+  in its scope get reminders, until it is answered or its 14 days end.
   Revising a draft keeps its deadline. If interrupted, `show` and `brief`
   still find the last complete draft. `draft`
   refuses, naming the line or the part, a draft nothing proposes, with no

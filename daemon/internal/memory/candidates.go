@@ -29,11 +29,12 @@ const (
 // A Grown is what om skill holds that candidates are counted against: the skills installed,
 // the draft that waits, and what the person turned down. om memory reads none of it itself.
 type Grown struct {
-	Now      time.Time
-	Unread   bool // it could not be read: nothing is a candidate
-	Skills   []Skill
-	Draft    string // the draft that waits, by name, or ""
-	Rejected []Rejection
+	Now        time.Time
+	Unread     bool // it could not be read: nothing is a candidate
+	Skills     []Skill
+	Draft      string // the draft that waits, by name, or ""
+	DraftScope string
+	Rejected   []Rejection
 }
 
 // A Skill is an installed skill: the workloads and the records and conclusions its metadata
@@ -278,6 +279,10 @@ func (c *command) briefed() (here []Candidate, g Grown) {
 		return nil, g
 	}
 	if g = c.grown(); g.Draft != "" {
+		// Only one draft can wait, but its reminder belongs to its audience.
+		if g.DraftScope != "" && !c.scopes()(g.DraftScope, c.project) {
+			g.Draft = ""
+		}
 		return nil, g
 	}
 	for _, n := range c.candidates(g) {

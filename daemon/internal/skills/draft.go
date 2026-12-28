@@ -133,7 +133,7 @@ func (s *store) grown(l *lock, now time.Time) memory.Grown {
 			r := d.turned()
 			g.Rejected = append(g.Rejected, memory.Rejection{Workload: r.Workload, Skill: r.Skill, Scope: r.Scope, At: end})
 		} else {
-			g.Draft = d.name
+			g.Draft, g.DraftScope = d.name, d.scope
 		}
 	}
 	return g
