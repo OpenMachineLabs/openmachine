@@ -2,19 +2,19 @@
   "macos-arm64": {
     "platform": "macosx_13_0_arm64",
     "python": {
-      "version": "3.13.16",
-      "build": "20261003",
-      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261003/cpython-3.13.16%2B20261003-aarch64-apple-darwin-install_only_stripped.tar.gz",
-      "sha256": "9e01f63bbb08576cd9c8bc2d0564d098cb30c8453a0cd4bcf6aef458f6d2a147"
+      "version": "3.13.18",
+      "build": "20261215",
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-aarch64-apple-darwin-install_only_stripped.tar.gz",
+      "sha256": "d48c41b0e03bb060c3a87e18b00e4b1947671fb0286fa6c9066e1637f40c82c8"
     }
   },
   "linux-x86_64": {
     "platform": "manylinux2014_x86_64",
     "python": {
-      "version": "3.13.16",
-      "build": "20261003",
-      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261003/cpython-3.13.16%2B20261003-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
-      "sha256": "4595c5589fff7bf0cb158d9a88a797e0d791fa33830770fcb7bf3f4b104feeae"
+      "version": "3.13.18",
+      "build": "20261215",
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
+      "sha256": "ff74eb4cbfedf13968cb04545b4626bbcd1c05bf976f7dbaa625cb5143ef44b7"
     },
     "bubblewrap": {
       "version": "0.13.1",
@@ -25,10 +25,10 @@
   "linux-aarch64": {
     "platform": "manylinux2014_aarch64",
     "python": {
-      "version": "3.13.16",
-      "build": "20261003",
-      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261003/cpython-3.13.16%2B20261003-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz",
-      "sha256": "6e9641400f8debd9b7924b27b5ff0662c372852382e291a76c450c7b67414cf6"
+      "version": "3.13.18",
+      "build": "20261215",
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz",
+      "sha256": "6ba18019c976442543df14609e3c8d32943a85dff417900cea3fc9290a61748d"
     },
     "bubblewrap": {
       "version": "0.13.1",
@@ -39,10 +39,10 @@
   "windows-x86_64": {
     "platform": "win_amd64",
     "python": {
-      "version": "3.13.16",
-      "build": "20261003",
-      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261003/cpython-3.13.16%2B20261003-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
-      "sha256": "ec43f1a85c29f147d7ae2d13218c52c70b24a983a82ab22d6c607c0593060e10"
+      "version": "3.13.18",
+      "build": "20261215",
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+      "sha256": "8eeb270d51cc9cd544cb6c314719f170b251859b61016ec7915494d016ef5932"
     }
   }
 }
