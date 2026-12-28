@@ -48,6 +48,21 @@ func status(d *doc) string {
 // waits for the person, red what is not kept, grey what is not in use, blue the rest. Each pair
 // stays apart for the common kinds of color blindness.
 func hue(d *doc) int {
+	if d.folder == "skills" {
+		switch d.standing {
+		case "active":
+			if d.id != d.domain {
+				return 111
+			}
+			return 79
+		case "draft", "waiting":
+			return 221
+		case "off", "paused", "disabled":
+			return 241
+		default:
+			return 203
+		}
+	}
 	if !inUse(d) {
 		return 241
 	}
@@ -137,7 +152,11 @@ func (v *viewer) draw() string {
 		x, y, w, h := s.box(74, 4+extra, 2, "Search")
 		v.hintBox = [4]int{x - 2, x + w + 2, y - 1, y + h + 1}
 		s.put(x, y, w, append(append([]span{{"/ ", fg(110)}}, v.styled()...), span{"▏", fg(110)})...)
-		matched := plural(v.count, "file") + map[bool]string{true: " matches", false: " match"}[v.count == 1]
+		unit := "file"
+		if v.skills != nil {
+			unit = "skill"
+		}
+		matched := plural(v.count, unit) + map[bool]string{true: " matches", false: " match"}[v.count == 1]
 		if v.hideOld && v.total > v.count {
 			matched += fmt.Sprintf(" (%d old hidden)", v.total-v.count)
 		}
@@ -187,8 +206,15 @@ func (v *viewer) draw() string {
 			}
 		}
 	case v.popup == "help":
+		help := help
+		if v.skills != nil {
+			help = slices.DeleteFunc(slices.Clone(help), func(k [2]string) bool { return k[0] == "l" || k[0] == "h" || k[0] == "backspace" })
+		}
 		x, y, w, h := s.box(62, len(help)+4, max(1, (v.h-len(help)-4)/2), "Keys")
 		for i, k := range help[:max(0, min(len(help), h-2))] {
+			if v.skills != nil && k[0] == "c" {
+				k[1] = "copy the file"
+			}
 			s.put(x, y+1+i, w, span{fmt.Sprintf("%-15s", k[0]), bold + fg(252)}, span{k[1], fg(246)})
 		}
 	case v.popup == "links":
@@ -241,6 +267,8 @@ func (v *viewer) drawList(s *screen, w int) {
 	case len(v.rows) > 0 || v.typing && v.total > 0:
 	case v.total > 0:
 		s.put(2, 2, w-3, span{"Only old files; h shows them", fg(243)})
+	case v.skills != nil:
+		s.put(2, 2, w-3, span{map[bool]string{true: "No skill matches", false: "No skills yet"}[v.query != ""], fg(243)})
 	default:
 		s.put(2, 2, w-3, span{map[bool]string{true: "No file matches", false: "No files yet"}[v.query != ""], fg(243)})
 	}
@@ -249,20 +277,43 @@ func (v *viewer) drawList(s *screen, w int) {
 		if i == v.sel {
 			s.fill(0, y, w, 1, bg(map[bool]int{true: 236, false: 238}[v.reading]))
 		}
+		if v.skills != nil && (r.doc != nil || r.depth >= 2) {
+			x += 2 // reserve a column for the skill's own expand arrow
+		}
 		if r.doc == nil {
 			arrow := map[bool]string{true: "▾ ", false: "▸ "}[v.isOpen(r.key)]
 			name, style := v.name(r.key), bold+fg(253)
 			if r.key == groupsKey {
-				arrow, name, style = "◆ ", "Groups", bold+fg(110)
+				name, style = "Groups", bold+fg(110)
+				if v.skills == nil || !v.isOpen(r.key) {
+					arrow = "◆ "
+				}
 			} else if r.depth > 0 {
-				name, style = r.key[strings.Index(r.key, "/")+1:], fg(250)
+				name, style = r.key[strings.LastIndex(r.key, "/")+1:], fg(250)
 			}
 			n := strconv.Itoa(r.n)
+			if v.skills != nil && r.n == 0 {
+				n = ""
+			}
 			s.put(w-1-len(n), y, len(n), span{n, fg(242)})
 			s.put(x, y, w-x-len(n)-2, span{arrow, fg(243)}, span{name, style})
 			continue
 		}
 		date := when(r.doc, false)
+		if v.skills != nil {
+			if r.doc.id != r.doc.domain {
+				date = ""
+			}
+			if r.hasFiles() {
+				s.put(x-2, y, 2, span{map[bool]string{true: "▾ ", false: "▸ "}[v.isOpen(r.key)], fg(243)})
+			}
+			if w-x < cells(label(r.doc))+cells(date)+4 {
+				date = ""
+			}
+			if r.doc.standing == "draft" {
+				date = "draft"
+			}
+		}
 		s.put(w-1-cells(date), y, cells(date), span{date, fg(241)})
 		s.put(x, y, w-x-cells(date)-2, span{"● ", fg(hue(r.doc))}, span{label(r.doc), fg(map[bool]int{true: 243, false: 252}[old(r.doc)])})
 	}
@@ -333,6 +384,10 @@ func (t *text) gap() {
 
 // page is d as Obsidian shows a note: its title and how it stands, its properties, its body, then its links.
 func (v *viewer) page(t *text, d *doc, w int) {
+	if v.skills != nil {
+		v.skillPage(t, d, w)
+		return
+	}
 	t.add(nil, wrap([]span{{title(d), bold + fg(255)}}, w)...)
 	facts := v.about(d)
 	meta := []span{{"● " + facts[0], fg(hue(d))}}
@@ -378,6 +433,9 @@ func (v *viewer) page(t *text, d *doc, w int) {
 // copyText is d's page as Markdown, to copy: its title, how it stands, its lead, all its
 // properties, its body and its links.
 func (v *viewer) copyText(d *doc) string {
+	if v.skills != nil {
+		return d.text
+	}
 	parts := []string{"# " + title(d), strings.Join(v.about(d), " · "), d.id, lead(d)}
 	if keys := shownKeys(d); len(keys) > 0 {
 		props := "**Properties**"
@@ -464,6 +522,10 @@ func shownKeys(d *doc) []string {
 
 // folder lists a domain's folders, or a folder's files, each file a link.
 func (v *viewer) folder(t *text, r row, w int) {
+	if v.skills != nil {
+		v.skillScope(t, r, w)
+		return
+	}
 	if r.key == groupsKey {
 		v.groups(t, w)
 		return
@@ -550,15 +612,22 @@ func (v *viewer) groups(t *text, w int) {
 
 func (v *viewer) drawBars(s *screen, where string) {
 	s.fill(0, 0, v.w, 1, bg(235))
-	x := s.put(1, 0, v.w, span{" om memory ", bold + fg(235) + bg(110)})
+	name, root := " om memory ", "~/.openmachine/memory"
+	if v.skills != nil {
+		name, root = " om skill ", "~/.openmachine/skills"
+	}
+	x := s.put(1, 0, v.w, span{name, bold + fg(235) + bg(110)})
 	// The projects listed: one with only old files is hidden with them.
 	projects := 0
 	for _, r := range v.rows {
-		if r.depth == 0 && r.key != groupsKey {
+		if r.depth == 0 && r.key != groupsKey && (v.skills == nil || strings.HasPrefix(r.key, "project:")) {
 			projects++
 		}
 	}
-	right := inUseOf(v.used, v.total) + " · " + plural(projects, "project")
+	right := inUseOf(v.used, v.total)
+	if projects > 0 || v.skills == nil {
+		right += " · " + plural(projects, "project")
+	}
 	if len(v.in) > 0 {
 		right += " · " + plural(len(v.in), "group")
 	}
@@ -574,9 +643,12 @@ func (v *viewer) drawBars(s *screen, where string) {
 	// The store's path only where the counts leave room for it.
 	from := max(x+2, v.w-1-cells(right))
 	if from >= x+24 {
-		s.put(x+2, 0, v.w, span{"~/.openmachine/memory", fg(245)})
+		s.put(x+2, 0, v.w, span{root, fg(245)})
 	}
 	s.put(from, 0, v.w-1-from, span{right, fg(250)})
+	// The last copy's note takes the place of where the page is.
+	tail := map[bool]span{true: v.note, false: {where, fg(243)}}[v.note.s != ""]
+	at := max(1, v.w-1-cells(tail.s))
 	var hints []string
 	switch {
 	case v.typing:
@@ -587,6 +659,8 @@ func (v *viewer) drawBars(s *screen, where string) {
 		}
 	case v.popup == "links":
 		hints = []string{"↑↓", "choose", "enter", "open", "esc", "close"}
+	case v.skills != nil:
+		hints = v.skillHints(at - 1)
 	case v.reading || v.zoom:
 		hints = []string{"↑↓", "scroll", "space", "page", "←", "list", "c", "copy", "z", "full width", "l", "links", "p", "properties", "?", "help"}
 	default:
@@ -595,13 +669,14 @@ func (v *viewer) drawBars(s *screen, where string) {
 	if len(v.history) > 0 && !v.typing && v.popup == "" {
 		hints = append([]string{"⌫", "back"}, hints...)
 	}
+	gap := "   "
+	if v.skills != nil {
+		gap = "  "
+	}
 	var spans []span
 	for i := 0; i < len(hints); i += 2 {
-		spans = append(spans, span{hints[i], bold + fg(252)}, span{" " + hints[i+1] + "   ", fg(243)})
+		spans = append(spans, span{hints[i], bold + fg(252)}, span{" " + hints[i+1] + gap, fg(243)})
 	}
-	// The last copy's note takes the place of where the page is.
-	tail := map[bool]span{true: v.note, false: {where, fg(243)}}[v.note.s != ""]
-	at := max(1, v.w-1-cells(tail.s))
 	s.put(1, v.h-1, at-1, spans...)
 	s.put(at, v.h-1, v.w-1-at, tail)
 }

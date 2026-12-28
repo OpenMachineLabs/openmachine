@@ -114,6 +114,9 @@ func (v *viewer) key(k key) bool {
 	case "?":
 		v.popup = "help"
 	case "/":
+		if v.skills != nil {
+			v.reading, v.zoom = false, false
+		}
 		v.typing, v.hintPick, v.hintTop = true, -1, 0
 	case "esc":
 		switch {
@@ -129,12 +132,15 @@ func (v *viewer) key(k key) bool {
 	case "p":
 		v.props = !v.props
 	case "h":
+		if v.skills != nil {
+			return true
+		}
 		v.hideOld = !v.hideOld
 		v.build()
 	case "z":
 		v.zoom = v.readable() && !v.zoom
 	case "l":
-		if d := v.doc(); d != nil {
+		if d := v.doc(); d != nil && v.skills == nil {
 			if v.links = v.linksOf(d); len(v.links) > 0 {
 				v.popup, v.pick, v.pickTop = "links", 0, 0
 			}
@@ -168,7 +174,7 @@ func (v *viewer) key(k key) bool {
 	case "right", "enter":
 		switch r := v.row(); {
 		case r == nil:
-		case !v.readable():
+		case !v.readable() || !reading && k.name == "right" && r.hasFiles():
 			v.setOpen(r.key, k.name == "right" || !v.isOpen(r.key))
 			v.build()
 		case v.reading && k.name == "enter":
@@ -211,7 +217,7 @@ func (v *viewer) row() *row {
 func (v *viewer) endSearch() {
 	v.query = ""
 	if d := v.doc(); d != nil {
-		v.open[d.domain], v.open[d.domain+"/"+folderOf(d)] = true, true
+		v.reveal(d)
 	}
 	v.build()
 }
@@ -229,7 +235,7 @@ func (v *viewer) left() {
 	case v.reading:
 		v.reading = false
 	case r == nil:
-	case !v.readable() && v.isOpen(r.key):
+	case (!v.readable() || r.hasFiles()) && v.isOpen(r.key):
 		v.setOpen(r.key, false)
 		v.build()
 	default:
@@ -254,6 +260,12 @@ func (v *viewer) click(x, y int) {
 			v.reading = v.readable()
 		}
 	case i < len(v.rows):
+		if r := v.rows[i]; r.hasFiles() && x <= 2*r.depth+2 {
+			v.sel, v.reading = i, false
+			v.setOpen(r.key, !v.isOpen(r.key))
+			v.build()
+			return
+		}
 		if i == v.sel && v.readable() {
 			v.reading = true
 			return
@@ -368,6 +380,19 @@ func (v *viewer) follow(d *doc) {
 	v.jump(d)
 }
 
+// reveal opens the ancestors of a file, including nested skill folders.
+func (v *viewer) reveal(d *doc) {
+	if v.skills == nil {
+		v.setOpen(d.domain, true)
+		v.setOpen(d.domain+"/"+folderOf(d), true)
+		return
+	}
+	for id := d.id; strings.LastIndexByte(id, '/') > 0; {
+		id = id[:strings.LastIndexByte(id, '/')]
+		v.setOpen(id, true)
+	}
+}
+
 // jump chooses d in the list, opening its folders, showing old files when d is old, and
 // clearing the search when it hides d.
 func (v *viewer) jump(d *doc) {
@@ -378,8 +403,7 @@ func (v *viewer) jump(d *doc) {
 		if clear {
 			v.query = ""
 		}
-		v.setOpen(d.domain, true)
-		v.setOpen(d.domain+"/"+folderOf(d), true)
+		v.reveal(d)
 		v.build()
 		if i := slices.IndexFunc(v.rows, func(r row) bool { return r.doc == d }); i >= 0 {
 			v.sel = i

@@ -119,6 +119,9 @@ func (v *viewer) matches(d *doc, terms []term) bool {
 			// A key alone is any file with it, also one whose list is empty.
 			_, has := d.raw[t.key]
 			values := v.held(d, t.key)
+			if v.skills != nil && t.key == "scope" && v.skills[d.domain].Scope != "" {
+				values = append(values, v.skills[d.domain].Scope)
+			}
 			if t.key == "folder" || t.key == "project" {
 				k := d.str("project")
 				if t.key == "folder" {
@@ -273,6 +276,19 @@ var (
 // options while it is empty, the keys it begins, or the values of the key it names, the most
 // common first, each with the files it would match among the earlier terms.
 func (v *viewer) hints() (string, []hint) {
+	searchHints := searchHints
+	if v.skills != nil {
+		searchHints = []hint{
+			{"name:", "skill name", false, 0},
+			{"scope:", "global, group or project", false, 0},
+			{"source:", "where it came from", false, 0},
+			{"file:", "file name or path", false, 0},
+			{"since:", "approval or draft date", false, 0},
+			{"status:", "active, draft, off", false, 0},
+			{"version:", "version ID or number", false, 0},
+			{"workload:", "what the skill covers", false, 0},
+		}
+	}
 	at := typed(v.query)
 	lead, word := splitTerm(v.query[at:])
 	bracket := strings.HasSuffix(lead, "[")
@@ -296,8 +312,17 @@ func (v *viewer) hints() (string, []hint) {
 		return "", nil
 	}
 	prior := v.terms(v.query[:at])
+	// Companion files are adjacent and share their skill's properties.
+	// Count a skill just once unless the hint is for an individual file.
+	unit := "file"
+	if v.skills != nil && key != "file" && key != "id" {
+		unit = "skill"
+	}
 	var eligible []*doc
 	for _, d := range v.all {
+		if unit == "skill" && len(eligible) > 0 && eligible[len(eligible)-1].domain == d.domain {
+			continue
+		}
 		if !(v.hideOld && old(d)) && v.matches(d, prior) {
 			eligible = append(eligible, d)
 		}
@@ -312,7 +337,7 @@ func (v *viewer) hints() (string, []hint) {
 		var out []hint
 		for _, k := range v.keyList {
 			if count[k] > 0 && strings.HasPrefix(k, key) {
-				out = append(out, hint{text: k + ":", note: plural(count[k], "file")})
+				out = append(out, hint{text: k + ":", note: plural(count[k], unit)})
 			}
 		}
 		return "Properties", out
@@ -331,7 +356,7 @@ func (v *viewer) hints() (string, []hint) {
 					n++
 				}
 			}
-			out = append(out, hint{text: "since:" + val, note: fmt.Sprintf("%-10s %s", plural(n, "file"), label), done: true})
+			out = append(out, hint{text: "since:" + val, note: fmt.Sprintf("%-10s %s", plural(n, unit), label), done: true})
 		}
 		// Tab takes the first hint. A complete 4h must win over 24h.
 		if part != "" && !slices.ContainsFunc(sincePresets, func(p [2]string) bool { return p[0] == part }) {
@@ -364,7 +389,7 @@ func (v *viewer) hints() (string, []hint) {
 	var out []hint
 	for _, val := range found {
 		low := strings.ToLower(val)
-		h := hint{text: key + `:"` + val + `"`, note: plural(count[low], "file"), done: true}
+		h := hint{text: key + `:"` + val + `"`, note: plural(count[low], unit), done: true}
 		if key == "status" {
 			h.dot = hue(first[low])
 		}

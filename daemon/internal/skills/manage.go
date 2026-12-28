@@ -22,7 +22,12 @@ func (c *command) list() error {
 	for _, k := range slices.Sorted(maps.Keys(l.Skills)) {
 		name, _ := keyed(k)
 		e := l.Skills[k]
-		row := []string{name, strings.Join(c.states(l, name, e), "; "), "", "from " + shown(e.Source.label()), ""}
+		scope := c.scope(name, e)
+		states := c.states(l, name, e, scope)
+		if e.Digest != nil && e.Source.Type == "promoted" {
+			states = slices.Insert(states, 1, "for "+memory.Audience(scope))
+		}
+		row := []string{name, strings.Join(states, "; "), "", "from " + shown(e.Source.label()), ""}
 		if e.Source.Type == "git" && e.Source.Path != "" {
 			row[3] += " (" + shown(e.Source.Path) + ")"
 		}
@@ -84,7 +89,7 @@ func (c *command) via(a *approval) string {
 }
 
 // states are what list says of a skill, as its files, its links and the lock stand now.
-func (c *command) states(l *lock, name string, e *entry) []string {
+func (c *command) states(l *lock, name string, e *entry, scope string) []string {
 	waiting := "waiting for review"
 	switch l.standing() {
 	case synced:
@@ -124,8 +129,7 @@ func (c *command) states(l *lock, name string, e *entry) []string {
 	}
 	arriving := l.confirmed(e) && e.Pin == nil && e.Found == nil && e.Cloud.Version != nil && (e.Digest == nil || *e.Digest != *e.Cloud.Version)
 	// One here before this machine joined its team is never offered: nothing reviews it.
-	joined := e.Cloud != nil && e.Cloud.Refused == "joined_team"
-	if e.Digest == nil && e.Review != nil && joined {
+	if e.Digest == nil && e.Review != nil && joined(e) {
 		return said
 	} else if e.Digest == nil && e.Review != nil {
 		return append([]string{waiting}, said...)
@@ -139,18 +143,14 @@ func (c *command) states(l *lock, name string, e *entry) []string {
 	if e.Pin != nil {
 		said = append([]string{"own version"}, said...)
 	}
-	if e.Found != nil && !joined {
+	if e.Found != nil && !joined(e) {
 		said = append(said, "its new version waits for review in the Console")
 	}
-	scope := c.scope(name, e)
-	if e.Source.Type == "promoted" {
-		states = append(states, "for "+memory.Audience(scope))
-	}
-	base := c.version(name, *e.Digest)
+	present := isDir(c.work(name))
 	switch {
-	case !isDir(c.work(name)) && base == nil:
+	case !present && c.version(name, *e.Digest) == nil:
 		states[0] = "failed: its files are gone"
-	case !isDir(c.work(name)):
+	case !present:
 		states[0] = "failed: its folder is missing; " + c.self + " skill sync makes it again"
 	case c.altered(name, *e.Digest):
 		states = append(states, "edited")
@@ -159,10 +159,10 @@ func (c *command) states(l *lock, name string, e *entry) []string {
 	if arriving {
 		said = append(said, "new version: "+e.Cloud.sentence())
 	}
-	if e.Review != nil && !joined {
+	if e.Review != nil && !joined(e) {
 		states = append(states, waiting)
 	}
-	if !e.Off && scope == "" && isDir(c.work(name)) {
+	if !e.Off && scope == "" && present {
 		states = append(states, c.conflicts(name, e)...)
 	}
 	// While this machine syncs a skill with the account, the Console offers its updates.
@@ -183,6 +183,20 @@ func (c *command) conflicts(name string, e *entry) []string {
 		}
 	}
 	return conflicts
+}
+
+// sourceAt names the commit of the version being read.
+func (e *entry) sourceAt(digest string) string {
+	from := e.Source
+	if k := slices.IndexFunc(e.Versions, func(k kept) bool { return k.Digest == digest }); k >= 0 {
+		from.Commit = ""
+		if e.Versions[k].Commit != nil {
+			from.Commit = *e.Versions[k].Commit
+		}
+	} else if e.Review != nil && digest == e.Review.Digest {
+		from.Commit = e.Review.Commit
+	}
+	return from.from()
 }
 
 // show is om skill show: what the lock holds of a skill, and the text of its SKILL.md or
@@ -255,16 +269,7 @@ func (c *command) show(which, name string) error {
 		found = e.Versions[k].Flags
 	}
 	fmt.Fprintf(c.stdout, "%s version %s, %s\n", skill, short(digest, 16), state)
-	from := e.Source
-	if k := slices.IndexFunc(e.Versions, func(k kept) bool { return k.Digest == digest }); k >= 0 {
-		from.Commit = ""
-		if e.Versions[k].Commit != nil {
-			from.Commit = *e.Versions[k].Commit
-		}
-	} else if e.Review != nil && digest == e.Review.Digest {
-		from.Commit = e.Review.Commit
-	}
-	fmt.Fprintf(c.stdout, "source: %s\n", from.from())
+	fmt.Fprintf(c.stdout, "source: %s\n", e.sourceAt(digest))
 	if e.Approved != nil && e.Digest != nil {
 		by := ""
 		if e.Approved.By != nil {

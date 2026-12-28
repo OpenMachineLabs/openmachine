@@ -20,6 +20,7 @@ import (
 const usage = `usage: om skill add SOURCE [--skill NAME]... [--all] [--yes [--version [NAME@]ID]...]
                                                 a link, a folder, a SKILL.md or an archive
        om skill list                           the skills on this computer
+       om skill view                           browse skills and their files in a terminal
        om skill show NAME[@VERSION] [FILE]     a skill's SKILL.md, or another of its files
        om skill update [NAME] [--yes [--version [NAME@]ID]... [--members [NAME@]PROJECTS]...]
                                                 from its source, or keep an edit made here
@@ -48,6 +49,7 @@ type System struct {
 	XcodeSelect string            // on a Mac, the xcode-select that says whether Git is installed; "" elsewhere
 	Transport   http.RoundTripper // how a link is downloaded; nil is the default
 	Now         func() time.Time
+	View        *memory.Terminal
 	Terminal    bool     // a person reads what is printed and answers
 	Device      string   // this machine's device ID, "" before it has one
 	Env         []string // what tests set over this process's environment for Git
@@ -78,7 +80,7 @@ func Main(self, home, dir string, args []string, sys System, stdin io.Reader, st
 		home = real
 	}
 	c := &command{store: newStore(home), self: word(self), dir: dir, sys: sys, stdin: bufio.NewReader(stdin), stdout: stdout, stderr: stderr}
-	if len(args) == 0 || args[0] != "scope" {
+	if len(args) == 0 || args[0] != "scope" && args[0] != "view" {
 		c.expire()
 	}
 	switch err := c.run(args); {
@@ -160,6 +162,8 @@ func (c *command) run(args []string) error {
 		return errUsage
 	case command == "add" && has(1, 1, "skill", "all", "yes", "version"):
 		return c.add(words[0], names, *all, *yes, versions)
+	case command == "view" && len(args) == 1:
+		return c.view()
 	case command == "list" && has(0, 0):
 		return c.list()
 	case command == "show" && has(1, 2):

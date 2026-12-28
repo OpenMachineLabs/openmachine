@@ -331,8 +331,8 @@ Ungrouped  3 projects
 	if !slices.Equal(page, groups) {
 		t.Errorf("the Groups page at 44 columns:\n%s\nwant\n%s", strings.Join(page, "\n"), strings.Join(groups, "\n"))
 	}
-	// Tab and enter read it, enter again and z show it full width.
-	for _, keys := range []string{"\t", "\r"} {
+	// Tab, right and enter read it, enter again and z show it full width.
+	for _, keys := range []string{"\t", "\x1b[C", "\r"} {
 		v.send(keys)
 		v.screen("← list", "◆ Groups")
 		v.send("\x1b")
@@ -411,7 +411,7 @@ func memPage(rows []string, x int) []string {
 	return page
 }
 
-// A viewTerm is om memory view, run on a store in a terminal of its own.
+// A viewTerm runs Memory View or Skill View on a store in a terminal of its own.
 type viewTerm struct {
 	t             *testing.T
 	master, slave *os.File
@@ -425,6 +425,13 @@ type viewTerm struct {
 
 // memView runs om memory view on m's store in a terminal cols wide and rows high.
 func memView(t *testing.T, m *mem, cols, rows int) *viewTerm {
+	t.Helper()
+	return startView(t, cols, rows, func(v *viewTerm) int {
+		return daemon.Memory(m.self, m.home, m.dir, []string{"view"}, m.now, v.slave, v.slave, &v.errs)
+	})
+}
+
+func startView(t *testing.T, cols, rows int, run func(*viewTerm) int) *viewTerm {
 	t.Helper()
 	v := &viewTerm{t: t, exit: make(chan int, 1)}
 	v.master, v.slave = terminalPair(t)
@@ -446,7 +453,7 @@ func memView(t *testing.T, m *mem, cols, rows int) *viewTerm {
 		}
 	}()
 	go func() {
-		v.exit <- daemon.Memory(m.self, m.home, m.dir, []string{"view"}, m.now, v.slave, v.slave, &v.errs)
+		v.exit <- run(v)
 	}()
 	return v
 }
@@ -523,7 +530,7 @@ func (v *viewTerm) quit() int {
 	case code := <-v.exit:
 		return code
 	case <-time.After(10 * time.Second):
-		v.t.Fatal("om memory view did not end on q")
+		v.t.Fatal("view did not end on q")
 	}
 	return 0
 }

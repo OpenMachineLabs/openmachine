@@ -29,19 +29,31 @@ func (c *command) view() error {
 	if c.tty == nil {
 		return fmt.Errorf("view needs a terminal; an agent reads the store with %s memory query and %s memory get", c.self, c.self)
 	}
-	// The stamp is taken before the read, so a file written during it is read again.
-	last := stamp(c.root)
-	v := &viewer{open: map[string]bool{}, folded: map[string]bool{}, props: true, hideOld: true}
-	v.take(c.newShelf())
-	// What the last read says on standard error is said once the terminal is set back.
+	v := newViewer()
 	defer func() {
 		io.WriteString(c.stderr, v.said)
 		c.store = v.store
 		c.updates()
 	}()
-	if v.clip = c.tty.Copy; v.clip == nil {
+	return v.run(c.tty, c.stdin, c.stdout, func() string { return stamp(c.root) }, c.newShelf)
+}
+
+func newViewer() *viewer {
+	return &viewer{open: map[string]bool{}, folded: map[string]bool{}, props: true, hideOld: true}
+}
+
+// run keeps terminal I/O, input and redraws the same for both stores.
+func (v *viewer) run(tty *Terminal, in io.Reader, out io.Writer, version func() string, read func() shelf) error {
+	// Take the stamp before the read, so a file written during it is read again.
+	last := version()
+	sh := read()
+	if sh.err != nil {
+		return sh.err
+	}
+	v.take(sh)
+	if v.clip = tty.Copy; v.clip == nil {
 		v.clip = func(s string) error {
-			_, err := io.WriteString(c.stdout, "\x1b]52;c;"+base64.StdEncoding.EncodeToString([]byte(s))+"\a")
+			_, err := io.WriteString(out, "\x1b]52;c;"+base64.StdEncoding.EncodeToString([]byte(s))+"\a")
 			return err
 		}
 	}
@@ -49,21 +61,21 @@ func (c *command) view() error {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, stops...)
 	defer signal.Stop(stop)
-	restore, err := c.tty.Raw()
+	restore, err := tty.Raw()
 	if err != nil {
 		return err
 	}
 	defer restore()
 	// The other screen, no cursor, no wrap at the right edge, and clicks, drags and the wheel sent as SGR mouse reports.
-	io.WriteString(c.stdout, "\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?1000h\x1b[?1002h\x1b[?1006h")
-	defer io.WriteString(c.stdout, "\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?7h\x1b[?25h\x1b[?1049l")
+	io.WriteString(out, "\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?1000h\x1b[?1002h\x1b[?1006h")
+	defer io.WriteString(out, "\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?7h\x1b[?25h\x1b[?1049l")
 	input, done := make(chan []byte), make(chan struct{})
 	defer close(done)
 	go func() {
 		defer close(input)
 		for {
 			b := make([]byte, 1024)
-			n, err := c.stdin.Read(b)
+			n, err := in.Read(b)
 			if n > 0 {
 				select {
 				case input <- b[:n]:
@@ -85,10 +97,10 @@ func (c *command) view() error {
 				return
 			case <-time.After(time.Second):
 			}
-			if now := stamp(c.root); now != last {
+			if now := version(); now != last {
 				last = now
 				select {
-				case fresh <- c.newShelf():
+				case fresh <- read():
 				case <-done:
 					return
 				}
@@ -102,13 +114,13 @@ func (c *command) view() error {
 	held := false // pending was there at the last tick
 	afterCR := false
 	for dirty := true; ; {
-		cols, rows, err := c.tty.Size()
+		cols, rows, err := tty.Size()
 		if err != nil {
 			return err
 		}
 		if dirty || cols != v.w || rows != v.h {
 			v.w, v.h = cols, rows
-			if _, err := io.WriteString(c.stdout, v.draw()); err != nil {
+			if _, err := io.WriteString(out, v.draw()); err != nil {
 				return err
 			}
 		}
@@ -120,6 +132,9 @@ func (c *command) view() error {
 		}
 		select {
 		case sh := <-ready:
+			if sh.err != nil {
+				return sh.err
+			}
 			v.take(sh)
 			dirty = true
 		case b, open := <-input:
@@ -167,6 +182,8 @@ func (c *command) view() error {
 
 // A shelf is one read of the store, and what view shows of it.
 type shelf struct {
+	err     error
+	skills  map[string]*SkillPage // non-nil only for om skill view
 	store   *store
 	said    string // what the read said on standard error, a line for each file or folder it skipped
 	domains []string
@@ -222,6 +239,8 @@ type viewer struct {
 	w, h     int
 	listW    int // the list's width as last drawn, 0 when hidden
 
+	visible map[string][]*doc // matching skills and their files by folder
+
 	pane         text               // the right pane's lines as last drawn
 	pageX, pageW int                // the column they start at, and their width
 	down         *key               // the left button's press on the right pane, then where it was dragged, until it comes up
@@ -242,6 +261,8 @@ type row struct {
 	use   int // of the files the search leaves, those in use
 	all   int // the files the search leaves
 }
+
+func (r row) hasFiles() bool { return r.doc != nil && r.n > 0 }
 
 func (r row) id() string {
 	if r.doc != nil {
@@ -430,6 +451,17 @@ func (v *viewer) build() {
 		keep = r.id()
 	}
 	v.rows, v.count, v.used, v.total = nil, 0, 0, 0
+	if v.skills != nil {
+		v.skillRows()
+	} else {
+		v.memoryRows()
+	}
+	if v.sel = slices.IndexFunc(v.rows, func(r row) bool { return r.id() == keep }); v.sel < 0 {
+		v.sel = max(0, slices.IndexFunc(v.rows, func(r row) bool { return r.doc != nil && (v.skills == nil || v.matches(r.doc, v.filter)) }))
+	}
+}
+
+func (v *viewer) memoryRows() {
 	if len(v.in) > 0 && v.query == "" {
 		v.rows = append(v.rows, row{key: groupsKey, n: len(v.in)})
 	}
@@ -460,9 +492,6 @@ func (v *viewer) build() {
 			}
 		}
 	}
-	if v.sel = slices.IndexFunc(v.rows, func(r row) bool { return r.id() == keep }); v.sel < 0 {
-		v.sel = max(0, slices.IndexFunc(v.rows, func(r row) bool { return r.doc != nil }))
-	}
 }
 
 func (v *viewer) doc() *doc {
@@ -472,10 +501,10 @@ func (v *viewer) doc() *doc {
 	return nil
 }
 
-// readable reports whether the chosen row is read as a page: a file, or the Groups row.
+// readable reports whether the chosen row is read as a page: a file, or the Memory Groups row.
 func (v *viewer) readable() bool {
 	r := v.row()
-	return r != nil && (r.doc != nil || r.key == groupsKey)
+	return r != nil && (r.doc != nil || r.key == groupsKey && v.skills == nil)
 }
 
 // linksOf lists the files d names, under a key and then in its text, and then the files that

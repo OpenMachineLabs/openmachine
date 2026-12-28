@@ -765,6 +765,7 @@ their other machines.
 | Command | Does |
 | --- | --- |
 | `om skill add SOURCE [--skill NAME]... [--all] [--yes [--version [NAME@]ID]...]` | Reads, checks and shows the skills `SOURCE` holds; installs one after a yes |
+| `om skill view` | Browse skills and their files by scope in a read-only terminal |
 | `om skill list` | One line a skill: state, version, source, approval |
 | `om skill show NAME[@VERSION] [FILE]` | What is recorded of a skill, then its `SKILL.md` or `FILE` |
 | `om skill update [NAME] [--yes [--version [NAME@]ID]... [--members [NAME@]PROJECTS]...]` | Reads each source again, or keeps an edit made here as a version |
@@ -784,6 +785,15 @@ exits 3, printing nothing, for a version this machine does not hold or may
 not give. Export requires a successful sync on this device after registration,
 sign-in or rebuilding the lock.
 
+- **Skill View** lists each skill once, under `global`, its project or
+  `Groups` → group name. Only projects with their own skills appear.
+  A draft has its own row. Use the arrows to open folders and extra files,
+  Enter to read, `/` to search, `p` to toggle properties, `?` for help and
+  `q` to quit. The viewer reads saved versions, excluding unapproved edits.
+  When the local version matches the confirmed account version, its number
+  counts every time the account set a version, including a rollback.
+  Local history shows when up to four distinct versions were last put in
+  use on this machine.
 - **Sources:** a `SKILL.md`, a folder, an archive (`.zip`, `.skill`, `.tar`,
   `.tar.gz`, `.tgz`), `owner/repo` on GitHub, a page of a Git host (GitHub, GitLab,
   Gitea, Forgejo, Codeberg, Bitbucket, Azure DevOps), a `.git`,
