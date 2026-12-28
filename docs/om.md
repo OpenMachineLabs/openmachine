@@ -854,7 +854,7 @@ sign-in or rebuilding the lock.
   their task's kind as `workload`. A project brief names a candidate for
   the selected subject, and `om memory record` names one that the record it
   just wrote concerns: a new skill, for a workload that no skill covers in that
-  project and that has 3 standing records there in the last 90 days, on 2 dates, 8 hours or more apart, 1
+  project and that has 3 standing records in the last 90 days, on 2 dates, 8 hours or more apart, 1
   of them verified; or a new version of a skill from memory, when since its
   approval it went wrong twice or one of its workloads has such records again.
   The agent writes a `SKILL.md` as `om memory guide skill` says and saves it
@@ -862,6 +862,29 @@ sign-in or rebuilding the lock.
   command their yes runs. `draft --asked` saves one the person asked for,
   with no candidate, from the records `--from` names too; a new version
   they ask for also rests on the records the skill was approved on.
+- **Learning across projects:** the same workload can meet that threshold
+  in one confirmed group, with verified examples here and in at least one
+  other member. Use the smallest qualifying group (by name on a tie).
+  Groups are never combined. An ordinary draft learns from that group for
+  this project only. Start it in that project's folder. It keeps each
+  member's latest ten records, a verified example when available and
+  matching conclusions. A busy project cannot crowd out the others. The approval question distinguishes group
+  totals from local work. Use `--scope project:KEY`
+  to use just that project's evidence when procedures differ. In that case
+  the project must meet the threshold alone.
+- **Sharing a procedure:** run `om memory brief --skill --text WORKLOAD`.
+  A draft stays with this project by default, even if every member has
+  verified the workload. Sharing is optional. If the actual steps and
+  prerequisites agree, you can choose a group draft
+  (`om skill draft --workload WORKLOAD --scope group:NAME --file SKILL.md`)
+  or widen the existing skill as shown. Review the listed projects before
+  approving. If membership changes first, save the draft again. A rejection here
+  needs three more local records before another suggestion here. It also
+  pauses suggestions to share with this group. Other projects can still
+  learn their own skill. Moving a skill resets the count for a new update
+  suggestion. Finish a pending automatic update first. A later draft
+  still includes evidence since approval. To narrow a pending group draft,
+  save it again in a member project without `--scope` and check the audience.
 - **Scope:** a new skill from one project's memory defaults to that project.
   Two projects can learn different skills for the same workload. Give each
   skill a distinct name in `SKILL.md`, such as `ios-release` and `pypi-release`.

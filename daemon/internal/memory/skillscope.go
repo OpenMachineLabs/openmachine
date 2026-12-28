@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -47,6 +48,46 @@ func (s *store) scopes() func(scope, project string) bool {
 		return project != "" && (kind == "project" && strings.EqualFold(name, project) ||
 			kind == "group" && slices.Contains(groupsIn(current[foldProject(project)]), name))
 	}
+}
+
+// A group with different skills for the same workload cannot presume
+// either is shared. Never move a skill away from one of its projects.
+func groupOffer(skills []Skill, workload string, members []string, groups map[string][]string, covers func(string, string) bool, latest time.Time) (share bool, wider string) {
+	for _, s := range skills {
+		if !slices.Contains(s.Workloads, workload) || !slices.ContainsFunc(members, func(p string) bool { return covers(s.Scope, p) }) {
+			continue
+		}
+		if wider != "" || !s.Promoted || !s.Active || !latest.After(s.Used) || s.Edited != nil && s.Edited() {
+			return false, ""
+		}
+		if name, ok := strings.CutPrefix(s.Scope, "group:"); ok {
+			for _, p := range groups[name] {
+				if !slices.Contains(members, p) {
+					return false, ""
+				}
+			}
+		}
+		wider = s.Name
+	}
+	return wider == "", wider
+}
+
+// groupAdvice keeps a draft for its project by default. Sharing is the person's option.
+func (n Candidate) groupAdvice(self string) string {
+	if n.Group == "" {
+		return ""
+	}
+	scope := "group:" + n.Group
+	project := printable(oneLine(n.Project))
+	text := "Compare " + scope + " records for " + n.Workload + " (" + printable(oneLine(strings.Join(n.Members, ", "))) + ")."
+	text += " Draft from the " + project + " folder. Omit --scope to learn from the group. Use --scope project:" + word(project) + " for local records only."
+	switch {
+	case n.Wider != "":
+		text += fmt.Sprintf(" Optional: %s does %s elsewhere. Read %s skill show %s SKILL.md. Only if it fits as it is and the person chooses to widen it: %s skill scope %s %s", n.Wider, n.Workload, self, n.Wider, self, n.Wider, scope)
+	case n.Share:
+		text += " Optional: only if steps match everywhere and the person chooses to share it, use --scope " + scope + "."
+	}
+	return text + "\n"
 }
 
 // Members returns the current projects a group approval would cover.
