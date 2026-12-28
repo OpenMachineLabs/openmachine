@@ -864,9 +864,15 @@ func (c *command) showDraft(d *draft, l *lock) error {
 			}
 			fmt.Fprintln(c.stdout, shown(line))
 		}
-		// A brief sends agents here for the skill, and they follow what is approved.
-		fmt.Fprint(c.stdout, "\nIn use until the draft is approved:\n\n")
 		body = c.inUse(*d.Update, l)
+		switch e := l.Skills[key(*d.Update)]; {
+		case body == nil:
+			fmt.Fprint(c.stdout, "\nThe previous version is unavailable.\n")
+		case e.Off || e.stopped():
+			fmt.Fprint(c.stdout, "\nApproved version (disabled):\n\n")
+		default:
+			fmt.Fprint(c.stdout, "\nIn use until the draft is approved:\n\n")
+		}
 	}
 	fmt.Fprint(c.stdout, text(body))
 	if len(body) > 0 && body[len(body)-1] != '\n' {

@@ -77,6 +77,15 @@ func (c *command) scopeChange(p *proposal, e *entry, bound, named bool) error {
 	if was == now {
 		return nil
 	}
+	// A move resets the threshold for automatic updates. Do not strand
+	// an existing draft by removing its reason to be proposed.
+	if d, err := c.pending(); err != nil {
+		return err
+	} else if d != nil && !d.Asked && d.Update != nil && *d.Update == p.name {
+		if _, expired := d.expired(c.sys.Now()); !expired {
+			return &refusal{name: p.name, text: "approve or reject the pending update of " + p.name + " before changing its scope"}
+		}
+	}
 	fmt.Fprintf(c.stdout, "  its scope changes: from %s to %s\n", memory.Audience(was), memory.Audience(now))
 	if !strings.HasPrefix(now, "group:") {
 		return nil
@@ -162,15 +171,6 @@ func (c *command) rescope(name, to string, yes bool, version string) error {
 	}
 	if e.Review != nil {
 		return &refusal{name: name, text: "finish the pending review of " + name + " before changing its scope"}
-	}
-	// A move resets the threshold for automatic updates. Do not strand
-	// an existing draft by removing its reason to be proposed.
-	if d, err := c.pending(); err != nil {
-		return err
-	} else if d != nil && !d.Asked && d.Update != nil && *d.Update == name {
-		if _, expired := d.expired(c.sys.Now()); !expired {
-			return &refusal{name: name, text: "approve or reject the pending update of " + name + " before changing its scope"}
-		}
 	}
 	base := c.version(name, *e.Digest)
 	if base == nil {

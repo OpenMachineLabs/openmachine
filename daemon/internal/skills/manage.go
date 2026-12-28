@@ -133,7 +133,7 @@ func (c *command) states(l *lock, name string, e *entry) []string {
 		return append([]string{e.Cloud.sentence()}, said...)
 	}
 	states := []string{"active"}
-	if e.Off {
+	if e.Off || e.stopped() {
 		states[0] = "off"
 	}
 	if e.Pin != nil {

@@ -48,7 +48,7 @@ func TestSkillsFindingsFoundElsewherePause(t *testing.T) {
 	if b.linked("pdf") || !b.exists(".openmachine/skills/personal/pdf/SKILL.md") {
 		t.Fatal("a paused skill stays linked on B")
 	}
-	b.says("pdf", "paused until you review it in the Console", "its new version waits for review in the Console")
+	b.says("pdf", "pdf  off", "paused until you review it in the Console", "its new version waits for review in the Console")
 	a.start()
 	n.settle()
 	if a.linked("pdf") || a.digest("pdf") != v2 {
