@@ -582,7 +582,7 @@ func (c *command) draft(path string, workloads []string, update, reason, scope s
 		if m, err = c.examine(in, l, records, g); err != nil {
 			return err
 		} else if prior != nil && prior.broken == "" && update == "" && prior.scope != in.scope && (prior.scope != "" || prior.Asked) &&
-			!(prior.name == name && strings.HasPrefix(prior.scope, "group:") && strings.HasPrefix(scope, "project:") && slices.Contains(prior.Members, strings.TrimPrefix(in.scope, "project:"))) {
+			!(prior.name == name && strings.HasPrefix(prior.scope, "group:") && strings.HasPrefix(in.scope, "project:") && slices.Contains(prior.Members, strings.TrimPrefix(in.scope, "project:"))) {
 			// One with no scope that nobody asked for is an earlier om's: it is replaced.
 			return &refusal{name: prior.name, text: "the draft " + prior.name + " waits, for " + memory.Audience(prior.scope) + ": approve or reject it first"}
 		}
@@ -724,13 +724,12 @@ func (c *command) approve(name, version, author, scope string) error {
 	if d.Update != nil && c.scope(name, l.Skills[key(name)]) != d.scope {
 		return &refusal{name: name, text: "The scope of " + name + " changed since the draft. Save it again with draft, and ask about the version that prints."}
 	}
-	if d.Update != nil && scope != "" {
-		return &refusal{name: name, text: "this update keeps its scope. To change it separately, use " + c.self + " skill scope " + name + " SCOPE"}
-	}
 	if scope != "" {
 		to, err := memory.Read(c.home, c.dir, memory.Grown{}).Scope(scope)
 		if err != nil {
 			return err
+		} else if d.Update != nil && to != d.scope {
+			return &refusal{name: name, text: "this update keeps its scope. To change it separately, use " + c.self + " skill scope " + name + " SCOPE"}
 		} else if m.v, err = scoped(m.v, to); err != nil {
 			return err
 		}

@@ -163,6 +163,15 @@ func (c *command) rescope(name, to string, yes bool, version string) error {
 	if e.Review != nil {
 		return &refusal{name: name, text: "finish the pending review of " + name + " before changing its scope"}
 	}
+	// A move resets the threshold for automatic updates. Do not strand
+	// an existing draft by removing its reason to be proposed.
+	if d, err := c.pending(); err != nil {
+		return err
+	} else if d != nil && !d.Asked && d.Update != nil && *d.Update == name {
+		if _, expired := d.expired(c.sys.Now()); !expired {
+			return &refusal{name: name, text: "approve or reject the pending update of " + name + " before changing its scope"}
+		}
+	}
 	base := c.version(name, *e.Digest)
 	if base == nil {
 		return &refusal{name: name, text: "The files of " + name + " are gone from this machine."}

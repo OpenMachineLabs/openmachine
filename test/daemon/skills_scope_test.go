@@ -795,6 +795,25 @@ func TestSkillsGroupOwnDraft(t *testing.T) {
 	}
 }
 
+func TestSkillsGroupNarrowDraft(t *testing.T) {
+	t.Parallel()
+	g, _ := scopeHome(t)
+	g.note(growAt(1, 9), "publish", "verified")
+	g.note(growAt(2, 9), "publish", "verified")
+	g.in("web", func() { g.note(growAt(3, 9), "publish", "verified") })
+	g.m.ok("", "group", "mobile", "app", "web", "--author", "bella", "--reason", "one team")
+	g.draft(growMD("publish"), "--workload", "publish", "--scope", "group:mobile")
+	g.in("api", func() { g.note(growAt(4, 9), "other", "verified") })
+	g.m.ok("", "group", "mobile", "api", "--author", "bella", "--reason", "new member")
+	// Local evidence alone falls below the threshold. Re-use the group's
+	// evidence for the original project's own draft.
+	g.draft(growMD("publish"), "--workload", "publish")
+	g.approve("publish")
+	if !strings.Contains(g.discover("app", "publish"), "skill show publish") || g.discover("web", "publish") != "" {
+		t.Fatal("narrowing a stale group draft did not leave it with the project")
+	}
+}
+
 func TestSkillsGroupDraftMembers(t *testing.T) {
 	t.Parallel()
 	g, _ := scopeHome(t)
@@ -1022,6 +1041,7 @@ func TestSkillsScopeWidenLeast(t *testing.T) {
 		t.Errorf("records since the yes propose no update:\n%s", got)
 	}
 	g.draft(growMD("app-release", "- Check the previous export."), "--update", "app-release")
+	g.refused("approve or reject the pending update of app-release before changing its scope", "scope", "app-release", "all")
 	if saved := g.read(".openmachine/drafts/app-release/SKILL.md"); !strings.Contains(saved, beforeMove) {
 		t.Errorf("moving a skill discarded evidence from before the move: %s", saved)
 	}
@@ -1195,8 +1215,46 @@ func TestSkillsPromptScopeAndName(t *testing.T) {
 	})
 }
 
-// Re-saving an unchanged group draft can change its audience without
-// changing SKILL.md. An agent cannot replay the earlier approval.
+func TestSkillsPromptReplacedLock(t *testing.T) {
+	t.Parallel()
+	g, _ := scopeHome(t)
+	g.three("publish", 1)
+	g.draft(growMD("publish"), "--workload", "publish")
+	g.approve("publish")
+	const lock = ".openmachine/skills.lock"
+	on := g.read(lock)
+	g.ok("", "disable", "publish")
+	off := g.read(lock)
+	replace := func(text string) {
+		t.Helper()
+		temp := g.write(lock+".next", text+strings.Repeat(" ", max(len(on), len(off))-len(text)))
+		if err := os.Chtimes(temp, g.now, g.now); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(temp, g.path(lock)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A recently touched Memory folder deliberately forces a refresh.
+	old := time.Now().Add(-time.Hour)
+	if err := filepath.WalkDir(g.m.store, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || !entry.IsDir() {
+			return err
+		}
+		return os.Chtimes(path, old, old)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	replace(on)
+	if got := g.discover("app", "publish"); !strings.Contains(got, "skill show publish") {
+		t.Fatal(got)
+	}
+	replace(off)
+	if got := g.m.refresh(`{"session_id":"app","prompt":"publish"}`); strings.Contains(got, "skill show publish") {
+		t.Fatalf("same-length replacement with identical mtime went unnoticed: %s", got)
+	}
+}
+
 func TestSkillsGroupIncompleteMemory(t *testing.T) {
 	t.Parallel()
 	for _, basis := range []string{"", "future_basis"} {
@@ -1216,6 +1274,8 @@ func TestSkillsGroupIncompleteMemory(t *testing.T) {
 	}
 }
 
+// Re-saving an unchanged group draft can change its audience without
+// changing SKILL.md. An agent cannot replay the earlier approval.
 func TestSkillsDraftAudience(t *testing.T) {
 	t.Parallel()
 	g, _ := scopeHome(t)

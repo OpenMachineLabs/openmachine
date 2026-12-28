@@ -882,7 +882,9 @@ sign-in or rebuilding the lock.
   needs three more local records before another suggestion here. It also
   pauses suggestions to share with this group. Other projects can still
   learn their own skill. Moving a skill resets the count for a new update
-  suggestion. A later draft still includes evidence since approval.
+  suggestion. Finish a pending automatic update first. A later draft
+  still includes evidence since approval. To narrow a pending group draft,
+  save it again in a member project without `--scope` and check the audience.
 - **Scope:** a new skill from one project's memory defaults to that project.
   Two projects can learn different skills for the same workload. Give each
   skill a distinct name in `SKILL.md`, such as `ios-release` and `pypi-release`.
