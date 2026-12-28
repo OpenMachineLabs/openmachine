@@ -488,12 +488,18 @@ func TestSkillsDraft(t *testing.T) {
 	if got := g.brief(g.m.dir); got != waits+workloads {
 		t.Errorf("brief printed\n%s\nwant\n%s", got, waits+workloads)
 	}
-	// It blocks every candidate, so every project hears of it; a temporary place does not.
+	// The machine still has only one draft slot. Another project and a
+	// temporary folder get no reminder. The inventory still shows it.
 	other := filepath.Join(g.home, "web")
 	g.m.repo(other, "https://github.com/alice/web.git")
-	if got := g.brief(other); got+"\n" != waits {
+	if got := g.brief(other); got != "" {
 		t.Errorf("in another project brief printed %q", got)
 	}
+	g.in("web", func() {
+		if got := g.ok("", "list"); !strings.Contains(got, "ios-release  draft: waits for your answer; for agents working in project app") {
+			t.Errorf("the machine inventory lost the draft: %s", got)
+		}
+	})
 	temporary, err = os.MkdirTemp(shortTemp, "omtmp")
 	if err != nil {
 		t.Fatal(err)
