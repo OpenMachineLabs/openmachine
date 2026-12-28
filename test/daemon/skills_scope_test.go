@@ -165,6 +165,11 @@ func TestSkillsScopeProjects(t *testing.T) {
 		t.Errorf("moving a disabled skill activated it: %s", got)
 	}
 
+	g.draft(growMD("pypi-release", "- Check the package name."), "--update", "pypi-release", "--asked")
+	if got := g.ok("", "show", "pypi-release"); strings.Contains(got, "In use until") || !strings.Contains(got, "Approved version (disabled)") {
+		t.Fatalf("update draft for a disabled skill: %s", got)
+	}
+
 	// A no in one project is none in the other.
 	g, _ = scopeHome(t)
 	g.three(w, 5)

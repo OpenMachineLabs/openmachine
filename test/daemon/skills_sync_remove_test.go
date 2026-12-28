@@ -50,7 +50,7 @@ func TestSkillsStatusReachesTheLinks(t *testing.T) {
 		if m.linked("pdf") || m.exists(".claude/skills/pdf") || m.exists(".openmachine/skills/.linked/pdf") || m.digest("pdf") != version {
 			t.Fatalf("%s: a disabled skill stays linked, or is gone", m.id)
 		}
-		m.says("pdf", "disabled in your account")
+		m.says("pdf", "pdf  off", "disabled in your account")
 		// Offline too: a command's own reconciling keeps the links off.
 		m.halt()
 		m.ok("", "sync")
