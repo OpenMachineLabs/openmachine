@@ -217,7 +217,7 @@ func TestSkillsRefused(t *testing.T) {
 		source, want string
 	}{
 		// Sources that are no skill's.
-		{"npx skill add example/skills", "Paste the repository's link instead."},
+		{"npx skills add example/skills", "Paste the repository's link instead."},
 		{"gh skill install example/skills pdf", "Paste the repository's link instead."},
 		{"https://clawhub.ai/someone/a-skill", "ClawHub skills are not supported; if the page links a source repository, paste that."},
 		{"https://skills.sh/example/skills/pdf", "Paste the GitHub link of the skill."},
