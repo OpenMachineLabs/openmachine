@@ -236,8 +236,12 @@ func (s *Sync) Apply(r *Report, body []byte, fresh, daily bool) (*Outcome, error
 		}
 		l.Account = &account{Device: s.m.Device, At: at, Active: R.Active}
 		l.Keep, l.Recovered = R.Keep, nil
-		// Answered asks leave the lock.
-		l.Proposals = slices.DeleteFunc(l.Proposals, func(p pending) bool { return answered[p.ID] })
+		// Keep a scope request when a concurrent command prevents settling
+		// its answer. Repeating the same choice is idempotent.
+		l.Proposals = slices.DeleteFunc(l.Proposals, func(p pending) bool {
+			return answered[p.ID] && (p.Kind != "scope" || !crossed ||
+				bytes.Equal(decided(l.Skills[p.Key]), decided(r.lock.Skills[p.Key])))
+		})
 		returned := map[string]bool{}
 		for _, st := range steps {
 			if st.skill != nil {
@@ -453,14 +457,17 @@ func (s *Sync) settle(c *command, l *lock, e *entry, st *step, active bool, now 
 	e.Cloud = &cloud{Device: s.m.Device, Version: sk.Version, Change: sk.Change, Status: sk.Status}
 	// A scope can change without the version changing. A cached reply
 	// must not undo a local choice still waiting for its own answer.
-	if l.Team == "" && sk.ScopeTag != "" {
+	if l.Team != "" || sk.Source != nil && !personalScope(sk.Source.Type) {
+		e.Scope, e.ScopeAt = "", ""
+		l.withdraw("scope", st.key)
+	} else if sk.ScopeTag != "" {
 		e.Cloud.ScopeTag, e.Cloud.Origin = sk.ScopeTag, sk.Origin
 		if e.Scope != sk.Scope && !slices.ContainsFunc(l.Proposals, func(p pending) bool { return p.Key == st.key && p.Kind == "scope" }) {
 			e.Scope, e.ScopeAt = sk.Scope, stamp(now)
 		}
 	}
 	if was != nil && was.Device == s.m.Device {
-		e.Cloud.ScopeConflict = was.ScopeConflict
+		e.Cloud.ScopeConflict = was.ScopeConflict && e.Cloud.ScopeTag != ""
 		e.Cloud.Failed, e.Cloud.Waiting, e.Cloud.Holder = was.Failed, was.Waiting, was.Holder
 	}
 	if st.offer != "" {

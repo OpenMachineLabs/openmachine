@@ -153,6 +153,10 @@ func (e *entry) confirmation(name, target string) string {
 	return fmt.Sprintf("%x", sha256.Sum256(encoded([]string{name, *e.Digest, e.Source.Type, e.Scope, tag, target})))
 }
 
+func personalScope(source string) bool {
+	return source == "promoted" || source == "dir" || source == "team"
+}
+
 func (c *command) rescope(name, to string, yes bool, version string) error {
 	l, err := c.current()
 	if err != nil {
@@ -164,7 +168,7 @@ func (c *command) rescope(name, to string, yes bool, version string) error {
 	switch {
 	case e.Digest == nil:
 		return notHereYet(name)
-	case l.Team != "" || joined(e) || !slices.Contains([]string{"promoted", "dir", "team"}, e.Source.Type):
+	case l.Team != "" || joined(e) || !personalScope(e.Source.Type):
 		return &refusal{name: name, text: "scope is for personal skills from memory, a folder or a team"}
 	case l.confirmed(e) && e.Cloud.ScopeTag == "":
 		return &refusal{name: name, text: "wait for this machine to sync skills before changing scope"}
@@ -182,7 +186,7 @@ func (c *command) rescope(name, to string, yes bool, version string) error {
 	if scope != "" {
 		to = scope
 	}
-	if e.Scope == to {
+	if e.Scope == to && (e.Cloud == nil || !e.Cloud.ScopeConflict) {
 		// Retrying after a failed link change only repairs links.
 		if yes {
 			report, err := c.commit(nil)

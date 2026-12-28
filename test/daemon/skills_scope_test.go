@@ -1152,16 +1152,31 @@ func TestSkillsPersonalScope(t *testing.T) {
 	b.ok("", gb.moveScope("build", "all")...)
 	g.ok("", g.moveScope("build", "project:app")...)
 	n.settle()
+	// A local command crosses the refusal. Its answer must still be visible.
+	crossed := false
+	b.set(func() {
+		b.posted = func(route string) {
+			if route == "skills" && !crossed {
+				crossed = true
+				b.ok("", "disable", "build")
+			}
+		}
+	})
 	b.start()
 	n.settle()
-	if got := b.ok("", "list"); !strings.Contains(got, "scope changed elsewhere") || b.entry("build").Scope != "project:app" || gb.linked("build") {
+	b.set(func() { b.posted = nil })
+	if got := b.ok("", "list"); !crossed || !strings.Contains(got, "scope changed elsewhere") || b.entry("build").Scope != "project:app" || gb.linked("build") {
 		t.Fatalf("stale scope replaced the current choice: %s", got)
 	}
-	b.ok("", "disable", "build")
 	g.ok("", g.moveScope("build", "all")...)
 	n.settle()
 	if !g.linked("build") || gb.linked("build") || !b.entry("build").Off || b.entry("build").Scope != "all" {
 		t.Fatal("scope change lost the device's disabled state")
+	}
+	b.ok("", gb.moveScope("build", "all")...)
+	n.settle()
+	if strings.Contains(b.ok("", "list"), "scope changed elsewhere") {
+		t.Fatal("reconfirming the account scope kept an old conflict")
 	}
 }
 

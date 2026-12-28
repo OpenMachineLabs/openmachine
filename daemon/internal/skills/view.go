@@ -94,7 +94,7 @@ func (c *command) page(l *lock, name string, e *entry) memory.SkillPage {
 	}
 	if l.confirmed(e) && e.Cloud.Device == c.sys.Device && e.Cloud.Origin != "" {
 		p.Source = shown(e.Cloud.Origin)
-	} else if e.Cloud == nil && c.sys.Name != "" && (e.Source.Type == "dir" && e.Source.Path != "" ||
+	} else if e.Cloud == nil && c.sys.Name != "" && (e.Source.Type == "dir" && e.Source.Path != "" && e.Source.Path != c.work(name) ||
 		e.Source.Type == "promoted" && e.Approved != nil && e.Approved.Via == "draft") {
 		p.Source = shown(c.sys.Name)
 	}
