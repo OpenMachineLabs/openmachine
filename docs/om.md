@@ -954,7 +954,9 @@ sign-in or rebuilding the lock.
   this machine, count as a no too. What was turned down is a candidate
   again only after 3 more records of the workload, or 2 more that went
   wrong. A workload turned down in one project still counts in the others.
-  An imported skill never updates from memory: it updates from its source.
+  An imported skill updates from its source. If an imported or team skill
+  already covers the workload, `draft` refuses a new skill. Use `--update`
+  only with a skill learned from memory.
 - **Sandboxes:** Claude Code's sandbox after `om memory setup`, and a Read
   only or Workspace session, cannot write the store; `om skill` says
   `cannot write ~/.openmachine/skills here: run this command outside the sandbox`.

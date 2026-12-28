@@ -921,6 +921,34 @@ func TestSkillsDraftChecks(t *testing.T) {
 	}
 }
 
+// Only app should get the update hint for my-release. In web, only the team's copy applies.
+func TestSkillsDraftCoveredByTeam(t *testing.T) {
+	t.Parallel()
+	g, _ := scopeHome(t)
+	const w = "release"
+	g.three(w, 6)
+	g.draft(growMD("my-release"), "--workload", w)
+	g.approve("my-release")
+
+	g.in("web", func() {
+		g.three(w, 8)
+		g.draft(growMD("app-release"), "--workload", w)
+		g.approve("app-release")
+		g.sk.entry("app-release", func(e map[string]any) { e["source"] = map[string]any{"type": "team"} })
+
+		file := g.write("work/skill.md", growMD("web-release"))
+		covered := "the skill app-release covers release: use it as it is; only a skill from memory takes a new version from a draft"
+		g.refused(covered, "draft", "--file", file, "--workload", w)
+		g.refused(covered, "draft", "--file", file, "--workload", w, "--asked")
+	})
+
+	// In app both apply. The team copy sorts first, but only my-release takes --update.
+	file := g.write("work/skill.md", growMD("my-release"))
+	g.refused("no candidate yet: the skill my-release covers release: draft its new version with --update my-release", "draft", "--file", file, "--workload", w)
+	g.refused("the skill my-release covers release: use --update my-release --asked", "draft", "--file", file, "--workload", w, "--asked")
+	g.draft(growMD("my-release", "- The build is not listed -> it is still processing -> wait."), "--update", "my-release", "--asked")
+}
+
 // What om cannot read leaves no candidate, and a draft it cannot read is never installed.
 func TestSkillsGrowUnreadable(t *testing.T) {
 	t.Parallel()

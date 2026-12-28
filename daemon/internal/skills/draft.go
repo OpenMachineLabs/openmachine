@@ -452,9 +452,18 @@ func (c *command) rests(d *draft, m *measured, r *memory.Records, g memory.Grown
 		}
 	}
 	for i, w := range d.workloads {
-		by := ""
-		if j := slices.IndexFunc(g.Skills, func(s memory.Skill) bool { return slices.Contains(s.Workloads, w) && r.Includes(s.Scope, d.scope) }); j >= 0 {
-			by = g.Skills[j].Name
+		// Prefer a skill from memory in this scope. Only it can take --update.
+		by, promoted := "", false
+		for _, s := range g.Skills {
+			if !slices.Contains(s.Workloads, w) || !r.Includes(s.Scope, d.scope) {
+				continue
+			}
+			if by == "" || s.Promoted {
+				by, promoted = s.Name, s.Promoted
+			}
+			if promoted {
+				break
+			}
 		}
 		j := slices.IndexFunc(candidates, func(n memory.Candidate) bool {
 			return n.Kind == memory.New && n.Workload == w && (strings.EqualFold(memory.ScopeOf(n.Project), d.scope) || n.Share && d.scope == "group:"+n.Group)
@@ -462,6 +471,8 @@ func (c *command) rests(d *draft, m *measured, r *memory.Records, g memory.Grown
 		switch {
 		case !d.Asked && i > 0 && strings.HasPrefix(d.scope, "group:") && j < 0:
 			return nil, evidence, noCandidate(w + " has not been verified across the group")
+		case by != "" && i == 0 && !promoted:
+			return nil, evidence, &refusal{text: "the skill " + by + " covers " + w + ": use it as it is; only a skill from memory takes a new version from a draft"}
 		case by != "" && i == 0 && d.Asked:
 			return nil, evidence, &refusal{text: "the skill " + by + " covers " + w + ": use --update " + by + " --asked"}
 		case by != "" && i == 0:
