@@ -141,4 +141,4 @@ bundle's Python runtime is the python-build-standalone archive the release owner
 
 PSF-2.0 for CPython; the licenses of the libraries each bundles ship inside it, unchecked here.
 
-- python-build-standalone 20261003, CPython 3.13.16
+- python-build-standalone 20261215, CPython 3.13.18

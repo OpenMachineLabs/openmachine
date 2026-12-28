@@ -155,7 +155,7 @@ jobs:
     env:
       OM_BASH: C:\Program Files\Git
       TS_DISABLE_FEATURE: useproxy
-      PYTHON312_SHA256: 4b6f0beebbb695a0f3ea237b8c3eaa5bd424f47a7bc25b2fbe3a43390c770f08
+      PYTHON312_SHA256: b5bd28026facbca690b9bd546d98e638a1fa9351298de0896f0d31073c4e7a81
     steps:
       - name: Check out files as committed
         run: git config --global core.autocrlf false
@@ -223,7 +223,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/inputs"
           archive="$RUNNER_TEMP/inputs/$PYTHON312_SHA256.tar.gz"
           if [[ ! -f "$archive" ]]; then
-            curl -fsSLo "$archive" https://github.com/astral-sh/python-build-standalone/releases/download/20261003/cpython-3.12.15%2B20261003-x86_64-pc-windows-msvc-install_only.tar.gz
+            curl -fsSLo "$archive" https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-pc-windows-msvc-install_only.tar.gz
           fi
           # The three builders use separate archives and output directories.
           python scripts/build_bundle.py --target windows-x86_64 --python-archive "$archive" --python-sha256 "$PYTHON312_SHA256" --output "$out/connector" &
