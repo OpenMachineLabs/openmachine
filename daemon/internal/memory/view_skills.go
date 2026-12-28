@@ -115,7 +115,7 @@ func skillShelf(home string, items []SkillPage) shelf {
 			}}
 			s.byID[key] = d
 			s.all = append(s.all, d)
-			s.lower[d] = strings.ToLower(strings.Join([]string{p.Name, p.Status, p.Source, s.name(owner), p.Scope, strings.Join(versions, " "), file, body}, "\n"))
+			s.lower[d] = strings.ToLower(strings.Join([]string{p.Name, p.Status, p.Source, s.name(owner), p.Scope, p.Workload, strings.Join(versions, " "), file, body}, "\n"))
 		}
 		var main string
 		for _, f := range p.Files {

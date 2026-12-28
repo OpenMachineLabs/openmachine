@@ -315,7 +315,7 @@ func (v *viewer) hints() (string, []hint) {
 	// Companion files are adjacent and share their skill's properties.
 	// Count a skill just once unless the hint is for an individual file.
 	unit := "file"
-	if v.skills != nil && key != "file" && key != "id" {
+	if v.skills != nil && (!named || key != "file" && key != "id") {
 		unit = "skill"
 	}
 	var eligible []*doc
@@ -324,6 +324,9 @@ func (v *viewer) hints() (string, []hint) {
 			continue
 		}
 		if !(v.hideOld && old(d)) && v.matches(d, prior) {
+			if unit == "skill" {
+				d = v.byID[d.domain]
+			}
 			eligible = append(eligible, d)
 		}
 	}
@@ -331,7 +334,9 @@ func (v *viewer) hints() (string, []hint) {
 		count := map[string]int{}
 		for _, d := range eligible {
 			for _, k := range d.keys {
-				count[k]++
+				if v.skills == nil || len(v.held(d, k)) > 0 {
+					count[k]++
+				}
 			}
 		}
 		var out []hint
@@ -373,10 +378,12 @@ func (v *viewer) hints() (string, []hint) {
 	var found []string
 	for _, d := range eligible {
 		seen := map[string]bool{}
+		// A project key or group:NAME can complete to its display name.
+		scope := v.skills != nil && key == "scope" && strings.Contains(strings.ToLower(v.skills[d.domain].Scope), part)
 		for _, val := range v.held(d, key) {
 			// A value with a quote cannot be written as one, so it is left out.
 			low := strings.ToLower(val)
-			if seen[low] || strings.Contains(val, `"`) || !strings.Contains(low, part) {
+			if seen[low] || strings.Contains(val, `"`) || !scope && !strings.Contains(low, part) {
 				continue
 			}
 			seen[low] = true

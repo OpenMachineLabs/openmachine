@@ -128,7 +128,11 @@ func (v *viewer) key(k key) bool {
 			v.endSearch()
 		}
 	case "tab", "btab":
-		v.reading = v.readable() && !v.reading
+		if v.skills != nil && v.zoom {
+			v.reading, v.zoom = false, false
+		} else {
+			v.reading = v.readable() && !v.reading
+		}
 	case "p":
 		v.props = !v.props
 	case "h":
