@@ -52,7 +52,7 @@ func (s *store) scopes() func(scope, project string) bool {
 // Members returns the current projects a group approval would cover.
 func (r *Records) Members(scope string) []string {
 	name, ok := strings.CutPrefix(scope, "group:")
-	if !ok || r.c.unread {
+	if !ok || r.c.unread || len(r.c.hidden) > 0 || r.c.later > 0 {
 		return nil
 	}
 	in, _ := r.c.grouped()

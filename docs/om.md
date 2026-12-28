@@ -768,7 +768,7 @@ their other machines.
 | `om skill list` | One line a skill: state, version, source, approval |
 | `om skill show NAME[@VERSION] [FILE]` | What is recorded of a skill, then its `SKILL.md` or `FILE` |
 | `om skill update [NAME] [--yes [--version [NAME@]ID]... [--members [NAME@]PROJECTS]...]` | Reads each source again, or keeps an edit made here as a version |
-| `om skill rollback NAME [--to VERSION] [--yes [--members PROJECTS]]` | Puts a kept version back, the one before by default |
+| `om skill rollback NAME [--to VERSION] [--yes [--from ID] [--members PROJECTS]]` | Puts a kept version back, the one before by default |
 | `om skill remove NAME [--yes]` | Deletes its links, files and versions |
 | `om skill disable NAME`, `enable NAME` | Takes its links off, or makes them again |
 | `om skill sync` | Makes the store and the links what `skills.lock` says |
@@ -877,7 +877,9 @@ sign-in or rebuilding the lock.
   a group, the projects listed. After approval run the printed command
   with its version and any `--members` unchanged. If the version or group
   changes, preview again. Check `om skill list` for the result. Only applying
-  the change needs write access. An update or rollback to a group also
+  the change needs write access. For a skill from memory, keep the printed
+  `--from ID` when confirming a rollback. A different version in use
+  requires a new preview. An update or rollback to a group also
   requires confirmation of the members. To choose a group when approving
   a project draft, add `--scope group:NAME --members KEY1,KEY2` using the
   current list from `om memory groups`.

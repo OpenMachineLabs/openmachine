@@ -23,7 +23,7 @@ const usage = `usage: om skill add SOURCE [--skill NAME]... [--all] [--yes [--ve
        om skill show NAME[@VERSION] [FILE]     a skill's SKILL.md, or another of its files
        om skill update [NAME] [--yes [--version [NAME@]ID]... [--members [NAME@]PROJECTS]...]
                                                 from its source, or keep an edit made here
-       om skill rollback NAME [--to VERSION] [--yes [--members PROJECTS]]
+       om skill rollback NAME [--to VERSION] [--yes [--from ID] [--members PROJECTS]]
        om skill remove NAME [--yes]            from this computer only
        om skill disable NAME                   take its links off; its files stay
        om skill enable NAME
@@ -166,8 +166,8 @@ func (c *command) run(args []string) error {
 		return c.show(words[0], word(1))
 	case command == "update" && has(0, 1, "yes", "version", "members"):
 		return c.update(word(0), *yes, versions)
-	case command == "rollback" && has(1, 1, "to", "yes", "members") && len(c.members) <= 1:
-		return c.rollback(words[0], *to, *yes)
+	case command == "rollback" && has(1, 1, "to", "yes", "members", "from") && len(c.members) <= 1 && (!given["from"] || *yes && *to != "" && *from != ""):
+		return c.rollback(words[0], *to, *from, *yes)
 	case command == "remove" && has(1, 1, "yes"):
 		return c.remove(words[0], *yes)
 	case (command == "disable" || command == "enable") && has(1, 1):

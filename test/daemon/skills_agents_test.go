@@ -20,7 +20,7 @@ func TestSkillsGuide(t *testing.T) {
 		"A skill is how to do a kind of task that comes back, and where it goes wrong;\n" +
 		"agents read it when a task matches its description. One memory taught is for its\n" +
 		"project unless the person chose a group or every project. Look up a procedure\n" +
-		"with /x/bin/om memory brief --skill --text WORDS and read it with /x/bin/om skill show NAME.\n" +
+		"with /x/bin/om memory brief --skill --text WORDS and read it with /x/bin/om skill show NAME SKILL.md.\n" +
 		"- brief, or om after a write, names a skill candidate and your task was of\n" +
 		"  that kind, or the person asks you to make a skill: /x/bin/om memory guide skill\n" +
 		"- the person gives you a skill to add (a link or a file): /x/bin/om skill add SOURCE\n" +
