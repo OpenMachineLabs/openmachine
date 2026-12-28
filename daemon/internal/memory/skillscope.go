@@ -72,20 +72,20 @@ func groupOffer(skills []Skill, workload string, members []string, groups map[st
 	return wider == "", wider
 }
 
+// groupAdvice keeps a draft for its project by default. Sharing is the person's option.
 func (n Candidate) groupAdvice(self string) string {
 	if n.Group == "" {
 		return ""
 	}
 	scope := "group:" + n.Group
-	text := "Compare " + scope + " records for " + n.Workload + " (" + printable(oneLine(strings.Join(n.Members, ", "))) + "). "
+	text := "Compare " + scope + " records for " + n.Workload + " (" + printable(oneLine(strings.Join(n.Members, ", "))) + "). Draft for this project: omit --scope, or if steps differ use --scope project:KEY for its records alone."
 	switch {
 	case n.Wider != "":
-		return text + fmt.Sprintf("The skill %s does %s elsewhere: read %s skills show %s first. Only if it fits here as it is, ask them to widen it instead: %s skills scope %s %s\n", n.Wider, n.Workload, self, n.Wider, self, n.Wider, scope)
+		text += fmt.Sprintf(" Optional: %s does %s elsewhere. Read %s skills show %s. Only if it fits as it is and the person chooses to widen it: %s skills scope %s %s", n.Wider, n.Workload, self, n.Wider, self, n.Wider, scope)
 	case n.Share:
-		return text + "Only if the steps and prerequisites match everywhere, prefer draft --workload " + n.Workload + " --scope " + scope + ". For different steps use --scope project:KEY with local records only.\n"
-	default:
-		return text + "Keep the project scope. For different steps use --scope project:KEY.\n"
+		text += " Optional: only if steps match everywhere and the person chooses to share it, use --scope " + scope + "."
 	}
+	return text + "\n"
 }
 
 // Members returns the current projects a group approval would cover.

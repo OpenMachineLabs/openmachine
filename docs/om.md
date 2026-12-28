@@ -872,8 +872,9 @@ sign-in or rebuilding the lock.
   to use just that project's evidence when procedures differ. In that case
   the project must meet the threshold alone.
 - **Sharing a procedure:** run `om memory brief --skills --text WORKLOAD`.
-  If every member has verified the workload, compare their actual steps and
-  prerequisites. Only when they agree, prefer the suggested group draft
+  A draft stays with this project by default, even if every member has
+  verified the workload. Sharing is optional. If the actual steps and
+  prerequisites agree, you can choose a group draft
   (`om skills draft --workload WORKLOAD --scope group:NAME --file SKILL.md`)
   or widen the existing skill as shown. Review the listed projects before
   approving. If membership changes first, save the draft again. Once approved,
@@ -884,7 +885,8 @@ sign-in or rebuilding the lock.
   `rollback` that changes the audience to a group. No suggestion changes
   an installed skill or selects global use. A rejection here needs three more
   local records before another suggestion here.
-- **Scope:** a new skill from one project's memory defaults to that project.
+- **Scope:** a new skill defaults to the current project. One you ask for from
+  another project's records alone defaults to that project.
   Two projects can learn different skills for the same workload. Give each
   skill a distinct name in `SKILL.md`, such as `ios-release` and `pypi-release`.
   `draft --update NAME` changes the named skill even from another folder.

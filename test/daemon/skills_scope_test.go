@@ -546,7 +546,8 @@ func TestSkillsGroupEvidence(t *testing.T) {
 				t.Fatal("pooled ungrouped projects")
 			}
 			g.m.ok("", "group", "mobile", "app", "web", "--author", "bella", "--reason", "one team")
-			if got := g.m.ok("", "brief", "--skills"); strings.Count(got, "A skill for lint") != 1 || !strings.Contains(got, "--scope group:mobile") || !strings.Contains(got, "app, web") {
+			offer := "Compare group:mobile records for lint (app, web). Draft for this project: omit --scope, or if steps differ use --scope project:KEY for its records alone. Optional: only if steps match everywhere and the person chooses to share it, use --scope group:mobile.\n"
+			if got := g.m.ok("", "brief", "--skills"); strings.Count(got, "A skill for lint") != 1 || !strings.Contains(got, offer) || strings.Contains(got, "prefer") {
 				t.Fatalf("group offer: %s", got)
 			}
 			if got := g.m.ok("", "brief", "--skills", "--text", "lint"); !strings.Contains(got, "--scope group:mobile") || strings.Contains(got, "workloads noted") {
@@ -567,7 +568,7 @@ func TestSkillsGroupEvidence(t *testing.T) {
 			if scope == "project:app" && !strings.Contains(out, "Done 3 times") {
 				t.Errorf("count includes another project: %s", out)
 			}
-			if strings.Contains(out, "group mobile") != shared || shared && !strings.Contains(out, "app, web") {
+			if strings.Contains(out, "group mobile") != shared || strings.Contains(out, "for agents working in project app?") == shared || shared && !strings.Contains(out, "app, web") {
 				t.Errorf("audience: %s", out)
 			}
 			saved := g.read(".openmachine/drafts/lint-now/SKILL.md")
@@ -582,6 +583,50 @@ func TestSkillsGroupEvidence(t *testing.T) {
 				t.Errorf("wrong scope: %s", got)
 			}
 		})
+	}
+}
+
+// The guide keeps sharing an option, never the recommended answer.
+func TestSkillsGroupGuide(t *testing.T) {
+	t.Parallel()
+	got := strings.Join(strings.Fields(growHome(t).m.ok("", "guide", "skill")), " ")
+	for _, want := range []string{
+		"Draft for this project by default, even when every member has verified the work: omit --scope.",
+		"If steps differ, use --scope project:KEY and count only that project's records.",
+		"Sharing is optional. Use an offered --scope group:NAME only if the steps match everywhere and the person chooses it.",
+		"a skill of this project's own (Recommended); widen it; no skill.",
+		"Never widen it without their yes.",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the guide lacks %q", want)
+		}
+	}
+	for _, old := range []string{"prefer draft", "widen it (Recommended)"} {
+		if strings.Contains(got, old) {
+			t.Errorf("the guide still says %q", old)
+		}
+	}
+}
+
+// Another project's skill for the workload does not widen the default draft here.
+func TestSkillsGroupOwnDraft(t *testing.T) {
+	t.Parallel()
+	g, _ := scopeHome(t)
+	g.three("release", 5)
+	g.draft(growMD("app-release"), "--workload", "release")
+	g.approve("app-release")
+	g.in("web", func() { g.note(growAt(7, 9), "release", "verified") })
+	g.m.ok("", "group", "mobile", "app", "web", "--author", "bella", "--reason", "one team")
+	g.in("web", func() {
+		if out := g.draft(growMD("web-release"), "--workload", "release"); !strings.Contains(out, "for agents working in project web?") {
+			t.Errorf("draft printed\n%s", out)
+		}
+		g.approve("web-release")
+	})
+	for project, other := range map[string]string{"app": "web", "web": "app"} {
+		if got := g.discover(project, "Release"); !strings.Contains(got, "skills show "+project+"-release") || strings.Contains(got, other+"-release") {
+			t.Errorf("%s finds %q", project, got)
+		}
 	}
 }
 
@@ -734,7 +779,7 @@ func TestSkillsGroupIsolation(t *testing.T) {
 	g.in("web", func() { g.note(growAt(3, 9), "format", "verified") })
 	g.note(growAt(1, 9), "format", "verified")
 	g.note(growAt(2, 9), "format", "verified")
-	if got := g.m.ok("", "brief", "--skills"); !strings.Contains(got, "A skill for format") || strings.Contains(got, "--workload format --scope group:one") {
+	if got := g.m.ok("", "brief", "--skills"); !strings.Contains(got, "A skill for format") || !strings.Contains(got, "records for format (api, app, web). Draft for this project: omit --scope, or if steps differ use --scope project:KEY for its records alone.\n") {
 		t.Errorf("unverified third project: %s", got)
 	}
 	g.refused("no candidate yet: format needs more records for a skill", "draft", "--workload", "format", "--scope", "group:one", "--file", g.write("format.md", growMD("format-repo")))
@@ -761,7 +806,7 @@ func TestSkillsScopeWiden(t *testing.T) {
 			g.m.ok("", "group", "mobile", "app", "web", "--author", "bella", "--reason", "one team")
 			to = "group:mobile"
 		}
-		offer := "The skill app-release does release elsewhere: read /x/bin/om skills show app-release first. Only if it fits here as it is, ask them to widen it instead: /x/bin/om skills scope app-release " + to + "\n"
+		offer := "Draft for this project: omit --scope, or if steps differ use --scope project:KEY for its records alone. Optional: app-release does release elsewhere. Read /x/bin/om skills show app-release. Only if it fits as it is and the person chooses to widen it: /x/bin/om skills scope app-release " + to + "\n"
 		skills := func(project string) (out string) {
 			g.in(project, func() { out = g.m.ok("", "brief", "--skills") })
 			return out
