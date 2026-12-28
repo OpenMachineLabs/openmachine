@@ -37,7 +37,7 @@ const usage = `usage: om skill add SOURCE [--skill NAME]... [--all] [--yes [--ve
                                                 after the person's yes: install a draft
        om skill reject (NAME | --workload W [--scope SCOPE]) --author PERSON [--reason R]
        om skill scope NAME SCOPE [--yes --version ID [--members PROJECTS]]
-                                                where agents find a skill from memory: SCOPE is
+                                                where agents find a personal skill: SCOPE is
                                                 project:KEY, group:NAME or all`
 
 // errUsage is a command line om skill does not have; errSaid, a failure it already printed.
@@ -51,6 +51,7 @@ type System struct {
 	Now         func() time.Time
 	View        *memory.Terminal
 	Terminal    bool     // a person reads what is printed and answers
+	Name        string   // Console name of this machine
 	Device      string   // this machine's device ID, "" before it has one
 	Env         []string // what tests set over this process's environment for Git
 }

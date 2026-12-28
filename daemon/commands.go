@@ -145,7 +145,7 @@ func Skills(self, home, dir string, args []string, host SkillsSystem, stdin io.R
 	// A yes on this machine is recorded with its device ID, once it has one.
 	var names nameFile
 	if data, err := os.ReadFile(filepath.Join(StateDir(home), "names.json")); err == nil && json.Unmarshal(data, &names) == nil {
-		sys.Device = names.DeviceID
+		sys.Device, sys.Name = names.DeviceID, names.Name
 	}
 	return skills.Main(self, home, dir, args, sys, stdin, stdout, stderr)
 }

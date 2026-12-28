@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"slices"
 	"time"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
 )
 
 var (
@@ -41,6 +43,9 @@ type reply struct {
 // for a key the report does not have in use at Version, and may wait for a later reply.
 // Space says its versions come from the team space, never a holder.
 type replySkill struct {
+	Scope    string      `json:"scope"`
+	ScopeTag string      `json:"scope_tag"`
+	Origin   string      `json:"origin"`
 	Key      string      `json:"key"`
 	Version  *string     `json:"version"`
 	Change   int64       `json:"change"`
@@ -80,6 +85,7 @@ func readReply(body []byte) (*reply, error) {
 		s := &r.Skills[i]
 		if _, ok := keyed(s.Key); !ok || s.Version != nil && !digestForm.MatchString(*s.Version) || s.Drop != nil && !digestForm.MatchString(*s.Drop) ||
 			!slices.Contains([]string{"active", "disabled", "paused"}, s.Status) ||
+			len(s.ScopeTag) > 64 || s.Scope != "" && (s.ScopeTag == "" || !memory.ValidSkillScope(s.Scope)) ||
 			slices.ContainsFunc(r.Skills[:i], func(o replySkill) bool { return o.Key == s.Key }) {
 			return nil, errors.New("skills: a reply this om cannot read")
 		}
@@ -145,6 +151,7 @@ func (s *Sync) Apply(r *Report, body []byte, fresh, daily bool) (*Outcome, error
 	out := &Outcome{Tag: R.Tag}
 	s.tag = R.Tag
 	offers, refusals, answered := map[string]string{}, map[string]string{}, map[string]bool{}
+	refusedScope := map[string]bool{}
 	if fresh {
 		for _, o := range R.Offers {
 			if _, offered := r.offered[o.Key]; !offered {
@@ -160,6 +167,13 @@ func (s *Sync) Apply(r *Report, body []byte, fresh, daily bool) (*Outcome, error
 		}
 		for _, result := range R.Results {
 			answered[result.ID] = true
+			if result.Code != nil && *result.Code == "scope_changed" {
+				for _, p := range r.lock.Proposals {
+					if p.ID == result.ID && p.Kind == "scope" {
+						refusedScope[p.Key] = true
+					}
+				}
+			}
 		}
 	}
 	leaving := func(key string) bool {
@@ -222,8 +236,12 @@ func (s *Sync) Apply(r *Report, body []byte, fresh, daily bool) (*Outcome, error
 		}
 		l.Account = &account{Device: s.m.Device, At: at, Active: R.Active}
 		l.Keep, l.Recovered = R.Keep, nil
-		// Answered asks leave the lock.
-		l.Proposals = slices.DeleteFunc(l.Proposals, func(p pending) bool { return answered[p.ID] })
+		// Keep a scope request when a concurrent command prevents settling
+		// its answer. Repeating the same choice is idempotent.
+		l.Proposals = slices.DeleteFunc(l.Proposals, func(p pending) bool {
+			return answered[p.ID] && (p.Kind != "scope" || !crossed ||
+				bytes.Equal(decided(l.Skills[p.Key]), decided(r.lock.Skills[p.Key])))
+		})
 		returned := map[string]bool{}
 		for _, st := range steps {
 			if st.skill != nil {
@@ -239,6 +257,9 @@ func (s *Sync) Apply(r *Report, body []byte, fresh, daily bool) (*Outcome, error
 				l.Recovered = r.lock.Recovered
 			}
 			s.settle(c, l, e, st, R.Active, now)
+			if st.ours && s.mine(e) && refusedScope[st.key] {
+				e.Cloud.ScopeConflict = true
+			}
 		}
 		for k, e := range l.Skills {
 			switch {
@@ -410,7 +431,7 @@ func (s *Sync) settle(c *command, l *lock, e *entry, st *step, active bool, now 
 		}
 		return
 	}
-	waits := slices.ContainsFunc(l.Proposals, func(p pending) bool { return p.Key == st.key })
+	waits := slices.ContainsFunc(l.Proposals, func(p pending) bool { return p.Key == st.key && p.Kind != "scope" })
 	if e == nil {
 		if st.install == nil && st.found == nil && st.failed == nil && st.waiting == "" {
 			return
@@ -423,9 +444,10 @@ func (s *Sync) settle(c *command, l *lock, e *entry, st *step, active bool, now 
 	}
 	// A recovered copy without links may look like a personal skill from
 	// memory. An exact match needs no install, but still needs its source.
-	if src := sk.Source; src != nil && (src.Type == "team" || src.Type == "shared") &&
-		sk.Version != nil && e.Digest != nil && *sk.Version == *e.Digest {
-		e.Source = src.source()
+	if src := sk.Source; src != nil && sk.Version != nil && e.Digest != nil && *sk.Version == *e.Digest {
+		if src.Type == "team" || src.Type == "shared" || st.offer == "joined" && src.Type != e.Source.Type {
+			e.Source = src.source()
+		}
 	}
 	if joined(e) {
 		// Only the recovered version verified above belongs to the team, not its history.
@@ -433,7 +455,19 @@ func (s *Sync) settle(c *command, l *lock, e *entry, st *step, active bool, now 
 	}
 	was := e.Cloud
 	e.Cloud = &cloud{Device: s.m.Device, Version: sk.Version, Change: sk.Change, Status: sk.Status}
+	// A scope can change without the version changing. A cached reply
+	// must not undo a local choice still waiting for its own answer.
+	if l.Team != "" || sk.Source != nil && !personalScope(sk.Source.Type) {
+		e.Scope, e.ScopeAt = "", ""
+		l.withdraw("scope", st.key)
+	} else if sk.ScopeTag != "" {
+		e.Cloud.ScopeTag, e.Cloud.Origin = sk.ScopeTag, sk.Origin
+		if e.Scope != sk.Scope && !slices.ContainsFunc(l.Proposals, func(p pending) bool { return p.Key == st.key && p.Kind == "scope" }) {
+			e.Scope, e.ScopeAt = sk.Scope, stamp(now)
+		}
+	}
 	if was != nil && was.Device == s.m.Device {
+		e.Cloud.ScopeConflict = was.ScopeConflict && e.Cloud.ScopeTag != ""
 		e.Cloud.Failed, e.Cloud.Waiting, e.Cloud.Holder = was.Failed, was.Waiting, was.Holder
 	}
 	if st.offer != "" {

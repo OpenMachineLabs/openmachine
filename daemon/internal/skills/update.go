@@ -121,7 +121,7 @@ func (c *command) proposeUpdate(l *lock, name string) (*proposal, error) {
 		return nil, recordTooLarge
 	}
 	p.review = len(p.v.findings) > 0
-	if to := p.v.metadata[scopeKey]; e.Source.Type == "promoted" && strings.HasPrefix(to, "group:") && to != c.scope(name, e) {
+	if to := p.v.metadata[scopeKey]; e.Source.Type == "promoted" && e.Scope == "" && strings.HasPrefix(to, "group:") && to != c.scope(name, e) {
 		if err := c.groupMembers(p, to); err != nil {
 			return nil, err
 		}
@@ -261,8 +261,12 @@ func (c *command) rollback(name, to, current string, yes bool) error {
 	// Another session can narrow a skill between preview and confirmation.
 	// A rollback to the same bytes could now widen its audience.
 	if e.Source.Type == "promoted" {
-		again += " --from " + short(*e.Digest, 16)
-		if yes && to != "" && (!versionForm.MatchString(current) || !strings.HasPrefix(id(*e.Digest), current)) {
+		from := id(*e.Digest)
+		if e.Scope != "" {
+			from = e.confirmation(name, v.digest)
+		}
+		again += " --from " + short(from, 16)
+		if yes && to != "" && (!versionForm.MatchString(current) || !strings.HasPrefix(from, current)) {
 			return &refusal{name: name, text: "preview the current version of " + name + " without --yes and confirm it again"}
 		}
 	} else if current != "" {

@@ -307,6 +307,9 @@ func (s *store) lost(l *lock) bool {
 		return false
 	}
 	return slices.ContainsFunc(s.strays(l), func(st stray) bool { return st.there }) || slices.ContainsFunc(s.folders(), func(name string) bool {
+		if isDir(filepath.Join(s.scoped(), ".versions", name)) {
+			return true
+		}
 		data, err := readLimited(filepath.Join(s.work(name), skillFile), maxFile)
 		f, wrong := frontMatter(data)
 		return err == nil && wrong == "" && f.metadata[scopeKey] != ""

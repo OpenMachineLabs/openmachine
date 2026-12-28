@@ -387,6 +387,8 @@ func scCheck(raw []byte) (*scReport, error) {
 		must := []string{"id", "kind", "key"}
 		if head.Kind == "version" {
 			must = append(must, "version")
+		} else if head.Kind == "scope" {
+			must = append(must, "scope", "scope_tag")
 		} else if head.Kind != "remove" {
 			return nil, fmt.Errorf("not an ask: %.200s", ask)
 		}
@@ -472,22 +474,28 @@ func scVersionOf(raw json.RawMessage) *scVersion {
 
 // An scSkill is one skill of the account.
 type scSkill struct {
-	key      string
-	version  *string // the account version; nil while its first waits for review
-	change   int64
-	disabled bool
-	paused   []skFinding // findings a machine found that the approval lacks
-	approved map[string]any
-	source   json.RawMessage
-	versions []string              // the account's versions, the newest last
-	records  map[string]*scVersion // every version told of
-	all      bool                  // the target is All machines
-	target   []string              // else the machines it names
-	except   []string              // the machines that removed it themselves
-	proposed map[string]string     // each device's version waiting for review
-	drop     map[string]string     // each device's own version the Console undid
-	check    bool                  // its source is checked for newer versions
-	copy     bool                  // a person's copy of a team's skill: its version comes from the team space once stored
+	scope         string
+	scopeRevision int
+	key           string
+	version       *string // the account version; nil while its first waits for review
+	change        int64
+	disabled      bool
+	paused        []skFinding // findings a machine found that the approval lacks
+	approved      map[string]any
+	source        json.RawMessage
+	versions      []string              // the account's versions, the newest last
+	records       map[string]*scVersion // every version told of
+	all           bool                  // the target is All machines
+	target        []string              // else the machines it names
+	except        []string              // the machines that removed it themselves
+	proposed      map[string]string     // each device's version waiting for review
+	drop          map[string]string     // each device's own version the Console undid
+	check         bool                  // its source is checked for newer versions
+	copy          bool                  // a person's copy of a team's skill: its version comes from the team space once stored
+}
+
+func (s *scSkill) scopeTag() string {
+	return fmt.Sprintf("scope%d:%d", s.scopeRevision, s.change)
 }
 
 // An scMachine is one device as the account knows it.
@@ -800,6 +808,7 @@ func (c *stubCloud) report(device string, m *scMachine, r *scReport) map[string]
 	active := !m.deactivated
 	joined := map[string]bool{}
 	if active {
+		created := map[string]bool{}
 		// 1. Offers.
 		for _, e := range r.Skills {
 			if e.Offer == nil {
@@ -837,6 +846,7 @@ func (c *stubCloud) report(device string, m *scMachine, r *scReport) map[string]
 						by = &device
 					}
 					s.approved = map[string]any{"via": e.Offer.Via, "by": by, "at": at, "flags": []skFinding{}}
+					created[e.Key] = true
 					answer("created", nil)
 				} else {
 					// A team's device's new key waits for an admin, one with no findings too.
@@ -870,8 +880,9 @@ func (c *stubCloud) report(device string, m *scMachine, r *scReport) map[string]
 		// 2. What the machine asks.
 		for _, raw := range r.Proposals {
 			var ask struct {
-				ID, Kind, Key string
-				Version       json.RawMessage
+				ID, Kind, Key, Scope string
+				ScopeTag             string `json:"scope_tag"`
+				Version              json.RawMessage
 			}
 			json.Unmarshal(raw, &ask)
 			s := c.skills[ask.Key]
@@ -881,6 +892,16 @@ func (c *stubCloud) report(device string, m *scMachine, r *scReport) map[string]
 			switch {
 			case s == nil || !s.wanted(device):
 				answer("refused", "skill_unknown")
+			case ask.Kind == "scope":
+				if m.team || !created[s.key] && ask.ScopeTag != s.scopeTag() && ask.Scope != s.scope {
+					answer("refused", "scope_changed")
+					continue
+				}
+				if s.scope != ask.Scope {
+					s.scope, s.scopeRevision = ask.Scope, s.scopeRevision+1
+					c.changed()
+				}
+				answer("applied", nil)
 			case ask.Kind == "remove":
 				s.target = slices.DeleteFunc(s.target, func(d string) bool { return d == device })
 				s.except = append(s.except, device)
@@ -986,6 +1007,14 @@ func (c *stubCloud) report(device string, m *scMachine, r *scReport) map[string]
 		}
 		space := m.team || s.copy && s.version != nil && c.space[key+" "+*s.version] != nil
 		item := map[string]any{"key": key, "version": s.version, "change": s.change, "status": s.status(), "check": s.check, "drop": nil, "space": space}
+		var src struct{ Type string }
+		json.Unmarshal(s.source, &src)
+		if !m.team && slices.Contains([]string{"team", "dir", "promoted"}, src.Type) {
+			item["scope"], item["scope_tag"] = s.scope, s.scopeTag()
+			if src.Type == "team" {
+				item["origin"] = "Build Team"
+			}
+		}
 		if d := s.drop[device]; d != "" {
 			item["drop"] = d
 		}

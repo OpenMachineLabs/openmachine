@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
 )
 
 // format is the skills.lock this om writes. A later one refuses every write.
@@ -49,10 +50,12 @@ type lock struct {
 }
 
 // A pending is one thing this machine asks of the account: to review a version of its own,
-// or to take this machine off a skill.
+// to set personal scope, or to take this machine off a skill.
 type pending struct {
+	ScopeTag string `json:"scope_tag,omitempty"`
+
 	ID     string `json:"id"`
-	Kind   string `json:"kind"` // version or remove
+	Kind   string `json:"kind"` // version, scope or remove
 	Key    string `json:"key"`
 	Digest string `json:"digest,omitempty"` // of a version
 	At     string `json:"at"`
@@ -60,6 +63,9 @@ type pending struct {
 
 // An entry is one skill on this machine.
 type entry struct {
+	ScopeAt string `json:"scope_at,omitempty"` // when this machine last applied a choice
+	Scope   string `json:"scope,omitempty"`    // personal choice, including explicit all. Empty keeps the default.
+
 	Digest   *string   `json:"digest"`           // the version in use; null while its first waits for review, or to arrive
 	Off      bool      `json:"off,omitempty"`    // disabled here: no links, files kept
 	Review   *review   `json:"review,omitempty"` // a version of this machine's held until it is reviewed
@@ -91,6 +97,10 @@ type lacked struct {
 // that name for this machine. Removed marks a copy edited here that the account left out.
 // Failed and Waiting are why the account's version is not here yet.
 type cloud struct {
+	ScopeConflict bool   `json:"scope_conflict,omitempty"`
+	ScopeTag      string `json:"scope_tag,omitempty"`
+	Origin        string `json:"origin,omitempty"`
+
 	Device  string   `json:"device,omitempty"`
 	Version *string  `json:"version,omitempty"`
 	Change  int64    `json:"change,omitempty"`
@@ -299,7 +309,7 @@ func parseLock(data []byte) (*lock, int) {
 		return nil, lockDamaged
 	}
 	for key, e := range l.Skills {
-		if _, ok := keyed(key); !ok || e == nil || e.Digest == nil && e.Review == nil && e.Cloud == nil ||
+		if _, ok := keyed(key); !ok || e == nil || e.Scope != "" && !memory.ValidSkillScope(e.Scope) || e.Digest == nil && e.Review == nil && e.Cloud == nil ||
 			e.Digest != nil && !digestForm.MatchString(*e.Digest) || e.Review != nil && !digestForm.MatchString(e.Review.Digest) {
 			return nil, lockDamaged
 		}
@@ -409,9 +419,10 @@ func (l *lock) confirmed(e *entry) bool {
 
 // propose adds what this machine asks of the account for key, in place of an earlier ask of
 // the same kind for it.
-func (l *lock) propose(kind, key, digest string, now time.Time) {
+func (l *lock) propose(kind, key, digest string, now time.Time) *pending {
 	l.Proposals = slices.DeleteFunc(l.Proposals, func(p pending) bool { return p.Key == key && p.Kind == kind })
 	l.Proposals = append(l.Proposals, pending{ID: "p_" + random() + random(), Kind: kind, Key: key, Digest: digest, At: stamp(now)})
+	return &l.Proposals[len(l.Proposals)-1]
 }
 
 // withdraw drops what this machine asked of the account for key, of kind or of any when kind is "".
@@ -448,7 +459,7 @@ func (e *entry) unjoin(digest string) {
 				e.Before = append(e.Before, d)
 			}
 		}
-		e.Pin = nil
+		e.Pin, e.Scope, e.ScopeAt = nil, "", ""
 		if e.Upstream != nil {
 			// A newer version its source had then was never the team's either.
 			e.Upstream.Newer = nil

@@ -88,11 +88,15 @@ func (c *command) page(l *lock, name string, e *entry) memory.SkillPage {
 		return p
 	}
 	p.Description, p.Source = f.description, e.sourceAt(digest)
-	// Team and shared copies do not inherit another person's project.
-	p.Scope = ""
+	p.Scope = e.audience(f)
 	if e.Source.Type == "promoted" {
-		p.Scope, p.Workload = f.metadata[scopeKey], f.metadata[workloadKey]
-		p.Source = "Memory"
+		p.Workload, p.Source = f.metadata[workloadKey], "Memory"
+	}
+	if l.confirmed(e) && e.Cloud.Device == c.sys.Device && e.Cloud.Origin != "" {
+		p.Source = shown(e.Cloud.Origin)
+	} else if e.Cloud == nil && c.sys.Name != "" && (e.Source.Type == "dir" && e.Source.Path != "" && e.Source.Path != c.work(name) ||
+		e.Source.Type == "promoted" && e.Approved != nil && e.Approved.Via == "draft") {
+		p.Source = shown(c.sys.Name)
 	}
 	states := c.states(l, name, e, p.Scope)
 	p.Status, p.Detail = states[0], strings.Join(states[1:], "; ")

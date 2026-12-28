@@ -15,6 +15,12 @@ import (
 // A skill's scope says where agents learn of it: "" for every project, project:KEY for one, or
 // group:NAME for the projects now in a group. One this om does not know holds nowhere.
 
+// ValidSkillScope checks a personal choice received before the projects or groups arrive.
+func ValidSkillScope(value string) bool {
+	kind, name, _ := strings.Cut(value, ":")
+	return value == "all" || kind == "project" && validLabel(name) || kind == "group" && domainName.MatchString(name)
+}
+
 // ScopeOf is the scope of the project p, every project's for none.
 func ScopeOf(p string) string {
 	if p == "" {
