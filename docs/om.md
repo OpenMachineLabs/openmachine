@@ -890,11 +890,13 @@ sign-in or rebuilding the lock.
   nothing. In any client, try `om memory brief --skill --text TestFlight`.
   All search words must match. Try a synonym or another language if needed.
   Omit `--text` for the full project list. Add `--for project:KEY` for a
-  different project. Read the chosen procedure with `om skill show NAME`.
+  different project. Use `om skill show NAME SKILL.md` for the approved
+  procedure. Without a filename, `show` gives a pending draft priority.
 - **Versions:** changing `openmachine-scope` in `SKILL.md` creates a version
   that syncs with the skill. On another machine, discovery needs the same
   project key or group membership. Check `om memory brief` there, especially
-  for manually linked projects. A new draft version keeps the scope.
+  for manually linked projects. A draft update keeps its scope.
+  Use `om skill scope` separately to move it. Disabled skills stay disabled.
   `update` and `rollback` report scope changes. Older skills without the key,
   skills scoped to `all` and copies shared by a team or member stay global.
   Update `om` on each machine. Older versions ignore the key.

@@ -687,6 +687,9 @@ func (c *command) approve(name, version, author, scope string) error {
 	if d.Update != nil && c.scope(name, l.Skills[key(name)]) != d.scope {
 		return &refusal{name: name, text: "The scope of " + name + " changed since the draft. Save it again with draft, and ask about the version that prints."}
 	}
+	if d.Update != nil && scope != "" {
+		return &refusal{name: name, text: "this update keeps its scope. To change it separately, use " + c.self + " skill scope " + name}
+	}
 	if scope != "" {
 		to, err := memory.Read(c.home, c.dir, memory.Grown{}).Scope(scope)
 		if err != nil {
@@ -806,9 +809,7 @@ func (c *command) showDraft(d *draft, l *lock) error {
 	case workload != "":
 		fmt.Fprintf(c.stdout, "for: %s\n", strings.Join(d.workloads, ", "))
 	}
-	if d.scope != "" {
-		fmt.Fprintf(c.stdout, "scope: %s\n", d.audience())
-	}
+	fmt.Fprintf(c.stdout, "scope: %s\n", d.audience())
 	saved := "saved: " + shown(d.At)
 	if d.Asked {
 		saved += ", asked for by the person"

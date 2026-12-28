@@ -110,7 +110,7 @@ func TestSkillsScopeProjects(t *testing.T) {
 		t.Error("app's skill is linked for every project")
 	}
 	hint := "/x/bin/om skill show testflight-release"
-	shelf := "Skills for this project. When a task matches one, first read /x/bin/om skill show NAME:\n- testflight-release: Use when a build goes to testers.\n"
+	shelf := "Skills for this project. When a task matches one, first read /x/bin/om skill show NAME SKILL.md:\n- testflight-release: Use when a build goes to testers.\n"
 	for _, project := range []string{"app", "web"} {
 		if got := g.discover(project, "Send a build to testers"); strings.Contains(got, hint) != (project == "app") {
 			t.Errorf("the brief of %s is\n%s", project, got)
@@ -153,6 +153,13 @@ func TestSkillsScopeProjects(t *testing.T) {
 	g.ok("", "disable", "pypi-release")
 	if got := g.discover("web", "pypi-release"); strings.Contains(got, "pypi") {
 		t.Errorf("with its skill disabled web's brief is\n%s", got)
+	}
+
+	if got := g.ok("", g.moveScope("pypi-release", "project:app")...); !strings.Contains(got, "for agents working in project app") || !strings.Contains(got, "still disabled") {
+		t.Errorf("moving a disabled skill printed %s", got)
+	}
+	if got := g.discover("app", "pypi-release"); strings.Contains(got, "pypi-release") {
+		t.Errorf("moving a disabled skill activated it: %s", got)
 	}
 
 	// A no in one project is none in the other.
@@ -343,6 +350,9 @@ func TestSkillsScopeApprove(t *testing.T) {
 	}
 	if saved := g.read(".openmachine/drafts/both/SKILL.md"); !strings.Contains(saved, ids[0]) || !strings.Contains(saved, web[0]) {
 		t.Errorf("the draft for every project rests on\n%s", saved)
+	}
+	if got := g.ok("", "show", "both"); !strings.Contains(got, "\nscope: every agent on this computer\n") {
+		t.Fatalf("missing draft audience: %s", got)
 	}
 	g.ok("", "reject", "both", "--author", "bella")
 	// Asked in app for records of web alone: web's.
@@ -695,6 +705,14 @@ func TestSkillsScopeConsent(t *testing.T) {
 	}
 	all := g.moveScope("publish", "all")
 	g.draft(growMD("publish", "- Use another lane."), "--asked", "--update", "publish")
+	version := growID(g.read(".openmachine/drafts/publish/SKILL.md"))[:16]
+	g.refused("this update keeps its scope. To change it separately, use /x/bin/om skill scope publish", "approve", "publish", "--version", version, "--author", "bella", "--scope", "all")
+	if got := g.discover("web", "publish"); !strings.Contains(got, "skill show publish SKILL.md") {
+		t.Fatalf("agent was directed to an unapproved draft: %s", got)
+	}
+	if got := g.ok("", "show", "publish", "SKILL.md"); !strings.Contains(got, ", in use") || strings.Contains(got, "Use another lane.") {
+		t.Fatalf("expected approved procedure, got %s", got)
+	}
 	g.approve("publish", "--members", "app,web")
 	g.refused("preview the current version of publish without --yes and confirm it again", all...)
 	if g.linked("publish") {

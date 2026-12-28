@@ -142,7 +142,7 @@ func (c *command) listSkills(skills []Skill, project, text string) {
 			continue
 		}
 		if first {
-			fmt.Fprintf(c.stdout, "Skills for this project. When a task matches one, first read %s skill show NAME:\n", c.self)
+			fmt.Fprintf(c.stdout, "Skills for this project. When a task matches one, first read %s skill show NAME SKILL.md:\n", c.self)
 			first = false
 		}
 		fmt.Fprintf(c.stdout, "- %s: %s\n", s.Name, printable(oneLine(s.Description)))
@@ -265,9 +265,9 @@ func (c *command) suggest(skills []skillCue, prompt string) string {
 	}
 	switch len(names) {
 	case 1:
-		return "Keep the requested reply format. If relevant, read " + c.self + " skill show " + names[0] + "\n"
+		return "Keep the requested reply format. If relevant, read " + c.self + " skill show " + names[0] + " SKILL.md\n"
 	case 2, 3:
-		return "Possible project skills: " + strings.Join(names, ", ") + ". Read the matching one with " + c.self + " skill show NAME.\n"
+		return "Possible project skills: " + strings.Join(names, ", ") + ". Read the matching one with " + c.self + " skill show NAME SKILL.md.\n"
 	}
 	return ""
 }
