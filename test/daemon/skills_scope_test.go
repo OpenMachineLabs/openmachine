@@ -151,6 +151,9 @@ func TestSkillsScopeProjects(t *testing.T) {
 	}
 	// A disabled skill is in no brief.
 	g.ok("", "disable", "pypi-release")
+	if got := g.ok("", "show", "pypi-release"); !strings.Contains(got, ", disabled\n") || strings.Contains(got, ", in use\n") {
+		t.Errorf("incorrect active state: %s", got)
+	}
 	if got := g.discover("web", "pypi-release"); strings.Contains(got, "pypi") {
 		t.Errorf("with its skill disabled web's brief is\n%s", got)
 	}
@@ -1136,6 +1139,26 @@ func TestSkillsUnknownGroupUpdate(t *testing.T) {
 	}
 	if code, _, _ := g.run("", strings.Fields(retry)...); code != 1 || len(g.entry("ordinary")["versions"].([]any)) != 2 || len(g.entry("missing")["versions"].([]any)) != 1 {
 		t.Fatal("the invalid group must fail only its own update")
+	}
+}
+
+func TestSkillsDraftDiscovery(t *testing.T) {
+	t.Parallel()
+	g, _ := scopeHome(t)
+	id := g.note(growAt(1, 9), "publish", "verified")
+	g.m.ok("", "group", "mobile", "app", "--author", "bella", "--reason", "only app")
+	for i, scope := range []string{"project:app", "group:mobile", "all"} {
+		name := fmt.Sprintf("publish-%d", i)
+		g.draft(growMD(name), "--asked", "--from", id, "--scope", scope)
+		for _, project := range []string{"app", "web"} {
+			for _, args := range [][]string{{"brief"}, {"brief", "--skill"}} {
+				out := g.m.ok("", append(args, "--for", "project:"+project)...)
+				if strings.Contains(out, name) != (project == "app" || scope == "all") {
+					t.Errorf("%s in %s for %s: %s", args, project, scope, out)
+				}
+			}
+		}
+		g.ok("", "reject", name, "--author", "bella")
 	}
 }
 

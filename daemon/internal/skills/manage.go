@@ -241,6 +241,11 @@ func (c *command) show(which, name string) error {
 	switch k := slices.IndexFunc(e.Versions, func(k kept) bool { return k.Digest == digest }); {
 	case e.Digest != nil && digest == *e.Digest:
 		state = "in use"
+		if e.Off {
+			state = "disabled"
+		} else if e.stopped() {
+			state = e.Cloud.Status
+		}
 		if e.Approved != nil {
 			found = &e.Approved.Flags
 		}
