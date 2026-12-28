@@ -16,7 +16,7 @@ import (
 // 3, nothing printed.
 var errNotHeld = &refusal{}
 
-// export is om skills export NAME@sha256:HEX: a tar of that version on stdout, for another
+// export is om skill export NAME@sha256:HEX: a tar of that version on stdout, for another
 // of the person's machines to install. It is read from .versions or .staged, never the
 // working copy, and hashed first, so what it prints is that ID's content or nothing. A team's
 // machine exports only what holds lets it give Cloud. Until this device has synced, the

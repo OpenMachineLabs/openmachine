@@ -218,7 +218,7 @@ func split(text []byte) []string {
 }
 
 // examine is every check of a draft d, naming the line or the part missing, and returns its
-// SKILL.md with the keys om sets, measured. With the records r and what om skills holds g, for
+// SKILL.md with the keys om sets, measured. With the records r and what om skill holds g, for
 // draft, it checks what d rests on and sets the keys. Without, for approve, it checks the
 // saved text again: what it rests on was checked when it was saved.
 func (c *command) examine(d *draft, l *lock, r *memory.Records, g memory.Grown) (*measured, error) {
@@ -514,7 +514,7 @@ func stamped(data []byte, set ...[2]string) ([]byte, bool) {
 	return out, wrong == "" && after.name == before.name && after.description == before.description && maps.Equal(after.keys, keys) && maps.Equal(after.metadata, want)
 }
 
-// draft is om skills draft: a SKILL.md an agent wrote from the records of a kind of task,
+// draft is om skill draft: a SKILL.md an agent wrote from the records of a kind of task,
 // checked and saved in drafts/ for the person's answer. It writes nothing else.
 func (c *command) draft(path string, workloads []string, update, reason, scope string, asked bool, from []string) error {
 	text, err := readLimited(path, maxFile)
@@ -548,13 +548,19 @@ func (c *command) draft(path string, workloads []string, update, reason, scope s
 			return err
 		}
 		g := c.grown(l, c.sys.Now())
-		if m, err = c.examine(in, l, memory.Read(c.home, c.dir, g), g); err != nil {
+		records := memory.Read(c.home, c.dir, g)
+		if m, err = c.examine(in, l, records, g); err != nil {
 			return err
-		} else if prior != nil && prior.broken == "" && update == "" && prior.scope != in.scope && (prior.scope != "" || prior.Asked) {
+		} else if prior != nil && prior.broken == "" && update == "" && prior.scope != in.scope && (prior.scope != "" || prior.Asked) &&
+			!(prior.name == name && strings.HasPrefix(prior.scope, "group:") && strings.HasPrefix(scope, "project:") && slices.Contains(prior.Members, strings.TrimPrefix(in.scope, "project:"))) {
 			// One with no scope that nobody asked for is an earlier om's: it is replaced.
 			return &refusal{name: prior.name, text: "the draft " + prior.name + " waits, for " + memory.Audience(prior.scope) + ": approve or reject it first"}
 		}
 		d = *in
+		d.Members = records.Members(d.scope)
+		if strings.HasPrefix(d.scope, "group:") && len(d.Members) == 0 {
+			return &refusal{text: "cannot verify the group members. Check om memory groups"}
+		}
 		d.name, d.text, d.At = m.v.name, m.final, stamp(c.sys.Now())
 		if prior != nil && prior.broken == "" {
 			d.At = prior.At // a draft that replaces another keeps its 14 days
@@ -603,6 +609,14 @@ func (c *command) remarks(d *draft, m *measured) {
 	}
 }
 
+func (d *draft) audience() string {
+	who := memory.Audience(d.scope)
+	if len(d.Members) > 0 {
+		who += " (" + shown(strings.Join(d.Members, ", ")) + ")"
+	}
+	return who
+}
+
 // question prints the one question to ask the person about d, its three options, and the
 // command their yes runs.
 func (c *command) question(d *draft, m *measured) {
@@ -611,7 +625,7 @@ func (c *command) question(d *draft, m *measured) {
 		change += "s"
 	}
 	n := m.candidate
-	who := memory.Audience(d.scope)
+	who := d.audience()
 	switch {
 	case d.Update != nil && d.Asked:
 		fmt.Fprintf(c.stdout, "  Use the new version of %q for %s, as you asked? %s.\n", d.name, who, change)
@@ -625,13 +639,19 @@ func (c *command) question(d *draft, m *measured) {
 		fmt.Fprintf(c.stdout, "  Make %q a skill for %s? Done %d times since %s; %d went wrong.\n", d.name, who, n.Count, memory.Day(n.Since), n.Wrong)
 	}
 	fmt.Fprintln(c.stdout, "options: install; show me a summary first; I want to change it together")
-	fmt.Fprintf(c.stdout, "install: %s skills approve %s --version %s --author PERSON\n", c.self, d.name, short(m.v.digest, 16))
-	if d.scope != "" && d.Update == nil {
-		fmt.Fprintln(c.stdout, "only if they want it wider: add --scope group:NAME, or --scope all for every project")
+	fmt.Fprintf(c.stdout, "install: %s skill approve %s --version %s --author PERSON", c.self, d.name, short(m.v.digest, 16))
+	if len(d.Members) > 0 {
+		fmt.Fprint(c.stdout, " --members "+word(strings.Join(d.Members, ",")))
+	}
+	fmt.Fprintln(c.stdout)
+	if len(d.Members) > 0 && d.Update == nil {
+		fmt.Fprintln(c.stdout, "for a project only, replace --members and its list with --scope project:KEY")
+	} else if d.scope != "" && d.Update == nil {
+		fmt.Fprintln(c.stdout, "only if they want it wider: review om memory groups and add --scope group:NAME --members KEY1,KEY2, or --scope all for every project")
 	}
 }
 
-// approve is om skills approve: the saved draft, its text checked again, installed on this
+// approve is om skill approve: the saved draft, its text checked again, installed on this
 // machine as approved from a draft by author, and the draft deleted. version is the ID draft
 // printed, which the saved draft must still have; scope, the one the person chose instead of
 // the draft's, "" for none.
@@ -663,6 +683,10 @@ func (c *command) approve(name, version, author, scope string) error {
 	if err != nil {
 		return err
 	}
+	var members []string
+	if d.Update != nil && c.scope(name, l.Skills[key(name)]) != d.scope {
+		return &refusal{name: name, text: "The scope of " + name + " changed since the draft. Save it again with draft, and ask about the version that prints."}
+	}
 	if scope != "" {
 		to, err := memory.Read(c.home, c.dir, memory.Grown{}).Scope(scope)
 		if err != nil {
@@ -670,12 +694,29 @@ func (c *command) approve(name, version, author, scope string) error {
 		} else if m.v, err = scoped(m.v, to); err != nil {
 			return err
 		}
-	} else if d.Update != nil && c.scope(name, l.Skills[key(name)]) != d.scope {
-		return &refusal{name: name, text: "The scope of " + name + " changed since the draft. Save it again with draft, and ask about the version that prints."}
+	}
+	if target := m.v.metadata[scopeKey]; strings.HasPrefix(target, "group:") {
+		members = memory.Read(c.home, c.dir, memory.Grown{}).Members(target)
+		if len(members) == 0 {
+			return &refusal{name: name, text: "cannot verify the group members. Check om memory groups"}
+		}
+		if target == d.scope {
+			if !slices.Equal(members, d.Members) {
+				return &refusal{name: name, text: "the group changed or cannot be verified. Save the draft again and confirm its audience"}
+			}
+		}
+		if len(c.members) == 0 {
+			return &refusal{name: name, text: "review the current and future audience of " + target + " and confirm its current projects with --members " + word(strings.Join(members, ","))}
+		}
+		if c.members[0] != strings.Join(members, ",") {
+			return &refusal{name: name, text: "the group changed. Confirm the current members with om memory groups"}
+		}
+	} else if len(c.members) > 0 {
+		return errUsage
 	}
 	from := source{Type: "promoted"}
 	m.v.source = from
-	report, err := c.install(&proposal{name: name, v: m.v, was: decided(l.Skills[key(name)]), source: &from, flags: []finding{}, via: "draft", by: &author})
+	report, err := c.install(&proposal{members: members, name: name, v: m.v, was: decided(l.Skills[key(name)]), source: &from, flags: []finding{}, via: "draft", by: &author})
 	if err != nil {
 		return err
 	}
@@ -692,7 +733,7 @@ func (c *command) approve(name, version, author, scope string) error {
 // noProject refuses what is one project's in a folder of none.
 var noProject = &refusal{text: "this folder has no project yet: run it in the project's folder, or name it with --scope project:KEY"}
 
-// reject is om skills reject: the person wants no skill for a workload, or not this draft, or
+// reject is om skill reject: the person wants no skill for a workload, or not this draft, or
 // no new version of a skill from memory. It deletes the draft it names, if one is saved, and
 // records the rejection; it writes only drafts/. A workload is turned down in scope, the
 // folder's project for "".
@@ -766,7 +807,7 @@ func (c *command) showDraft(d *draft, l *lock) error {
 		fmt.Fprintf(c.stdout, "for: %s\n", strings.Join(d.workloads, ", "))
 	}
 	if d.scope != "" {
-		fmt.Fprintf(c.stdout, "scope: %s\n", memory.Audience(d.scope))
+		fmt.Fprintf(c.stdout, "scope: %s\n", d.audience())
 	}
 	saved := "saved: " + shown(d.At)
 	if d.Asked {

@@ -26,7 +26,7 @@ const (
 	briefWorkloads  = 8 // the workloads that brief names in a line
 )
 
-// A Grown is what om skills holds that candidates are counted against: the skills installed,
+// A Grown is what om skill holds that candidates are counted against: the skills installed,
 // the draft that waits, and what the person turned down. om memory reads none of it itself.
 type Grown struct {
 	Now      time.Time
@@ -173,7 +173,7 @@ func (c *command) stands(id string) (held, stands bool) {
 }
 
 // candidates are the skills worth drafting now, those for a skill installed first: counted
-// over the standing records of the last 90 days against what om skills holds. A record this
+// over the standing records of the last 90 days against what om skill holds. A record this
 // machine got from the person's other machines counts toward none: each proposes from its own
 // work.
 func (c *command) candidates(g Grown) []Candidate {
@@ -271,8 +271,8 @@ func (c *command) candidates(g Grown) []Candidate {
 }
 
 // briefed are the candidates brief lists: those that bear on this place, at most three, and
-// none while a draft waits, in a temporary place or when what om skills holds cannot be
-// read. It also returns what om skills holds, nothing in a temporary place.
+// none while a draft waits, in a temporary place or when what om skill holds cannot be
+// read. It also returns what om skill holds, nothing in a temporary place.
 func (c *command) briefed() (here []Candidate, g Grown) {
 	if c.place.key != "" || c.grown == nil {
 		return nil, g
@@ -289,7 +289,7 @@ func (c *command) briefed() (here []Candidate, g Grown) {
 }
 
 // skillHint gives all candidates one instruction. If even their names do not fit,
-// brief --skills prints the details without competing with the person's decisions.
+// brief --skill prints the details without competing with the person's decisions.
 func (b *brief) skillHint(self string) string {
 	if b.draft != "" {
 		return "Pending skill draft " + b.draft + ". If relevant and the user is here, read " + self + " memory guide skill and ask once."
@@ -310,12 +310,12 @@ func (b *brief) skillHint(self string) string {
 	}
 	hint := "For " + strings.Join(ideas, " or ") + ", run " + self + " memory guide skill before replying if the user is present."
 	if len(hint) >= b.left {
-		return plural(len(b.candidates), "skill suggestion") + ". If the user is present, check " + self + " memory brief --skills --for project:" + word(b.project) + " before replying."
+		return plural(len(b.candidates), "skill suggestion") + ". If the user is present, check " + self + " memory brief --skill --for project:" + word(b.project) + " before replying."
 	}
 	return hint
 }
 
-// grownLines is the detailed output of brief --skills.
+// grownLines is the detailed output of brief --skill.
 func (c *command) grownLines(w io.Writer, here []Candidate, g Grown) {
 	guide := c.self + " memory guide skill"
 	if draft := g.Draft; draft != "" {
@@ -381,7 +381,7 @@ func (c *command) candidate(d *doc) {
 	}
 }
 
-// Records are the person's store as om skills reads it, in the folder om runs in: the
+// Records are the person's store as om skill reads it, in the folder om runs in: the
 // candidates, and what a draft rests on. It is the person's store in a temporary place too,
 // where nothing is a candidate.
 type Records struct {
@@ -391,7 +391,7 @@ type Records struct {
 	unknown error  // why the folder's project cannot be told
 }
 
-// Read reads the store in home for a command run in dir, against what om skills holds.
+// Read reads the store in home for a command run in dir, against what om skill holds.
 func Read(home, dir string, g Grown) *Records {
 	home = realHome(home)
 	c := &command{home: home, place: locate(dir, home), root: storeRoot(home)}

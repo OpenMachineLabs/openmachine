@@ -161,7 +161,7 @@ deletes the queue's oldest file, and Cloud records the gap as lost records.
   reads or writes are never recorded. A terminal whose lease has `machine` gets
   a card instead, with that machine, the session's permission and whether
   commands are recorded.
-- A command that is exactly `om skills export NAME@sha256:ID`, on a machine
+- An `om skill export NAME@sha256:ID` command (including the older plural form), on a machine
   that syncs skills, has that `NAME@sha256:ID` as `skill` in its start or
   block; one that is exactly `om memory export`, on a machine that syncs
   memory, has `memory` `export`. Both hold whether or not commands are
@@ -466,7 +466,7 @@ while `om memory sync` is on ([Sync](#sync)).
 - As space allows, the brief also points to pending
   conclusions, runs and GPU hours, recent notes and reusable workloads.
   For the project's skills and full [skill suggestions](#skills), use
-  `om memory brief --for project:KEY --skills`. Temporary folders have none.
+  `om memory brief --for project:KEY --skill`. Temporary folders have none.
 - A note may say what kind of task it was and how it ended: `workload`, a
   name of 1 to 64 of `a-z`, `0-9`, `_` and `-` that later notes of that kind
   reuse, as a decision for that kind does; `outcome`, one of `verified`,
@@ -574,7 +574,7 @@ than one, the others come out as with `--remove`. On Linux, run
   is and named on standard error as `om: cannot write <path>: <reason>`;
   `setup` then goes on with the others and exits 1.
 - What lets `om memory` run without asking, or asks first, matches a command
-  of plain words. Of `om skills`, only `draft`, `list`, `show` and `reject`
+  of plain words. Of `om skill`, only `draft`, `list`, `show` and `reject`
   run without asking: they read skills and write only
   `~/.openmachine/drafts`.
   `record` and `propose` so take their document from `--file FILE`, as the
@@ -756,7 +756,7 @@ Only the recipient can adopt them.
 
 ## Skills
 
-`om skills` keeps [Agent Skills](https://agentskills.io) on this computer: a
+`om skill` keeps [Agent Skills](https://agentskills.io) on this computer: a
 skill is added once, checked, kept by version and linked into the folders
 coding agents read. A command changes this computer only and never asks the
 daemon; the daemon then carries what it recorded to the person's account and
@@ -764,20 +764,20 @@ their other machines.
 
 | Command | Does |
 | --- | --- |
-| `om skills add SOURCE [--skill NAME]... [--all] [--yes [--version [NAME@]ID]...]` | Reads, checks and shows the skills `SOURCE` holds; installs one after a yes |
-| `om skills list` | One line a skill: state, version, source, approval |
-| `om skills show NAME[@VERSION] [FILE]` | What is recorded of a skill, then its `SKILL.md` or `FILE` |
-| `om skills update [NAME] [--yes [--version [NAME@]ID]...]` | Reads each source again, or keeps an edit made here as a version |
-| `om skills rollback NAME [--to VERSION] [--yes]` | Puts a kept version back, the one before by default |
-| `om skills remove NAME [--yes]` | Deletes its links, files and versions |
-| `om skills disable NAME`, `enable NAME` | Takes its links off, or makes them again |
-| `om skills sync` | Makes the store and the links what `skills.lock` says |
-| `om skills recover` | Enters skills again after `skills.lock` was damaged or lost |
-| `om skills export NAME@sha256:ID` | Prints a version's files as a tar, for the person's other machines |
-| `om skills draft --file FILE [--workload W[,W...] \| --update NAME [--reason TEXT]] [--asked [--from ID,ID...]] [--scope SCOPE]` | For an agent: checks a skill it wrote from memory and saves it as a draft |
-| `om skills approve NAME --version ID --author PERSON [--scope SCOPE]` | After the person's yes: installs the draft |
-| `om skills reject (NAME \| --workload W [--scope SCOPE]) --author PERSON [--reason R]` | After the person's no: deletes the draft and records the answer |
-| `om skills scope NAME SCOPE [--yes]` | Changes where agents find a skill from memory: `project:KEY`, `group:NAME` or `all` |
+| `om skill add SOURCE [--skill NAME]... [--all] [--yes [--version [NAME@]ID]...]` | Reads, checks and shows the skills `SOURCE` holds; installs one after a yes |
+| `om skill list` | One line a skill: state, version, source, approval |
+| `om skill show NAME[@VERSION] [FILE]` | What is recorded of a skill, then its `SKILL.md` or `FILE` |
+| `om skill update [NAME] [--yes [--version [NAME@]ID]... [--members [NAME@]PROJECTS]...]` | Reads each source again, or keeps an edit made here as a version |
+| `om skill rollback NAME [--to VERSION] [--yes [--members PROJECTS]]` | Puts a kept version back, the one before by default |
+| `om skill remove NAME [--yes]` | Deletes its links, files and versions |
+| `om skill disable NAME`, `enable NAME` | Takes its links off, or makes them again |
+| `om skill sync` | Makes the store and the links what `skills.lock` says |
+| `om skill recover` | Enters skills again after `skills.lock` was damaged or lost |
+| `om skill export NAME@sha256:ID` | Prints a version's files as a tar, for the person's other machines |
+| `om skill draft --file FILE [--workload W[,W...] \| --update NAME [--reason TEXT]] [--asked [--from ID,ID...]] [--scope SCOPE]` | For an agent: checks a skill it wrote from memory and saves it as a draft |
+| `om skill approve NAME --version ID --author PERSON [--scope SCOPE] [--members PROJECTS]` | After the person's yes: installs the draft |
+| `om skill reject (NAME \| --workload W [--scope SCOPE]) --author PERSON [--reason R]` | After the person's no: deletes the draft and records the answer |
+| `om skill scope NAME SCOPE [--yes --version ID [--members PROJECTS]]` | Changes where agents find a skill from memory: `project:KEY`, `group:NAME` or `all` |
 
 A command exits 0; 1 after `om: <sentence>`; or 2 with the usage. `export`
 exits 3, printing nothing, for a version this machine does not hold or may
@@ -867,19 +867,30 @@ sign-in or rebuilding the lock.
   skill a distinct name in `SKILL.md`, such as `ios-release` and `pypi-release`.
   `draft --update NAME` changes the named skill even from another folder.
   Check the audience in the approval question.
-  With the person's approval, use `approve --scope` or later `om skills scope`
-  to select a project, the current members of a memory group, or `all`.
-  The scope controls discovery. Anyone who can read the store can still run
-  `om skills show NAME`.
-- **Discovery:** project and group skills stay out of global agent folders
-  and startup briefs. Run `om memory setup` for Codex or Claude Code. When
-  you send a prompt, the local hook looks for names, workloads and words in
-  descriptions. It suggests up to three matching names in the current folder
-  and saves no prompt. It sends no catalogue on a miss or a broad match.
-  A paraphrase or a change of language can miss. Search explicitly with
-  `om memory brief --skills --text "build testers"` (all words, ignoring
-  case), or omit `--text` for the full list. Add `--for project:KEY` when
-  working on another project. Read a procedure with `om skills show NAME`.
+  The project follows the folder's [memory](#memory) identity, including
+  linked folders and worktrees. A group follows its members, including
+  projects that join later. `all` means every project where the skill is
+  installed. It does not share a copy with a team. Scope controls discovery.
+  Anyone who can read the store can still run `om skill show NAME`.
+- **Move a skill from memory.** Preview `om skill scope NAME project:KEY`,
+  `group:NAME` or `all`. Check the audience, any name conflicts and, for
+  a group, the projects listed. After approval run the printed command
+  with its version and any `--members` unchanged. If the version or group
+  changes, preview again. Check `om skill list` for the result. Only applying
+  the change needs write access. An update or rollback to a group also
+  requires confirmation of the members. To choose a group when approving
+  a project draft, add `--scope group:NAME --members KEY1,KEY2` using the
+  current list from `om memory groups`.
+- **Find a procedure.** Project and group skills stay out of global agent
+  folders and startup briefs. Run `om memory setup` after upgrading. In
+  Claude Code and Codex, a matching prompt can add a short reference to up
+  to three skills. A complete name takes priority. The local session keeps
+  matching terms for the current project and checks for changes to the
+  skill lock and project decisions before reuse. A miss or a broad tie adds
+  nothing. In any client, try `om memory brief --skill --text TestFlight`.
+  All search words must match. Try a synonym or another language if needed.
+  Omit `--text` for the full project list. Add `--for project:KEY` for a
+  different project. Read the chosen procedure with `om skill show NAME`.
 - **Versions:** changing `openmachine-scope` in `SKILL.md` creates a version
   that syncs with the skill. On another machine, discovery needs the same
   project key or group membership. Check `om memory brief` there, especially
@@ -916,7 +927,7 @@ sign-in or rebuilding the lock.
   wrong. A workload turned down in one project still counts in the others.
   An imported skill never updates from memory: it updates from its source.
 - **Sandboxes:** Claude Code's sandbox after `om memory setup`, and a Read
-  only or Workspace session, cannot write the store; `om skills` says
+  only or Workspace session, cannot write the store; `om skill` says
   `cannot write ~/.openmachine/skills here: run this command outside the sandbox`.
   `~/.openmachine/skills/.linked/` holds one link per linked skill. Core
   links it as `.agents/skills` and `.claude/skills` in the sandbox home of a
@@ -924,16 +935,16 @@ sign-in or rebuilding the lock.
   where a session keeps a real folder there, links each skill whose name is
   free in it; what the session keeps is never changed. If a sandbox link
   cannot be updated, the scope is saved but the command exits 1. The old link
-  can remain visible. Restore write access and run `om skills sync` or repeat
+  can remain visible. Restore write access and run `om skill sync` or repeat
   the confirmed `scope` command. For project skills in a session without
-  prompt hooks, run `om memory brief --skills` in the project folder.
+  prompt hooks, run `om memory brief --skill` in the project folder.
   On a Mac, as on
   Linux, a Workspace folder inside or holding `~/.openmachine` is refused.
 
 ### Across machines
 
 A signed-in machine syncs its skills with its account, a person's or a
-team's; the daemon does it, and `om skills list` shows where each skill
+team's; the daemon does it, and `om skill list` shows where each skill
 stands.
 
 - **When:** as the lease says the account's skills changed; within 15
@@ -952,7 +963,7 @@ stands.
   machine keeps for the others. A disabled or paused skill loses its links
   here, offline too once the machine has heard it.
 - **Fetching:** a machine that lacks a wanted version runs
-  `om skills export NAME@sha256:ID` on a machine that holds it, over OM SSH
+  `om skill export NAME@sha256:ID` on a machine that holds it, over OM SSH
   as the app `Skills`, so Connections and that machine's rules decide, and
   its Activity shows the connection. What arrives is hashed and checked
   again, and installed only when its ID is the one the account names. While
@@ -970,7 +981,7 @@ stands.
   addresses, checked at each connection and redirect; a public name that a
   proxy such as Surge or Clash resolves into its fake range `198.18.0.0/15`
   is trusted to that proxy. Git needs 2.29 or later. A private repository is
-  added with `om skills add` instead.
+  added with `om skill add` instead.
 - **Teams:** a team's machine gets a version's files from Cloud's team space,
   not from another machine, as a person's machine does for its copy of a team
   skill; either sends the space a version it holds when Cloud asks. Skills a
@@ -1035,7 +1046,7 @@ daemon's socket; only `om uninstall` deletes their files.
 
 On Windows `om` runs elevated as the account that installed it, with the bash
 Open Machine bundles (`om daemon -login <name> -bash <folder>`), whose git
-`om skills` runs too. Core admits
+`om skill` runs too. Core admits
 Full access only: a Read only or Workspace key is refused, never converted.
 
 - **Sessions.** Each channel's Core inherits one end of a named pipe that only

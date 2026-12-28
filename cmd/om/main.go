@@ -92,7 +92,7 @@ func main() {
 		os.Exit(daemon.GitCredential(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	case "github":
 		os.Exit(daemon.GitHub(os.Args[2:], os.Stdout, os.Stderr))
-	case "memory", "skills":
+	case "memory", "skill", "skills": // Older installs and cross-version transfers still invoke the plural spelling.
 		self := self()
 		account, err := daemon.AccountHome()
 		if accountHome != "" {
@@ -104,7 +104,7 @@ func main() {
 		}
 		// The launch folder selects the store, as getcwd names it: $PWD may be stale.
 		dir, _ := syscall.Getwd()
-		if os.Args[1] == "skills" {
+		if os.Args[1] != "memory" {
 			os.Exit(daemon.Skills(self, account, dir, os.Args[2:], daemon.SkillsHost(), os.Stdin, os.Stdout, os.Stderr))
 		}
 		os.Exit(daemon.Memory(self, account, dir, os.Args[2:], time.Now, os.Stdin, os.Stdout, os.Stderr))
@@ -117,6 +117,6 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "usage: om daemon -core-python PATH [-core-state DIR] [-core-config FILE]\n       om proxy [-state DIR] HOST\n"+
 		"       om git-credential get|store|erase\n       om github pr create|view|list ... | ci [REF]\n"+
 		"       om memory brief|project|guide|record|propose|mark|get|query|groups|group|forget|restore|sync|export|view|setup ...\n"+
-		"       om skills add|list|show|update|rollback|remove|disable|enable|sync|recover|draft|approve|reject|scope ...")
+		"       om skill add|list|show|update|rollback|remove|disable|enable|sync|recover|draft|approve|reject|scope ...")
 	os.Exit(2)
 }

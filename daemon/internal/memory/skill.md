@@ -1,5 +1,5 @@
 A skill is how to do one kind of task that comes back, and where it goes
-wrong. Agents can find it with om memory brief --skills --text WORDS in its
+wrong. Agents can find it with om memory brief --skill --text WORDS in its
 project and read it when a task matches its description.
 Draft one only when brief, or om after a write, names a skill candidate and
 your task was of that kind, or when the person asks for one, and only while
@@ -25,22 +25,25 @@ STEPS
 4 Ask once, at the end of your final message, with the question draft
   printed; do not paste the skill. Three options: install (Recommended);
   show me a summary first; I want to change it together.
-    install:  om skills approve SKILL --version ID --author PERSON   (ID as draft printed)
+    install:  om skill approve SKILL --version ID --author PERSON   (keep any --members list)
     summary:  one page: what it does, when it applies, the key values, what
               you decided yourself, its size; then ask again. The full text
-              if they ask: om skills show SKILL
+              if they ask: om skill show SKILL
     change:   CHANGING IT TOGETHER
-    wider:    only if they want it beyond this project: add --scope group:NAME
-              or --scope all to install. Never widen it on your own
-    no:       om skills reject SKILL --author PERSON [--reason TEXT]
+    wider:    only at their request, use --scope all or review the projects
+              in om memory groups and use --scope group:NAME --members KEY1,KEY2.
+              Future members will also get the skill. Never widen it on your own.
+    no:       om skill reject SKILL --author PERSON [--reason TEXT]
   They want no skill for W (said before any draft):
-              om skills reject --workload W --author PERSON [--reason TEXT]
+              om skill reject --workload W --author PERSON [--reason TEXT]
               (for a project not this folder's, add --scope project:KEY)
   "Not now", or no answer: run nothing and do not ask again in this session;
   after 14 days the draft counts as rejected.
 Never approve without the person's own yes.
 Later, when they ask to change where it applies:
-  om skills scope SKILL project:KEY|group:NAME|all   prints what their yes runs
+  om skill scope SKILL project:KEY|group:NAME|all
+Show the scope, any conflicts and the group members. After their yes run
+the printed command unchanged. If stale, preview again. Check om skill list.
 
 CHANGING IT TOGETHER
 Only when they chose it. Say what the records show, then ask at most 5
@@ -67,15 +70,15 @@ approve or reject that one first.
 
 A DRAFT THAT WAITS
 When brief names one and your task was of its kind, do not draft again:
-om skills show SKILL prints what it is for and its version ID. Ask as in
+om skill show SKILL prints what it is for and its version ID. Ask as in
 step 4, in your own words. If show refuses it, tell the person: reject
 deletes it.
 
 DRAFT
-  om skills draft --workload W[,W...] --file skill.md                    a new skill
-  om skills draft --update SKILL --reason TEXT --file skill.md           a fix to one
-  om skills draft --asked (--workload W | --from ID,ID) --file skill.md  the person asked
-  om skills draft --update SKILL --asked --reason TEXT --file skill.md  the person asked to change one
+  om skill draft --workload W[,W...] --file skill.md                    a new skill
+  om skill draft --update SKILL --reason TEXT --file skill.md           a fix to one
+  om skill draft --asked (--workload W | --from ID,ID) --file skill.md  the person asked
+  om skill draft --update SKILL --asked --reason TEXT --file skill.md  the person asked to change one
 For a new skill, run draft in the project's folder or add --scope project:KEY.
 If another project uses the name, choose a different name in SKILL.md.
 Use --update only to change the existing skill. Check the audience in the

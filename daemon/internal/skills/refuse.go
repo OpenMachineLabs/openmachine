@@ -129,7 +129,7 @@ func sourceChanged(version string) *refusal {
 }
 
 func lockUnreadable(self string) *refusal {
-	return &refusal{text: "skills.lock cannot be read. Nothing was changed. Run " + self + " skills recover."}
+	return &refusal{text: "skills.lock cannot be read. Nothing was changed. Run " + self + " skill recover."}
 }
 
 func notHereYet(name string) *refusal {
@@ -137,11 +137,11 @@ func notHereYet(name string) *refusal {
 }
 
 func notEntered(name, self string) *refusal {
-	return &refusal{name: name, text: "A skill named " + name + " is here but not in skills.lock. Run " + self + " skills recover, or " + self + " skills remove " + name + "."}
+	return &refusal{name: name, text: "A skill named " + name + " is here but not in skills.lock. Run " + self + " skill recover, or " + self + " skill remove " + name + "."}
 }
 
 func editedHere(name, self, version string) *refusal {
-	return &refusal{name: name, text: name + " was edited here. Keep the edit with " + self + " skills update " + name + ", or drop it with " + self + " skills rollback " + name + " --to " + version + "."}
+	return &refusal{name: name, text: name + " was edited here. Keep the edit with " + self + " skill update " + name + ", or drop it with " + self + " skill rollback " + name + " --to " + version + "."}
 }
 
 // errUnwritable is a store this command cannot write, as in an agent's sandbox or a Read

@@ -145,7 +145,7 @@ func (c *command) suggestGroup(fresh binding, links []binding) string {
 			if (current[foldProject(base)] != nil || len(in[g]) > 0) && !slices.Contains(in[g], base) {
 				break
 			}
-			fmt.Fprintf(&hints, "Ask once whether %s and %s should share conclusions in group %s. Only if yes: %s memory group %s %s %s --also\nIf no: %s memory group alone %s\n",
+			fmt.Fprintf(&hints, "Ask once whether %s and %s should share conclusions and group skills in group %s. Only if yes: %s memory group %s %s %s --also\nIf no: %s memory group alone %s\n",
 				quote(name), quote(g), g, c.self, g, word(base), word(child), c.self, word(child))
 			break
 		}

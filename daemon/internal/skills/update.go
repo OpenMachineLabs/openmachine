@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// update is om skills update: each skill, or the one named, read again from its source, or
+// update is om skill update: each skill, or the one named, read again from its source, or
 // for a skill edited here the edit kept as a version. What changed is shown against the
 // version in use, and then it asks as add does.
 func (c *command) update(name string, yes bool, versions []string) error {
@@ -50,7 +50,7 @@ func (c *command) update(name string, yes bool, versions []string) error {
 			proposals = append(proposals, p)
 		}
 	}
-	again := c.self + " skills update"
+	again := c.self + " skill update"
 	if name != "" {
 		again += " " + name
 	}
@@ -192,7 +192,7 @@ func pick(name, prefix string, digests []string) (string, error) {
 	return "", &refusal{name: name, text: "More than one version of " + name + " starts with " + prefix + "; give more of its ID."}
 }
 
-// rollback is om skills rollback: an earlier version kept here put in use again, the one
+// rollback is om skill rollback: an earlier version kept here put in use again, the one
 // before by default. --to the version in use only restores a copy edited here, and drops a
 // version of this machine's that waits for review. Over an edited copy no other version is
 // put: the edit is kept or dropped first.
@@ -252,7 +252,7 @@ func (c *command) rollback(name, to string, yes bool) error {
 	if target.Commit != nil {
 		v.source.Commit = *target.Commit
 	}
-	again := fmt.Sprintf("%s skills rollback %s --yes --to %s", c.self, name, short(v.digest, 7))
+	again := fmt.Sprintf("%s skill rollback %s --yes --to %s", c.self, name, short(v.digest, 7))
 	if inUse {
 		if !changed && e.Review == nil {
 			fmt.Fprintf(c.stdout, "%s is at version %s, and was not edited.\n", name, short(v.digest, 7))
@@ -291,7 +291,10 @@ func (c *command) rollback(name, to string, yes bool) error {
 	from := v.source
 	p := &proposal{name: name, v: v, was: decided(e), source: &from, commit: target.Commit, flags: recorded, review: !covers(recorded, v.findings)}
 	c.describe(v, from.from(), recorded)
-	c.scopeChange(name, v)
+	if err := c.scopeChange(p, e, yes && to != "", false); err != nil {
+		return err
+	}
+	again += p.memberFlag(false)
 	if p.review {
 		if err := c.hold(p); err != nil {
 			return err

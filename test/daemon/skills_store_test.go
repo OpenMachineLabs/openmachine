@@ -166,7 +166,7 @@ func TestSkillsVersions(t *testing.T) {
 			"  against version " + inUse[:7] + ", in use:\n" +
 			"    changed  notes.md\n" +
 			"Not installed. Show the person the lines above; after their yes:\n" +
-			"  /x/bin/om skills update pdf --yes --version " + id + "\n"
+			"  /x/bin/om skill update pdf --yes --version " + id + "\n"
 		if out != want {
 			t.Fatalf("update printed:\n%s\nwant:\n%s", out, want)
 		}
@@ -269,7 +269,7 @@ func TestSkillsVersions(t *testing.T) {
 
 	// remove asks, then takes the links, the working copy and every version.
 	removal := "pdf version " + ids[13][:7] + " from a folder on this machine: its links, its files and its versions go from this machine.\n"
-	if out := s.ok("", "remove", "pdf"); out != removal+"Not removed. Show the person the lines above; after their yes:\n  /x/bin/om skills remove pdf --yes\n" || !s.exists(".agents/skills/pdf") {
+	if out := s.ok("", "remove", "pdf"); out != removal+"Not removed. Show the person the lines above; after their yes:\n  /x/bin/om skill remove pdf --yes\n" || !s.exists(".agents/skills/pdf") {
 		t.Errorf("remove printed:\n%s", out)
 	}
 	s.terminal = true
@@ -284,7 +284,7 @@ func TestSkillsVersions(t *testing.T) {
 	if s.exists(".agents/skills/pdf") || s.exists(".claude/skills/pdf") || s.exists(".openmachine/skills/personal/pdf") || s.exists(".openmachine/skills/personal/.versions/pdf") || len(left) != 0 || len(s.lock().Skills) != 0 {
 		t.Errorf("remove left some of pdf:\n%s", s.read(".openmachine/skills.lock"))
 	}
-	if out := s.ok("", "list"); out != "No skills on this machine. Add one: /x/bin/om skills add SOURCE\n" {
+	if out := s.ok("", "list"); out != "No skills on this machine. Add one: /x/bin/om skill add SOURCE\n" {
 		t.Errorf("list printed:\n%s", out)
 	}
 	s.refused("No skill named pdf is on this machine.", "remove", "pdf", "--yes")
@@ -462,7 +462,7 @@ func TestSkillsEdited(t *testing.T) {
 	}
 	// No other version is put over it: not the source's, and not an earlier one.
 	s.write("src/notes/ref.md", "from the source\n")
-	edited := "notes was edited here. Keep the edit with /x/bin/om skills update notes, or drop it with /x/bin/om skills rollback notes --to " + first[:7] + "."
+	edited := "notes was edited here. Keep the edit with /x/bin/om skill update notes, or drop it with /x/bin/om skill rollback notes --to " + first[:7] + "."
 	s.refused(edited, "add", dir)
 	if s.read(".agents/skills/notes/ref.md") != "one\ntwo\n" {
 		t.Fatal("add overwrote an edited copy")
@@ -480,7 +480,7 @@ func TestSkillsEdited(t *testing.T) {
 		"    -# notes\n" +
 		"    +# notes, edited\n" +
 		"Not installed. Show the person the lines above; after their yes:\n" +
-		"  /x/bin/om skills update notes --yes --version " + second + "\n"
+		"  /x/bin/om skill update notes --yes --version " + second + "\n"
 	if out != want {
 		t.Errorf("update printed:\n%s\nwant:\n%s", out, want)
 	}
@@ -507,7 +507,7 @@ func TestSkillsEdited(t *testing.T) {
 		t.Fatal("a refused rollback changed the edited copy")
 	}
 	back := "notes from a folder on this machine\n  3 files, 85 bytes, version " + second + ". No findings. Checks catch obvious problems only.\n"
-	if out := s.ok("", "rollback", "notes", "--to", second[:7]); out != back+"Not rolled back. Show the person the lines above; after their yes:\n  /x/bin/om skills rollback notes --yes --to "+second[:7]+"\n" || s.read(".agents/skills/notes/ref.md") != "three\n" {
+	if out := s.ok("", "rollback", "notes", "--to", second[:7]); out != back+"Not rolled back. Show the person the lines above; after their yes:\n  /x/bin/om skill rollback notes --yes --to "+second[:7]+"\n" || s.read(".agents/skills/notes/ref.md") != "three\n" {
 		t.Errorf("rollback --to the version in use printed:\n%s", out)
 	}
 	if out := s.ok("", "rollback", "notes", "--yes", "--to", second[:7]); out != back+"restored notes: "+skBoth+"\n" {
@@ -619,7 +619,7 @@ func TestSkillsEditedWithItsVersionGone(t *testing.T) {
 	gone()
 	// An edit: neither rollback nor add puts another version over it.
 	s.write(".agents/skills/notes/ref.md", "edited\n")
-	edited := "notes was edited here. Keep the edit with /x/bin/om skills update notes, or drop it with /x/bin/om skills rollback notes --to " + first[:7] + "."
+	edited := "notes was edited here. Keep the edit with /x/bin/om skill update notes, or drop it with /x/bin/om skill rollback notes --to " + first[:7] + "."
 	s.refused(edited, "rollback", "notes", "--yes", "--to", second[:7])
 	s.write("src/notes/ref.md", "three\n")
 	s.refused(edited, "add", dir)

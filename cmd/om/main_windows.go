@@ -20,7 +20,7 @@ func init() {
 				return daemon.PtyHost(args[1:]), true
 			case "screen":
 				return daemon.Screen(args[1:], os.Stdout, os.Stderr), true
-			case "daemon", "proxy", "git-credential", "github", "memory", "skills":
+			case "daemon", "proxy", "git-credential", "github", "memory", "skill", "skills":
 				return 0, false
 			}
 		}
@@ -28,7 +28,7 @@ func init() {
 	}
 }
 
-// self is the om.exe on PATH, which the commands om memory and om skills print, memory sync
+// self is the om.exe on PATH, which the commands om memory and om skill print, memory sync
 // and om memory setup name, whichever om runs.
 func self() string {
 	om, err := daemon.RootOM()

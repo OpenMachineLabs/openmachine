@@ -20,7 +20,7 @@ var (
 )
 
 // guide is om memory guide: the text, or the page named, each command of om memory and
-// om skills under the name om was started by. It reads nothing.
+// om skill under the name om was started by. It reads nothing.
 func (c *command) guide(page string) error {
 	text := guideText
 	switch page {
@@ -29,6 +29,6 @@ func (c *command) guide(page string) error {
 	case "skill":
 		text = skillText
 	}
-	fmt.Fprint(c.stdout, strings.NewReplacer("om memory ", c.self+" memory ", "om skills ", c.self+" skills ").Replace(text))
+	fmt.Fprint(c.stdout, strings.NewReplacer("om memory ", c.self+" memory ", "om skill ", c.self+" skill ").Replace(text))
 	return nil
 }

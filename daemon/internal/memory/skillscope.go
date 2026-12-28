@@ -49,6 +49,16 @@ func (s *store) scopes() func(scope, project string) bool {
 	}
 }
 
+// Members returns the current projects a group approval would cover.
+func (r *Records) Members(scope string) []string {
+	name, ok := strings.CutPrefix(scope, "group:")
+	if !ok || r.c.unread {
+		return nil
+	}
+	in, _ := r.c.grouped()
+	return in[name]
+}
+
 // Includes reports whether a skill of the scope wide is already for all that scope is.
 func (r *Records) Includes(wide, scope string) bool {
 	p, one := strings.CutPrefix(scope, "project:")
@@ -132,7 +142,7 @@ func (c *command) listSkills(skills []Skill, project, text string) {
 			continue
 		}
 		if first {
-			fmt.Fprintf(c.stdout, "Skills for this project. When a task matches one, first read %s skills show NAME:\n", c.self)
+			fmt.Fprintf(c.stdout, "Skills for this project. When a task matches one, first read %s skill show NAME:\n", c.self)
 			first = false
 		}
 		fmt.Fprintf(c.stdout, "- %s: %s\n", s.Name, printable(oneLine(s.Description)))
@@ -164,83 +174,100 @@ func skillTerms(text string) []string {
 	return terms
 }
 
-type skillMatch struct {
-	name, scope     string
-	priority, terms int
+// Only the current project's approved matching terms go in the disposable
+// session file. Never copy the prompt, procedure body or Memory text.
+type skillCue struct {
+	Name             string
+	Workloads, Terms []string
 }
 
-func matchSkills(skills []Skill, prompt string) []skillMatch {
-	if len(skills) == 0 || len(prompt) > 64<<10 {
-		return nil
+func (c *command) skillCues(skills []Skill, project string) []skillCue {
+	covers := c.scopes()
+	var cues []skillCue
+	for _, s := range skills {
+		if s.Active && s.Scope != "" && covers(s.Scope, project) {
+			cues = append(cues, skillCue{s.Name, s.Workloads, skillTerms(s.Description)})
+		}
+	}
+	return cues
+}
+
+// Match a whole skill name before splitting identifiers into words.
+// "ios-release" must not make "release" win on description overlap.
+var skillNames = regexp.MustCompile(`[a-z0-9]+(-[a-z0-9]+)*`)
+
+func (c *command) suggest(skills []skillCue, prompt string) string {
+	if len(skills) == 0 || prompt == "" || len(prompt) > 64<<10 {
+		return ""
+	}
+	exact := map[string]bool{}
+	for _, name := range skillNames.FindAllString(strings.ToLower(prompt), -1) {
+		exact[name] = true
 	}
 	words := map[string]bool{}
 	for _, w := range skillTerms(prompt) {
 		words[w] = true
 	}
 	all := func(name string) bool {
+		if exact[name] {
+			return true
+		}
 		parts := skillWords.FindAllString(strings.ToLower(name), -1)
-		return len(parts) > 0 && !slices.ContainsFunc(parts, func(w string) bool { return !words[w] })
+		return len(parts) > 1 && !slices.ContainsFunc(parts, func(w string) bool { return !exact[w] })
 	}
-	var matches []skillMatch
+	var names []string
+	best, overlap := 0, 0
 	for _, s := range skills {
-		if !s.Active || s.Scope == "" {
+		priority := 1
+		switch {
+		case exact[s.Name] && strings.Contains(s.Name, "-"):
+			priority = 5
+		case strings.Contains(s.Name, "-") && all(s.Name):
+			priority = 4
+		case all(s.Name):
+			priority = 3
+		case slices.ContainsFunc(s.Workloads, all):
+			priority = 2
+		}
+		if priority < best {
 			continue
 		}
-		m := skillMatch{name: s.Name, scope: s.Scope}
-		switch {
-		case all(s.Name):
-			m.priority = 3
-		case slices.ContainsFunc(s.Workloads, all):
-			m.priority = 2
-		default:
-			m.priority = 1
-		}
-		// Prefer more specific matches within each tier. Two occurrences
-		// of one term, or two overlapping Han pairs, are not two clues.
+		// Two occurrences of a term or two overlapping Han pairs are one clue.
 		seen := map[string]bool{}
 		previous := -2
-		for i, w := range skillTerms(s.Description) {
+		for i, w := range s.Terms {
 			if len(w) < 4 || !words[w] || seen[w] || oneOf("when|with|this|that|from|your|into|what|where|which|have|will|only|then|should|using|project|skill|please|需要|使用|可以|时候|这个|一个|进行|如何", w) {
 				continue
 			}
 			if r, _ := utf8.DecodeRuneInString(w); unicode.Is(unicode.Han, r) {
-				if i == previous+1 {
+				if i == previous+1 && strings.HasSuffix(s.Terms[previous], string(r)) {
 					continue
 				}
 				previous = i
 			}
 			seen[w] = true
 		}
-		m.terms = len(seen)
-		if m.priority > 1 || m.terms >= 2 {
-			matches = append(matches, m)
+		if priority == 1 && len(seen) < 2 {
+			continue
 		}
-	}
-	return matches
-}
-
-// Resolve scope before preferring a name or checking ambiguity. An unrelated
-// project's skills must never mask a match in this one.
-func (c *command) suggest(matches []skillMatch, project string) string {
-	covers := c.scopes()
-	var names []string
-	var best skillMatch
-	for _, m := range matches {
-		order := cmp.Or(cmp.Compare(m.priority, best.priority), cmp.Compare(m.terms, best.terms))
-		if !covers(m.scope, project) || order < 0 {
+		order := cmp.Compare(priority, best)
+		if order == 0 && priority < 3 {
+			order = cmp.Compare(len(seen), overlap)
+		}
+		if order < 0 {
 			continue
 		}
 		if order > 0 {
-			best = m
+			best, overlap = priority, len(seen)
 			names = nil
 		}
-		names = append(names, word(m.name))
+		names = append(names, word(s.Name))
 	}
 	switch len(names) {
 	case 1:
-		return "Keep the requested reply format. If relevant, read " + c.self + " skills show " + names[0] + "\n"
+		return "Keep the requested reply format. If relevant, read " + c.self + " skill show " + names[0] + "\n"
 	case 2, 3:
-		return "Possible project skills: " + strings.Join(names, ", ") + ". Read the matching one with " + c.self + " skills show NAME.\n"
+		return "Possible project skills: " + strings.Join(names, ", ") + ". Read the matching one with " + c.self + " skill show NAME.\n"
 	}
 	return ""
 }

@@ -1561,7 +1561,7 @@ func TestLogNamesAMemoryExport(t *testing.T) {
 		t.Errorf("an export names %q", got)
 	}
 	for _, command := range []string{"/usr/bin/om memory export", "./om memory export", export + " ", " " + export, export + "\n",
-		"om  memory export", export + " x", "om memory export; id", "om memory sync", "om skills export pdf@sha256:" + strings.Repeat("0", 64)} {
+		"om  memory export", export + " x", "om memory export; id", "om memory sync", "om skill export pdf@sha256:" + strings.Repeat("0", 64)} {
 		if got := daemon.ExportedMemory("exec", command, m.home); got != "" {
 			t.Errorf("%q names %q", command, got)
 		}

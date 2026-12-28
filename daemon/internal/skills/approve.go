@@ -10,11 +10,14 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
 )
 
 // A proposal is a version a command would put in use for a skill, decided from the lock as
 // it was read with no lock held.
 type proposal struct {
+	members []string // verified again after an interactive confirmation
 	name    string
 	v       *version  // the version, with the findings found now
 	base    *version  // the version in use, which it is shown against; nil for a first
@@ -85,6 +88,9 @@ func (c *command) still(l *lock, p *proposal) (*entry, error) {
 // install puts p's version in use: kept under its ID, entered in the lock as approved on
 // this machine, then put in place as the working copy and linked.
 func (c *command) install(p *proposal) (map[string][]linked, error) {
+	if len(p.members) > 0 && !slices.Equal(p.members, memory.Read(c.home, c.dir, memory.Grown{}).Members(p.v.metadata[scopeKey])) {
+		return nil, staleGroup(p.name)
+	}
 	return c.commit(func(l *lock) error {
 		e, err := c.still(l, p)
 		if err != nil {
@@ -270,6 +276,9 @@ func (c *command) decide(l *lock, proposals []*proposal, yes bool, versions []st
 	failed := false
 	for _, p := range proposals {
 		c.describe(p.v, p.heading, p.before)
+		if err := c.scopeChange(p, l.Skills[key(p.name)], bound, named || len(proposals) > 1); err != nil {
+			return err
+		}
 		c.changes(p)
 		switch {
 		case p.review:
@@ -305,6 +314,7 @@ func (c *command) decide(l *lock, proposals []*proposal, yes bool, versions []st
 			} else {
 				fmt.Fprintf(c.stdout, " --version %s", short(p.v.digest, 16))
 			}
+			fmt.Fprint(c.stdout, p.memberFlag(named || len(proposals) > 1))
 		}
 		fmt.Fprintln(c.stdout)
 		if yes {
@@ -321,7 +331,6 @@ func (c *command) decide(l *lock, proposals []*proposal, yes bool, versions []st
 // changes prints what p's version changes against the one in use: the files added, removed
 // and changed, and how SKILL.md differs.
 func (c *command) changes(p *proposal) {
-	c.scopeChange(p.name, p.v)
 	if p.base == nil {
 		return
 	}

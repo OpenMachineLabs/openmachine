@@ -218,7 +218,7 @@ func TestSkillsLinkNotWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out, errs := s.run("", "add", dir, "--yes", "--version", version)
-	if code != 1 || !strings.HasSuffix(out, "installed pdf: ~/.claude/skills\n") || errs != "om: cannot link ~/.agents/skills/pdf: permission denied. /x/bin/om skills sync makes it once it can.\n" {
+	if code != 1 || !strings.HasSuffix(out, "installed pdf: ~/.claude/skills\n") || errs != "om: cannot link ~/.agents/skills/pdf: permission denied. /x/bin/om skill sync makes it once it can.\n" {
 		t.Fatalf("add: exit %d\n%s%s", code, out, errs)
 	}
 	e := s.lock().Skills["personal/pdf"]
@@ -250,11 +250,19 @@ func TestSkillsScopeSandboxLink(t *testing.T) {
 	if err := os.Chmod(g.path(dir), 0o555); err != nil {
 		t.Fatal(err)
 	}
-	narrow := []string{"scope", "release", "project:app", "--yes"}
+	// A preview does not probe the store for write permission.
+	root := g.path(".openmachine/skills")
+	if err := os.Chmod(root, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	narrow := g.moveScope("release", "project:app")
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	// Even a retry with the same scope must report the link it could not remove.
 	for _, args := range [][]string{narrow, narrow, {"sync"}} {
 		code, out, errs := g.run("", args...)
-		if code != 1 || !strings.Contains(errs, "~/"+dir+"/release") || !strings.Contains(errs, "skills sync") {
+		if code != 1 || !strings.Contains(errs, "~/"+dir+"/release") || !strings.Contains(errs, "skill sync") {
 			t.Errorf("%v: exit %d\n%s%s", args, code, out, errs)
 		}
 		if !g.exists(dir+"/release/SKILL.md") || g.exists(".agents/skills/release") || g.exists(".claude/skills/release") {
@@ -271,7 +279,7 @@ func TestSkillsScopeSandboxLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	g.ok("", "sync")
-	if g.linked("release") || !strings.Contains(g.discover("app", "release"), "skills show release") {
+	if g.linked("release") || !strings.Contains(g.discover("app", "release"), "skill show release") {
 		t.Fatal("sync did not finish narrowing the skill to app")
 	}
 }

@@ -22,7 +22,7 @@ import (
 	"github.com/OpenMachineLabs/openmachine/daemon"
 )
 
-// A sk is one test's home, a short path under /tmp, which om skills is run on as /x/bin/om
+// A sk is one test's home, a short path under /tmp, which om skill is run on as /x/bin/om
 // in the folder dir, by default none, on the computer skHost.
 type sk struct {
 	t         *testing.T
@@ -30,7 +30,7 @@ type sk struct {
 	*skHost
 }
 
-// An skHost is the computer a test's om skills and daemons run on, which the machines of
+// An skHost is the computer a test's om skill and daemons run on, which the machines of
 // its account share: off a terminal unless terminal is set, at the time now, with the Git on
 // PATH and no xcode-select, and env set over this process's environment for Git.
 type skHost struct {
@@ -74,7 +74,7 @@ func skHome(t *testing.T) *sk {
 	return s
 }
 
-// host is the computer as om skills and a daemon's sync take it: this one for a machine of
+// host is the computer as om skill and a daemon's sync take it: this one for a machine of
 // an account that skHome did not start.
 func (s *sk) host() daemon.SkillsSystem {
 	if s.skHost == nil {
@@ -130,30 +130,30 @@ func (s *sk) link(name string) string {
 	return filepath.Join(dir, to)
 }
 
-// run runs om skills with stdin, and returns its exit status and what it printed.
+// run runs om skill with stdin, and returns its exit status and what it printed.
 func (s *sk) run(stdin string, args ...string) (code int, out, errs string) {
 	var stdout, stderr bytes.Buffer
 	code = daemon.Skills("/x/bin/om", s.home, s.dir, args, s.host(), strings.NewReader(stdin), &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
-// ok runs om skills, which must exit 0 and print nothing on stderr, and returns its output.
+// ok runs om skill, which must exit 0 and print nothing on stderr, and returns its output.
 func (s *sk) ok(stdin string, args ...string) string {
 	s.t.Helper()
 	code, out, errs := s.run(stdin, args...)
 	if code != 0 || errs != "" {
-		s.t.Fatalf("om skills %s: exit %d\n%s%s", strings.Join(args, " "), code, out, errs)
+		s.t.Fatalf("om skill %s: exit %d\n%s%s", strings.Join(args, " "), code, out, errs)
 	}
 	return out
 }
 
-// refused runs om skills, which must exit 1 with the one line want on stderr, and returns
+// refused runs om skill, which must exit 1 with the one line want on stderr, and returns
 // what it printed on stdout.
 func (s *sk) refused(want string, args ...string) string {
 	s.t.Helper()
 	code, out, errs := s.run("", args...)
 	if code != 1 || errs != "om: "+want+"\n" {
-		s.t.Fatalf("om skills %s: exit %d, stderr %q, want exit 1 and %q\n%s", strings.Join(args, " "), code, errs, "om: "+want, out)
+		s.t.Fatalf("om skill %s: exit %d, stderr %q, want exit 1 and %q\n%s", strings.Join(args, " "), code, errs, "om: "+want, out)
 	}
 	return out
 }
@@ -390,7 +390,7 @@ func TestSkillsAddShowsThenInstalls(t *testing.T) {
 	want := "frontend-design from a folder on this machine\n" +
 		"  2 files, 99 bytes, version " + version + ". No findings. Checks catch obvious problems only.\n" +
 		"Not installed. Show the person the lines above; after their yes:\n" +
-		"  /x/bin/om skills add " + skWord(dir) + " --yes --version " + version + "\n"
+		"  /x/bin/om skill add " + skWord(dir) + " --yes --version " + version + "\n"
 	if out != want {
 		t.Fatalf("add printed:\n%s\nwant:\n%s", out, want)
 	}

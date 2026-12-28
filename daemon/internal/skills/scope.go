@@ -3,6 +3,7 @@ package skills
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
 )
@@ -55,28 +56,54 @@ func scoped(v *version, scope string) (*version, error) {
 	return changed, nil
 }
 
-// scopeChange prints how the scope of v differs from that of the version of name in use, so
-// that a yes to v is one to its scope too.
-func (c *command) scopeChange(name string, v *version) {
-	l, err := c.current()
-	if err != nil {
-		return
-	}
-	e := l.Skills[key(name)]
+// For every command that changes a skill's audience, bind a group
+// confirmation to the members the person was shown. Bulk updates name
+// each skill just as they do for --version.
+func (c *command) scopeChange(p *proposal, e *entry, bound, named bool) error {
 	if e == nil || e.Digest == nil || e.Source.Type != "promoted" {
-		return
+		return nil
 	}
-	if was, now := c.scope(name, e), v.metadata[scopeKey]; was != now {
-		fmt.Fprintf(c.stdout, "  its scope changes: from %s to %s\n", memory.Audience(was), memory.Audience(now))
+	was, now := c.scope(p.name, e), p.v.metadata[scopeKey]
+	if was == now {
+		return nil
 	}
+	fmt.Fprintf(c.stdout, "  its scope changes: from %s to %s\n", memory.Audience(was), memory.Audience(now))
+	if !strings.HasPrefix(now, "group:") {
+		return nil
+	}
+	p.members = memory.Read(c.home, c.dir, memory.Grown{}).Members(now)
+	if len(p.members) == 0 {
+		return &refusal{name: p.name, text: "cannot verify the group members. Check om memory groups"}
+	}
+	fmt.Fprintln(c.stdout, "  group members: "+shown(strings.Join(p.members, ", "))+". Future members will also get this skill.")
+	if bound && !p.review && !slices.Contains(c.members, p.memberList(named)) {
+		return staleGroup(p.name)
+	}
+	return nil
 }
 
-// rescope is om skills scope: the skill from memory name made one for the scope to, after a
-// yes, as a new version of this machine's own.
-func (c *command) rescope(name, to string, yes bool) error {
-	if err := c.writable(); err != nil {
-		return err
+func staleGroup(name string) error {
+	return &refusal{name: name, text: "run the command without --yes and confirm the current group members"}
+}
+
+func (p *proposal) memberList(named bool) string {
+	list := strings.Join(p.members, ",")
+	if named {
+		return p.name + "@" + list
 	}
+	return list
+}
+
+func (p *proposal) memberFlag(named bool) string {
+	if len(p.members) == 0 {
+		return ""
+	}
+	return " --members " + word(p.memberList(named))
+}
+
+// rescope is om skill scope: the skill from memory name made one for the scope to, after a
+// yes, as a new version of this machine's own.
+func (c *command) rescope(name, to string, yes bool, version string) error {
 	l, err := c.current()
 	if err != nil {
 		return err
@@ -91,12 +118,26 @@ func (c *command) rescope(name, to string, yes bool) error {
 	} else if c.altered(name, *e.Digest) {
 		return editedHere(name, c.self, short(*e.Digest, 7))
 	}
+	// A retry can repair links after the new version was saved. Bind
+	// --yes to the proposed version, including its target scope.
+	confirm := func(digest string) error {
+		if yes && (!versionForm.MatchString(version) || !strings.HasPrefix(id(digest), version)) {
+			return &refusal{name: name, text: "preview the current version of " + name + " without --yes and confirm it again"}
+		}
+		return nil
+	}
 	scope, err := memory.Read(c.home, c.dir, memory.Grown{}).Scope(to)
 	if err != nil {
 		return err
 	} else if scope == c.scope(name, e) {
 		// The previous attempt may have saved the scope but failed to update a link.
 		if yes {
+			if err := confirm(*e.Digest); err != nil {
+				return err
+			}
+			if err := c.writable(); err != nil {
+				return err
+			}
 			report, err := c.commit(nil)
 			if err != nil {
 				return err
@@ -108,12 +149,18 @@ func (c *command) rescope(name, to string, yes bool) error {
 		fmt.Fprintf(c.stdout, "%s is for %s already.\n", name, memory.Audience(scope))
 		return nil
 	}
+	if e.Review != nil {
+		return &refusal{name: name, text: "finish the pending review of " + name + " before changing its scope"}
+	}
 	base := c.version(name, *e.Digest)
 	if base == nil {
 		return &refusal{name: name, text: "The files of " + name + " are gone from this machine."}
 	}
 	v, err := scoped(base, scope)
 	if err != nil {
+		return err
+	}
+	if err := confirm(v.digest); err != nil {
 		return err
 	}
 	v.source = e.Source
@@ -126,11 +173,27 @@ func (c *command) rescope(name, to string, yes bool) error {
 	} else if !v.fits(base) {
 		return recordTooLarge
 	}
-	c.scopeChange(name, v)
-	if !c.agreed(yes, "Make "+name+" a skill for "+memory.Audience(scope)+"?", "Not changed", c.self+" skills scope "+name+" "+word(to)+" --yes") {
+	p := &proposal{name: name, v: v, was: decided(e), flags: flags}
+	if err := c.scopeChange(p, e, yes, false); err != nil {
+		return err
+	}
+	if e.Off || e.stopped() {
+		fmt.Fprintln(c.stdout, "  This will not enable the skill.")
+	} else if scope == "" {
+		for _, conflict := range c.conflicts(name, e) {
+			fmt.Fprintln(c.stdout, "  "+conflict+". That entry will stay unchanged.")
+		}
+	}
+	if scope != "" {
+		to = scope
+	}
+	again := c.self + " skill scope " + name + " " + word(to) + " --yes --version " + short(v.digest, 16) + p.memberFlag(false)
+	if !c.agreed(yes, "Make "+name+" a skill for "+memory.Audience(scope)+"?", "Not changed", again) {
 		return nil
 	}
-	p := &proposal{name: name, v: v, was: decided(e), flags: flags}
+	if err := c.writable(); err != nil {
+		return err
+	}
 	if e.Approved != nil {
 		p.at = e.Approved.At
 	}
