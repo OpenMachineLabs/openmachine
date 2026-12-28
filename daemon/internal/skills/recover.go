@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/fsys"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
 )
 
 // A candidate is a skill recover found in the store that the lock does not hold: what would
@@ -20,7 +21,13 @@ type candidate struct {
 	links []string
 }
 
-// recover is om skills recover: it enters again, one yes each, the skills whose folders and
+// scoped reports whether the skill's scope leaves it without links, so that none says nothing
+// of whether it was in use: it is entered in use.
+func (each candidate) scoped() bool {
+	return each.v.source.Type == "promoted" && each.v.metadata[scopeKey] != ""
+}
+
+// recover is om skill recover: it enters again, one yes each, the skills whose folders and
 // links a damaged or lost skills.lock left. It deletes no file and changes no link; a damaged
 // lock is kept aside, and the new one takes its place once, after the last answer, so recover
 // ends with a lock that can be read, or, where it cannot write, with skills.lock as it was.
@@ -55,10 +62,22 @@ func (c *command) recover() error {
 			continue
 		}
 		each := candidate{v: v, links: links[name]}
+		if each.scoped() && len(each.links) > 0 {
+			// Linked copies are normally shared. A stale link can look the same.
+			v.source = source{Type: "dir", Path: c.work(name)}
+		}
 		found = append(found, each)
 		c.describe(v, v.source.from(), nil)
+		if v.source.Type != "promoted" && v.metadata[scopeKey] != "" {
+			fmt.Fprintln(c.stdout, "  linked copy for every agent on this computer, ignoring its saved scope")
+		} else if v.source.Type == "promoted" {
+			// The folder may have lost the scope the skill had: the yes is to this one.
+			fmt.Fprintf(c.stdout, "  for %s\n", memory.Audience(v.metadata[scopeKey]))
+		}
 		if len(each.links) > 0 {
 			fmt.Fprintf(c.stdout, "  linked: %s\n", shown(strings.Join(each.links, ", ")))
+		} else if each.scoped() {
+			fmt.Fprintln(c.stdout, "  previous enabled state unknown. It is entered in use unless held for review.")
 		} else {
 			fmt.Fprintln(c.stdout, "  no link names it: it is entered off")
 		}
@@ -71,7 +90,7 @@ func (c *command) recover() error {
 		}
 	}
 	if len(found) > 0 && !c.sys.Terminal {
-		fmt.Fprintf(c.stdout, "None entered. A person answers for each: run %s skills recover in a terminal.\n", c.self)
+		fmt.Fprintf(c.stdout, "None entered. A person answers for each: run %s skill recover in a terminal.\n", c.self)
 	}
 
 	release, err := exclusive(c.lockFile() + ".lck")
@@ -195,12 +214,12 @@ func (c *command) candidate(name string) (*version, *refusal) {
 }
 
 // enter makes the lock's entry of a skill recover found, approved on this machine now: off
-// when no link names it, with its other kept versions recorded with no approval, so that a
+// when no link names it though its scope has them, with its other kept versions recorded with no approval, so that a
 // rollback to one with findings is held. One with findings is entered held for review, with
 // its links recorded: agents already read it.
 func (c *command) enter(each candidate) (*entry, error) {
 	v, now := each.v, stamp(c.sys.Now())
-	e := &entry{Source: v.source, Versions: []kept{}, Links: append([]string{}, each.links...), Off: len(each.links) == 0}
+	e := &entry{Source: v.source, Versions: []kept{}, Links: append([]string{}, each.links...), Off: len(each.links) == 0 && !each.scoped()}
 	others := c.versions(v.name)
 	if len(v.findings) > 0 {
 		if err := c.stage(v.name, v.digest, v.files); err != nil {

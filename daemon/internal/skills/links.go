@@ -19,7 +19,8 @@ type linked struct {
 	folder string // the agents' folder
 	path   string // the skill's name there
 	state  string // linked; conflict, another program has the name; none, the folder is not made; off; gone; failed
-	err    error  // why a link could not be made
+	err    error  // why a link could not be made, or taken off
+	scope  string // of a scoped skill, which has no link
 }
 
 // The states of a skill in an agents' folder.
@@ -31,6 +32,7 @@ const (
 	isWaiting  = "waiting for review"
 	isGone     = "gone"   // its files are gone
 	isFailed   = "failed" // the link could not be written
+	isScoped   = "scoped" // for some projects only: their prompts can find it, and no agents' folder does
 )
 
 // target is where the link at path points, as an absolute path, or "" when path is no link.
@@ -145,13 +147,13 @@ func (e *entry) stopped() bool {
 	return e.Cloud != nil && e.Cloud.Device != "" && (e.Cloud.Status == "disabled" || e.Cloud.Status == "paused")
 }
 
-// linkedDir holds one link per active installed skill, to its working copy: what a Read only
+// linkedDir holds one link per active installed skill for every project, to its working copy: what a Read only
 // or Workspace session's own agents' folders are linked to.
 func (s *store) linkedDir() string { return filepath.Join(s.root, ".linked") }
 
 // reconcile makes the store and the agents' folders what l says: a missing working copy is
-// made again from its kept version, each active installed skill is linked, the links of the
-// others come off, and what is no longer kept is pruned. Running it again changes nothing.
+// made again from its kept version, each active installed skill for every project is linked,
+// the links of the others come off, and what is no longer kept is pruned. Running it again changes nothing.
 // It returns how each skill stands in each folder.
 func (c *command) reconcile(l *lock) map[string][]linked {
 	report := map[string][]linked{}
@@ -185,7 +187,10 @@ func (c *command) reconcile(l *lock) map[string][]linked {
 			}
 		}
 		wanted := e.Digest != nil && !e.Off && !e.stopped() && isDir(work)
-		active[name] = wanted
+		scope := c.scope(name, e)
+		if wanted && scope == "" {
+			active[name] = true
+		}
 		links := []string{}
 		for i, folder := range c.agents() {
 			path := filepath.Join(folder, name)
@@ -211,6 +216,13 @@ func (c *command) reconcile(l *lock) map[string][]linked {
 				if !e.Off && !e.stopped() {
 					at.state = isGone
 				}
+			case scope != "":
+				at.state, at.scope = isScoped, scope
+				if c.ours(path, recorded) {
+					if err := os.Remove(path); err != nil {
+						at.state, at.err = isFailed, err
+					}
+				}
 			case i == 1 && claude != nil:
 				at.state = isNone
 			default:
@@ -228,7 +240,7 @@ func (c *command) reconcile(l *lock) map[string][]linked {
 			os.Remove(stray.path)
 		}
 	}
-	c.relink(active)
+	c.relink(active, report)
 	now := c.sys.Now()
 	if l.Recovered != nil {
 		// A lock recover made prunes nothing for 7 days: it no longer knows what the account keeps.
@@ -242,25 +254,41 @@ func (c *command) reconcile(l *lock) map[string][]linked {
 	return report
 }
 
-// relink makes .linked hold one link per active installed skill, to its working copy, and
-// nothing else. It is om's own folder: whatever else is there goes.
-func (c *command) relink(active map[string]bool) {
+// relink makes .linked hold one link per skill reconcile links, to its working copy, and
+// nothing else. Only failures in this private folder belong in the agents' link report.
+func (c *command) relink(active map[string]bool, report map[string][]linked) {
 	dir := c.linkedDir()
-	entries, _ := os.ReadDir(dir)
+	failed := func(name string, err error) {
+		report[name] = append(report[name], linked{folder: dir, path: filepath.Join(dir, name), state: isFailed, err: err})
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		for name := range report {
+			failed(name, err)
+		}
+		return
+	}
 	for _, e := range entries {
-		if path := filepath.Join(dir, e.Name()); !active[e.Name()] || target(path) != c.work(e.Name()) {
-			os.RemoveAll(path)
+		name := e.Name()
+		path := filepath.Join(dir, name)
+		if active[name] && target(path) == c.work(name) {
+			delete(active, name)
+		} else if err := os.RemoveAll(path); err != nil {
+			failed(name, err)
+			delete(active, name)
 		}
 	}
-	for name, wanted := range active {
-		if path := filepath.Join(dir, name); wanted && target(path) == "" && os.MkdirAll(dir, 0o755) == nil {
-			newLink(c.work(name), path)
+	for name := range active {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			failed(name, err)
+		} else if err := newLink(c.work(name), filepath.Join(dir, name)); err != nil {
+			failed(name, err)
 		}
 	}
 }
 
 // current reads the lock for a command, and refuses one this om cannot read, one of a later
-// format, and a lost one: missing while a link of om's names a folder the store still has.
+// format, and a lost one.
 func (c *command) current() (*lock, error) {
 	l, state := readLock(c.lockFile())
 	switch {
@@ -273,12 +301,16 @@ func (c *command) current() (*lock, error) {
 }
 
 // lost reports whether the lock's file is missing while a link of om's names a folder the
-// store still has.
+// store still has, or the store has the folder of a skill whose scope leaves it without one.
 func (s *store) lost(l *lock) bool {
 	if _, err := os.Lstat(s.lockFile()); !errors.Is(err, fs.ErrNotExist) {
 		return false
 	}
-	return slices.ContainsFunc(s.strays(l), func(st stray) bool { return st.there })
+	return slices.ContainsFunc(s.strays(l), func(st stray) bool { return st.there }) || slices.ContainsFunc(s.folders(), func(name string) bool {
+		data, err := readLimited(filepath.Join(s.work(name), skillFile), maxFile)
+		f, wrong := frontMatter(data)
+		return err == nil && wrong == "" && f.metadata[scopeKey] != ""
+	})
 }
 
 // commit is how every command writes: it takes the writers' lock, reads skills.lock again,

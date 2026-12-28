@@ -27,11 +27,12 @@ var errMoved = errors.New("the drafts changed")
 // A waiting is a draft's draft.json: the skill it updates, whether the person asked for it
 // and from which records, why it changes that skill, and when its 14 days began.
 type waiting struct {
-	Update *string  `json:"update"`
-	Asked  bool     `json:"asked"`
-	From   []string `json:"from"`
-	Reason string   `json:"reason"`
-	At     string   `json:"at"`
+	Members []string `json:"members,omitempty"` // the group shown for approval
+	Update  *string  `json:"update"`
+	Asked   bool     `json:"asked"`
+	From    []string `json:"from"`
+	Reason  string   `json:"reason"`
+	At      string   `json:"at"`
 }
 
 // A draft is a skill written from memory that waits in drafts/<name>: its SKILL.md with the
@@ -41,6 +42,8 @@ type draft struct {
 	text []byte
 	waiting
 	workloads []string // the workloads its SKILL.md names
+	scope     string   // the scope it names, "" for every project
+	given     string   // the --scope of a draft being made, "" for none
 	broken    string   // why it cannot be read, or ""
 }
 
@@ -59,7 +62,7 @@ func readDraft(dir, name string) *draft {
 	if d.text, err = readLimited(filepath.Join(dir, skillFile), maxFile); err != nil {
 		d.broken = "its SKILL.md cannot be read"
 	} else if f, wrong := frontMatter(d.text); wrong == "" {
-		d.workloads = listed(f.metadata[workloadKey])
+		d.workloads, d.scope = listed(f.metadata[workloadKey]), f.metadata[scopeKey]
 	}
 	return d
 }
@@ -169,6 +172,7 @@ func (s *store) pending() (*draft, error) {
 type rejection struct {
 	Workload string `json:"workload,omitempty"`
 	Skill    string `json:"skill,omitempty"`
+	Scope    string `json:"scope,omitempty"` // of the workload: "" everywhere
 	Name     string `json:"name"`
 	Reason   string `json:"reason"`
 	Author   string `json:"author"`

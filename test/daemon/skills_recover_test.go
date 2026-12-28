@@ -34,7 +34,7 @@ func (p *skPrompt) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
-// asking starts om skills on a terminal and returns once it waits at its question: answer
+// asking starts om skill on a terminal and returns once it waits at its question: answer
 // then gives the person's answer, and returns the command's exit status and what it printed.
 func (s *sk) asking(args ...string) (answer func(string) (int, string, string)) {
 	s.t.Helper()
@@ -44,9 +44,9 @@ func (s *sk) asking(args ...string) (answer func(string) (int, string, string)) 
 	select {
 	case <-out.asked:
 	case code := <-done:
-		s.t.Fatalf("om skills %s asked nothing: exit %d\n%s%s", strings.Join(args, " "), code, out.text.String(), errs)
+		s.t.Fatalf("om skill %s asked nothing: exit %d\n%s%s", strings.Join(args, " "), code, out.text.String(), errs)
 	case <-time.After(30 * time.Second):
-		s.t.Fatalf("om skills %s asked nothing in 30 seconds", strings.Join(args, " "))
+		s.t.Fatalf("om skill %s asked nothing in 30 seconds", strings.Join(args, " "))
 	}
 	return func(line string) (int, string, string) {
 		io.WriteString(person, line)
@@ -136,7 +136,7 @@ func TestSkillsLockUnreadable(t *testing.T) {
 	s.install(source)
 	s.write("src/pdf/more.md", "more\n")
 	links := s.links()
-	want := "skills.lock cannot be read. Nothing was changed. Run /x/bin/om skills recover."
+	want := "skills.lock cannot be read. Nothing was changed. Run /x/bin/om skill recover."
 	for _, damaged := range []string{"{\"format\": 1, \"skills\": {", "", "{\"format\": 1}", "{\"format\": 1, \"skills\": {\"personal/pdf\": {\"digest\": \"sha256:abc\"}}}", "lost"} {
 		if s.write(".openmachine/skills.lock", damaged); damaged == "lost" {
 			if err := os.Remove(s.path(".openmachine/skills.lock")); err != nil {
@@ -160,7 +160,7 @@ func TestSkillsLockUnreadable(t *testing.T) {
 	}
 	// A lock that is missing with nothing left of it is only a machine with no skills.
 	s2 := skHome(t)
-	if out := s2.ok("", "list"); out != "No skills on this machine. Add one: /x/bin/om skills add SOURCE\n" {
+	if out := s2.ok("", "list"); out != "No skills on this machine. Add one: /x/bin/om skill add SOURCE\n" {
 		t.Errorf("list printed:\n%s", out)
 	}
 	if out := s2.ok("", "recover"); out != "Nothing to recover: skills.lock holds every skill here.\n" {
@@ -237,7 +237,7 @@ func TestSkillsRecover(t *testing.T) {
 		"pdf from a folder on this machine\n  2 files, 63 bytes, version " + pdf + ". No findings. Checks catch obvious problems only.\n  linked: ~/.agents/skills/pdf, ~/.claude/skills/pdf\n",
 		"Findings (checks catch obvious problems only):\n    pipe-to-shell   ref.md:1\n  linked: ~/.agents/skills/tools, ~/.claude/skills/tools\n",
 		"xlsx from a folder on this machine\n",
-		"\nNone entered. A person answers for each: run /x/bin/om skills recover in a terminal.\n" +
+		"\nNone entered. A person answers for each: run /x/bin/om skill recover in a terminal.\n" +
 			"The skills.lock that could not be read is kept as ~/.openmachine/skills.lock.damaged-20261202T081500Z.\n",
 	} {
 		if !strings.Contains(out, want) {
@@ -253,7 +253,7 @@ func TestSkillsRecover(t *testing.T) {
 	if l := s.lock(); len(l.Skills) != 0 || l.Recovered == nil || *l.Recovered != "2026-12-02T08:15:00Z" || !maps.Equal(s.links(), links) {
 		t.Fatalf("after recover off a terminal the lock holds:\n%s", s.read(".openmachine/skills.lock"))
 	}
-	listed := "docx  not entered: run /x/bin/om skills recover\npdf  not entered: run /x/bin/om skills recover\ntools  not entered: run /x/bin/om skills recover\nxlsx  not entered: run /x/bin/om skills recover\n"
+	listed := "docx  not entered: run /x/bin/om skill recover\npdf  not entered: run /x/bin/om skill recover\ntools  not entered: run /x/bin/om skill recover\nxlsx  not entered: run /x/bin/om skill recover\n"
 	if out := s.ok("", "list"); out != listed {
 		t.Errorf("list printed:\n%s", out)
 	}
@@ -304,7 +304,7 @@ func TestSkillsRecover(t *testing.T) {
 	listed = "docx  off  version " + docx[:7] + "  from a folder on this machine  approved on this machine 2026-12-02\n" +
 		"pdf  active  version " + pdf[:7] + "  from a folder on this machine  approved on this machine 2026-12-02\n" +
 		"tools  waiting for review: this machine does not sync skills with your account yet  from a folder on this machine\n" +
-		"xlsx  not entered: run /x/bin/om skills recover\n"
+		"xlsx  not entered: run /x/bin/om skill recover\n"
 	if out := s.ok("", "list"); out != listed {
 		t.Errorf("list printed:\n%s\nwant:\n%s", out, listed)
 	}
@@ -315,7 +315,7 @@ func TestSkillsRecover(t *testing.T) {
 	if _, err := os.Stat(waiting[0]); err != nil {
 		t.Error("a new lock pruned what it does not hold")
 	}
-	if out := s.ok("", "recover"); !strings.HasPrefix(out, "xlsx from a folder on this machine\n") || !strings.HasSuffix(out, "None entered. A person answers for each: run /x/bin/om skills recover in a terminal.\n") {
+	if out := s.ok("", "recover"); !strings.HasPrefix(out, "xlsx from a folder on this machine\n") || !strings.HasSuffix(out, "None entered. A person answers for each: run /x/bin/om skill recover in a terminal.\n") {
 		t.Errorf("recover again printed:\n%s", out)
 	}
 
@@ -329,13 +329,13 @@ func TestSkillsRecover(t *testing.T) {
 	}
 
 	// A folder left not entered refuses add of its name, and remove deletes it.
-	entered := "A skill named xlsx is here but not in skills.lock. Run /x/bin/om skills recover, or /x/bin/om skills remove xlsx."
+	entered := "A skill named xlsx is here but not in skills.lock. Run /x/bin/om skill recover, or /x/bin/om skill remove xlsx."
 	s.refused(entered, "add", s.path("src/xlsx"))
 	s.refused(entered, "update", "xlsx")
 	s.refused(entered, "show", "xlsx")
 	s.refused(entered, "disable", "xlsx")
 	removal := "xlsx is a folder skills.lock does not hold: the folder and om's links to it go from this machine.\n"
-	if out := s.ok("", "remove", "xlsx"); out != removal+"Not removed. Show the person the lines above; after their yes:\n  /x/bin/om skills remove xlsx --yes\n" || !s.exists(store+"xlsx") {
+	if out := s.ok("", "remove", "xlsx"); out != removal+"Not removed. Show the person the lines above; after their yes:\n  /x/bin/om skill remove xlsx --yes\n" || !s.exists(store+"xlsx") {
 		t.Errorf("remove printed:\n%s", out)
 	}
 	if out := s.ok("", "remove", "xlsx", "--yes"); out != removal+"removed xlsx from this machine\n" {
@@ -417,7 +417,7 @@ func TestSkillsRecoverWithTheStoreGone(t *testing.T) {
 	if l := s.lock(); len(l.Skills) != 0 || l.Recovered == nil || !maps.Equal(s.links(), links) || s.exists(".openmachine/skills/personal") {
 		t.Errorf("after recover the lock holds:\n%s", s.read(".openmachine/skills.lock"))
 	}
-	if out := s.ok("", "list"); out != "No skills on this machine. Add one: /x/bin/om skills add SOURCE\n" {
+	if out := s.ok("", "list"); out != "No skills on this machine. Add one: /x/bin/om skill add SOURCE\n" {
 		t.Errorf("list printed:\n%s", out)
 	}
 	// Damaged again within the second, it is kept beside the first.

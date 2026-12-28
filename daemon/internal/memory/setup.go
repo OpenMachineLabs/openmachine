@@ -22,12 +22,17 @@ const (
 	claudePrefix = claudeSearch + " " + claudeReport + " "
 )
 
-var setupLine = [2]string{"At the start of every task and after compaction, reuse the current folder's full memory brief. If missing, truncated or stale, run ", " memory brief. Use that executable for all memory commands. For another project use memory brief --for project:KEY, path:PATH or task:ID. Follow the decisions and any --more and matching --workload commands. After compaction recheck any other project and workload still needed. Before a project decision, unless self-contained or already answered, run memory query knowledge project=KEY --text TERM and memory query records project=KEY --text TERM separately for the same component or error. Try another term if needed. Check relevant results with memory get ID. Save to the requested target. Omit --binding for project:KEY. Use it only with the here or path target that supplied it. Before ending a turn save in om memory lasting preferences, requested memories and what you found or did. For fixes include the symptom, conditions and solution."}
+// memoryLine is setup's line from before it said how to find a project procedure.
+var memoryLine = [2]string{"At the start of every task and after compaction, reuse the current folder's full memory brief. If missing, truncated or stale, run ", " memory brief. Use that executable for all memory commands. For another project use memory brief --for project:KEY, path:PATH or task:ID. Follow the decisions and any --more and matching --workload commands. After compaction recheck any other project and workload still needed. Before a project decision, unless self-contained or already answered, run memory query knowledge project=KEY --text TERM and memory query records project=KEY --text TERM separately for the same component or error. Try another term if needed. Check relevant results with memory get ID. Save to the requested target. Omit --binding for project:KEY. Use it only with the here or path target that supplied it. Before ending a turn save in om memory lasting preferences, requested memories and what you found or did. For fixes include the symptom, conditions and solution."}
+
+var setupLine = [2]string{memoryLine[0], memoryLine[1] + " For project procedures, if no skill is suggested, search memory brief --skill --text TERM with a likely keyword. Try a synonym or another language if needed. Read the matching procedure with the same executable's skill show NAME SKILL.md."}
 
 // Setup recognizes both current lines and older lines on upgrade and removal.
 var lineTexts = [][2]string{
 	setupLine,
 	{claudePrefix + setupLine[0], setupLine[1]},
+	memoryLine,
+	{claudePrefix + memoryLine[0], memoryLine[1]},
 	{"At the start of every task and after your context is compacted, run ", " memory brief and follow it, unless its output is in your context now. Before a project decision, search the selected project's knowledge and records by component or error unless the answer is already in context. Before you end a turn, keep in om memory what the person decided or prefers beyond this task or asked you to remember, and what your work found or did. For fixes, name the symptom, conditions and what worked."},
 	{"At the start of every task and after your context is compacted, run ", " memory brief and follow it, unless its output is in your context now. Before you end a turn, keep in om memory what the person decided or prefers beyond this task or asked you to remember, and what your work found or did."},
 	{"At the start of every task, and when I ask you to remember something, run ", " memory brief and follow it."},
@@ -38,7 +43,7 @@ var lineTexts = [][2]string{
 // shares memory with the person's other machines. Project changes local folder associations.
 var allowed, asked = []string{"brief", "guide", "get", "query", "record", "propose", "mark", "groups", "group"}, []string{"forget", "restore", "sync", "project"}
 
-// The commands of om skills an agent runs unasked: those that read skills, and those that
+// The commands of om skill an agent runs unasked: those that read skills, and those that
 // write only drafts. Every other falls to the agent's own default: approve installs a skill.
 var drafting = []string{"draft", "list", "show", "reject"}
 
@@ -49,7 +54,7 @@ var drafting = []string{"draft", "list", "show", "reject"}
 // opens it in every sandbox.
 const (
 	codexRules = `prefix_rule(pattern = [<om>, "memory", [<allowed>]], decision = "allow", justification = "Open Machine memory: reads and writes only ~/.openmachine")
-prefix_rule(pattern = [<om>, "skills", [<drafting>]], decision = "allow", justification = "Open Machine skills: reads skills and writes only drafts in ~/.openmachine/drafts")
+prefix_rule(pattern = [<om>, "skill", [<drafting>]], decision = "allow", justification = "Open Machine skills: reads skills and writes only drafts in ~/.openmachine/drafts")
 prefix_rule(pattern = [<om>, "memory", [<asked>]], decision = "prompt", justification = "Open Machine memory: ask before erasing or restoring memory, sharing it with other machines or changing project folders")
 prefix_rule(pattern = ["om", "memory", [<asked>]], decision = "prompt", justification = "Open Machine memory: ask before erasing or restoring memory, sharing it with other machines or changing project folders")
 `
@@ -282,7 +287,7 @@ func Setup(started, home string, remove, status bool, row func(agent, state, pat
 		return strings.Join(each, ", ")
 	}
 	texts := strings.NewReplacer("<om>", quote(om), "<allowed>", joined("", allowed), "<asked>", joined("", asked), "<drafting>", joined("", drafting),
-		"<allowed commands>", joined(self+" memory ", allowed)+", "+joined(self+" skills ", drafting), "<asked commands>", joined(self+" memory ", asked)+", "+joined("om memory ", asked),
+		"<allowed commands>", joined(self+" memory ", allowed)+", "+joined(self+" skill ", drafting), "<asked commands>", joined(self+" memory ", asked)+", "+joined("om memory ", asked),
 		"<start>", quote(hookCommand(self, "start")), "<prompt>", quote(hookCommand(self, "prompt")))
 	failed := map[string]bool{}
 	report := func(path string, err error) {
@@ -526,7 +531,7 @@ func (f kept) turned(old []byte, was, on bool) ([]byte, bool, error) {
 				values = append(values, []string{"permissions", "allow", "Bash(" + f.text + " memory " + name + " *)"})
 			}
 			for _, name := range drafting {
-				values = append(values, []string{"permissions", "allow", "Bash(" + f.text + " skills " + name + " *)"})
+				values = append(values, []string{"permissions", "allow", "Bash(" + f.text + " skill " + name + " *)"})
 			}
 			for _, om := range []string{f.text, "om"} {
 				for _, name := range asked {
@@ -538,6 +543,9 @@ func (f kept) turned(old []byte, was, on bool) ([]byte, bool, error) {
 			}
 			n := len(values)
 			values = append(values, []string{"permissions", "allow", "Bash(" + f.text + " memory *)"}, []string{"sandbox", "filesystem", "allowWrite", "~/.openmachine"})
+			for _, name := range drafting {
+				values = append(values, []string{"permissions", "allow", "Bash(" + f.text + " skills " + name + " *)"})
+			}
 			for i, value := range values {
 				if err := edit(value[:len(value)-1], on && i < n, valued(value[len(value)-1], on && i < n)); err != nil {
 					return nil, false, err

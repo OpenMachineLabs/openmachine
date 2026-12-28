@@ -125,7 +125,7 @@ func TestSkillsLinksAreJunctions(t *testing.T) {
 	}
 }
 
-// This test binary answers om skills too, in the home it is given.
+// This test binary answers om skill too, in the home it is given.
 func init() {
 	om["skills"] = func(args []string) int {
 		home, err := os.UserHomeDir()
@@ -149,6 +149,6 @@ func TestSkillsRunTheBundledGit(t *testing.T) {
 	cmd.Env = append(os.Environ(), "USERPROFILE="+s.home, "HOME="+s.home)
 	out, _ := cmd.CombinedOutput()
 	if log, _ := os.ReadFile(s.path("git.log")); !strings.Contains(string(log), "init") {
-		t.Errorf("om skills add ran no git of its bash; it printed:\n%s", out)
+		t.Errorf("om skill add ran no git of its bash; it printed:\n%s", out)
 	}
 }

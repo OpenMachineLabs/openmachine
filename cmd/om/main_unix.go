@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// self is how om was started: the commands om memory and om skills print start with it, so an
+// self is how om was started: the commands om memory and om skill print start with it, so an
 // agent that copies one runs this om, whatever PATH holds.
 func self() string {
 	self := os.Args[0]

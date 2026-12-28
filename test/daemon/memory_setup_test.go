@@ -47,18 +47,19 @@ const (
 // The line setup writes for an om started as memOM, earlier lines, and what
 // has that om run unasked, or ask first.
 const (
-	memLine   = "At the start of every task and after compaction, reuse the current folder's full memory brief. If missing, truncated or stale, run " + memWord + " memory brief. Use that executable for all memory commands. For another project use memory brief --for project:KEY, path:PATH or task:ID. Follow the decisions and any --more and matching --workload commands. After compaction recheck any other project and workload still needed. Before a project decision, unless self-contained or already answered, run memory query knowledge project=KEY --text TERM and memory query records project=KEY --text TERM separately for the same component or error. Try another term if needed. Check relevant results with memory get ID. Save to the requested target. Omit --binding for project:KEY. Use it only with the here or path target that supplied it. Before ending a turn save in om memory lasting preferences, requested memories and what you found or did. For fixes include the symptom, conditions and solution."
-	memBefore = "At the start of every task and after your context is compacted, run " + memWord + " memory brief and follow it, unless its output is in your context now. Before a project decision, search the selected project's knowledge and records by component or error unless the answer is already in context. Before you end a turn, keep in om memory what the person decided or prefers beyond this task or asked you to remember, and what your work found or did. For fixes, name the symptom, conditions and what worked."
-	memPrev   = "At the start of every task and after your context is compacted, run " + memWord + " memory brief and follow it, unless its output is in your context now. Before you end a turn, keep in om memory what the person decided or prefers beyond this task or asked you to remember, and what your work found or did."
-	memOld    = "At the start of every task, and when I ask you to remember something, run " + memWord + " memory brief and follow it."
-	memRule   = `prefix_rule(pattern = ["` + memOM + `", "memory", ["brief", "guide", "get", "query", "record", "propose", "mark", "groups", "group"]], decision = "allow", justification = "Open Machine memory: reads and writes only ~/.openmachine")
-prefix_rule(pattern = ["` + memOM + `", "skills", ["draft", "list", "show", "reject"]], decision = "allow", justification = "Open Machine skills: reads skills and writes only drafts in ~/.openmachine/drafts")
+	memLine    = memEarlier + " For project procedures, if no skill is suggested, search memory brief --skill --text TERM with a likely keyword. Try a synonym or another language if needed. Read the matching procedure with the same executable's skill show NAME SKILL.md."
+	memEarlier = "At the start of every task and after compaction, reuse the current folder's full memory brief. If missing, truncated or stale, run " + memWord + " memory brief. Use that executable for all memory commands. For another project use memory brief --for project:KEY, path:PATH or task:ID. Follow the decisions and any --more and matching --workload commands. After compaction recheck any other project and workload still needed. Before a project decision, unless self-contained or already answered, run memory query knowledge project=KEY --text TERM and memory query records project=KEY --text TERM separately for the same component or error. Try another term if needed. Check relevant results with memory get ID. Save to the requested target. Omit --binding for project:KEY. Use it only with the here or path target that supplied it. Before ending a turn save in om memory lasting preferences, requested memories and what you found or did. For fixes include the symptom, conditions and solution."
+	memBefore  = "At the start of every task and after your context is compacted, run " + memWord + " memory brief and follow it, unless its output is in your context now. Before a project decision, search the selected project's knowledge and records by component or error unless the answer is already in context. Before you end a turn, keep in om memory what the person decided or prefers beyond this task or asked you to remember, and what your work found or did. For fixes, name the symptom, conditions and what worked."
+	memPrev    = "At the start of every task and after your context is compacted, run " + memWord + " memory brief and follow it, unless its output is in your context now. Before you end a turn, keep in om memory what the person decided or prefers beyond this task or asked you to remember, and what your work found or did."
+	memOld     = "At the start of every task, and when I ask you to remember something, run " + memWord + " memory brief and follow it."
+	memRule    = `prefix_rule(pattern = ["` + memOM + `", "memory", ["brief", "guide", "get", "query", "record", "propose", "mark", "groups", "group"]], decision = "allow", justification = "Open Machine memory: reads and writes only ~/.openmachine")
+prefix_rule(pattern = ["` + memOM + `", "skill", ["draft", "list", "show", "reject"]], decision = "allow", justification = "Open Machine skills: reads skills and writes only drafts in ~/.openmachine/drafts")
 prefix_rule(pattern = ["` + memOM + `", "memory", ["forget", "restore", "sync", "project"]], decision = "prompt", justification = "Open Machine memory: ask before erasing or restoring memory, sharing it with other machines or changing project folders")
 prefix_rule(pattern = ["om", "memory", ["forget", "restore", "sync", "project"]], decision = "prompt", justification = "Open Machine memory: ask before erasing or restoring memory, sharing it with other machines or changing project folders")
 `
 	memPolicy = `[[rule]]
 toolName = "run_shell_command"
-commandPrefix = ["` + memWord + ` memory brief", "` + memWord + ` memory guide", "` + memWord + ` memory get", "` + memWord + ` memory query", "` + memWord + ` memory record", "` + memWord + ` memory propose", "` + memWord + ` memory mark", "` + memWord + ` memory groups", "` + memWord + ` memory group", "` + memWord + ` skills draft", "` + memWord + ` skills list", "` + memWord + ` skills show", "` + memWord + ` skills reject"]
+commandPrefix = ["` + memWord + ` memory brief", "` + memWord + ` memory guide", "` + memWord + ` memory get", "` + memWord + ` memory query", "` + memWord + ` memory record", "` + memWord + ` memory propose", "` + memWord + ` memory mark", "` + memWord + ` memory groups", "` + memWord + ` memory group", "` + memWord + ` skill draft", "` + memWord + ` skill list", "` + memWord + ` skill show", "` + memWord + ` skill reject"]
 decision = "allow"
 priority = 100
 
@@ -78,10 +79,10 @@ priority = 200
       "Bash(` + memWord + ` memory mark *)",
       "Bash(` + memWord + ` memory groups *)",
       "Bash(` + memWord + ` memory group *)",
-      "Bash(` + memWord + ` skills draft *)",
-      "Bash(` + memWord + ` skills list *)",
-      "Bash(` + memWord + ` skills show *)",
-      "Bash(` + memWord + ` skills reject *)"`
+      "Bash(` + memWord + ` skill draft *)",
+      "Bash(` + memWord + ` skill list *)",
+      "Bash(` + memWord + ` skill show *)",
+      "Bash(` + memWord + ` skill reject *)"`
 	memAsk = `"Bash(` + memWord + ` memory forget *)",
       "Bash(` + memWord + ` memory restore *)",
       "Bash(` + memWord + ` memory sync *)",
@@ -510,16 +511,25 @@ func TestMemorySetupClaudeHistory(t *testing.T) {
 		{"Mine.", memClaude},
 		{memSearch + "\r\n\r\n" + memReport, memLine},
 	} {
-		m := memSetup(t, "Claude Code", "OpenCode")
-		m.put(file, c.mine+"\r\n\r\n"+memLine)
-		m.all("on", map[string]string{"OpenCode": file})
-		if got := m.get(file); got != c.mine+"\r\n\r\n"+c.want {
-			t.Errorf("upgrade left %q", got)
-		}
-		m.unchanged()
-		m.all("off", map[string]string{"OpenCode": file}, "--remove")
-		if got := m.get(file); got != c.mine {
-			t.Errorf("removal left %q, want %q", got, c.mine)
+		for _, old := range []string{memLine, memEarlier, memSearch + " " + memReport + " " + memEarlier} {
+			m := memSetup(t, "Claude Code", "OpenCode")
+			first := c.mine + "\r\n\r\n" + old
+			m.put(file, first)
+			m.all("on", map[string]string{"OpenCode": file})
+			if got := m.get(file); got != c.mine+"\r\n\r\n"+c.want {
+				t.Errorf("upgrade of %q left %q", first, got)
+			}
+			m.unchanged()
+			m.all("off", map[string]string{"OpenCode": file}, "--remove")
+			if got := m.get(file); got != c.mine {
+				t.Errorf("removal left %q, want %q", got, c.mine)
+			}
+			// An old line comes out without an upgrade first.
+			m.put(file, first)
+			m.all("off", map[string]string{"OpenCode": file}, "--remove")
+			if got := m.get(file); got != c.mine {
+				t.Errorf("removal of %q left %q, want %q", first, got, c.mine)
+			}
 		}
 	}
 }
@@ -540,6 +550,8 @@ func TestMemorySetupLine(t *testing.T) {
 		{"a\r\n\r\n" + memLine + "\r\nb\r\n", "a\r\n\r\n" + memLine + "\r\nb\r\n", "a\r\nb\r\n"},
 		{memLine, memLine, ""},
 		{memBefore, memLine, ""},
+		{"a\n\n" + strings.Replace(memEarlier, memWord, "/y/bin/om", 1) + "\nb\n", "a\n\n" + memLine + "\nb\n", "a\nb\n"},
+		{"a\r\n\r\n" + memEarlier + "\r\n" + memLine, "a\r\n\r\n" + memLine, "a"},
 		// It is replaced where it is when it names another om, or om by no path, or a path that is quoted.
 		{"a\n\n" + other + "\nb\n", "a\n\n" + memLine + "\nb\n", "a\nb\n"},
 		{"a\r\n" + other + "\r\n", "a\r\n" + memLine + "\r\n", "a\r\n"},
@@ -746,6 +758,10 @@ func TestMemorySetupSettings(t *testing.T) {
 			"{\n  \"model\": \"opus\",\n  \"sandbox\": {\n    \"enabled\": true\n  },\n  \"permissions\": {\n    \"ask\": [\n      \"Bash(rm *)\"\n    ]\n  }\n}"},
 		// A value that is there is not added again, however it is written; a file that has them all is left as it is.
 		{escaped, escaped, "{}\n"},
+		// The entries for om skills become those for om skill. Another om's, and a command setup never allowed, are the person's.
+		{`{"permissions":{"allow":["Bash(` + memWord + ` skills draft *)","Bash(` + memWord + ` skills list *)","Bash(/y/bin/om skills show *)","Bash(` + memWord + ` skills show *)","Bash(` + memWord + ` skills approve *)","Bash(` + memWord + ` skills reject *)"]}}`,
+			"{\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(/y/bin/om skills show *)\",\n      \"Bash(" + memWord + " skills approve *)\",\n      " + memAllow + "\n    ],\n    \"ask\": [\n      " + memAsk + "\n    ]\n  },\n  \"sandbox\": {\n    \"filesystem\": {\n      \"allowWrite\": [\n        " + memWrite + "\n      ]\n    }\n  },\n  " + memHooks + "\n}",
+			"{\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(/y/bin/om skills show *)\",\n      \"Bash(" + memWord + " skills approve *)\"\n    ]\n  }\n}"},
 		// Of a key written twice, the last is the one read. Another om's value is not this om's; this om's older ones go.
 		{"{\"permissions\":{\"allow\":[\"a\"]},\"permissions\":{\"allow\":[\"Bash(/y/bin/om memory *)\",7,null,\"Bash(" + memWord + " memory *)\"]},\"sandbox\":{\"filesystem\":{\"allowWrite\":[\"~/.openmachine\"]}}}",
 			"{\n  \"permissions\": {\n    \"allow\": [\n      \"a\"\n    ]\n  },\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(/y/bin/om memory *)\",\n      7,\n      null,\n      " + memAllow + "\n    ],\n    \"ask\": [\n      " + memAsk + "\n    ]\n  },\n  \"sandbox\": {\n    \"filesystem\": {\n      \"allowWrite\": [\n        " + memWrite + "\n      ]\n    }\n  },\n  " + memHooks + "\n}",
