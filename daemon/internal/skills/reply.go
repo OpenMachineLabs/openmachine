@@ -421,6 +421,12 @@ func (s *Sync) settle(c *command, l *lock, e *entry, st *step, active bool, now 
 		}
 		l.Skills[st.key] = e
 	}
+	// A recovered copy without links may look like a personal skill from
+	// memory. An exact match needs no install, but still needs its source.
+	if src := sk.Source; src != nil && (src.Type == "team" || src.Type == "shared") &&
+		sk.Version != nil && e.Digest != nil && *sk.Version == *e.Digest {
+		e.Source = src.source()
+	}
 	if joined(e) {
 		// Only the recovered version verified above belongs to the team, not its history.
 		e.unjoin(*sk.Version)

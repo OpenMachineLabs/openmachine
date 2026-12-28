@@ -927,7 +927,9 @@ sign-in or rebuilding the lock.
   Update `om` on each machine. Older versions ignore the key.
   During recovery check the displayed audience. A scoped skill with no
   links can be reactivated. An old link can make a copy appear global.
-  Decline recovery if the audience is wrong.
+  Decline recovery if the audience is wrong. For a disabled team or
+  member copy that had no links, check `om skill list` after syncing.
+  A matching shared version takes its source from the account.
 - **A draft** is one `SKILL.md` in `~/.openmachine/drafts/<name>/`, beside
   `draft.json`, which says what it is for; it is in no agent's folder and not
   in `skills.lock`. One waits at a time on a machine. Only projects

@@ -1099,7 +1099,7 @@ func TestSkillsScopeShared(t *testing.T) {
 		{"team-group", "group:mobile", "team"},
 		{"shared-project", "project:app", "shared"},
 	} {
-		text := strings.Replace(growMD(each.name), "testers.\n---\n", "testers.\nmetadata:\n  openmachine-scope: \""+each.scope+"\"\n---\n", 1)
+		text := strings.Replace(growMD(each.name), "testers.\n---\n", "testers.\nmetadata:\n  openmachine-sources: \"NOTE-20261201T000000.000001Z-00000000\"\n  openmachine-scope: \""+each.scope+"\"\n---\n", 1)
 		n.cloud.put(each.name, skTar(t, false, skEntry{name: each.name + "/SKILL.md", text: text}))
 		n.cloud.set(func() {
 			s := n.cloud.skills["personal/"+each.name]
@@ -1107,7 +1107,8 @@ func TestSkillsScopeShared(t *testing.T) {
 		})
 	}
 	b := n.add("dev_2")
-	for _, name := range []string{"team-project", "team-group", "shared-project"} {
+	names := []string{"team-project", "team-group", "shared-project"}
+	for _, name := range names {
 		n.cloud.target(name, "dev_2")
 		n.settle()
 		if !strings.Contains(b.read(".openmachine/skills/personal/"+name+"/SKILL.md"), "openmachine-scope") {
@@ -1122,6 +1123,30 @@ func TestSkillsScopeShared(t *testing.T) {
 	}
 	if got := b.ok("", "list"); strings.Contains(got, "for agents working in") {
 		t.Errorf("list printed\n%s", got)
+	}
+
+	// Without a link, recovery cannot distinguish the author's project
+	// from one of our own. Rejoining the account restores the source.
+	for _, name := range names {
+		n.cloud.disable(name, true)
+	}
+	n.settle()
+	b.halt()
+	b.write(".openmachine/skills.lock", "{")
+	b.recovered()
+	b.start()
+	n.settle()
+	for _, name := range names {
+		if b.linked(name) {
+			t.Fatalf("%s linked while disabled", name)
+		}
+		n.cloud.disable(name, false)
+	}
+	n.settle()
+	for _, name := range names {
+		if !(&grow{sk: b.sk}).linked(name) || strings.Contains(b.ok("", "show", name), "\nscope: ") {
+			t.Errorf("the recovered copy of %s kept its author's scope: %s", name, b.line(name))
+		}
 	}
 }
 
