@@ -70,6 +70,7 @@ type Candidate struct {
 	Kind            string
 	Workload, Skill string
 	Project         string // of a new skill
+	Local           int    // records from Project in a group count
 	Group           string // the one confirmed group supplying evidence, independent of Project
 	Members         []string
 	Share           bool   // each member has verified the workload and none has a competing skill
@@ -312,7 +313,7 @@ func (c *command) candidates(g Grown, localOnly bool) []Candidate {
 			}
 			n = made(New, w, "", pooled, pooled[0].at)
 			n.Project, n.Here = p, strings.EqualFold(c.project, p)
-			n.Group, n.Members = name, members
+			n.Group, n.Members, n.Local = name, members, len(records)
 			if len(verified) == len(members) {
 				n.Share, n.Wider = groupOffer(g.Skills, w, members, groups, covers, records[len(records)-1].at)
 			}
@@ -526,17 +527,21 @@ func (e *Evidence) Add(more Evidence) {
 
 // Workload is the evidence of a workload within scope: its 10 newest counted records, its
 // newest verified one per group member, and the applicable live conclusions.
+// Keep the current project's own window even when a busy peer filled the group's.
 func (r *Records) Workload(w, scope string) Evidence {
 	covers := r.c.scopes()
-	var records []tally
+	group := strings.HasPrefix(scope, "group:")
+	var records, local []tally
 	for _, n := range after(r.c.counts(), r.g.Now.Add(-Window)) {
 		if n.workload == w && covers(scope, n.project()) {
 			records = append(records, n)
+			if group && strings.EqualFold(n.project(), r.project) {
+				local = append(local, n)
+			}
 		}
 	}
 	newest := records[max(0, len(records)-EvidenceNewest):]
 	// A busy member must not hide another's only verified example.
-	group := strings.HasPrefix(scope, "group:")
 	for _, n := range slices.Backward(records[:len(records)-len(newest)]) {
 		if n.outcome == "verified" && !slices.ContainsFunc(newest, func(r tally) bool {
 			return r.outcome == "verified" && (!group || strings.EqualFold(n.project(), r.project()))
@@ -551,6 +556,7 @@ func (r *Records) Workload(w, scope string) Evidence {
 		}
 	}
 	var e Evidence
+	e.add(local[max(0, len(local)-EvidenceNewest):])
 	e.add(newest, conclusions...)
 	return e
 }

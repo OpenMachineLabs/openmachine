@@ -201,6 +201,10 @@ func (c *command) rescope(name, to string, yes bool, version string) error {
 	if err != nil {
 		return err
 	}
-	c.outcome("made", name, report)
+	if e.Off || e.stopped() {
+		fmt.Fprintf(c.stdout, "%s is now for %s, still disabled.\n", name, memory.Audience(scope))
+	} else {
+		c.outcome("made", name, report)
+	}
 	return c.said(c.complain(report))
 }

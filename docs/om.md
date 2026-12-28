@@ -866,8 +866,11 @@ sign-in or rebuilding the lock.
   in one confirmed group, with verified examples here and in at least one
   other member. Use the smallest qualifying group (by name on a tie).
   Groups are never combined. An ordinary draft learns from that group for
-  this project only. It uses recent records, a verified example per contributing
-  project and matching group members' conclusions. Use `--scope project:KEY`
+  this project only. Start it in that project's folder. It keeps the latest
+  ten records here and the latest ten across the group, counting each once.
+  It also keeps a verified example per contributing project and matching
+  group members' conclusions. The approval question distinguishes group
+  totals from local work. Use `--scope project:KEY`
   to use just that project's evidence when procedures differ. In that case
   the project must meet the threshold alone.
 - **Sharing a procedure:** run `om memory brief --skill --text WORKLOAD`.
@@ -906,11 +909,13 @@ sign-in or rebuilding the lock.
   nothing. In any client, try `om memory brief --skill --text TestFlight`.
   All search words must match. Try a synonym or another language if needed.
   Omit `--text` for the full project list. Add `--for project:KEY` for a
-  different project. Read the chosen procedure with `om skill show NAME`.
+  different project. Use `om skill show NAME SKILL.md` for the approved
+  procedure. Without a filename, `show` gives a pending draft priority.
 - **Versions:** changing `openmachine-scope` in `SKILL.md` creates a version
   that syncs with the skill. On another machine, discovery needs the same
   project key or group membership. Check `om memory brief` there, especially
-  for manually linked projects. A new draft version keeps the scope.
+  for manually linked projects. A draft update keeps its scope.
+  Use `om skill scope` separately to move it. Disabled skills stay disabled.
   `update` and `rollback` report scope changes. Older skills without the key,
   skills scoped to `all` and copies shared by a team or member stay global.
   Update `om` on each machine. Older versions ignore the key.

@@ -616,7 +616,10 @@ func (c *command) remarks(d *draft, m *measured) {
 	rejected, _ := c.rejections()
 	workload, skill := d.target()
 	for _, r := range slices.Backward(rejected) {
-		if at, err := time.Parse(time.RFC3339, r.At); err == nil && (workload != "" || skill != "") && r.Workload == workload && r.Skill == skill && (r.Scope == "" || r.Scope == d.scope) {
+		if r.Scope != "" && r.Scope != d.scope && !slices.ContainsFunc(d.Members, func(p string) bool { return memory.ScopeOf(p) == r.Scope }) {
+			continue
+		}
+		if at, err := time.Parse(time.RFC3339, r.At); err == nil && (workload != "" || skill != "") && r.Workload == workload && r.Skill == skill {
 			reason := r.Reason
 			if reason == "" {
 				reason = "no reason given"
@@ -666,7 +669,11 @@ func (c *command) question(d *draft, m *measured) {
 	case d.Asked:
 		fmt.Fprintf(c.stdout, "  Make %q a skill for %s, as you asked?\n", d.name, who)
 	default:
-		fmt.Fprintf(c.stdout, "  Make %q a skill for %s? Done %d times since %s; %d went wrong.\n", d.name, who, n.Count, memory.Day(n.Since), n.Wrong)
+		where := ""
+		if n.Group != "" && !strings.HasPrefix(d.scope, "group:") {
+			where = fmt.Sprintf(" across group:%s (%d in %s)", n.Group, n.Local, shown(n.Project))
+		}
+		fmt.Fprintf(c.stdout, "  Make %q a skill for %s? Done %d times%s since %s; %d went wrong.\n", d.name, who, n.Count, where, memory.Day(n.Since), n.Wrong)
 	}
 	fmt.Fprintln(c.stdout, "options: install; show me a summary first; I want to change it together")
 	fmt.Fprintf(c.stdout, "install: %s skill approve %s --version %s --author PERSON", c.self, d.name, short(m.v.digest, 16))
@@ -716,6 +723,9 @@ func (c *command) approve(name, version, author, scope string) error {
 	var members []string
 	if d.Update != nil && c.scope(name, l.Skills[key(name)]) != d.scope {
 		return &refusal{name: name, text: "The scope of " + name + " changed since the draft. Save it again with draft, and ask about the version that prints."}
+	}
+	if d.Update != nil && scope != "" {
+		return &refusal{name: name, text: "this update keeps its scope. To change it separately, use " + c.self + " skill scope " + name}
 	}
 	if scope != "" {
 		to, err := memory.Read(c.home, c.dir, memory.Grown{}).Scope(scope)
@@ -839,9 +849,7 @@ func (c *command) showDraft(d *draft, l *lock) error {
 	case workload != "":
 		fmt.Fprintf(c.stdout, "for: %s\n", strings.Join(d.workloads, ", "))
 	}
-	if d.scope != "" {
-		fmt.Fprintf(c.stdout, "scope: %s\n", d.audience())
-	}
+	fmt.Fprintf(c.stdout, "scope: %s\n", d.audience())
 	saved := "saved: " + shown(d.At)
 	if d.Asked {
 		saved += ", asked for by the person"

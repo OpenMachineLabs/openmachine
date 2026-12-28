@@ -78,10 +78,12 @@ func (n Candidate) groupAdvice(self string) string {
 		return ""
 	}
 	scope := "group:" + n.Group
-	text := "Compare " + scope + " records for " + n.Workload + " (" + printable(oneLine(strings.Join(n.Members, ", "))) + "). Draft for this project: omit --scope, or if steps differ use --scope project:KEY for its records alone."
+	project := printable(oneLine(n.Project))
+	text := "Compare " + scope + " records for " + n.Workload + " (" + printable(oneLine(strings.Join(n.Members, ", "))) + ")."
+	text += " Draft from the " + project + " folder. Omit --scope to learn from the group. Use --scope " + word("project:"+project) + " for local records only."
 	switch {
 	case n.Wider != "":
-		text += fmt.Sprintf(" Optional: %s does %s elsewhere. Read %s skill show %s. Only if it fits as it is and the person chooses to widen it: %s skill scope %s %s", n.Wider, n.Workload, self, n.Wider, self, n.Wider, scope)
+		text += fmt.Sprintf(" Optional: %s does %s elsewhere. Read %s skill show %s SKILL.md. Only if it fits as it is and the person chooses to widen it: %s skill scope %s %s", n.Wider, n.Workload, self, n.Wider, self, n.Wider, scope)
 	case n.Share:
 		text += " Optional: only if steps match everywhere and the person chooses to share it, use --scope " + scope + "."
 	}
@@ -181,7 +183,7 @@ func (c *command) listSkills(skills []Skill, project, text string) {
 			continue
 		}
 		if first {
-			fmt.Fprintf(c.stdout, "Skills for this project. When a task matches one, first read %s skill show NAME:\n", c.self)
+			fmt.Fprintf(c.stdout, "Skills for this project. When a task matches one, first read %s skill show NAME SKILL.md:\n", c.self)
 			first = false
 		}
 		fmt.Fprintf(c.stdout, "- %s: %s\n", s.Name, printable(oneLine(s.Description)))
@@ -304,9 +306,9 @@ func (c *command) suggest(skills []skillCue, prompt string) string {
 	}
 	switch len(names) {
 	case 1:
-		return "Keep the requested reply format. If relevant, read " + c.self + " skill show " + names[0] + "\n"
+		return "Keep the requested reply format. If relevant, read " + c.self + " skill show " + names[0] + " SKILL.md\n"
 	case 2, 3:
-		return "Possible project skills: " + strings.Join(names, ", ") + ". Read the matching one with " + c.self + " skill show NAME.\n"
+		return "Possible project skills: " + strings.Join(names, ", ") + ". Read the matching one with " + c.self + " skill show NAME SKILL.md.\n"
 	}
 	return ""
 }

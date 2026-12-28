@@ -110,7 +110,7 @@ func TestSkillsScopeProjects(t *testing.T) {
 		t.Error("app's skill is linked for every project")
 	}
 	hint := "/x/bin/om skill show testflight-release"
-	shelf := "Skills for this project. When a task matches one, first read /x/bin/om skill show NAME:\n- testflight-release: Use when a build goes to testers.\n"
+	shelf := "Skills for this project. When a task matches one, first read /x/bin/om skill show NAME SKILL.md:\n- testflight-release: Use when a build goes to testers.\n"
 	for _, project := range []string{"app", "web"} {
 		if got := g.discover(project, "Send a build to testers"); strings.Contains(got, hint) != (project == "app") {
 			t.Errorf("the brief of %s is\n%s", project, got)
@@ -153,6 +153,13 @@ func TestSkillsScopeProjects(t *testing.T) {
 	g.ok("", "disable", "pypi-release")
 	if got := g.discover("web", "pypi-release"); strings.Contains(got, "pypi") {
 		t.Errorf("with its skill disabled web's brief is\n%s", got)
+	}
+
+	if got := g.ok("", g.moveScope("pypi-release", "project:app")...); !strings.Contains(got, "for agents working in project app") || !strings.Contains(got, "still disabled") {
+		t.Errorf("moving a disabled skill printed %s", got)
+	}
+	if got := g.discover("app", "pypi-release"); strings.Contains(got, "pypi-release") {
+		t.Errorf("moving a disabled skill activated it: %s", got)
 	}
 
 	// A no in one project is none in the other.
@@ -343,6 +350,9 @@ func TestSkillsScopeApprove(t *testing.T) {
 	}
 	if saved := g.read(".openmachine/drafts/both/SKILL.md"); !strings.Contains(saved, ids[0]) || !strings.Contains(saved, web[0]) {
 		t.Errorf("the draft for every project rests on\n%s", saved)
+	}
+	if got := g.ok("", "show", "both"); !strings.Contains(got, "\nscope: every agent on this computer\n") {
+		t.Fatalf("missing draft audience: %s", got)
 	}
 	g.ok("", "reject", "both", "--author", "bella")
 	// Asked in app for records of web alone: web's.
@@ -622,9 +632,12 @@ func TestSkillsGroupEvidence(t *testing.T) {
 				t.Fatal("pooled ungrouped projects")
 			}
 			g.m.ok("", "group", "mobile", "app", "web", "--author", "bella", "--reason", "one team")
-			offer := "Compare group:mobile records for lint (app, web). Draft for this project: omit --scope, or if steps differ use --scope project:KEY for its records alone. Optional: only if steps match everywhere and the person chooses to share it, use --scope group:mobile.\n"
+			offer := "Compare group:mobile records for lint (app, web). Draft from the app folder. Omit --scope to learn from the group. Use --scope project:app for local records only. Optional: only if steps match everywhere and the person chooses to share it, use --scope group:mobile.\n"
 			if got := g.m.ok("", "brief", "--skill"); strings.Count(got, "A skill for lint") != 1 || !strings.Contains(got, offer) || strings.Contains(got, "prefer") {
 				t.Fatalf("group offer: %s", got)
+			}
+			if got := g.m.ok("", "brief", "--skill", "--for", "project:web"); !strings.Contains(got, "Draft from the web folder.") {
+				t.Errorf("wrong project in advice: %s", got)
 			}
 			if got := g.m.ok("", "brief", "--skill", "--text", "lint"); !strings.Contains(got, "--scope group:mobile") || strings.Contains(got, "workloads noted") {
 				t.Errorf("focused offer %q", got)
@@ -689,6 +702,29 @@ func TestSkillsGroupGuide(t *testing.T) {
 }
 
 // Another project's skill for the workload does not widen the default draft here.
+func TestSkillsGroupKeepsLocalPitfalls(t *testing.T) {
+	t.Parallel()
+	g, _ := scopeHome(t)
+	ids := g.three("publish", 1)
+	g.in("web", func() {
+		for day := 3; day <= 12; day++ {
+			ids = append(ids, g.note(growAt(day, 9), "publish", "verified"))
+		}
+	})
+	g.m.ok("", "group", "mobile", "app", "web", "--author", "bella", "--reason", "one team")
+	g.refused("## Known pitfalls is empty, and a record of this failed or was corrected: say what goes wrong", "draft", "--workload", "publish", "--file", g.write("empty.md", growMD("publish", "")))
+	out := g.draft(growMD("publish"), "--workload", "publish")
+	if !strings.Contains(out, "for agents working in project app? Done 13 times across group:mobile (3 in app)") || !strings.Contains(out, "2 went wrong") {
+		t.Errorf("unclear source of group counts: %s", out)
+	}
+	saved := g.read(".openmachine/drafts/publish/SKILL.md")
+	for _, id := range ids {
+		if strings.Count(saved, id) != 1 {
+			t.Fatalf("expected %s exactly once: %s", id, saved)
+		}
+	}
+}
+
 func TestSkillsGroupOwnDraft(t *testing.T) {
 	t.Parallel()
 	g, _ := scopeHome(t)
@@ -773,10 +809,13 @@ func TestSkillsGroupReject(t *testing.T) {
 	g.in("web", func() { g.note(growAt(2, 9), "publish", "verified") })
 	g.m.ok("", "group", "mobile", "app", "web", "--author", "bella", "--reason", "one team")
 	g.draft(growMD("publish"), "--workload", "publish", "--scope", "group:mobile")
-	g.ok("", "reject", "publish", "--author", "bella")
+	g.ok("", "reject", "publish", "--author", "bella", "--reason", "different approval steps")
 	g.m.ok("", "group", "desktop", "app", "web", "--author", "bella", "--reason", "renamed")
 	if got := g.start("app"); strings.Contains(got, "publish (new skill)") {
 		t.Fatalf("regrouping erased rejection: %s", got)
+	}
+	if out := g.draft(growMD("publish"), "--asked", "--workload", "publish", "--scope", "group:desktop"); !strings.Contains(out, "rejected before") || !strings.Contains(out, "different approval steps") {
+		t.Errorf("missing earlier decision: %s", out)
 	}
 }
 
@@ -795,7 +834,7 @@ func TestSkillsGroupIsolation(t *testing.T) {
 	g.in("web", func() { g.note(growAt(3, 9), "format", "verified") })
 	g.note(growAt(1, 9), "format", "verified")
 	g.note(growAt(2, 9), "format", "verified")
-	if got := g.m.ok("", "brief", "--skill"); !strings.Contains(got, "A skill for format") || !strings.Contains(got, "records for format (api, app, web). Draft for this project: omit --scope, or if steps differ use --scope project:KEY for its records alone.\n") {
+	if got := g.m.ok("", "brief", "--skill"); !strings.Contains(got, "A skill for format") || !strings.Contains(got, "records for format (api, app, web). Draft from the app folder. Omit --scope to learn from the group. Use --scope project:app for local records only.\n") {
 		t.Errorf("unverified third project: %s", got)
 	}
 	g.refused("no candidate yet: format needs more records for a skill", "draft", "--workload", "format", "--scope", "group:one", "--file", g.write("format.md", growMD("format-repo")))
@@ -822,7 +861,7 @@ func TestSkillsScopeWiden(t *testing.T) {
 			g.m.ok("", "group", "mobile", "app", "web", "--author", "bella", "--reason", "one team")
 			to = "group:mobile"
 		}
-		offer := "Draft for this project: omit --scope, or if steps differ use --scope project:KEY for its records alone. Optional: app-release does release elsewhere. Read /x/bin/om skill show app-release. Only if it fits as it is and the person chooses to widen it: /x/bin/om skill scope app-release " + to + "\n"
+		offer := "Draft from the web folder. Omit --scope to learn from the group. Use --scope project:web for local records only. Optional: app-release does release elsewhere. Read /x/bin/om skill show app-release SKILL.md. Only if it fits as it is and the person chooses to widen it: /x/bin/om skill scope app-release " + to + "\n"
 		skills := func(project string) (out string) {
 			g.in(project, func() { out = g.m.ok("", "brief", "--skill") })
 			return out
@@ -1021,6 +1060,14 @@ func TestSkillsScopeConsent(t *testing.T) {
 	}
 	all := g.moveScope("publish", "all")
 	g.draft(growMD("publish", "- Use another lane."), "--asked", "--update", "publish")
+	version := growID(g.read(".openmachine/drafts/publish/SKILL.md"))[:16]
+	g.refused("this update keeps its scope. To change it separately, use /x/bin/om skill scope publish", "approve", "publish", "--version", version, "--author", "bella", "--scope", "all")
+	if got := g.discover("web", "publish"); !strings.Contains(got, "skill show publish SKILL.md") {
+		t.Fatalf("agent was directed to an unapproved draft: %s", got)
+	}
+	if got := g.ok("", "show", "publish", "SKILL.md"); !strings.Contains(got, ", in use") || strings.Contains(got, "Use another lane.") {
+		t.Fatalf("expected approved procedure, got %s", got)
+	}
 	g.approve("publish", "--members", "app,web")
 	g.refused("preview the current version of publish without --yes and confirm it again", all...)
 	if g.linked("publish") {
