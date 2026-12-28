@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// add is om skills add: it reads the skills SOURCE names, checks each, shows it, and puts
+// add is om skill add: it reads the skills SOURCE names, checks each, shows it, and puts
 // it in use on the person's yes, or holds it for review when it has findings.
 func (c *command) add(given string, names []string, all, yes bool, versions []string) error {
 	if err := c.writable(); err != nil {
@@ -43,7 +43,7 @@ func (c *command) add(given string, names []string, all, yes bool, versions []st
 		}
 		proposals = append(proposals, p)
 	}
-	again := c.self + " skills add " + word(r.given)
+	again := c.self + " skill add " + word(r.given)
 	for _, name := range names {
 		again += " --skill " + word(name)
 	}
@@ -106,7 +106,7 @@ func (c *command) choose(h *haul, given string, names []string, all bool) ([]*ve
 	}
 	fmt.Fprintln(c.stdout, strings.TrimRight(line, " "))
 	listRefused()
-	example := c.self + " skills add " + word(given)
+	example := c.self + " skill add " + word(given)
 	for _, v := range fine[:min(2, len(fine))] {
 		example += " --skill " + v.name
 	}

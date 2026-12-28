@@ -77,7 +77,7 @@ func (s *Sync) fetch(name, digest string, holders []string, space bool) (*versio
 		case exit == 127 || exit == 2:
 			fail("holder_old", "")
 		case exit != 0:
-			fail("other", "om skills export failed there")
+			fail("other", "om skill export failed there")
 		default:
 			files, refused := exported(name, digest, data)
 			if refused != nil {

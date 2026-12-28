@@ -17,32 +17,32 @@ import (
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
 )
 
-const usage = `usage: om skills add SOURCE [--skill NAME]... [--all] [--yes [--version [NAME@]ID]...]
+const usage = `usage: om skill add SOURCE [--skill NAME]... [--all] [--yes [--version [NAME@]ID]...]
                                                 a link, a folder, a SKILL.md or an archive
-       om skills list                           the skills on this computer
-       om skills show NAME[@VERSION] [FILE]     a skill's SKILL.md, or another of its files
-       om skills update [NAME] [--yes [--version [NAME@]ID]... [--members [NAME@]PROJECTS]...]
+       om skill list                           the skills on this computer
+       om skill show NAME[@VERSION] [FILE]     a skill's SKILL.md, or another of its files
+       om skill update [NAME] [--yes [--version [NAME@]ID]... [--members [NAME@]PROJECTS]...]
                                                 from its source, or keep an edit made here
-       om skills rollback NAME [--to VERSION] [--yes [--members PROJECTS]]
-       om skills remove NAME [--yes]            from this computer only
-       om skills disable NAME                   take its links off; its files stay
-       om skills enable NAME
-       om skills sync                           make the links as skills.lock says
-       om skills export NAME@sha256:ID          a version's files as a tar, for your other machines
-       om skills recover                        enter skills again after skills.lock was lost
-       om skills draft --file FILE [--workload W[,W...] | --update NAME [--reason TEXT]] [--asked [--from ID,ID...]] [--scope SCOPE]
+       om skill rollback NAME [--to VERSION] [--yes [--members PROJECTS]]
+       om skill remove NAME [--yes]            from this computer only
+       om skill disable NAME                   take its links off; its files stay
+       om skill enable NAME
+       om skill sync                           make the links as skills.lock says
+       om skill export NAME@sha256:ID          a version's files as a tar, for your other machines
+       om skill recover                        enter skills again after skills.lock was lost
+       om skill draft --file FILE [--workload W[,W...] | --update NAME [--reason TEXT]] [--asked [--from ID,ID...]] [--scope SCOPE]
                                                 for an agent: save a skill written from memory
-       om skills approve NAME --version ID --author PERSON [--scope SCOPE]
+       om skill approve NAME --version ID --author PERSON [--scope SCOPE] [--members PROJECTS]
                                                 after the person's yes: install a draft
-       om skills reject (NAME | --workload W [--scope SCOPE]) --author PERSON [--reason R]
-       om skills scope NAME SCOPE [--yes [--members PROJECTS]]
+       om skill reject (NAME | --workload W [--scope SCOPE]) --author PERSON [--reason R]
+       om skill scope NAME SCOPE [--yes --version ID [--members PROJECTS]]
                                                 where agents find a skill from memory: SCOPE is
                                                 project:KEY, group:NAME or all`
 
-// errUsage is a command line om skills does not have; errSaid, a failure it already printed.
+// errUsage is a command line om skill does not have; errSaid, a failure it already printed.
 var errUsage, errSaid = errors.New("usage"), errors.New("said")
 
-// A System is what om skills takes from the computer it runs on.
+// A System is what om skill takes from the computer it runs on.
 type System struct {
 	Git         string            // the git to run
 	XcodeSelect string            // on a Mac, the xcode-select that says whether Git is installed; "" elsewhere
@@ -53,7 +53,7 @@ type System struct {
 	Env         []string // what tests set over this process's environment for Git
 }
 
-// A command is one run of om skills. It fetches and checks with no lock held, and writes
+// A command is one run of om skill. It fetches and checks with no lock held, and writes
 // only through commit.
 type command struct {
 	*store
@@ -68,7 +68,7 @@ type command struct {
 	private        *private       // set where the daemon fetches, for the account and not for a person at a command line
 }
 
-// Main runs om skills on the store in home, and returns its exit status: 0; 1 with one line
+// Main runs om skill on the store in home, and returns its exit status: 0; 1 with one line
 // on stderr and nothing written, or after a skill is installed whose link could not be made;
 // 2 with the usage for a command line it does not have; 3, with nothing printed, for an
 // export of a version this machine does not hold or may not give. self is the name om was
@@ -78,7 +78,9 @@ func Main(self, home, dir string, args []string, sys System, stdin io.Reader, st
 		home = real
 	}
 	c := &command{store: newStore(home), self: word(self), dir: dir, sys: sys, stdin: bufio.NewReader(stdin), stdout: stdout, stderr: stderr}
-	c.expire()
+	if len(args) == 0 || args[0] != "scope" {
+		c.expire()
+	}
 	switch err := c.run(args); {
 	case err == nil:
 		return 0
@@ -144,15 +146,16 @@ func (c *command) run(args []string) error {
 		!(given["workload"] && given["update"]) && (!given["reason"] || given["update"]) && !(given["scope"] && (given["update"] || *scope == "")) && (!given["from"] || *asked) &&
 		(*workload != "" || *update != "" || *asked && *from != ""):
 		return c.draft(*path, listed(*workload), *update, *why, *scope, *asked, listed(*from))
-	case command == "approve" && has(1, 1, "version", "author", "scope") && len(versions) == 1 && *author != "" && given["scope"] == (*scope != ""):
+	case command == "approve" && has(1, 1, "version", "author", "scope", "members") && len(versions) == 1 && *author != "" && given["scope"] == (*scope != "") &&
+		(!given["members"] || len(c.members) == 1 && (*scope == "" || strings.HasPrefix(*scope, "group:"))):
 		return c.approve(words[0], versions[0], *author, *scope)
 	case command == "reject" && has(0, 1, "workload", "author", "reason", "scope") && (len(words) == 1) != (*workload != "") && *author != "" &&
 		(!given["scope"] || *workload != "" && *scope != ""):
 		return c.reject(word(0), *workload, *scope, *author, *why)
 	case given["members"] && !*yes:
 		return errUsage
-	case command == "scope" && has(2, 2, "yes", "members") && (!given["members"] || len(c.members) == 1 && strings.HasPrefix(words[1], "group:")):
-		return c.rescope(words[0], words[1], *yes)
+	case command == "scope" && has(2, 2, "yes", "members", "version") && len(versions) <= 1 && (!given["version"] || *yes) && (!given["members"] || len(c.members) == 1 && strings.HasPrefix(words[1], "group:")):
+		return c.rescope(words[0], words[1], *yes, strings.Join(versions, ""))
 	case given["version"] && !*yes, given["all"] && given["skill"]:
 		return errUsage
 	case command == "add" && has(1, 1, "skill", "all", "yes", "version"):
@@ -305,11 +308,11 @@ func (c *command) complain(report map[string][]linked) bool {
 			failed = true
 			switch {
 			case at.folder == c.linkedDir():
-				fmt.Fprintf(c.stderr, "om: cannot update the sandbox link %s: %s. %s skills sync tries again.\n", shown(c.tilde(at.path)), cause(at.err), c.self)
+				fmt.Fprintf(c.stderr, "om: cannot update the sandbox link %s: %s. %s skill sync tries again.\n", shown(c.tilde(at.path)), cause(at.err), c.self)
 			case at.scope != "":
-				fmt.Fprintf(c.stderr, "om: cannot take off the link %s: %s. %s skills sync tries again.\n", shown(c.tilde(at.path)), cause(at.err), c.self)
+				fmt.Fprintf(c.stderr, "om: cannot take off the link %s: %s. %s skill sync tries again.\n", shown(c.tilde(at.path)), cause(at.err), c.self)
 			default:
-				fmt.Fprintf(c.stderr, "om: cannot link %s: %s. %s skills sync makes it once it can.\n", shown(c.tilde(at.path)), cause(at.err), c.self)
+				fmt.Fprintf(c.stderr, "om: cannot link %s: %s. %s skill sync makes it once it can.\n", shown(c.tilde(at.path)), cause(at.err), c.self)
 			}
 		}
 	}

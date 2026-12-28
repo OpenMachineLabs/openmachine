@@ -19,12 +19,13 @@ import (
 type snapshot struct {
 	Stamp, Scope string
 	Seen         map[string]bool
+	Skills       []skillCue `json:",omitempty"`
 }
 
 type session struct {
 	dir, name  string
 	last, next snapshot
-	matches    []skillMatch
+	prompt     string // current submission only, never saved
 }
 
 func sessionDir(home string) string { return filepath.Join(home, ".openmachine", "memory-sessions") }
@@ -68,13 +69,28 @@ func (c *command) checkSession() (*session, bool) {
 	s := &session{dir: sessionDir(c.home), name: "session-" + digest([]byte(in.ID))}
 	// A client may submit structured content. Keep decision delivery
 	// independent of the optional text used for skill discovery.
-	var prompt string
-	if refresh && c.grown != nil && c.place.key == "" && json.Unmarshal(in.Prompt, &prompt) == nil && prompt != "" {
-		s.matches = matchSkills(c.grown().Skills, prompt)
+	if refresh && c.grown != nil && c.place.key == "" {
+		if json.Unmarshal(in.Prompt, &s.prompt) != nil {
+			s.prompt = ""
+		}
 	}
 	// Take the stamp before loading so a concurrent change is retried.
 	times := folderStamp(c.root, "knowledge", "events")
-	s.next.Stamp = digest([]byte(strings.Join([]string{c.root, c.place.dir, readComputer(c.home).self, times}, "\x00")))
+	// The skill lock is atomically replaced on install, sync, scope and
+	// enable/disable. Use its file stamp, never the skill store on a hit.
+	if c.grown != nil && c.place.key == "" {
+		if info, err := os.Stat(filepath.Join(c.home, ".openmachine", "skills.lock")); err == nil {
+			times += fmt.Sprintf("skills %d %d", info.ModTime().UnixNano(), info.Size())
+		}
+	}
+	dev, ino, _, _ := fileID(c.place.top)
+	times += fmt.Sprintf(" top %d %d", dev, ino)
+	if c.place.repo != "" {
+		if info, err := os.Stat(filepath.Join(c.place.top, ".git", "config")); err == nil {
+			times += fmt.Sprintf(" git %d", info.ModTime().UnixNano())
+		}
+	}
+	s.next.Stamp = digest([]byte(strings.Join([]string{c.root, c.place.dir, c.place.repo, c.place.top, readComputer(c.home).self, times}, "\x00")))
 	if !refresh {
 		pruneSessions(s.dir, false)
 	} else if root, err := os.OpenRoot(s.dir); err == nil {
@@ -103,12 +119,14 @@ func (s *session) deliver(c *command, b binding, decided []*doc, workloads map[s
 	if err != nil {
 		return err
 	}
-	// Retry an incomplete read even when no directory timestamp changes.
-	if c.unread {
-		s.next.Stamp = ""
-	}
 	if err := os.MkdirAll(s.dir, 0700); err != nil {
 		return err
+	}
+	// Optional cues must never make the decision snapshot unreadable.
+	if len(s.next.Skills) > 0 {
+		if encoded, _ := json.Marshal(s.next); len(encoded) >= maxDoc {
+			s.next.Skills = nil
+		}
 	}
 	return saveState(s.dir, s.name, s.next)
 }

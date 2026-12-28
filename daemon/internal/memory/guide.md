@@ -171,8 +171,8 @@ was replaced or archived. A line marked "(later om)" was written by a
 newer om and may be incomplete.
 
 GROUPS
-Projects in a group keep separate notes and share conclusions as data:
-query knowledge project=KEY lists them after the project's own.
+Projects in a group keep separate notes and share group skills. For shared
+conclusions, query knowledge project=KEY lists them after the project's own.
 If a save or link suggests a group, ask once about each proposed addition.
 Use the printed group command only for a yes, group alone for a no, and
 do nothing without an answer. Keep no-project separate. Report any change.
@@ -187,10 +187,10 @@ SKILLS
 A skill is how to do a kind of task that comes back, and where it goes wrong;
 agents read it when a task matches its description. One memory taught is for its
 project unless the person chose a group or every project. Look up a procedure
-with om memory brief --skills --text WORDS and read it with om skills show NAME.
+with om memory brief --skill --text WORDS and read it with om skill show NAME.
 - brief, or om after a write, names a skill candidate and your task was of
   that kind, or the person asks you to make a skill: om memory guide skill
-- the person gives you a skill to add (a link or a file): om skills add SOURCE
+- the person gives you a skill to add (a link or a file): om skill add SOURCE
   and show them what it prints; after their yes, run the command its last
   lines give. If it says the skill waits for review, they review it in the
   Console; you cannot.

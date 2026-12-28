@@ -36,7 +36,7 @@ func (c *stubCloud) states(device, name string) []string {
 	return states
 }
 
-// recovered runs om skills recover on the machine as a person at a terminal who says yes to each.
+// recovered runs om skill recover on the machine as a person at a terminal who says yes to each.
 func (m *skMachine) recovered() string {
 	m.t.Helper()
 	m.n.a.terminal = true

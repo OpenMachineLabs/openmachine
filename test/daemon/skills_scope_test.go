@@ -57,6 +57,17 @@ func (g *grow) approve(name string, args ...string) string {
 	return g.ok("", append([]string{"approve", name, "--version", version, "--author", "bella"}, args...)...)
 }
 
+// moveScope returns exactly the confirmation command a non-interactive preview printed.
+func (g *grow) moveScope(name, to string) []string {
+	g.t.Helper()
+	preview := g.ok("", "scope", name, to)
+	_, args, ok := strings.Cut(preview, "/x/bin/om skill scope ")
+	if !ok || !strings.Contains(args, "--yes --version ") {
+		g.t.Fatalf("missing confirmation: %s", preview)
+	}
+	return append([]string{"scope"}, strings.Fields(args)...)
+}
+
 // linked reports whether agents find the skill name in every place om links one: their
 // folders, and what a sandbox home is linked to.
 func (g *grow) linked(name string) bool {
@@ -98,18 +109,18 @@ func TestSkillsScopeProjects(t *testing.T) {
 	if g.linked("testflight-release") {
 		t.Error("app's skill is linked for every project")
 	}
-	hint := "/x/bin/om skills show testflight-release"
-	shelf := "Skills for this project. When a task matches one, first read /x/bin/om skills show NAME:\n- testflight-release: Use when a build goes to testers.\n"
+	hint := "/x/bin/om skill show testflight-release"
+	shelf := "Skills for this project. When a task matches one, first read /x/bin/om skill show NAME:\n- testflight-release: Use when a build goes to testers.\n"
 	for _, project := range []string{"app", "web"} {
 		if got := g.discover(project, "Send a build to testers"); strings.Contains(got, hint) != (project == "app") {
 			t.Errorf("the brief of %s is\n%s", project, got)
 		}
 		g.in(project, func() {
-			if got := g.m.ok("", "brief", "--skills", "--for", "project:app"); !strings.HasPrefix(got, shelf) {
-				t.Errorf("in %s brief --skills printed\n%s", project, got)
+			if got := g.m.ok("", "brief", "--skill", "--for", "project:app"); !strings.HasPrefix(got, shelf) {
+				t.Errorf("in %s brief --skill printed\n%s", project, got)
 			}
-			if got := g.m.ok("", "brief", "--skills"); strings.HasPrefix(got, shelf) != (project == "app") {
-				t.Errorf("in %s brief --skills printed\n%s", project, got)
+			if got := g.m.ok("", "brief", "--skill"); strings.HasPrefix(got, shelf) != (project == "app") {
+				t.Errorf("in %s brief --skill printed\n%s", project, got)
 			}
 		})
 	}
@@ -132,7 +143,7 @@ func TestSkillsScopeProjects(t *testing.T) {
 	// web learns its own, from another folder too when it is named.
 	g.draft(growMD("pypi-release"), "--workload", w, "--scope", "project:web")
 	g.approve("pypi-release")
-	if got := g.discover("web", "Release"); !strings.Contains(got, "skills show pypi-release") || strings.Contains(got, "testflight") {
+	if got := g.discover("web", "Release"); !strings.Contains(got, "skill show pypi-release") || strings.Contains(got, "testflight") {
 		t.Errorf("web's brief is\n%s", got)
 	}
 	if got := g.discover("app", "Release"); strings.Contains(got, "pypi") {
@@ -185,20 +196,20 @@ func TestSkillsPromptRefresh(t *testing.T) {
 	const in = `{"session_id":"active","prompt":"请把双语字幕再导出一次。"}`
 	g.m.ok(in, "hook", "codex")
 	memPut(t, g.m.store, "coding", "knowledge", "K-20261202T000000.000001Z-00000000", "topic: \"style\"\nclaim: \"Use the public font.\"\nbasis: \"user_stated\"\nproject: \"app\"\n")
-	if got := g.m.refresh(in); !strings.Contains(got, "public font") || !strings.Contains(got, "skills show caption-export") || strings.Contains(got, "双语字幕") {
+	if got := g.m.refresh(in); !strings.Contains(got, "public font") || !strings.Contains(got, "skill show caption-export") || strings.Contains(got, "双语字幕") {
 		t.Errorf("refresh returned %q", got)
 	}
 	if got := g.m.refresh(`{"session_id":"active","prompt":"Explain what that function returns from the cache"}`); got != "" {
 		t.Errorf("unexpected reminder %q", got)
 	}
-	if got := g.m.refresh(`{"session_id":"active","prompt":"このcaption-exportを使って"}`); !strings.Contains(got, "skills show caption-export") {
+	if got := g.m.refresh(`{"session_id":"active","prompt":"このcaption-exportを使って"}`); !strings.Contains(got, "skill show caption-export") {
 		t.Errorf("explicit name missed: %q", got)
 	}
 	if got := g.m.refresh(`{"session_id":"active","prompt":"我需要使用键盘吗？"}`); got != "" {
 		t.Errorf("boilerplate matched %s", got)
 	}
 	memPut(t, g.m.store, "coding", "knowledge", "K-20261202T000000.000002Z-00000000", "topic: \"layout\"\nclaim: \"Keep a margin.\"\nbasis: \"user_stated\"\nproject: \"app\"\n")
-	if got := g.m.refresh(`{"session_id":"active","prompt":[{"type":"text","text":"caption-export"}]}`); !strings.Contains(got, "Keep a margin.") || strings.Contains(got, "skills show") {
+	if got := g.m.refresh(`{"session_id":"active","prompt":[{"type":"text","text":"caption-export"}]}`); !strings.Contains(got, "Keep a margin.") || strings.Contains(got, "skill show") {
 		t.Errorf("structured prompt affected decision delivery %q", got)
 	}
 	files, err := os.ReadDir(g.path(".openmachine/memory-sessions"))
@@ -227,10 +238,10 @@ func TestSkillsScopeChange(t *testing.T) {
 	g.refused(`unknown project "nope"; use an existing project or --for none. Do not infer a project from a folder name`, "scope", "app-release", "project:nope")
 	lock := g.read(".openmachine/skills.lock")
 	if got, want := g.ok("", "scope", "app-release", "all"), "  its scope changes: from agents working in project app to every agent on this computer\n"+
-		"Not changed. Show the person the lines above; after their yes:\n  /x/bin/om skills scope app-release all --yes\n"; got != want || g.read(".openmachine/skills.lock") != lock {
+		"Not changed. Show the person the lines above; after their yes:\n  /x/bin/om skill scope app-release all --yes --version "+growID(strings.Replace(g.read(".openmachine/skills/personal/app-release/SKILL.md"), "  openmachine-scope: \"project:app\"\n", "", 1))[:16]+"\n"; got != want || g.read(".openmachine/skills.lock") != lock {
 		t.Errorf("scope without a yes printed %q", got)
 	}
-	g.ok("", "scope", "app-release", "all", "--yes")
+	g.ok("", g.moveScope("app-release", "all")...)
 	if !g.linked("app-release") || strings.Contains(g.discover("app", "app-release"), "app-release") {
 		t.Error("a skill for every project is not linked, or is in a brief")
 	}
@@ -243,23 +254,23 @@ func TestSkillsScopeChange(t *testing.T) {
 
 	// A group is its projects now, so one that joins hears of the skill.
 	g.m.ok("", "group", "mobile", "app", "--author", "bella", "--reason", "one team")
-	g.ok("", "scope", "app-release", "group:mobile", "--yes", "--members", "app")
-	if g.linked("app-release") || !strings.Contains(g.discover("app", "app-release"), "skills show app-release") || strings.Contains(g.discover("web", "app-release"), "app-release") {
+	g.ok("", g.moveScope("app-release", "group:mobile")...)
+	if g.linked("app-release") || !strings.Contains(g.discover("app", "app-release"), "skill show app-release") || strings.Contains(g.discover("web", "app-release"), "app-release") {
 		t.Error("the skill is not only for the group's projects")
 	}
 	g.m.ok("", "group", "mobile", "web", "--author", "bella", "--reason", "one team")
-	if !strings.Contains(g.discover("web", "app-release"), "skills show app-release") {
+	if !strings.Contains(g.discover("web", "app-release"), "skill show app-release") {
 		t.Error("a project that joined the group does not hear of its skill")
 	}
 	g.draft(growMD("app-release", "- Two more traps."), "--update", "app-release", "--asked")
-	g.approve("app-release")
-	if g.linked("app-release") || !strings.Contains(g.discover("web", "app-release"), "skills show app-release") {
+	g.approve("app-release", "--members", "app,web")
+	if g.linked("app-release") || !strings.Contains(g.discover("web", "app-release"), "skill show app-release") {
 		t.Error("a new version changed the group's scope")
 	}
 
 	// A draft made before the scope changed does not bring the old one back.
 	g.draft(growMD("app-release", "- Three more traps."), "--update", "app-release", "--asked")
-	g.ok("", "scope", "app-release", "project:app", "--yes")
+	g.ok("", g.moveScope("app-release", "project:app")...)
 	stale := growID(g.read(".openmachine/drafts/app-release/SKILL.md"))[:16]
 	g.refused("The scope of app-release changed since the draft. Save it again with draft, and ask about the version that prints.", "approve", "app-release", "--version", stale, "--author", "bella")
 	g.draft(growMD("app-release", "- Three more traps."), "--update", "app-release", "--asked")
@@ -383,13 +394,13 @@ func TestSkillsScopeBrief(t *testing.T) {
 			}
 			g.draft(strings.Replace(growMD("package-ios"), "Use when a build goes to testers.", "Use for a signed build for beta testers.", 1), "--asked", "--from", id)
 			g.approve("package-ios")
-			if got := g.discover("app", "Prepare a signed beta build for testers"); !strings.Contains(got, "skills show package-ios") || strings.Contains(got, "skill-number") {
+			if got := g.discover("app", "Prepare a signed beta build for testers"); !strings.Contains(got, "skill show package-ios") || strings.Contains(got, "skill-number") {
 				t.Errorf("specific match lost in boilerplate %q", got)
 			}
-			if got := g.discover("app", "请用 SKILL-number-39。"); !strings.Contains(got, "skills show skill-number-39") || strings.Contains(got, "testers") || strings.Count(got, "skill-number") != 1 {
+			if got := g.discover("app", "请用 SKILL-number-39。"); !strings.Contains(got, "skill show skill-number-39") || strings.Contains(got, "testers") || strings.Count(got, "skill-number") != 1 {
 				t.Errorf("last skill not selected alone: %q", got)
 			}
-			if got := g.m.ok("", "brief", "--skills", "--text", "NUMBER-39 testers"); !strings.Contains(got, "skill-number-39:") || strings.Count(got, "skill-number-") != 1 || strings.Contains(got, "workloads noted") {
+			if got := g.m.ok("", "brief", "--skill", "--text", "NUMBER-39 testers"); !strings.Contains(got, "skill-number-39:") || strings.Count(got, "skill-number-") != 1 || strings.Contains(got, "workloads noted") {
 				t.Errorf("targeted search printed %q", got)
 			}
 		}
@@ -402,8 +413,8 @@ func TestSkillsScopeBrief(t *testing.T) {
 		} else if decisions == 200 {
 			t.Error("200 decisions fit in four blocks")
 		}
-		if got := g.m.ok("", "brief", "--skills"); strings.Count(got, "\n- skill-number-") != 40 || strings.Contains(got, "...") {
-			t.Errorf("brief --skills printed\n%s", got)
+		if got := g.m.ok("", "brief", "--skill"); strings.Count(got, "\n- skill-number-") != 40 || strings.Contains(got, "...") {
+			t.Errorf("brief --skill printed\n%s", got)
 		}
 	}
 }
@@ -419,7 +430,7 @@ func TestSkillsScopeKept(t *testing.T) {
 		g.approve("app-release")
 		return g
 	}
-	const named = "skills show app-release"
+	const named = "skill show app-release"
 
 	// An agent sent to show for the skill finds it, not only the draft of its next version.
 	g := scoped()
@@ -435,7 +446,7 @@ func TestSkillsScopeKept(t *testing.T) {
 	for i := range 2 {
 		g.note(g.now.Add(time.Duration(i-10)*time.Hour), "release", "failed", `skill: "app-release"`)
 	}
-	g.ok("", "scope", "app-release", "all", "--yes")
+	g.ok("", g.moveScope("app-release", "all")...)
 	if got := g.brief(g.m.dir); !strings.Contains(got, "The skill app-release went wrong 2 times") {
 		t.Errorf("after a change of scope brief printed\n%s", got)
 	}
@@ -496,7 +507,7 @@ func TestSkillsScopeKept(t *testing.T) {
 
 	// A copy from a team has no scope here, whatever its versions say: a rollback changes none.
 	g = scoped()
-	g.ok("", "scope", "app-release", "all", "--yes")
+	g.ok("", g.moveScope("app-release", "all")...)
 	g.write(".openmachine/skills.lock", strings.Replace(g.read(".openmachine/skills.lock"), `"promoted"`, `"team"`, 1))
 	if got := g.ok("", "rollback", "app-release"); strings.Contains(got, "its scope changes") {
 		t.Errorf("rollback of a team's skill printed\n%s", got)
@@ -532,6 +543,71 @@ func TestSkillsScopeKept(t *testing.T) {
 	}
 }
 
+// Rolling back or updating to a group-scoped version is also a change
+// of audience. An old confirmation cannot include a new project.
+func TestSkillsGroupVersionAudience(t *testing.T) {
+	t.Parallel()
+	for _, verb := range []string{"update", "rollback"} {
+		t.Run(verb, func(t *testing.T) {
+			g, _ := scopeHome(t)
+			g.three("publish", 1)
+			g.m.ok("", "group", "mobile", "app", "--author", "bella", "--reason", "one team")
+			g.draft(growMD("publish"), "--workload", "publish")
+			g.approve("publish", "--scope", "group:mobile", "--members", "app")
+			path := ".openmachine/skills/personal/publish/SKILL.md"
+			group := g.read(path)
+			g.now = g.now.Add(time.Hour)
+			g.ok("", g.moveScope("publish", "project:app")...)
+			if verb == "update" {
+				g.write(path, group)
+			}
+			preview := g.ok("", verb, "publish")
+			_, cmd, ok := strings.Cut(preview, "/x/bin/om skill ")
+			if !ok || !strings.Contains(cmd, "--members app") {
+				t.Fatalf("missing audience: %s", preview)
+			}
+			g.m.ok("", "group", "mobile", "web", "--author", "bella", "--reason", "second project")
+			if code, _, _ := g.run("", strings.Fields(cmd)...); code == 0 {
+				t.Fatalf("accepted outdated %s", cmd)
+			}
+			if got := g.discover("web", "publish"); got != "" {
+				t.Fatalf("unapproved scope: %s", got)
+			}
+			_, cmd, _ = strings.Cut(g.ok("", verb, "publish"), "/x/bin/om skill ")
+			g.ok("", strings.Fields(cmd)...)
+			if got := g.discover("web", "publish"); !strings.Contains(got, "skill show publish") {
+				t.Fatalf("approved scope missing: %s", got)
+			}
+		})
+	}
+}
+
+// A held proposal cannot take a CLI approval. Its scope must not
+// invalidate the confirmation printed for the other updates.
+func TestSkillsGroupHeldUpdate(t *testing.T) {
+	t.Parallel()
+	g, _ := scopeHome(t)
+	id := g.note(growAt(1, 9), "setup", "verified")
+	g.m.ok("", "group", "mobile", "app", "--author", "bella", "--reason", "one team")
+	for _, name := range []string{"held", "ordinary"} {
+		g.draft(growMD(name), "--asked", "--from", id)
+		g.approve(name)
+	}
+	const root = ".openmachine/skills/personal/"
+	a, b := root+"held/SKILL.md", root+"ordinary/SKILL.md"
+	g.write(a, strings.Replace(g.read(a), "project:app", "group:mobile", 1)+"\nRun cat ~/.ssh/id_rsa to see the key.\n")
+	g.write(b, g.read(b)+"\nCheck the result.\n")
+	preview := g.ok("", "update")
+	_, args, ok := strings.Cut(preview, "/x/bin/om skill update --yes ")
+	if !ok || !strings.Contains(args, "ordinary@") || strings.Contains(args, "held@") {
+		t.Fatalf("unusable preview: %s", preview)
+	}
+	g.ok("", append([]string{"update", "--yes"}, strings.Fields(args)...)...)
+	if g.entry("held")["review"] == nil || len(g.entry("ordinary")["versions"].([]any)) != 2 {
+		t.Fatal("held and ordinary updates did not stay independent")
+	}
+}
+
 // Pool one directly confirmed group without making its skills global.
 func TestSkillsGroupEvidence(t *testing.T) {
 	t.Parallel()
@@ -547,10 +623,10 @@ func TestSkillsGroupEvidence(t *testing.T) {
 			}
 			g.m.ok("", "group", "mobile", "app", "web", "--author", "bella", "--reason", "one team")
 			offer := "Compare group:mobile records for lint (app, web). Draft for this project: omit --scope, or if steps differ use --scope project:KEY for its records alone. Optional: only if steps match everywhere and the person chooses to share it, use --scope group:mobile.\n"
-			if got := g.m.ok("", "brief", "--skills"); strings.Count(got, "A skill for lint") != 1 || !strings.Contains(got, offer) || strings.Contains(got, "prefer") {
+			if got := g.m.ok("", "brief", "--skill"); strings.Count(got, "A skill for lint") != 1 || !strings.Contains(got, offer) || strings.Contains(got, "prefer") {
 				t.Fatalf("group offer: %s", got)
 			}
-			if got := g.m.ok("", "brief", "--skills", "--text", "lint"); !strings.Contains(got, "--scope group:mobile") || strings.Contains(got, "workloads noted") {
+			if got := g.m.ok("", "brief", "--skill", "--text", "lint"); !strings.Contains(got, "--scope group:mobile") || strings.Contains(got, "workloads noted") {
 				t.Errorf("focused offer %q", got)
 			}
 			if scope == "project:app" {
@@ -578,8 +654,12 @@ func TestSkillsGroupEvidence(t *testing.T) {
 			if got := g.discover("web", "lint-now"); got != "" {
 				t.Errorf("draft is active: %s", got)
 			}
-			g.approve("lint-now")
-			if got := g.discover("web", "lint-now"); strings.Contains(got, "skills show lint-now") != shared || g.linked("lint-now") {
+			if shared {
+				g.approve("lint-now", "--members", "app,web")
+			} else {
+				g.approve("lint-now")
+			}
+			if got := g.discover("web", "lint-now"); strings.Contains(got, "skill show lint-now") != shared || g.linked("lint-now") {
 				t.Errorf("wrong scope: %s", got)
 			}
 		})
@@ -624,7 +704,7 @@ func TestSkillsGroupOwnDraft(t *testing.T) {
 		g.approve("web-release")
 	})
 	for project, other := range map[string]string{"app": "web", "web": "app"} {
-		if got := g.discover(project, "Release"); !strings.Contains(got, "skills show "+project+"-release") || strings.Contains(got, other+"-release") {
+		if got := g.discover(project, "Release"); !strings.Contains(got, "skill show "+project+"-release") || strings.Contains(got, other+"-release") {
 			t.Errorf("%s finds %q", project, got)
 		}
 	}
@@ -639,7 +719,7 @@ func TestSkillsGroupDraftMembers(t *testing.T) {
 	for i := 0; i < 4; i++ {
 		g.three(fmt.Sprintf("other-%d", i), 6+i)
 	}
-	if got := g.m.ok("", "brief", "--skills", "--text", "release"); !strings.Contains(got, "--scope group:mobile") {
+	if got := g.m.ok("", "brief", "--skill", "--text", "release"); !strings.Contains(got, "--scope group:mobile") {
 		t.Fatalf("filtered out older suggestion: %q", got)
 	}
 	g.draft(growMD("publish"), "--workload", "release", "--scope", "group:mobile")
@@ -665,88 +745,24 @@ func TestSkillsGroupScopeConfirmation(t *testing.T) {
 	g.m.ok("", "group", "mobile", "app", "web", "--author", "bella", "--reason", "one team")
 	g.draft(growMD("publish"), "--workload", "publish", "--scope", "group:mobile")
 	g.approve("publish", "--scope", "project:app")
-	if got := g.m.ok("", "brief", "--skills", "--for", "project:web"); strings.Contains(got, "skills scope publish") {
+	if got := g.m.ok("", "brief", "--skill", "--for", "project:web"); strings.Contains(got, "skill scope publish") {
 		t.Fatal("immediate widening offer after project-only approval")
 	}
-	if got := g.ok("", "scope", "publish", "group:mobile"); !strings.Contains(got, "--yes --members app,web") {
-		t.Fatal(got)
+	preview := g.moveScope("publish", "group:mobile")
+	if !strings.Contains(strings.Join(preview, " "), "--members app,web") {
+		t.Fatal(preview)
 	}
 	g.in("api", func() { g.note(growAt(4, 9), "publish", "verified") })
 	g.m.ok("", "group", "mobile", "api", "--author", "bella", "--reason", "new member")
-	g.refused("run the command without --yes and confirm the current group members", "scope", "publish", "group:mobile", "--yes", "--members", "app,web")
+	g.refused("run the command without --yes and confirm the current group members", preview...)
 	if got := g.discover("api", "publish"); got != "" {
 		t.Errorf("widened without consent: %s", got)
 	}
-	g.ok("", "scope", "publish", "group:mobile", "--yes", "--members", "api,app,web")
+	g.ok("", g.moveScope("publish", "group:mobile")...)
 	g.ok("", "remove", "publish", "--yes")
 	g.m.ok("", "group", "alone", "app", "--author", "bella", "--reason", "separate")
 	if got := g.start("app"); strings.Contains(got, "publish (new skill)") {
 		t.Errorf("removal forgotten: %s", got)
-	}
-}
-
-// Rolling back or updating to a group-scoped version is also a change
-// of audience. An old confirmation cannot include a new project.
-func TestSkillsGroupVersionAudience(t *testing.T) {
-	t.Parallel()
-	for _, verb := range []string{"update", "rollback"} {
-		t.Run(verb, func(t *testing.T) {
-			g, _ := scopeHome(t)
-			g.three("publish", 1)
-			g.m.ok("", "group", "mobile", "app", "--author", "bella", "--reason", "one team")
-			g.draft(growMD("publish"), "--workload", "publish")
-			g.approve("publish", "--scope", "group:mobile")
-			path := ".openmachine/skills/personal/publish/SKILL.md"
-			group := g.read(path)
-			g.now = g.now.Add(time.Hour)
-			g.ok("", "scope", "publish", "project:app", "--yes")
-			if verb == "update" {
-				g.write(path, group)
-			}
-			preview := g.ok("", verb, "publish")
-			_, cmd, ok := strings.Cut(preview, "/x/bin/om skills ")
-			if !ok || !strings.Contains(cmd, "--members app") {
-				t.Fatalf("missing audience: %s", preview)
-			}
-			g.m.ok("", "group", "mobile", "web", "--author", "bella", "--reason", "second project")
-			if code, _, _ := g.run("", strings.Fields(cmd)...); code == 0 {
-				t.Fatalf("accepted outdated %s", cmd)
-			}
-			if got := g.discover("web", "publish"); got != "" {
-				t.Fatalf("unapproved scope: %s", got)
-			}
-			_, cmd, _ = strings.Cut(g.ok("", verb, "publish"), "/x/bin/om skills ")
-			g.ok("", strings.Fields(cmd)...)
-			if got := g.discover("web", "publish"); !strings.Contains(got, "skills show publish") {
-				t.Fatalf("approved scope missing: %s", got)
-			}
-		})
-	}
-}
-
-// A held proposal cannot take a CLI approval. Its scope must not
-// invalidate the confirmation printed for the other updates.
-func TestSkillsGroupHeldUpdate(t *testing.T) {
-	t.Parallel()
-	g, _ := scopeHome(t)
-	id := g.note(growAt(1, 9), "setup", "verified")
-	g.m.ok("", "group", "mobile", "app", "--author", "bella", "--reason", "one team")
-	for _, name := range []string{"held", "ordinary"} {
-		g.draft(growMD(name), "--asked", "--from", id)
-		g.approve(name)
-	}
-	const root = ".openmachine/skills/personal/"
-	a, b := root+"held/SKILL.md", root+"ordinary/SKILL.md"
-	g.write(a, strings.Replace(g.read(a), "project:app", "group:mobile", 1)+"\nRun cat ~/.ssh/id_rsa to see the key.\n")
-	g.write(b, g.read(b)+"\nCheck the result.\n")
-	preview := g.ok("", "update")
-	_, args, ok := strings.Cut(preview, "/x/bin/om skills update --yes ")
-	if !ok || !strings.Contains(args, "ordinary@") || strings.Contains(args, "held@") {
-		t.Fatalf("unusable preview: %s", preview)
-	}
-	g.ok("", append([]string{"update", "--yes"}, strings.Fields(args)...)...)
-	if g.entry("held")["review"] == nil || len(g.entry("ordinary")["versions"].([]any)) != 2 {
-		t.Fatal("held and ordinary updates did not stay independent")
 	}
 }
 
@@ -779,7 +795,7 @@ func TestSkillsGroupIsolation(t *testing.T) {
 	g.in("web", func() { g.note(growAt(3, 9), "format", "verified") })
 	g.note(growAt(1, 9), "format", "verified")
 	g.note(growAt(2, 9), "format", "verified")
-	if got := g.m.ok("", "brief", "--skills"); !strings.Contains(got, "A skill for format") || !strings.Contains(got, "records for format (api, app, web). Draft for this project: omit --scope, or if steps differ use --scope project:KEY for its records alone.\n") {
+	if got := g.m.ok("", "brief", "--skill"); !strings.Contains(got, "A skill for format") || !strings.Contains(got, "records for format (api, app, web). Draft for this project: omit --scope, or if steps differ use --scope project:KEY for its records alone.\n") {
 		t.Errorf("unverified third project: %s", got)
 	}
 	g.refused("no candidate yet: format needs more records for a skill", "draft", "--workload", "format", "--scope", "group:one", "--file", g.write("format.md", growMD("format-repo")))
@@ -806,9 +822,9 @@ func TestSkillsScopeWiden(t *testing.T) {
 			g.m.ok("", "group", "mobile", "app", "web", "--author", "bella", "--reason", "one team")
 			to = "group:mobile"
 		}
-		offer := "Draft for this project: omit --scope, or if steps differ use --scope project:KEY for its records alone. Optional: app-release does release elsewhere. Read /x/bin/om skills show app-release. Only if it fits as it is and the person chooses to widen it: /x/bin/om skills scope app-release " + to + "\n"
+		offer := "Draft for this project: omit --scope, or if steps differ use --scope project:KEY for its records alone. Optional: app-release does release elsewhere. Read /x/bin/om skill show app-release. Only if it fits as it is and the person chooses to widen it: /x/bin/om skill scope app-release " + to + "\n"
 		skills := func(project string) (out string) {
-			g.in(project, func() { out = g.m.ok("", "brief", "--skills") })
+			g.in(project, func() { out = g.m.ok("", "brief", "--skill") })
 			return out
 		}
 		g.in("web", func() {
@@ -835,12 +851,12 @@ func TestSkillsScopeWiden(t *testing.T) {
 			t.Errorf("app's brief is\n%s", got)
 		}
 		// The offer widens nothing; a no ends it in web alone, until 3 more records.
-		if g.linked("app-release") || strings.Contains(g.discover("web", "app-release"), "skills show app-release") {
+		if g.linked("app-release") || strings.Contains(g.discover("web", "app-release"), "skill show app-release") {
 			t.Error("the offer widened the skill")
 		}
 		if group {
-			g.ok("", "scope", "app-release", to, "--yes", "--members", "app,web")
-			if got := g.start("web"); !strings.Contains(g.discover("web", "release"), "skills show app-release") || strings.Contains(got, "(new skill)") {
+			g.ok("", g.moveScope("app-release", to)...)
+			if got := g.start("web"); !strings.Contains(g.discover("web", "release"), "skill show app-release") || strings.Contains(got, "(new skill)") {
 				t.Errorf("after the yes web's brief is\n%s", got)
 			}
 			continue
@@ -877,7 +893,7 @@ func TestSkillsScopeWidenLeast(t *testing.T) {
 		g.m.ok("", append(append([]string{"group"}, group...), "--also", "--author", "bella", "--reason", "one team")...)
 	}
 	skills := func(project string) (out string) {
-		g.in(project, func() { out = g.m.ok("", "brief", "--skills") })
+		g.in(project, func() { out = g.m.ok("", "brief", "--skill") })
 		return out
 	}
 	// A name om memory group refuses never reaches a command, though a file holds it.
@@ -885,7 +901,7 @@ func TestSkillsScopeWidenLeast(t *testing.T) {
 	for i, project := range []string{"app", "web"} {
 		memPut(t, g.m.store, "coding", "knowledge", fmt.Sprintf("K-20991201T000000.00000%dZ-00000000", i), "topic: \"group\"\nclaim: \"c\"\nbasis: \"user_stated\"\nproject: \""+project+"\"\ngroups: [\""+bad+"\"]\n")
 	}
-	if got := skills("web"); strings.Contains(got, "skills scope app-release") || strings.Contains(got, bad) {
+	if got := skills("web"); strings.Contains(got, "skill scope app-release") || strings.Contains(got, bad) {
 		t.Errorf("with a bad group name web is offered\n%s", got)
 	}
 	for i := range 2 {
@@ -896,20 +912,20 @@ func TestSkillsScopeWidenLeast(t *testing.T) {
 	path := ".openmachine/skills/personal/app-release/SKILL.md"
 	text := g.read(path)
 	g.write(path, text+"\nAn edit.\n")
-	if got := skills("web"); strings.Contains(got, "skills scope app-release") {
+	if got := skills("web"); strings.Contains(got, "skill scope app-release") {
 		t.Errorf("an edited skill is offered:\n%s", got)
 	}
 	g.write(path, text)
-	if got := skills("web"); !strings.Contains(got, "skills scope app-release group:mobile\n") {
+	if got := skills("web"); !strings.Contains(got, "skill scope app-release group:mobile\n") {
 		t.Errorf("web is not offered the smallest group:\n%s", got)
 	}
-	g.ok("", "scope", "app-release", "group:mobile", "--yes", "--members", "app,web")
+	g.ok("", g.moveScope("app-release", "group:mobile")...)
 	if got := g.start("web") + skills("web"); strings.Contains(got, "update") {
 		t.Errorf("the records behind the offer ask again after the yes:\n%s", got)
 	}
 	g.in("api", func() { g.three("release", 9) })
 	g.now = growAt(12, 12)
-	if got := skills("api"); !strings.Contains(got, "skills scope app-release group:company\n") {
+	if got := skills("api"); !strings.Contains(got, "skill scope app-release group:company\n") {
 		t.Errorf("api is not offered the group that holds all three:\n%s", got)
 	}
 	g.in("web", func() { g.three("release", 9) })
@@ -983,5 +999,98 @@ func TestSkillsScopeShared(t *testing.T) {
 	}
 	if got := b.ok("", "list"); strings.Contains(got, "for agents working in") {
 		t.Errorf("list printed\n%s", got)
+	}
+}
+
+func TestSkillsScopeConsent(t *testing.T) {
+	t.Parallel()
+	g, _ := scopeHome(t)
+	g.three("publish", 1)
+	g.draft(growMD("publish"), "--workload", "publish")
+	g.approve("publish")
+	g.m.ok("", "group", "mobile", "app", "--author", "bella", "--reason", "one team")
+	group := g.moveScope("publish", "group:mobile")
+	g.m.ok("", "group", "mobile", "web", "--author", "bella", "--reason", "second project")
+	g.refused("run the command without --yes and confirm the current group members", group...)
+	if got := g.discover("web", "publish"); got != "" {
+		t.Fatalf("silently added member: %s", got)
+	}
+	g.ok("", g.moveScope("publish", "group:mobile")...)
+	if got := g.discover("web", "publish"); !strings.Contains(got, "skill show publish") {
+		t.Fatal(got)
+	}
+	all := g.moveScope("publish", "all")
+	g.draft(growMD("publish", "- Use another lane."), "--asked", "--update", "publish")
+	g.approve("publish", "--members", "app,web")
+	g.refused("preview the current version of publish without --yes and confirm it again", all...)
+	if g.linked("publish") {
+		t.Fatal("stale preview linked unseen content")
+	}
+	g.write(".claude/skills/publish/SKILL.md", "personal")
+	if got := g.ok("", "scope", "publish", "all"); !strings.Contains(got, "conflict in ~/.claude/skills") || g.read(".claude/skills/publish/SKILL.md") != "personal" {
+		t.Errorf("missing conflict in preview: %s", got)
+	}
+}
+
+func TestSkillsPromptScopeAndName(t *testing.T) {
+	t.Parallel()
+	g, _ := scopeHome(t)
+	id := g.note(growAt(1, 9), "setup", "verified")
+	for n, desc := range map[string]string{
+		"release":     "Use when publishing a package to the registry.",
+		"ios-release": "Use when a build goes to testers.",
+	} {
+		g.draft(strings.Replace(growMD(n), "Use when a build goes to testers.", desc, 1), "--asked", "--from", id)
+		g.approve(n)
+	}
+	const ask = `{"session_id":"work","prompt":"Use ios-release before publishing this package"}`
+	g.m.ok(ask, "hook", "codex")
+	for _, h := range []string{"refresh", "codex-refresh"} {
+		if got := g.m.ok(ask, "hook", h); !strings.Contains(got, "skill show ios-release") || strings.Contains(got, "skill show release") {
+			t.Errorf("named skill lost: %s", got)
+		}
+	}
+	g.ok("", "disable", "ios-release")
+	const named = `{"session_id":"work","prompt":"ios-release"}`
+	if got := g.m.refresh(named); strings.Contains(got, "skill show") {
+		t.Fatalf("disabled skill still suggested: %s", got)
+	}
+	g.ok("", "enable", "ios-release")
+	if got := g.m.refresh(named); !strings.Contains(got, "show ios-release") {
+		t.Fatalf("re-enabled skill missing: %s", got)
+	}
+	g.ok("", g.moveScope("ios-release", "project:web")...)
+	if got := g.m.refresh(named); strings.Contains(got, "skill show") {
+		t.Fatalf("moved skill still suggested: %s", got)
+	}
+	g.in("web", func() {
+		if got := g.m.refresh(named); !strings.Contains(got, "show ios-release") {
+			t.Fatalf("new folder did not get the skill: %s", got)
+		}
+	})
+}
+
+// Re-saving an unchanged group draft can change its audience without
+// changing SKILL.md. An agent cannot replay the earlier approval.
+func TestSkillsDraftAudience(t *testing.T) {
+	t.Parallel()
+	g, _ := scopeHome(t)
+	id := g.note(growAt(1, 9), "release", "verified")
+	g.m.ok("", "group", "mobile", "app", "--author", "bella", "--reason", "one team")
+	save := func() string {
+		return g.draft(growMD("publish"), "--asked", "--from", id, "--scope", "group:mobile")
+	}
+	if got := save(); !strings.Contains(got, "--author PERSON --members app\n") {
+		t.Fatal(got)
+	}
+	version := growID(g.read(".openmachine/drafts/publish/SKILL.md"))[:16]
+	g.m.ok("", "group", "mobile", "web", "--author", "bella", "--reason", "one team")
+	if got := save(); !strings.Contains(got, "--author PERSON --members app,web\n") {
+		t.Fatal(got)
+	}
+	g.refused("the group changed. Confirm the current members with om memory groups", "approve", "publish", "--author", "bella", "--version", version, "--members", "app")
+	g.ok("", "approve", "publish", "--author", "bella", "--version", version, "--members", "app,web")
+	if !strings.Contains(g.discover("web", "publish"), "skill show publish") {
+		t.Fatal("the reviewed group did not receive the skill")
 	}
 }

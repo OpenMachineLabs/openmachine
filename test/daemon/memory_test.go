@@ -1259,8 +1259,8 @@ was replaced or archived. A line marked "(later om)" was written by a
 newer om and may be incomplete.
 
 GROUPS
-Projects in a group keep separate notes and share conclusions as data:
-query knowledge project=KEY lists them after the project's own.
+Projects in a group keep separate notes and share group skills. For shared
+conclusions, query knowledge project=KEY lists them after the project's own.
 If a save or link suggests a group, ask once about each proposed addition.
 Use the printed group command only for a yes, group alone for a no, and
 do nothing without an answer. Keep no-project separate. Report any change.
@@ -1275,17 +1275,17 @@ SKILLS
 A skill is how to do a kind of task that comes back, and where it goes wrong;
 agents read it when a task matches its description. One memory taught is for its
 project unless the person chose a group or every project. Look up a procedure
-with om memory brief --skills --text WORDS and read it with om skills show NAME.
+with om memory brief --skill --text WORDS and read it with om skill show NAME.
 - brief, or om after a write, names a skill candidate and your task was of
   that kind, or the person asks you to make a skill: om memory guide skill
-- the person gives you a skill to add (a link or a file): om skills add SOURCE
+- the person gives you a skill to add (a link or a file): om skill add SOURCE
   and show them what it prints; after their yes, run the command its last
   lines give. If it says the skill waits for review, they review it in the
   Console; you cannot.
 `
 	// memSkillGuide is the page on drafting a skill, word for word.
 	memSkillGuide = `A skill is how to do one kind of task that comes back, and where it goes
-wrong. Agents can find it with om memory brief --skills --text WORDS in its
+wrong. Agents can find it with om memory brief --skill --text WORDS in its
 project and read it when a task matches its description.
 Draft one only when brief, or om after a write, names a skill candidate and
 your task was of that kind, or when the person asks for one, and only while
@@ -1299,7 +1299,7 @@ it, and write it there only after the person's yes. Only how to do a kind of
 task, and its traps, becomes a skill.
 
 STEPS
-1 For a new candidate, check om memory brief --skills --text W --for project:KEY.
+1 For a new candidate, check om memory brief --skill --text W --for project:KEY.
   Read om memory query records workload=W project=KEY and om memory get ID.
   If a group is named, compare the verified examples in each listed project.
   Check prerequisites, commands, values and outcomes. A workload name alone
@@ -1321,22 +1321,25 @@ STEPS
 4 Ask once, at the end of your final message, with the question draft
   printed; do not paste the skill. Three options: install (Recommended);
   show me a summary first; I want to change it together.
-    install:  om skills approve SKILL --version ID --author PERSON   (ID as draft printed)
+    install:  om skill approve SKILL --version ID --author PERSON   (keep any --members list)
     summary:  one page: what it does, when it applies, the key values, what
               you decided yourself, its size; then ask again. The full text
-              if they ask: om skills show SKILL
+              if they ask: om skill show SKILL
     change:   CHANGING IT TOGETHER
-    wider:    only if they want it beyond this project: add --scope group:NAME
-              or --scope all to install. Never widen it on your own
-    no:       om skills reject SKILL --author PERSON [--reason TEXT]
+    wider:    only at their request, use --scope all or review the projects
+              in om memory groups and use --scope group:NAME --members KEY1,KEY2.
+              Future members will also get the skill. Never widen it on your own.
+    no:       om skill reject SKILL --author PERSON [--reason TEXT]
   They want no skill for W (said before any draft):
-              om skills reject --workload W --author PERSON [--reason TEXT]
+              om skill reject --workload W --author PERSON [--reason TEXT]
               (for a project not this folder's, add --scope project:KEY)
   "Not now", or no answer: run nothing and do not ask again in this session;
   after 14 days the draft counts as rejected.
 Never approve without the person's own yes.
 Later, when they ask to change where it applies:
-  om skills scope SKILL project:KEY|group:NAME|all   prints what their yes runs
+  om skill scope SKILL project:KEY|group:NAME|all
+Show the scope, any conflicts and the group members. After their yes run
+the printed command unchanged. If stale, preview again. Check om skill list.
 
 CHANGING IT TOGETHER
 Only when they chose it. Say what the records show, then ask at most 5
@@ -1356,13 +1359,13 @@ say it your own way". If your rules forbid options written as text, ask one
 plain question that names your recommendation.
 
 A SKILL FROM ANOTHER PROJECT
-When brief --skills or om names one to widen, read it before you draft. The
+When brief --skill or om names one to widen, read it before you draft. The
 same name may be another way to work: if a step or a value differs here, do
 not offer it; draft this project's own. If it fits as it is, ask once: a skill
 of this project's own (Recommended); widen it; no skill. Say who would get it.
   own:      draft for this project (step 1), under another name
-  widen:    om skills scope SKILL SCOPE   as named; it prints what their yes runs
-  no:       om skills reject --workload W --scope project:KEY --author PERSON
+  widen:    om skill scope SKILL SCOPE   as named; it prints what their yes runs
+  no:       om skill reject --workload W --scope project:KEY --author PERSON
 Never widen it without their yes.
 
 A FIX
@@ -1373,15 +1376,15 @@ approve or reject that one first.
 
 A DRAFT THAT WAITS
 When brief names one and your task was of its kind, do not draft again:
-om skills show SKILL prints what it is for and its version ID. Ask as in
+om skill show SKILL prints what it is for and its version ID. Ask as in
 step 4, in your own words. If show refuses it, tell the person: reject
 deletes it.
 
 DRAFT
-  om skills draft --workload W[,W...] --file skill.md                    a new skill
-  om skills draft --update SKILL --reason TEXT --file skill.md           a fix to one
-  om skills draft --asked (--workload W | --from ID,ID) --file skill.md  the person asked
-  om skills draft --update SKILL --asked --reason TEXT --file skill.md  the person asked to change one
+  om skill draft --workload W[,W...] --file skill.md                    a new skill
+  om skill draft --update SKILL --reason TEXT --file skill.md           a fix to one
+  om skill draft --asked (--workload W | --from ID,ID) --file skill.md  the person asked
+  om skill draft --update SKILL --asked --reason TEXT --file skill.md  the person asked to change one
 For a new skill, run draft in the project's folder. Adding --scope project:KEY
 requires that project's records to qualify on their own.
 If another project uses the name, choose a different name in SKILL.md.
@@ -1525,9 +1528,9 @@ func TestMemoryGuide(t *testing.T) {
 			if code := daemon.Memory(self, m.home, m.dir, strings.Fields(args), m.now, strings.NewReader(""), &out, &errs); code != 0 || errs.Len() != 0 {
 				t.Fatalf("%s: exit %d, %q", args, code, errs.String())
 			}
-			// So does om skills add, which the guide's last section names.
-			as := strings.NewReplacer(word+" memory ", "om memory ", word+" skills ", "om skills ").Replace(out.String())
-			if strings.Count(out.String(), word+" memory ") != strings.Count(want, "om memory ") || strings.Count(out.String(), word+" skills ") != strings.Count(want, "om skills ") || as != want {
+			// So does om skill add, which the guide's last section names.
+			as := strings.NewReplacer(word+" memory ", "om memory ", word+" skill ", "om skill ").Replace(out.String())
+			if strings.Count(out.String(), word+" memory ") != strings.Count(want, "om memory ") || strings.Count(out.String(), word+" skill ") != strings.Count(want, "om skill ") || as != want {
 				t.Errorf("as %s, %s printed\n%s", self, args, out.String())
 			}
 		}
@@ -2437,7 +2440,7 @@ func TestMemoryUsage(t *testing.T) {
 		{"query"}, {"query", "events"}, {"query", "records", "status"}, {"query", "records", "Status=x"}, {"query", "records", "--domain", "a"},
 		{"get"}, {"get", "K-1", "K-2"}, {"get", "K-1", "--history"}, {"brief", "now"}, {"guide", "--text", "x"}, {"guide", "--unknown"}, {"guide", "--status"}, {"brief", "--remove"},
 		{"record", "--domain", "a", "--file"}, {"get", "K-1", "--file", "x"}, {"mark", "archive", "K-1", "--author", "a", "--reason", "r", "--file", "x"},
-		{"brief", "--more", ""}, {"brief", "--workload", "invalid name"}, {"brief", "--skills", "--more", "token"}, {"brief", "--text", "x"}, {"brief", "--skills", "--text", " "}, {"brief", "--skills", "--workload", "release"},
+		{"brief", "--more", ""}, {"brief", "--workload", "invalid name"}, {"brief", "--skill", "--more", "token"}, {"brief", "--text", "x"}, {"brief", "--skill", "--text", " "}, {"brief", "--skill", "--workload", "release"},
 		{"setup", "now"}, {"setup", "--remove", "--status"}, {"setup", "--history"}, {"setup", "--domain", "a"}, {"setup", "--all"},
 		{"view", "now"}, {"view", "--history"}, {"view", "--text", "x"}, {"guide", "other"}, {"guide", "experiment", "x"}, {"guide", "--history"},
 		{"groups", "x"}, {"groups", "--also"}, {"groups", "--undo", "x"}, {"group"}, {"group", "g"}, {"group", "alone", "p", "--also"},
@@ -2467,7 +2470,7 @@ func TestMemoryUsage(t *testing.T) {
 }
 
 // memUsage is what om memory prints for a command line it does not have.
-const memUsage = `usage: om memory brief [--for TARGET] [--skills [--text WORDS] | [--workload NAME] [--more TOKEN]]
+const memUsage = `usage: om memory brief [--for TARGET] [--skill [--text WORDS] | [--workload NAME] [--more TOKEN]]
        om memory project create|link|unlink NAME FOLDER   only on explicit request
        om memory guide [experiment|skill]                 how to keep what a task learned
        om memory record [--global | --for TARGET [--binding REV]] [--new-name NAME]... [--file FILE]

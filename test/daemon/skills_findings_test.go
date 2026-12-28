@@ -371,7 +371,7 @@ func TestSkillsOffATerminal(t *testing.T) {
 	dir := s.skill("src/pdf")
 	out := s.ok("", "add", dir)
 	version := s.version(out)
-	again := "Not installed. Show the person the lines above; after their yes:\n  /x/bin/om skills add " + skWord(dir) + " --yes --version " + version + "\n"
+	again := "Not installed. Show the person the lines above; after their yes:\n  /x/bin/om skill add " + skWord(dir) + " --yes --version " + version + "\n"
 	if !strings.HasSuffix(out, again) {
 		t.Fatalf("add printed:\n%s", out)
 	}
@@ -405,7 +405,7 @@ func TestSkillsOffATerminal(t *testing.T) {
 	not("7 characters")
 	s.refused("Give the version as printed: 16 characters or more.", "add", dir, "--yes", "--version", version[:15])
 	not("15 characters")
-	if code, _, errs := s.run("", "add", dir, "--version", version); code != 2 || !strings.HasPrefix(errs, "usage: om skills add SOURCE") {
+	if code, _, errs := s.run("", "add", dir, "--version", version); code != 2 || !strings.HasPrefix(errs, "usage: om skill add SOURCE") {
 		t.Errorf("--version without --yes: exit %d\n%s", code, errs)
 	}
 	not("--version without --yes")
@@ -424,7 +424,7 @@ func TestSkillsOffATerminal(t *testing.T) {
 	pair := s.path("src/pair")
 	out = s.ok("", "add", pair, "--all")
 	ids := skNamed.FindAllStringSubmatch(out, -1)
-	if len(ids) != 2 || !strings.HasSuffix(out, "Not installed. Show the person the lines above; after their yes:\n  /x/bin/om skills add "+skWord(pair)+" --all --yes --version docx@"+ids[0][2]+" --version pptx@"+ids[1][2]+"\n") {
+	if len(ids) != 2 || !strings.HasSuffix(out, "Not installed. Show the person the lines above; after their yes:\n  /x/bin/om skill add "+skWord(pair)+" --all --yes --version docx@"+ids[0][2]+" --version pptx@"+ids[1][2]+"\n") {
 		t.Fatalf("add --all printed:\n%s", out)
 	}
 	docx, pptx := "docx@"+ids[0][2], "pptx@"+ids[1][2]
@@ -468,7 +468,7 @@ func TestSkillsOffATerminal(t *testing.T) {
 	// rollback off a terminal needs --yes and --to.
 	s.write("src/pdf/more.md", "more\n")
 	newer := s.install(dir)
-	back := "Not rolled back. Show the person the lines above; after their yes:\n  /x/bin/om skills rollback pdf --yes --to " + version[:7] + "\n"
+	back := "Not rolled back. Show the person the lines above; after their yes:\n  /x/bin/om skill rollback pdf --yes --to " + version[:7] + "\n"
 	for _, flags := range [][]string{nil, {"--yes"}, {"--to", version[:7]}} {
 		if out := s.ok("", append([]string{"rollback", "pdf"}, flags...)...); !strings.HasSuffix(out, back) || !strings.HasPrefix(out, "pdf from a folder on this machine\n") {
 			t.Errorf("rollback %v printed:\n%s", flags, out)

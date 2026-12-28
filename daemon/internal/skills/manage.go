@@ -11,7 +11,7 @@ import (
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
 )
 
-// list is om skills list: one line a skill, with its state, version, source and approval.
+// list is om skill list: one line a skill, with its state, version, source and approval.
 // It changes nothing.
 func (c *command) list() error {
 	l, err := c.current()
@@ -39,17 +39,17 @@ func (c *command) list() error {
 	}
 	for _, name := range c.folders() {
 		if l.Skills[key(name)] == nil {
-			rows = append(rows, []string{name, "not entered: run " + c.self + " skills recover"})
+			rows = append(rows, []string{name, "not entered: run " + c.self + " skill recover"})
 		}
 	}
 	slices.SortFunc(rows, func(a, b []string) int { return strings.Compare(a[0], b[0]) })
 	if d, err := c.pending(); err != nil {
 		return err
 	} else if d != nil {
-		rows = append(rows, []string{d.name, "draft: waits for your answer", "version " + short(identify([]file{{path: skillFile, data: d.text}}), 7), "from " + source{Type: "promoted"}.label(), "saved " + strings.Split(d.At, "T")[0]})
+		rows = append(rows, []string{d.name, "draft: waits for your answer; for " + audience(d.text), "version " + short(identify([]file{{path: skillFile, data: d.text}}), 7), "from " + source{Type: "promoted"}.label(), "saved " + strings.Split(d.At, "T")[0]})
 	}
 	if len(rows) == 0 {
-		fmt.Fprintf(c.stdout, "No skills on this machine. Add one: %s skills add SOURCE\n", c.self)
+		fmt.Fprintf(c.stdout, "No skills on this machine. Add one: %s skill add SOURCE\n", c.self)
 		return nil
 	}
 	for _, row := range rows {
@@ -57,6 +57,14 @@ func (c *command) list() error {
 		fmt.Fprintln(c.stdout, strings.Join(row, "  "))
 	}
 	return nil
+}
+
+// audience is who a skill from memory is for, as the SKILL.md data says.
+func audience(data []byte) string {
+	if f, wrong := frontMatter(data); wrong == "" {
+		return memory.Audience(f.metadata[scopeKey])
+	}
+	return memory.Audience("unread")
 }
 
 // via is how an approval was given, as a person reads it.
@@ -135,7 +143,7 @@ func (c *command) states(l *lock, name string, e *entry) []string {
 		said = append(said, "its new version waits for review in the Console")
 	}
 	scope := c.scope(name, e)
-	if scope != "" {
+	if e.Source.Type == "promoted" {
 		states = append(states, "for "+memory.Audience(scope))
 	}
 	base := c.version(name, *e.Digest)
@@ -143,7 +151,7 @@ func (c *command) states(l *lock, name string, e *entry) []string {
 	case !isDir(c.work(name)) && base == nil:
 		states[0] = "failed: its files are gone"
 	case !isDir(c.work(name)):
-		states[0] = "failed: its folder is missing; " + c.self + " skills sync makes it again"
+		states[0] = "failed: its folder is missing; " + c.self + " skill sync makes it again"
 	case c.altered(name, *e.Digest):
 		states = append(states, "edited")
 		arriving = false
@@ -155,13 +163,7 @@ func (c *command) states(l *lock, name string, e *entry) []string {
 		states = append(states, waiting)
 	}
 	if !e.Off && scope == "" && isDir(c.work(name)) {
-		_, claude := os.Stat(filepath.Join(c.home, ".claude"))
-		for i, folder := range c.agents() {
-			path := filepath.Join(folder, name)
-			if _, err := os.Lstat(path); err == nil && (i == 0 || claude == nil) && target(path) != c.work(name) && !c.ours(path, slices.Contains(e.Links, c.tilde(path))) {
-				states = append(states, "conflict in "+c.tilde(folder)+" ("+shown(c.tilde(path))+")")
-			}
-		}
+		states = append(states, c.conflicts(name, e)...)
 	}
 	// While this machine syncs a skill with the account, the Console offers its updates.
 	if e.Upstream != nil && e.Upstream.Newer != nil && e.Upstream.Newer.Digest != *e.Digest && (l.standing() != synced || !l.confirmed(e)) {
@@ -170,7 +172,20 @@ func (c *command) states(l *lock, name string, e *entry) []string {
 	return append(states, said...)
 }
 
-// show is om skills show: what the lock holds of a skill, and the text of its SKILL.md or
+// conflicts lists native entries that linking this skill would leave untouched.
+func (c *command) conflicts(name string, e *entry) []string {
+	var conflicts []string
+	_, claude := os.Stat(filepath.Join(c.home, ".claude"))
+	for i, folder := range c.agents() {
+		path := filepath.Join(folder, name)
+		if _, err := os.Lstat(path); err == nil && (i == 0 || claude == nil) && target(path) != c.work(name) && !c.ours(path, slices.Contains(e.Links, c.tilde(path))) {
+			conflicts = append(conflicts, "conflict in "+c.tilde(folder)+" ("+shown(c.tilde(path))+")")
+		}
+	}
+	return conflicts
+}
+
+// show is om skill show: what the lock holds of a skill, and the text of its SKILL.md or
 // of another of its files, from the version in use, the one that waits when none is, or the
 // one @VERSION names among those kept and staged.
 func (c *command) show(which, name string) error {
@@ -252,8 +267,13 @@ func (c *command) show(which, name string) error {
 		}
 		fmt.Fprintf(c.stdout, "approved: version %s %s%s at %s\n", short(*e.Digest, 7), c.via(e.Approved), by, shown(e.Approved.At))
 	}
-	if scope := c.scope(skill, e); scope != "" {
-		fmt.Fprintf(c.stdout, "scope: %s\n", memory.Audience(scope))
+	if e.Source.Type == "promoted" {
+		// The scope is the shown version's, whichever of its files is printed.
+		for _, f := range files {
+			if f.path == skillFile {
+				fmt.Fprintf(c.stdout, "scope: %s\n", audience(f.data))
+			}
+		}
 	}
 	switch {
 	case found == nil:
@@ -281,7 +301,7 @@ func (c *command) show(which, name string) error {
 	return nil
 }
 
-// remove is om skills remove: the skill's links, working copy and versions deleted from
+// remove is om skill remove: the skill's links, working copy and versions deleted from
 // this machine, after a yes; for a folder the lock does not hold, that folder and om's
 // links to it.
 func (c *command) remove(name string, yes bool) error {
@@ -318,7 +338,7 @@ func (c *command) remove(name string, yes bool) error {
 	if asks && (e.Digest != nil || e.Review == nil) {
 		fmt.Fprintln(c.stdout, "It stays in your account and on your other machines; if no other machine holds its files, none will have them.\nThe Console removes it everywhere.")
 	}
-	if !c.agreed(yes, "Remove it?", "Not removed", c.self+" skills remove "+name+" --yes") {
+	if !c.agreed(yes, "Remove it?", "Not removed", c.self+" skill remove "+name+" --yes") {
 		return nil
 	}
 	turned := c.turned(name, e)
@@ -389,7 +409,7 @@ func (c *command) left(name string, turned []rejection) error {
 	return c.turnDown(gone, turned...)
 }
 
-// turn is om skills disable and enable: this machine's links off or on. The files stay.
+// turn is om skill disable and enable: this machine's links off or on. The files stay.
 func (c *command) turn(name string, off bool) error {
 	if err := c.writable(); err != nil {
 		return err
@@ -417,7 +437,7 @@ func (c *command) turn(name string, off bool) error {
 	return c.said(c.complain(report))
 }
 
-// sync is om skills sync: the store and the agents' folders made what skills.lock says, now,
+// sync is om skill sync: the store and the agents' folders made what skills.lock says, now,
 // and each skill printed with how it stands in each folder. It reaches no other machine.
 func (c *command) sync() error {
 	if err := c.writable(); err != nil {

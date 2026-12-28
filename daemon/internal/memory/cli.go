@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-const usage = `usage: om memory brief [--for TARGET] [--skills [--text WORDS] | [--workload NAME] [--more TOKEN]]
+const usage = `usage: om memory brief [--for TARGET] [--skill [--text WORDS] | [--workload NAME] [--more TOKEN]]
        om memory project create|link|unlink NAME FOLDER   only on explicit request
        om memory guide [experiment|skill]                 how to keep what a task learned
        om memory record [--global | --for TARGET [--binding REV]] [--new-name NAME]... [--file FILE]
@@ -61,7 +61,7 @@ type command struct {
 	stdout, stderr io.Writer
 	tty            *Terminal // standard input and output, when they are a terminal, for view
 	sharer         func() (Sharer, error)
-	grown          func() Grown // what om skills holds, for brief's lines on skills
+	grown          func() Grown // what om skill holds, for brief's lines on skills
 	suggestion     string       // only for a matching user prompt
 	rollbackLink   func() error
 	groupHint      string       // shown only after a successful association
@@ -81,7 +81,7 @@ var (
 // outside the store, in the agents' folders in home, and exits 1 after one line for each file
 // it could not write; sync writes beside the store; group may stop part way, and says how to
 // finish; export exits 1 with nothing printed when it does not answer; hook always exits 0.
-// tty is the terminal view draws on, or nil; grown reads what om skills holds, which brief
+// tty is the terminal view draws on, or nil; grown reads what om skill holds, which brief
 // counts candidates against.
 func Main(self, home, dir, tool, version string, args []string, stdin io.Reader, stdout, stderr io.Writer, tty *Terminal, grown func() Grown, sharer func() (Sharer, error)) int {
 	// om memory hook is run by an agent's program at the start of a session, after a compaction
@@ -221,7 +221,8 @@ func (c *command) run(args []string) error {
 	preview, pick := flags.Bool("preview", false, ""), flags.String("pick", "", "")
 	dispute, history, also := flags.Bool("dispute", false, ""), flags.Bool("history", false, ""), flags.Bool("also", false, "")
 	remove, status := flags.Bool("remove", false, ""), flags.Bool("status", false, "")
-	skills := flags.Bool("skills", false, "")
+	skills := flags.Bool("skill", false, "")
+	flags.BoolVar(skills, "skills", false, "") // earlier agents can resume a brief printed before the rename
 	more := flags.String("more", "", "")
 	workload := flags.String("workload", "", "")
 	var o options
@@ -290,8 +291,8 @@ func (c *command) run(args []string) error {
 		return c.get(words[0])
 	case command == "view" && has(0, nil):
 		return c.view()
-	case command == "brief" && has(0, nil, "skills", "for", "more", "workload", "text"):
-		if given["text"] && (!*skills || strings.TrimSpace(*text) == "") || given["skills"] && (given["more"] || given["workload"]) || given["more"] && *more == "" || given["workload"] && !workloadName.MatchString(*workload) {
+	case command == "brief" && has(0, nil, "skill", "skills", "for", "more", "workload", "text") && !(given["skill"] && given["skills"]):
+		if given["text"] && (!*skills || strings.TrimSpace(*text) == "") || (given["skill"] || given["skills"]) && (given["more"] || given["workload"]) || given["more"] && *more == "" || given["workload"] && !workloadName.MatchString(*workload) {
 			return errUsage
 		}
 		return c.brief(*skills, o.target, *more, *workload, *text)

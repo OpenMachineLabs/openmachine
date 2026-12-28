@@ -27,7 +27,7 @@ func (each candidate) scoped() bool {
 	return each.v.source.Type == "promoted" && each.v.metadata[scopeKey] != ""
 }
 
-// recover is om skills recover: it enters again, one yes each, the skills whose folders and
+// recover is om skill recover: it enters again, one yes each, the skills whose folders and
 // links a damaged or lost skills.lock left. It deletes no file and changes no link; a damaged
 // lock is kept aside, and the new one takes its place once, after the last answer, so recover
 // ends with a lock that can be read, or, where it cannot write, with skills.lock as it was.
@@ -90,7 +90,7 @@ func (c *command) recover() error {
 		}
 	}
 	if len(found) > 0 && !c.sys.Terminal {
-		fmt.Fprintf(c.stdout, "None entered. A person answers for each: run %s skills recover in a terminal.\n", c.self)
+		fmt.Fprintf(c.stdout, "None entered. A person answers for each: run %s skill recover in a terminal.\n", c.self)
 	}
 
 	release, err := exclusive(c.lockFile() + ".lck")

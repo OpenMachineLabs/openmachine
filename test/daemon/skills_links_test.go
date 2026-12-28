@@ -265,7 +265,7 @@ func TestSkillsLinkForms(t *testing.T) {
 	// A link to one skill's folder takes only that skill; the repository's link lists both.
 	out := s.ok("", "add", "example/skills")
 	if want := "2 skills in example/skills @ " + head[:7] + ". None installed; name the ones to add:\n" +
-		"  frontend-design  pdf\n  /x/bin/om skills add example/skills --skill frontend-design --skill pdf      or --all\n"; out != want {
+		"  frontend-design  pdf\n  /x/bin/om skill add example/skills --skill frontend-design --skill pdf      or --all\n"; out != want {
 		t.Errorf("add example/skills printed:\n%s\nwant:\n%s", out, want)
 	}
 	// A ref and a commit the repository lacks.
