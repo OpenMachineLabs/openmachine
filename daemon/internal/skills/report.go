@@ -289,6 +289,7 @@ func (s *Sync) Prepare(daily bool) (*Report, error) {
 		s.tidy(l)
 		if known && team != l.Team {
 			if team != "" {
+				l.Proposals = slices.DeleteFunc(l.Proposals, func(p pending) bool { return p.Kind == "scope" })
 				for _, e := range l.Skills {
 					if !s.mine(e) {
 						e.Cloud = &cloud{Refused: "joined_team"}
@@ -381,11 +382,30 @@ func (s *Sync) Prepare(daily bool) (*Report, error) {
 	for i := range body.Skills {
 		w := &body.Skills[i]
 		name, _ := keyed(w.Key)
-		if offer, base := s.offer(c, l, name, l.Skills[w.Key], daily); offer != nil && fits(offer) {
+		if offer, base := s.offer(c, l, name, l.Skills[w.Key], daily); offer != nil {
+			// Carry a first choice with its offer, even at the report limit.
+			var choice map[string]any
+			if team == "" && l.Skills[w.Key].Scope != "" {
+				for _, p := range l.Proposals {
+					if p.Key == w.Key && p.Kind == "scope" {
+						choice = s.proposal(c, l, p)
+						break
+					}
+				}
+			}
+			if !fits([]any{offer, choice}) {
+				continue
+			}
+			if choice != nil {
+				body.Proposals = append(body.Proposals, choice)
+			}
 			w.Offer, r.offered[w.Key] = offer, base
 		}
 	}
 	for _, p := range l.Proposals {
+		if p.Kind == "scope" && (team != "" || !s.mine(l.Skills[p.Key])) {
+			continue
+		}
 		if !slices.Contains(keys, p.Key) && l.Skills[p.Key] != nil || team != "" && apart(l.Skills[p.Key]) {
 			continue
 		}
@@ -647,6 +667,9 @@ func (s *Sync) proposal(c *command, l *lock, p pending) map[string]any {
 	}
 	name, _ := keyed(p.Key)
 	e := l.Skills[p.Key]
+	if p.Kind == "scope" && e != nil && e.Scope != "" {
+		return map[string]any{"id": p.ID, "kind": p.Kind, "key": p.Key, "scope": e.Scope, "scope_tag": p.ScopeTag}
+	}
 	if e == nil || p.Kind != "version" || e.before(p.Digest) {
 		return nil
 	}

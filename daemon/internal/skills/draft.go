@@ -104,21 +104,22 @@ func (s *store) grown(l *lock, now time.Time) memory.Grown {
 		if i := slices.IndexFunc(e.Versions, func(k kept) bool { return k.Digest == *e.Digest }); i >= 0 {
 			installed.Used, _ = time.Parse(time.RFC3339, e.Versions[i].At)
 		}
+		if moved, _ := time.Parse(time.RFC3339, e.ScopeAt); moved.After(installed.Used) {
+			installed.Used = moved
+		}
 		installed.Edited = func() bool { return s.altered(name, *e.Digest) }
 		var f *front
-		if installed.Promoted {
-			installed.Scope = "unread"
+		if installed.Promoted || e.Scope != "" {
 			f = s.promoted(name, *e.Digest)
-			if f != nil {
-				installed.Scope = f.metadata[scopeKey]
-			}
 		} else if data, err := readLimited(filepath.Join(s.kept(name, *e.Digest), skillFile), maxFile); err == nil {
 			f, _ = frontMatter(data)
 		}
+		installed.Scope = e.audience(f)
 		if f != nil {
 			installed.Description = f.description
 			installed.Workloads, installed.Sources = listed(f.metadata[workloadKey]), listed(f.metadata[sourcesKey])
-		} else if installed.Promoted {
+		} else if installed.Promoted || e.Scope != "" {
+			installed.Active = false
 			// What a skill from memory covers is unknown without its file.
 			g.Unread = true
 		}
@@ -741,11 +742,14 @@ func (c *command) approve(name, version, author, scope string) error {
 			return err
 		} else if d.Update != nil && to != d.scope {
 			return &refusal{name: name, text: "this update keeps its scope. To change it separately, use " + c.self + " skill scope " + name + " SCOPE"}
-		} else if m.v, err = scoped(m.v, to); err != nil {
-			return err
+		} else if d.Update == nil {
+			if m.v, err = scoped(m.v, to); err != nil {
+				return err
+			}
 		}
 	}
-	if target := m.v.metadata[scopeKey]; strings.HasPrefix(target, "group:") {
+	target := m.v.metadata[scopeKey]
+	if strings.HasPrefix(target, "group:") {
 		members = memory.Read(c.home, c.dir, memory.Grown{}).Members(target)
 		if len(members) == 0 {
 			return &refusal{name: name, text: "cannot verify the group members. Check om memory groups"}
@@ -764,9 +768,20 @@ func (c *command) approve(name, version, author, scope string) error {
 	} else if len(c.members) > 0 {
 		return errUsage
 	}
+	// The draft records the audience the person approved. Keep their
+	// personal choice out of the version other people can receive.
+	if e := l.Skills[key(name)]; d.Update != nil && e.Scope != "" {
+		f := c.promoted(name, *e.Digest)
+		if f == nil {
+			return &refusal{name: name, text: "cannot read the skill in use"}
+		}
+		if m.v, err = scoped(m.v, f.metadata[scopeKey]); err != nil {
+			return err
+		}
+	}
 	from := source{Type: "promoted"}
 	m.v.source = from
-	report, err := c.install(&proposal{members: members, name: name, v: m.v, was: decided(l.Skills[key(name)]), source: &from, flags: []finding{}, via: "draft", by: &author})
+	report, err := c.install(&proposal{group: target, members: members, name: name, v: m.v, was: decided(l.Skills[key(name)]), source: &from, flags: []finding{}, via: "draft", by: &author})
 	if err != nil {
 		return err
 	}

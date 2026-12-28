@@ -24,7 +24,7 @@ func (c *command) list() error {
 		e := l.Skills[k]
 		scope := c.scope(name, e)
 		states := c.states(l, name, e, scope)
-		if e.Digest != nil && e.Source.Type == "promoted" {
+		if e.Digest != nil && (e.Source.Type == "promoted" || e.Scope != "") {
 			states = slices.Insert(states, 1, "for "+memory.Audience(scope))
 		}
 		row := []string{name, strings.Join(states, "; "), "", "from " + shown(e.Source.label()), ""}
@@ -126,6 +126,11 @@ func (c *command) states(l *lock, name string, e *entry, scope string) []string 
 		said = append(said, "disabled in your account")
 	case cloud.Status == "paused":
 		said = append(said, "paused until you review it in the Console")
+	}
+	if l.confirmed(e) && e.Cloud.ScopeConflict {
+		said = append(said, "scope changed elsewhere: using the account choice")
+	} else if l.confirmed(e) && slices.ContainsFunc(l.Proposals, func(p pending) bool { return p.Kind == "scope" && p.Key == key(name) }) {
+		said = append(said, "scope waiting to sync")
 	}
 	arriving := l.confirmed(e) && e.Pin == nil && e.Found == nil && e.Cloud.Version != nil && (e.Digest == nil || *e.Digest != *e.Cloud.Version)
 	// One here before this machine joined its team is never offered: nothing reviews it.
@@ -277,7 +282,9 @@ func (c *command) show(which, name string) error {
 		}
 		fmt.Fprintf(c.stdout, "approved: version %s %s%s at %s\n", short(*e.Digest, 7), c.via(e.Approved), by, shown(e.Approved.At))
 	}
-	if e.Source.Type == "promoted" {
+	if e.Scope != "" {
+		fmt.Fprintf(c.stdout, "scope: %s\n", memory.Audience(e.audience(nil)))
+	} else if e.Source.Type == "promoted" {
 		// The scope is the shown version's, whichever of its files is printed.
 		for _, f := range files {
 			if f.path == skillFile {
@@ -389,7 +396,7 @@ func (c *command) turned(name string, e *entry) []rejection {
 	var turned []rejection
 	if e != nil && e.Digest != nil && e.Source.Type == "promoted" {
 		if f := c.promoted(name, *e.Digest); f != nil {
-			scope := f.metadata[scopeKey]
+			scope := e.audience(f)
 			var members []string
 			if strings.HasPrefix(scope, "group:") {
 				members = memory.Read(c.home, c.dir, memory.Grown{}).Members(scope)

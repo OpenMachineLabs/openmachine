@@ -778,7 +778,7 @@ their other machines.
 | `om skill draft --file FILE [--workload W[,W...] \| --update NAME [--reason TEXT]] [--asked [--from ID,ID...]] [--scope SCOPE]` | For an agent: checks a skill it wrote from memory and saves it as a draft |
 | `om skill approve NAME --version ID --author PERSON [--scope SCOPE] [--members PROJECTS]` | After the person's yes: installs the draft |
 | `om skill reject (NAME \| --workload W [--scope SCOPE]) --author PERSON [--reason R]` | After the person's no: deletes the draft and records the answer |
-| `om skill scope NAME SCOPE [--yes --version ID [--members PROJECTS]]` | Changes where agents find a skill from memory: `project:KEY`, `group:NAME` or `all` |
+| `om skill scope NAME SCOPE [--yes --version ID [--members PROJECTS]]` | Changes where agents find a personal skill: `project:KEY`, `group:NAME` or `all` |
 
 A command exits 0; 1 after `om: <sentence>`; or 2 with the usage. `export`
 exits 3, printing nothing, for a version this machine does not hold or may
@@ -843,8 +843,7 @@ sign-in or rebuilding the lock.
   one in use; `.staged/<id>/<name>/`, a version waiting for review. An ID is
   a SHA-256 of the files' paths, modes and content; `rollback --to` and
   `show NAME@VERSION` take its first 7 characters or more.
-- **Links:** each skill in use, but one from memory with a narrower scope
-  (below), is linked at `~/.agents/skills/<name>`, and at
+- **Links:** each global skill in use is linked at `~/.agents/skills/<name>`, and at
   `~/.claude/skills/<name>` while `~/.claude` exists. A name another program
   holds there is left and shown. On macOS and Linux the link is relative, so
   it works when copied to another home; `sync` makes an absolute one of an
@@ -905,7 +904,8 @@ sign-in or rebuilding the lock.
   projects that join later. `all` means every project where the skill is
   installed. It does not share a copy with a team. Scope controls discovery.
   Anyone who can read the store can still run `om skill show NAME`.
-- **Move a skill from memory.** Preview `om skill scope NAME project:KEY`,
+- **Move a personal skill.** For skills from memory, a local folder or a
+  team, preview `om skill scope NAME project:KEY`,
   `group:NAME` or `all`. Check the audience, any name conflicts and, for
   a group, the projects listed. After approval run the printed command
   with its version and any `--members` unchanged. If the version or group
@@ -927,14 +927,14 @@ sign-in or rebuilding the lock.
   Omit `--text` for the full project list. Add `--for project:KEY` for a
   different project. Use `om skill show NAME SKILL.md` for the approved
   procedure. Without a filename, `show` gives a pending draft priority.
-- **Versions:** changing `openmachine-scope` in `SKILL.md` creates a version
-  that syncs with the skill. On another machine, discovery needs the same
-  project key or group membership. Check `om memory brief` there, especially
-  for manually linked projects. A draft update keeps its scope.
-  Use `om skill scope` separately to move it. Disabled skills stay disabled.
-  `update` and `rollback` report scope changes. Older skills without the key,
-  skills scoped to `all` and copies shared by a team or member stay global.
-  Update `om` on each machine. Older versions ignore the key.
+- **Personal scope.** Your choice syncs with the skill and survives updates
+  and rollbacks. It leaves files, approvals, versions and team distribution
+  unchanged. Without a choice, memory skills use the approved file's
+  `openmachine-scope` if present. Folder and team copies start global.
+  Skill View shows the source machine or team when known.
+  Update `om` on each machine. Older versions ignore personal choices.
+  Check that the other machine knows the project key or group members
+  with `om memory brief` and `om memory groups`. Disabled skills stay disabled.
   During recovery check the displayed audience. A scoped skill with no
   links can be reactivated. An old link can make a copy appear global.
   Decline recovery if the audience is wrong. For a disabled team or

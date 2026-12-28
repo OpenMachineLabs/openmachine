@@ -252,15 +252,23 @@ func TestSkillsScopeChange(t *testing.T) {
 	g.refused("--scope takes all, project:KEY or group:NAME", "scope", "app-release", "everywhere")
 	g.refused(`unknown project "nope"; use an existing project or --for none. Do not infer a project from a folder name`, "scope", "app-release", "project:nope")
 	lock := g.read(".openmachine/skills.lock")
+	original := g.read(".openmachine/skills/personal/app-release/SKILL.md")
+	confirm := g.moveScope("app-release", "all")
 	if got, want := g.ok("", "scope", "app-release", "all"), "  its scope changes: from agents working in project app to every agent on this computer\n"+
-		"Not changed. Show the person the lines above; after their yes:\n  /x/bin/om skill scope app-release all --yes --version "+growID(strings.Replace(g.read(".openmachine/skills/personal/app-release/SKILL.md"), "  openmachine-scope: \"project:app\"\n", "", 1))[:16]+"\n"; got != want || g.read(".openmachine/skills.lock") != lock {
+		"Not changed. Show the person the lines above; after their yes:\n  /x/bin/om skill scope app-release all --yes --version "+confirm[5]+"\n"; got != want || g.read(".openmachine/skills.lock") != lock {
 		t.Errorf("scope without a yes printed %q", got)
 	}
-	g.ok("", g.moveScope("app-release", "all")...)
+	if code, _, _ := g.run("", "scope", "app-release", "project:web", "--yes", "--version", confirm[5]); code == 0 {
+		t.Fatal("confirmation could be reused for a different project")
+	}
+	g.ok("", confirm...)
+	if original != g.read(".openmachine/skills/personal/app-release/SKILL.md") || len(g.lock().Skills["personal/app-release"].Versions) != 1 {
+		t.Fatal("a scope change rewrote the skill")
+	}
 	if !g.linked("app-release") || strings.Contains(g.discover("app", "app-release"), "app-release") {
 		t.Error("a skill for every project is not linked, or is in a brief")
 	}
-	// A new version keeps the scope: no key for every project.
+	// A new version keeps the personal choice and the original default.
 	g.draft(growMD("app-release", "- One more trap."), "--update", "app-release", "--asked")
 	g.approve("app-release")
 	if !g.linked("app-release") {
@@ -283,6 +291,10 @@ func TestSkillsScopeChange(t *testing.T) {
 		t.Error("a new version changed the group's scope")
 	}
 
+	if text := g.read(".openmachine/skills/personal/app-release/SKILL.md"); strings.Contains(text, "group:mobile") || !strings.Contains(text, "project:app") {
+		t.Fatal("the draft put personal scope into the shared file")
+	}
+
 	// A draft made before the scope changed does not bring the old one back.
 	g.draft(growMD("app-release", "- Three more traps."), "--update", "app-release", "--asked")
 	g.ok("", g.moveScope("app-release", "project:app")...)
@@ -294,9 +306,9 @@ func TestSkillsScopeChange(t *testing.T) {
 		t.Error("the new version is wider than the scope set")
 	}
 
-	// A rollback, and an edit kept, to another scope say so before the yes.
+	// A personal choice overrides any default in an old or edited version.
 	g.now = g.now.Add(time.Minute)
-	if got := g.ok("", "rollback", "app-release", "--to", growVersionWith(g, "app-release", "- One more trap.")); !strings.Contains(got, "  its scope changes: from agents working in project app to every agent on this computer\nNot rolled back.") {
+	if got := g.ok("", "rollback", "app-release", "--to", growVersionWith(g, "app-release", "- One more trap.")); strings.Contains(got, "its scope changes") || !strings.Contains(got, "Not rolled back.") {
 		t.Errorf("rollback printed\n%s", got)
 	}
 	path := ".openmachine/skills/personal/app-release/SKILL.md"
@@ -304,11 +316,11 @@ func TestSkillsScopeChange(t *testing.T) {
 	if g.ok("", "sync"); g.linked("app-release") {
 		t.Error("an edit nobody approved widened the scope")
 	}
-	if got := g.ok("", "update", "app-release"); !strings.Contains(got, "  its scope changes: from agents working in project app to every agent on this computer\n") {
+	if got := g.ok("", "update", "app-release"); strings.Contains(got, "its scope changes") || !strings.Contains(got, "Not installed.") {
 		t.Errorf("update printed\n%s", got)
 	}
 
-	// A skill from elsewhere has no scope, whatever its metadata says.
+	// An imported skill ignores the author’s metadata and uses our projects.
 	g.write("src/imported/SKILL.md", strings.Replace(growMD("imported"), "testers.\n---\n", "testers.\nmetadata:\n  openmachine-scope: \"project:app\"\n---\n", 1))
 	g.terminal = true
 	g.ok("y\n", "add", g.path("src/imported"))
@@ -316,7 +328,10 @@ func TestSkillsScopeChange(t *testing.T) {
 	if !g.linked("imported") {
 		t.Error("an imported skill is not linked")
 	}
-	g.refused("imported is not a skill from memory: only one of those has a scope", "scope", "imported", "all")
+	g.ok("", g.moveScope("imported", "project:web")...)
+	if g.linked("imported") || !strings.Contains(g.discover("web", "imported"), "skill show imported") || strings.Contains(g.discover("app", "imported"), "skill show imported") {
+		t.Fatal("the folder skill did not use its personal project")
+	}
 }
 
 // growVersionWith is the first 16 characters of the kept version of name whose SKILL.md holds text.
@@ -523,9 +538,10 @@ func TestSkillsScopeKept(t *testing.T) {
 		t.Error("recover took the team's copy from agents")
 	}
 
-	// A copy from a team has no scope here, whatever its versions say: a rollback changes none.
+	// A copy from a team ignores the creator's project on rollback too.
 	g = scoped()
-	g.ok("", g.moveScope("app-release", "all")...)
+	g.draft(growMD("app-release", "- A new step."), "--update", "app-release", "--asked")
+	g.approve("app-release")
 	g.write(".openmachine/skills.lock", strings.Replace(g.read(".openmachine/skills.lock"), `"promoted"`, `"team"`, 1))
 	if got := g.ok("", "rollback", "app-release"); strings.Contains(got, "its scope changes") {
 		t.Errorf("rollback of a team's skill printed\n%s", got)
@@ -584,8 +600,8 @@ func TestSkillsRollbackAudienceChanged(t *testing.T) {
 		t.Fatalf("missing current version: %s", retry)
 	}
 	g.ok("", strings.Fields(retry)...)
-	if !g.linked("publish") {
-		t.Fatal("confirmed rollback did not restore global scope")
+	if g.linked("publish") || !strings.Contains(g.discover("app", "publish"), "skill show publish") {
+		t.Fatal("confirmed rollback lost the personal project")
 	}
 }
 
@@ -601,7 +617,11 @@ func TestSkillsGroupVersionAudience(t *testing.T) {
 			path := ".openmachine/skills/personal/publish/SKILL.md"
 			group := g.read(path)
 			g.now = g.now.Add(time.Hour)
-			g.ok("", g.moveScope("publish", "project:app")...)
+			// Exercise changes to the file default with no personal choice.
+			g.write(path, strings.Replace(group, "group:mobile", "project:app", 1))
+			g.terminal = true
+			g.ok("y\n", "update", "publish")
+			g.terminal = false
 			if verb == "update" {
 				g.write(path, group)
 			}
@@ -1051,13 +1071,13 @@ func TestSkillsScopeWidenLeast(t *testing.T) {
 	g.draft(growMD("app-release", "- Check the previous export."), "--update", "app-release")
 	const pending = "approve or reject the pending update of app-release before changing its scope"
 	g.refused(pending, "scope", "app-release", "all")
-	g.refused(pending, "rollback", "app-release")
+	g.refused(pending, "scope", "app-release", "project:app")
 	if saved := g.read(".openmachine/drafts/app-release/SKILL.md"); !strings.Contains(saved, beforeMove) {
 		t.Errorf("moving a skill discarded evidence from before the move: %s", saved)
 	}
 }
 
-// The scope is part of the version, so a skill that syncs has it on every machine.
+// Both the original default and a later choice reach a second machine.
 func TestSkillsScopeSync(t *testing.T) {
 	t.Parallel()
 	n := skNetwork(t)
@@ -1087,6 +1107,85 @@ func TestSkillsScopeSync(t *testing.T) {
 	if got := b.ok("", "list"); !strings.HasPrefix(got, "app-release  active; for agents working in project app") {
 		t.Errorf("on B list printed %q", got)
 	}
+	g.ok("", g.moveScope("app-release", "all")...)
+	n.settle()
+	for _, m := range []*skMachine{a, b} {
+		e := m.entry("app-release")
+		if e.Scope != "all" || e.Pin != nil || e.Review != nil || e.Cloud.Change != 1 || *e.Digest != digest || !(&grow{sk: m.sk}).linked("app-release") {
+			t.Fatalf("explicit global did not sync independently of content: %+v", e)
+		}
+	}
+}
+
+// The account already has the same content on both machines. Only the
+// personal audience changes, including for a copy served by the team.
+func TestSkillsPersonalScope(t *testing.T) {
+	t.Parallel()
+	n := skNetwork(t)
+	a, b := n.a, n.add("dev_2")
+	g := &grow{sk: a.sk, m: &mem{t: t, home: a.home, store: filepath.Join(a.home, ".openmachine", "memory"), self: "/x/bin/om", dir: filepath.Join(a.home, "app"), now: a.host().Now}}
+	g.m.repo(g.m.dir, "https://github.com/alice/app.git")
+	g.m.use("app")
+	g.m.ok("", "project", "link", "app", g.m.dir)
+	g.note(a.now.Add(-time.Hour), "setup", "verified")
+	g.m.ok("", "group", "mobile", "app", "--author", "bella", "--reason", "one team")
+	text := skMD("build", "Build this project.")
+	digest := n.cloud.put("build", skTar(t, false, skEntry{name: "build/SKILL.md", text: text}), "*")
+	n.cloud.do(func() { n.cloud.skills["personal/build"].copy = true })
+	n.settle()
+	g.ok("", g.moveScope("build", "group:mobile")...)
+	n.settle()
+	for _, m := range []*skMachine{a, b} {
+		e := m.entry("build")
+		if e.Scope != "group:mobile" || e.Cloud.Origin != "Build Team" || e.Pin != nil || e.Review != nil || e.Cloud.Change != 1 || *e.Digest != digest ||
+			m.read(".openmachine/skills/personal/build/SKILL.md") != text || (&grow{sk: m.sk}).linked("build") {
+			t.Fatalf("team copy after move: %+v", e)
+		}
+	}
+	if !strings.Contains(g.discover("app", "build"), "skill show build") {
+		t.Fatal("team copy missing from the group's prompt hook")
+	}
+
+	// A disconnected device cannot undo the choice made while it was away.
+	b.halt()
+	gb := &grow{sk: b.sk}
+	b.ok("", gb.moveScope("build", "all")...)
+	g.ok("", g.moveScope("build", "project:app")...)
+	n.settle()
+	b.start()
+	n.settle()
+	if got := b.ok("", "list"); !strings.Contains(got, "scope changed elsewhere") || b.entry("build").Scope != "project:app" || gb.linked("build") {
+		t.Fatalf("stale scope replaced the current choice: %s", got)
+	}
+	b.ok("", "disable", "build")
+	g.ok("", g.moveScope("build", "all")...)
+	n.settle()
+	if !g.linked("build") || gb.linked("build") || !b.entry("build").Off || b.entry("build").Scope != "all" {
+		t.Fatal("scope change lost the device's disabled state")
+	}
+}
+
+func TestSkillsScopeFirstOffer(t *testing.T) {
+	t.Parallel()
+	n := skNetwork(t)
+	a := n.a
+	a.halt()
+	a.added("build", "First.")
+	g := &grow{sk: a.sk}
+	g.ok("", g.moveScope("build", "all")...)
+	a.start()
+	n.settle()
+	if a.entry("build").Scope != "all" || len(a.lock().Proposals) > 0 || n.cloud.skill("build").scope != "all" {
+		t.Fatal("first offer lost the personal choice")
+	}
+}
+
+func TestSkillsScopeTeamMachine(t *testing.T) {
+	t.Parallel()
+	n := skTeam(t)
+	n.cloud.put("build", skTar(t, false, skEntry{name: "build/SKILL.md", text: skMD("build", "Build.")}), "*")
+	n.settle()
+	n.a.refused("scope is for personal skills from memory, a folder or a team", "scope", "build", "all")
 }
 
 // A skill a team or a member shares is for every project of who gets it: the scope in it names

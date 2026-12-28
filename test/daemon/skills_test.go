@@ -250,11 +250,12 @@ type skLock struct {
 
 // skProposal is what a machine asks of the account and has no answer to yet.
 type skProposal struct {
-	ID     string `json:"id"`
-	Kind   string `json:"kind"`
-	Key    string `json:"key"`
-	Digest string `json:"digest"`
-	At     string `json:"at"`
+	ScopeTag string `json:"scope_tag"`
+	ID       string `json:"id"`
+	Kind     string `json:"kind"`
+	Key      string `json:"key"`
+	Digest   string `json:"digest"`
+	At       string `json:"at"`
 }
 
 // skAccount is the daemon's note of this machine's place in the account.
@@ -267,13 +268,16 @@ type skAccount struct {
 
 // skCloud is what the account last said of a skill here.
 type skCloud struct {
-	Device  string  `json:"device"`
-	Version *string `json:"version"`
-	Change  int64   `json:"change"`
-	Status  string  `json:"status"`
-	Refused string  `json:"refused"`
-	Removed bool    `json:"removed"`
-	Failed  *struct {
+	ScopeConflict bool   `json:"scope_conflict,omitempty"`
+	ScopeTag      string `json:"scope_tag"`
+	Origin        string
+	Device        string  `json:"device"`
+	Version       *string `json:"version"`
+	Change        int64   `json:"change"`
+	Status        string  `json:"status"`
+	Refused       string  `json:"refused"`
+	Removed       bool    `json:"removed"`
+	Failed        *struct {
 		Code   string  `json:"code"`
 		Path   *string `json:"path"`
 		Holder *string `json:"holder"`
@@ -292,6 +296,8 @@ type skPin struct {
 }
 
 type skSkill struct {
+	Scope    string
+	ScopeAt  string            `json:"scope_at"`
 	Digest   *string           `json:"digest"`
 	Off      bool              `json:"off"`
 	Review   *skReview         `json:"review"`

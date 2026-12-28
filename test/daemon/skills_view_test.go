@@ -45,7 +45,7 @@ func TestSkillsViewScopes(t *testing.T) {
 	v.send("g\r")
 	v.screen("▾ Groups", "2 projects", "1 shared skill", "└─ web", "3 in use · 4 in all")
 	v.send("j\rj")
-	v.screen("▾ app", "● publish", "Groups › app", "● active", "Properties", "Memory", "2 versions", "Workload", "release")
+	v.screen("▾ app", "● publish", "Groups › app", "● active", "Properties", "Memory", "!2 versions", "Workload", "release")
 	v.send("/scope:group:")
 	v.screen(`scope:"Groups › app"`, "1 skill matches")
 	v.send("app\r")
@@ -68,10 +68,11 @@ func TestSkillsViewScopes(t *testing.T) {
 func TestSkillsViewFiles(t *testing.T) {
 	t.Parallel()
 	s := skHome(t)
+	s.write(".local/state/openmachine-om/names.json", `{"device_id":"dev_1","name":"Studio Mac"}`)
 	s.install(s.skill("src/build", "refs/path/steps.txt", "First step\n  Wrap it.\n", "image.png", "\x00\xff"))
 	s.write(".openmachine/skills/personal/build/SKILL.md", "work in progress")
 	v := skillView(s)
-	v.screen("Properties", "3 files", "edited", "Use when testing build.", "!work in progress")
+	v.screen("Properties", "Studio Mac", "3 files", "edited", "Use when testing build.", "!work in progress")
 	v.resize(80, 24)
 	v.screen("p properties", "? help", "q quit", "!quit…")
 	v.send("z")
@@ -97,6 +98,15 @@ func TestSkillsViewFiles(t *testing.T) {
 	v.screen("Binary file")
 	s.ok("", "disable", "build")
 	v.screen("0 in use · 1 in all", "● off")
+}
+
+func TestSkillsViewTeamSource(t *testing.T) {
+	t.Parallel()
+	n := skNetwork(t)
+	n.cloud.put("build", skTar(t, false, skEntry{name: "build/SKILL.md", text: skMD("build", "Build.")}), "*")
+	n.cloud.do(func() { n.cloud.skills["personal/build"].copy = true })
+	n.settle()
+	skillView(n.a.sk).screen("Source", "Build Team", "!your team")
 }
 
 // An account counter and the locally retained versions answer different
