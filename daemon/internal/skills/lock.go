@@ -254,8 +254,9 @@ type review struct {
 
 // An upstream is when the source was last read, and a newer version found there.
 type upstream struct {
-	CheckedAt string `json:"checked_at"`
-	Newer     *newer `json:"newer"`
+	PreviewBase string `json:"preview_base,omitempty"` // installed version shown by the command
+	CheckedAt   string `json:"checked_at"`
+	Newer       *newer `json:"newer"`
 }
 
 // A newer is a version the source has that this machine did not take: its commit, null where

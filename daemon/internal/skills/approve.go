@@ -29,6 +29,7 @@ type proposal struct {
 	heading string    // where it is from, as shown
 	inPlace bool      // the working copy already holds it: an edit kept
 	review  bool      // it has findings no approval covers: held, never installed by a command
+	manual  bool      // the version was previewed against a different or unknown base
 	fresh   bool      // it was read from the skill's source, where a version not taken is still newer
 	via     string    // how it was approved, when not on this machine's command line: draft
 	by      *string   // and by whom
@@ -110,7 +111,7 @@ func (c *command) install(p *proposal) (map[string][]linked, error) {
 		refresh := p.fresh && p.source != nil && e.Source.same(*p.source) && p.source.Ref == e.Source.Ref ||
 			p.inPlace && slices.Contains([]string{"dir", "file", "archive", "promoted"}, e.Source.Type) ||
 			p.via == "draft" && e.Source.Type == "promoted"
-		c.own(l, e, p.name, p.v.digest, refresh)
+		c.own(l, e, p.name, p.v.digest, refresh && !p.manual)
 		approved := approval{Via: "local", By: c.by(), At: now, Flags: append([]finding{}, p.flags...)}
 		if p.via != "" {
 			approved.Via, approved.By = p.via, p.by
@@ -181,7 +182,10 @@ func (c *command) own(l *lock, e *entry, name, digest string, refresh bool) {
 	if refresh && e.Digest != nil && e.Cloud.Version != nil && e.Cloud.Device == c.sys.Device {
 		// A second confirmed update can supersede one still waiting on the same account version.
 		// An unmarked edit or rollback cannot start that chain.
-		if *e.Digest == *e.Cloud.Version || e.Pin != nil && e.Pin.UpdateTag == e.Cloud.UpdateTag && e.Pin.Digest == *e.Digest {
+		pin := e.Pin
+		if pin == nil && *e.Digest == *e.Cloud.Version ||
+			pin != nil && pin.UpdateTag == e.Cloud.UpdateTag && pin.Digest == *e.Digest &&
+				pin.Against == e.Cloud.Change && pin.Base != nil && *pin.Base == *e.Cloud.Version {
 			tag = e.Cloud.UpdateTag
 		}
 	}
@@ -235,7 +239,7 @@ func (c *command) hold(p *proposal) error {
 func (c *command) noteNewer(p *proposal) error {
 	_, err := c.commit(func(l *lock) error {
 		if e, err := c.still(l, p); err == nil && e != nil && e.Digest != nil && *e.Digest != p.v.digest {
-			e.Upstream = &upstream{CheckedAt: stamp(c.sys.Now()), Newer: &newer{Commit: p.commit, Digest: p.v.digest}}
+			e.Upstream = &upstream{PreviewBase: *e.Digest, CheckedAt: stamp(c.sys.Now()), Newer: &newer{Commit: p.commit, Digest: p.v.digest}}
 		}
 		return nil
 	})
@@ -304,6 +308,11 @@ func (c *command) decide(l *lock, proposals []*proposal, yes bool, versions []st
 		case !bound && !c.ask("Install it for the agents on this machine?"):
 			fmt.Fprintln(c.stdout, "Not installed.")
 		default:
+			// --version identifies the incoming files. The earlier preview must also match the current base.
+			if e := l.Skills[key(p.name)]; bound && p.fresh && e != nil && e.Digest != nil {
+				u := e.Upstream
+				p.manual = u == nil || u.PreviewBase != *e.Digest || u.Newer == nil || u.Newer.Digest != p.v.digest
+			}
 			report, err := c.install(p)
 			if err != nil {
 				return err

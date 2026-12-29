@@ -446,7 +446,8 @@ func (s *Sync) settle(c *command, l *lock, e *entry, st *step, active bool, now 
 	// A recovered copy without links may look like a personal skill from
 	// memory. An exact match needs no install, but still needs its source.
 	if src := sk.Source; src != nil && sk.Version != nil && e.Digest != nil && *sk.Version == *e.Digest {
-		if src.Type == "team" || src.Type == "shared" || st.offer == "joined" && src.Type != e.Source.Type {
+		recovered := e.Source.Type == "dir" && e.Source.Path == c.work(st.name)
+		if src.Type == "team" || src.Type == "shared" || (st.offer == "joined" || recovered) && src.Type != e.Source.Type {
 			e.Source = src.source()
 		}
 	}

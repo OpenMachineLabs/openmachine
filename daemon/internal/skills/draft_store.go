@@ -27,6 +27,7 @@ var errMoved = errors.New("the drafts changed")
 // A waiting is a draft's draft.json: the skill it updates, whether the person asked for it
 // and from which records, why it changes that skill, and when its 14 days began.
 type waiting struct {
+	Base    string   `json:"base,omitempty"`    // the installed version the draft was written against
 	Members []string `json:"members,omitempty"` // the group shown for approval
 	Update  *string  `json:"update"`
 	Asked   bool     `json:"asked"`

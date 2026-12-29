@@ -599,6 +599,9 @@ func (c *command) draft(path string, workloads []string, update, reason, scope s
 			return &refusal{name: prior.name, text: "the draft " + prior.name + " waits, for " + memory.Audience(prior.scope) + ": approve or reject it first"}
 		}
 		d = *in
+		if update != "" {
+			d.Base = *l.Skills[key(update)].Digest
+		}
 		d.Members = records.Members(d.scope)
 		if strings.HasPrefix(d.scope, "group:") && len(d.Members) == 0 {
 			return &refusal{text: "cannot verify the group members. Check om memory groups"}
@@ -781,7 +784,9 @@ func (c *command) approve(name, version, author, scope string) error {
 	}
 	from := source{Type: "promoted"}
 	m.v.source = from
-	report, err := c.install(&proposal{group: target, members: members, name: name, v: m.v, was: decided(l.Skills[key(name)]), source: &from, flags: []finding{}, via: "draft", by: &author})
+	entry := l.Skills[key(name)]
+	report, err := c.install(&proposal{group: target, members: members, name: name, v: m.v, was: decided(entry),
+		source: &from, flags: []finding{}, via: "draft", by: &author, manual: d.Update != nil && d.Base != *entry.Digest})
 	if err != nil {
 		return err
 	}

@@ -181,3 +181,27 @@ func TestSkillsUpdateTagOfARepository(t *testing.T) {
 		t.Fatalf("the kept edit was sent as %v", n.cloud.asks("dev_1", "docs")[v3])
 	}
 }
+
+// The source still offers v2 but the account changed after the preview.
+func TestSkillsUpdateTagStalePreview(t *testing.T) {
+	t.Parallel()
+	n := skNetwork(t)
+	a, b := n.a, n.add("dev_2")
+	n.shared("pdf", "# PDF 1\n")
+	n.bind("pdf", "dev_1")
+	a.write("src/pdf/SKILL.md", skMD("pdf", "# PDF 2\n"))
+	preview := a.version(a.ok("", "update", "pdf"))
+	b.write(".openmachine/skills/personal/pdf/SKILL.md", skMD("pdf", "# Another edit\n"))
+	other := b.update("pdf")
+	n.settle()
+	n.cloud.install("pdf", other)
+	n.settle()
+	if !a.has("pdf", other) {
+		t.Fatal("the account's new version did not arrive")
+	}
+	a.ok("", "update", "pdf", "--yes", "--version", preview)
+	n.settle()
+	if ok, _ := sentOnly(n.cloud.asks("dev_1", "pdf"), a.digest("pdf"), "<none>"); !ok {
+		t.Fatal("a preview made against an older version must stay manual")
+	}
+}

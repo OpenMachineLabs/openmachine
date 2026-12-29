@@ -55,6 +55,24 @@ func TestSkillsSyncFromMemory(t *testing.T) {
 			n.cloud.proposedBy("ios-release", "dev_1"), a.read(".openmachine/skills.lock"))
 	}
 
+	// The account moves while the next draft waits. Approval is still local, but cannot publish over that edit.
+	n.cloud.install("ios-release", v2)
+	n.settle()
+	g.draft(growMD("ios-release", "- Earlier draft."), "--update", "ios-release", "--asked")
+	b.write(".openmachine/skills/personal/ios-release/SKILL.md", b.read(".openmachine/skills/personal/ios-release/SKILL.md")+"\nAnother edit.\n")
+	other := b.update("ios-release")
+	n.settle()
+	n.cloud.install("ios-release", other)
+	n.settle()
+	if !a.has("ios-release", other) {
+		t.Fatal("the other edit did not arrive")
+	}
+	g.approve("ios-release", "--scope", "all")
+	n.settle()
+	if ok, _ := sentOnly(n.cloud.asks("dev_1", "ios-release"), a.digest("ios-release"), "<none>"); !ok {
+		t.Fatal("an earlier draft must stay manual")
+	}
+
 	n.cloud.target("ios-release", "dev_2")
 	n.settle()
 	all := g.rejected()

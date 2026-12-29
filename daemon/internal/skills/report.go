@@ -683,7 +683,7 @@ func (s *Sync) proposal(c *command, l *lock, p pending) map[string]any {
 		rec.Changes.Compare = compare(e.Source, commit, commitOf(e, p.Digest))
 	}
 	w := map[string]any{"id": p.ID, "kind": "version", "key": p.Key, "version": rec}
-	if p.UpdateTag != "" {
+	if p.UpdateTag != "" && e.Cloud != nil && p.UpdateTag == e.Cloud.UpdateTag {
 		w["update_tag"] = p.UpdateTag
 	}
 	return w
