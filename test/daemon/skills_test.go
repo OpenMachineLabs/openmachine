@@ -325,13 +325,16 @@ type skSkill struct {
 	Cloud    *skCloud `json:"cloud"`
 	Pin      *skPin   `json:"pin"`
 	Upstream *struct {
-		PreviewBase string `json:"preview_base"`
-		CheckedAt   string `json:"checked_at"`
-		Newer       *struct {
+		CheckedAt string `json:"checked_at"`
+		Newer     *struct {
 			Commit *string `json:"commit"`
 			Digest string  `json:"digest"`
 		} `json:"newer"`
 	} `json:"upstream"`
+	Preview *struct {
+		Base   string `json:"base"`
+		Digest string `json:"digest"`
+	} `json:"preview"`
 	Before []string `json:"before"`
 }
 

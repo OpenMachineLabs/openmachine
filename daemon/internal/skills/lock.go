@@ -80,6 +80,7 @@ type entry struct {
 	Cloud    *cloud    `json:"cloud,omitempty"`    // what the account last said of this entry
 	Pin      *pin      `json:"pin,omitempty"`      // the version in use is this machine's own
 	Upstream *upstream `json:"upstream,omitempty"`
+	Preview  *preview  `json:"preview,omitempty"` // the last update shown and not installed; never sent
 	// Before are the versions it named while it was here before this machine joined its team,
 	// recorded when a command makes it the team's: the team's machine never gives Cloud one,
 	// nor names it, unless it is put in use again.
@@ -254,13 +255,14 @@ type review struct {
 
 // An upstream is when the source was last read, and a newer version found there.
 type upstream struct {
-	PreviewBase string `json:"preview_base,omitempty"` // installed version shown by the command
-	CheckedAt   string `json:"checked_at"`
-	Newer       *newer `json:"newer"`
+	CheckedAt string `json:"checked_at"`
+	Newer     *newer `json:"newer"`
 }
 
-func (u *upstream) previewed(base, next string) bool {
-	return u != nil && u.PreviewBase == base && u.Newer != nil && u.Newer.Digest == next
+// A preview is the version an update showed, and the version in use it was shown against.
+type preview struct {
+	Base   string `json:"base"`
+	Digest string `json:"digest"`
 }
 
 // A newer is a version the source has that this machine did not take: its commit, null where

@@ -217,3 +217,28 @@ func TestSkillsUpdateTagStalePreview(t *testing.T) {
 		t.Fatal("a preview made against an older version must stay manual")
 	}
 }
+
+// An edit previewed against v1 and confirmed after another edit was put in use stays manual.
+func TestSkillsUpdateTagStaleEditPreview(t *testing.T) {
+	t.Parallel()
+	n := skNetwork(t)
+	a := n.a
+	n.shared("pdf", "# PDF 1\n")
+	n.bind("pdf", "dev_1")
+	a.write(".openmachine/skills/personal/pdf/SKILL.md", skMD("pdf", "# A\n"))
+	preview := a.version(a.ok("", "update", "pdf"))
+	a.write(".openmachine/skills/personal/pdf/SKILL.md", skMD("pdf", "# B\n"))
+	b := a.update("pdf")
+	n.settle()
+	n.cloud.install("pdf", b)
+	n.settle()
+	if got := a.entry("pdf").Cloud.UpdateTag; got != scUpdateTag("dev_1", b) {
+		t.Fatalf("after Install A holds the update tag %q", got)
+	}
+	a.write(".openmachine/skills/personal/pdf/SKILL.md", skMD("pdf", "# A\n"))
+	a.ok("", "update", "pdf", "--yes", "--version", preview)
+	n.settle()
+	if ok, _ := sentOnly(n.cloud.asks("dev_1", "pdf"), a.digest("pdf"), "<none>"); !ok {
+		t.Fatalf("an edit previewed against an older version was sent as %v", n.cloud.asks("dev_1", "pdf")[a.digest("pdf")])
+	}
+}

@@ -65,14 +65,14 @@ func (s *store) altered(name, digest string) bool {
 	return refused != nil || v.digest != digest
 }
 
-// decided is what of the entry e a command decides from: all of it but its links and the
-// last check of its source, which any command's commit may change for every skill.
+// decided is what of the entry e a command decides from: all of it but its links, the last
+// check of its source, which any command's commit may change for every skill, and its preview.
 func decided(e *entry) []byte {
 	if e == nil {
 		return encoded(e)
 	}
 	rest := *e
-	rest.Links, rest.Upstream = nil, nil
+	rest.Links, rest.Upstream, rest.Preview = nil, nil, nil
 	return encoded(&rest)
 }
 
@@ -138,7 +138,7 @@ func (c *command) use(e *entry, name string, v *version, approved approval, comm
 	if err := c.keep(name, digest, v.files); err != nil {
 		return errUnwritable
 	}
-	e.Digest, e.Approved = &digest, &approved
+	e.Digest, e.Approved, e.Preview = &digest, &approved, nil
 	// A version from before this machine joined its team, put in use again, is the team's.
 	e.Before = slices.DeleteFunc(e.Before, func(d string) bool { return d == digest })
 	e.Versions = slices.DeleteFunc(e.Versions, func(k kept) bool { return k.Digest == digest })
@@ -235,11 +235,15 @@ func (c *command) hold(p *proposal) error {
 	return err
 }
 
-// noteNewer records that the skill's source has a version this machine did not take.
-func (c *command) noteNewer(p *proposal) error {
+// notePreview records the version p showed against the one in use and, for one read from the
+// skill's source, that the source has a version this machine did not take.
+func (c *command) notePreview(p *proposal) error {
 	_, err := c.commit(func(l *lock) error {
 		if e, err := c.still(l, p); err == nil && e != nil && e.Digest != nil && *e.Digest != p.v.digest {
-			e.Upstream = &upstream{PreviewBase: *e.Digest, CheckedAt: stamp(c.sys.Now()), Newer: &newer{Commit: p.commit, Digest: p.v.digest}}
+			e.Preview = &preview{Base: *e.Digest, Digest: p.v.digest}
+			if p.fresh {
+				e.Upstream = &upstream{CheckedAt: stamp(c.sys.Now()), Newer: &newer{Commit: p.commit, Digest: p.v.digest}}
+			}
 		}
 		return nil
 	})
@@ -309,8 +313,8 @@ func (c *command) decide(l *lock, proposals []*proposal, yes bool, versions []st
 			fmt.Fprintln(c.stdout, "Not installed.")
 		default:
 			// --version identifies the incoming files. The earlier preview must also match the current base.
-			if e := l.Skills[key(p.name)]; bound && p.fresh && e != nil && e.Digest != nil {
-				p.manual = !e.Upstream.previewed(*e.Digest, p.v.digest)
+			if e := l.Skills[key(p.name)]; bound && e != nil && e.Digest != nil {
+				p.manual = e.Preview == nil || *e.Preview != preview{Base: *e.Digest, Digest: p.v.digest}
 			}
 			report, err := c.install(p)
 			if err != nil {
@@ -320,8 +324,8 @@ func (c *command) decide(l *lock, proposals []*proposal, yes bool, versions []st
 			failed = c.complain(report) || failed
 			continue
 		}
-		if p.fresh && p.base != nil {
-			if err := c.noteNewer(p); err != nil {
+		if p.base != nil {
+			if err := c.notePreview(p); err != nil {
 				return err
 			}
 		}
