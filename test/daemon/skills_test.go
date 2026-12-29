@@ -250,12 +250,13 @@ type skLock struct {
 
 // skProposal is what a machine asks of the account and has no answer to yet.
 type skProposal struct {
-	ScopeTag string `json:"scope_tag"`
-	ID       string `json:"id"`
-	Kind     string `json:"kind"`
-	Key      string `json:"key"`
-	Digest   string `json:"digest"`
-	At       string `json:"at"`
+	ScopeTag  string `json:"scope_tag"`
+	UpdateTag string `json:"update_tag"`
+	ID        string `json:"id"`
+	Kind      string `json:"kind"`
+	Key       string `json:"key"`
+	Digest    string `json:"digest"`
+	At        string `json:"at"`
 }
 
 // skAccount is the daemon's note of this machine's place in the account.
@@ -270,6 +271,7 @@ type skAccount struct {
 type skCloud struct {
 	ScopeConflict bool   `json:"scope_conflict,omitempty"`
 	ScopeTag      string `json:"scope_tag"`
+	UpdateTag     string `json:"update_tag"`
 	Origin        string
 	Device        string  `json:"device"`
 	Version       *string `json:"version"`
@@ -290,9 +292,10 @@ type skCloud struct {
 
 // skPin is a version of this machine's own.
 type skPin struct {
-	Digest  string  `json:"digest"`
-	Base    *string `json:"base"`
-	Against int64   `json:"against"`
+	UpdateTag string  `json:"update_tag,omitempty"`
+	Digest    string  `json:"digest"`
+	Base      *string `json:"base"`
+	Against   int64   `json:"against"`
 }
 
 type skSkill struct {
@@ -328,6 +331,10 @@ type skSkill struct {
 			Digest string  `json:"digest"`
 		} `json:"newer"`
 	} `json:"upstream"`
+	Preview *struct {
+		Base   string `json:"base"`
+		Digest string `json:"digest"`
+	} `json:"preview"`
 	Before []string `json:"before"`
 }
 

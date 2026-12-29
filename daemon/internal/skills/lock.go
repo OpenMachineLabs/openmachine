@@ -53,6 +53,9 @@ type lock struct {
 // to set personal scope, or to take this machine off a skill.
 type pending struct {
 	ScopeTag string `json:"scope_tag,omitempty"`
+	// UpdateTag is the account's update tag a version took when the person approved it: sent
+	// with it unchanged until it is answered.
+	UpdateTag string `json:"update_tag,omitempty"`
 
 	ID     string `json:"id"`
 	Kind   string `json:"kind"` // version, scope or remove
@@ -77,6 +80,7 @@ type entry struct {
 	Cloud    *cloud    `json:"cloud,omitempty"`    // what the account last said of this entry
 	Pin      *pin      `json:"pin,omitempty"`      // the version in use is this machine's own
 	Upstream *upstream `json:"upstream,omitempty"`
+	Preview  *preview  `json:"preview,omitempty"` // the last update shown and not installed; never sent
 	// Before are the versions it named while it was here before this machine joined its team,
 	// recorded when a command makes it the team's: the team's machine never gives Cloud one,
 	// nor names it, unless it is put in use again.
@@ -100,6 +104,8 @@ type cloud struct {
 	ScopeConflict bool   `json:"scope_conflict,omitempty"`
 	ScopeTag      string `json:"scope_tag,omitempty"`
 	Origin        string `json:"origin,omitempty"`
+	// Only the source machine gets a tag for the current account version.
+	UpdateTag string `json:"update_tag,omitempty"`
 
 	Device  string   `json:"device,omitempty"`
 	Version *string  `json:"version,omitempty"`
@@ -155,9 +161,10 @@ func (c *cloud) sentence() string {
 // followed, null when it followed none, and Against the account's change when it was set.
 // The machine follows the account again once that change moves.
 type pin struct {
-	Digest  string  `json:"digest"`
-	Base    *string `json:"base"`
-	Against int64   `json:"against"`
+	UpdateTag string  `json:"update_tag,omitempty"`
+	Digest    string  `json:"digest"`
+	Base      *string `json:"base"`
+	Against   int64   `json:"against"`
 }
 
 // A source is where a skill's content came from. A local path stays on this machine.
@@ -250,6 +257,12 @@ type review struct {
 type upstream struct {
 	CheckedAt string `json:"checked_at"`
 	Newer     *newer `json:"newer"`
+}
+
+// A preview is the version an update showed, and the version in use it was shown against.
+type preview struct {
+	Base   string `json:"base"`
+	Digest string `json:"digest"`
 }
 
 // A newer is a version the source has that this machine did not take: its commit, null where

@@ -38,11 +38,39 @@ func TestSkillsSyncFromMemory(t *testing.T) {
 		t.Fatalf("B has no ios-release:\n%s", b.tree())
 	}
 
+	// A draft saved but not approved asks nothing; approved, it is proposed with the account's update tag.
+	n.bind("ios-release", "dev_1")
+	g.draft(growMD("ios-release", "- Waiting."), "--update", "ios-release", "--asked")
+	n.settle()
+	if p := a.lock().Proposals; len(p) != 0 || len(n.cloud.asks("dev_1", "ios-release")) != 0 {
+		t.Fatalf("a draft not approved was proposed: %+v", p)
+	}
 	v2 := approve(growMD("ios-release", "- The build is not listed -> it is still processing -> wait."), "--update", "ios-release", "--asked")
+	if ok, _ := sentOnly(n.cloud.asks("dev_1", "ios-release"), v2, scUpdateTag("dev_1", v1)); !ok {
+		t.Fatalf("the approved draft was sent as %v", n.cloud.asks("dev_1", "ios-release"))
+	}
 	if pin := a.entry("ios-release").Pin; !a.has("ios-release", v2) || pin == nil || pin.Digest != v2 || pin.Base == nil || *pin.Base != v1 ||
 		!b.has("ios-release", v1) || n.cloud.proposedBy("ios-release", "dev_1") != v2 {
 		t.Fatalf("after its new version was approved A has %s, B %s, A's proposal is %q:\n%s", a.digest("ios-release"), b.digest("ios-release"),
 			n.cloud.proposedBy("ios-release", "dev_1"), a.read(".openmachine/skills.lock"))
+	}
+
+	// The account moves while the next draft waits. Approval is still local, but cannot publish over that edit.
+	n.cloud.install("ios-release", v2)
+	n.settle()
+	g.draft(growMD("ios-release", "- Earlier draft."), "--update", "ios-release", "--asked")
+	b.write(".openmachine/skills/personal/ios-release/SKILL.md", b.read(".openmachine/skills/personal/ios-release/SKILL.md")+"\nAnother edit.\n")
+	other := b.update("ios-release")
+	n.settle()
+	n.cloud.install("ios-release", other)
+	n.settle()
+	if !a.has("ios-release", other) {
+		t.Fatal("the other edit did not arrive")
+	}
+	g.approve("ios-release", "--scope", "all")
+	n.settle()
+	if ok, _ := sentOnly(n.cloud.asks("dev_1", "ios-release"), a.digest("ios-release"), "<none>"); !ok {
+		t.Fatal("an earlier draft must stay manual")
 	}
 
 	n.cloud.target("ios-release", "dev_2")

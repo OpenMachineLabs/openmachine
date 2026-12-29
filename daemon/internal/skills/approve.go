@@ -29,6 +29,7 @@ type proposal struct {
 	heading string    // where it is from, as shown
 	inPlace bool      // the working copy already holds it: an edit kept
 	review  bool      // it has findings no approval covers: held, never installed by a command
+	manual  bool      // the version was previewed against a different or unknown base
 	fresh   bool      // it was read from the skill's source, where a version not taken is still newer
 	via     string    // how it was approved, when not on this machine's command line: draft
 	by      *string   // and by whom
@@ -64,14 +65,14 @@ func (s *store) altered(name, digest string) bool {
 	return refused != nil || v.digest != digest
 }
 
-// decided is what of the entry e a command decides from: all of it but its links and the
-// last check of its source, which any command's commit may change for every skill.
+// decided is what of the entry e a command decides from: all of it but its links, the last
+// check of its source, which any command's commit may change for every skill, and its preview.
 func decided(e *entry) []byte {
 	if e == nil {
 		return encoded(e)
 	}
 	rest := *e
-	rest.Links, rest.Upstream = nil, nil
+	rest.Links, rest.Upstream, rest.Preview = nil, nil, nil
 	return encoded(&rest)
 }
 
@@ -106,7 +107,11 @@ func (c *command) install(p *proposal) (map[string][]linked, error) {
 			l.Skills[key(p.name)] = e
 		}
 		now := stamp(c.sys.Now())
-		c.own(l, e, p.name, p.v.digest)
+		// Keeping an edit of a repository copy isn't a fetch. A rollback is none of these.
+		refresh := p.fresh && p.source != nil && e.Source.same(*p.source) && p.source.Ref == e.Source.Ref ||
+			p.inPlace && slices.Contains([]string{"dir", "file", "archive", "promoted"}, e.Source.Type) ||
+			p.via == "draft" && e.Source.Type == "promoted"
+		c.own(l, e, p.name, p.v.digest, refresh && !p.manual)
 		approved := approval{Via: "local", By: c.by(), At: now, Flags: append([]finding{}, p.flags...)}
 		if p.via != "" {
 			approved.Via, approved.By = p.via, p.by
@@ -133,7 +138,7 @@ func (c *command) use(e *entry, name string, v *version, approved approval, comm
 	if err := c.keep(name, digest, v.files); err != nil {
 		return errUnwritable
 	}
-	e.Digest, e.Approved = &digest, &approved
+	e.Digest, e.Approved, e.Preview = &digest, &approved, nil
 	// A version from before this machine joined its team, put in use again, is the team's.
 	e.Before = slices.DeleteFunc(e.Before, func(d string) bool { return d == digest })
 	e.Versions = slices.DeleteFunc(e.Versions, func(k kept) bool { return k.Digest == digest })
@@ -151,9 +156,10 @@ func (c *command) use(e *entry, name string, v *version, approved approval, comm
 // account confirmed for this device, a version other than the account's is this machine's
 // own: pinned against the account's change, its base the account version this machine last
 // followed, kept through further versions of its own, and proposed for the account's review.
-// The account's own version clears the pin and proposes nothing. An entry not yet confirmed
-// sets no pin: it is offered as it is, and the answer decides.
-func (c *command) own(l *lock, e *entry, name, digest string) {
+// A refresh of the account's version itself, on this device, proposes it with the account's
+// update tag for that version. The account's own version clears the pin and proposes nothing.
+// An entry not yet confirmed sets no pin: it is offered as it is, and the answer decides.
+func (c *command) own(l *lock, e *entry, name, digest string, refresh bool) {
 	k := key(name)
 	// The person chose to have this skill here: an ask to take this machine off it goes.
 	l.withdraw("remove", k)
@@ -172,6 +178,17 @@ func (c *command) own(l *lock, e *entry, name, digest string) {
 		e.Pin = nil
 		return
 	}
+	tag := ""
+	if refresh && e.Digest != nil && e.Cloud.Version != nil && e.Cloud.Device == c.sys.Device {
+		// A second confirmed update can supersede one still waiting on the same account version.
+		// An unmarked edit or rollback cannot start that chain.
+		pin := e.Pin
+		if pin == nil && *e.Digest == *e.Cloud.Version ||
+			pin != nil && pin.UpdateTag == e.Cloud.UpdateTag && pin.Digest == *e.Digest &&
+				pin.Against == e.Cloud.Change && pin.Base != nil && *pin.Base == *e.Cloud.Version {
+			tag = e.Cloud.UpdateTag
+		}
+	}
 	base := e.Digest
 	if e.Pin != nil {
 		base = e.Pin.Base
@@ -181,9 +198,9 @@ func (c *command) own(l *lock, e *entry, name, digest string) {
 		base = &copied
 	}
 	if e.Cloud.Version != nil {
-		e.Pin = &pin{Digest: digest, Base: base, Against: e.Cloud.Change}
+		e.Pin = &pin{Digest: digest, Base: base, Against: e.Cloud.Change, UpdateTag: tag}
 	}
-	l.propose("version", k, digest, c.sys.Now())
+	l.propose("version", k, digest, c.sys.Now()).UpdateTag = tag
 }
 
 // hold keeps p's version for review: staged, with review in the lock, and not installed.
@@ -218,11 +235,15 @@ func (c *command) hold(p *proposal) error {
 	return err
 }
 
-// noteNewer records that the skill's source has a version this machine did not take.
-func (c *command) noteNewer(p *proposal) error {
+// notePreview records the version p showed against the one in use and, for one read from the
+// skill's source, that the source has a version this machine did not take.
+func (c *command) notePreview(p *proposal) error {
 	_, err := c.commit(func(l *lock) error {
 		if e, err := c.still(l, p); err == nil && e != nil && e.Digest != nil && *e.Digest != p.v.digest {
-			e.Upstream = &upstream{CheckedAt: stamp(c.sys.Now()), Newer: &newer{Commit: p.commit, Digest: p.v.digest}}
+			e.Preview = &preview{Base: *e.Digest, Digest: p.v.digest}
+			if p.fresh {
+				e.Upstream = &upstream{CheckedAt: stamp(c.sys.Now()), Newer: &newer{Commit: p.commit, Digest: p.v.digest}}
+			}
 		}
 		return nil
 	})
@@ -291,6 +312,10 @@ func (c *command) decide(l *lock, proposals []*proposal, yes bool, versions []st
 		case !bound && !c.ask("Install it for the agents on this machine?"):
 			fmt.Fprintln(c.stdout, "Not installed.")
 		default:
+			// --version identifies the incoming files. The earlier preview must also match the current base.
+			if e := l.Skills[key(p.name)]; bound && e != nil && e.Digest != nil {
+				p.manual = e.Preview == nil || *e.Preview != preview{Base: *e.Digest, Digest: p.v.digest}
+			}
 			report, err := c.install(p)
 			if err != nil {
 				return err
@@ -299,8 +324,8 @@ func (c *command) decide(l *lock, proposals []*proposal, yes bool, versions []st
 			failed = c.complain(report) || failed
 			continue
 		}
-		if p.fresh && p.base != nil {
-			if err := c.noteNewer(p); err != nil {
+		if p.base != nil {
+			if err := c.notePreview(p); err != nil {
 				return err
 			}
 		}

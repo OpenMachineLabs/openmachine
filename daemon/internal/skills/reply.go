@@ -43,19 +43,20 @@ type reply struct {
 // for a key the report does not have in use at Version, and may wait for a later reply.
 // Space says its versions come from the team space, never a holder.
 type replySkill struct {
-	Scope    string      `json:"scope"`
-	ScopeTag string      `json:"scope_tag"`
-	Origin   string      `json:"origin"`
-	Key      string      `json:"key"`
-	Version  *string     `json:"version"`
-	Change   int64       `json:"change"`
-	Status   string      `json:"status"`
-	Check    bool        `json:"check"`
-	Approved *approval   `json:"approved"`
-	Source   *wireSource `json:"source"`
-	Holders  *[]string   `json:"holders"`
-	Space    bool        `json:"space"`
-	Drop     *string     `json:"drop"`
+	Scope     string      `json:"scope"`
+	ScopeTag  string      `json:"scope_tag"`
+	UpdateTag string      `json:"update_tag"`
+	Origin    string      `json:"origin"`
+	Key       string      `json:"key"`
+	Version   *string     `json:"version"`
+	Change    int64       `json:"change"`
+	Status    string      `json:"status"`
+	Check     bool        `json:"check"`
+	Approved  *approval   `json:"approved"`
+	Source    *wireSource `json:"source"`
+	Holders   *[]string   `json:"holders"`
+	Space     bool        `json:"space"`
+	Drop      *string     `json:"drop"`
 }
 
 // A sendItem is a version the account asks this machine to send the team space.
@@ -85,7 +86,7 @@ func readReply(body []byte) (*reply, error) {
 		s := &r.Skills[i]
 		if _, ok := keyed(s.Key); !ok || s.Version != nil && !digestForm.MatchString(*s.Version) || s.Drop != nil && !digestForm.MatchString(*s.Drop) ||
 			!slices.Contains([]string{"active", "disabled", "paused"}, s.Status) ||
-			len(s.ScopeTag) > 64 || s.Scope != "" && (s.ScopeTag == "" || !memory.ValidSkillScope(s.Scope)) ||
+			len(s.ScopeTag) > 64 || len(s.UpdateTag) > 64 || s.Scope != "" && (s.ScopeTag == "" || !memory.ValidSkillScope(s.Scope)) ||
 			slices.ContainsFunc(r.Skills[:i], func(o replySkill) bool { return o.Key == s.Key }) {
 			return nil, errors.New("skills: a reply this om cannot read")
 		}
@@ -269,7 +270,7 @@ func (s *Sync) Apply(r *Report, body []byte, fresh, daily bool) (*Outcome, error
 			case !s.mine(e) || returned[k]:
 			case !R.Active:
 				// A deactivated machine deletes nothing: the skill only comes off.
-				e.Cloud.Status = "disabled"
+				e.Cloud.Status, e.Cloud.UpdateTag = "disabled", ""
 			case bytes.Equal(decided(e), decided(r.lock.Skills[k])):
 				team, known := s.m.Team()
 				s.leave(c, l, k, e, R.Keep, known && team != "" && team == r.lock.Team && team == l.Team)
@@ -427,7 +428,7 @@ func (s *Sync) settle(c *command, l *lock, e *entry, st *step, active bool, now 
 	}
 	if !active {
 		if s.mine(e) {
-			e.Cloud.Status = sk.Status
+			e.Cloud.Status, e.Cloud.UpdateTag = sk.Status, ""
 		}
 		return
 	}
@@ -445,7 +446,8 @@ func (s *Sync) settle(c *command, l *lock, e *entry, st *step, active bool, now 
 	// A recovered copy without links may look like a personal skill from
 	// memory. An exact match needs no install, but still needs its source.
 	if src := sk.Source; src != nil && sk.Version != nil && e.Digest != nil && *sk.Version == *e.Digest {
-		if src.Type == "team" || src.Type == "shared" || st.offer == "joined" && src.Type != e.Source.Type {
+		recovered := e.Source.Type == "dir" && e.Source.Path == c.work(st.name)
+		if src.Type == "team" || src.Type == "shared" || (st.offer == "joined" || recovered) && src.Type != e.Source.Type {
 			e.Source = src.source()
 		}
 	}
@@ -454,7 +456,7 @@ func (s *Sync) settle(c *command, l *lock, e *entry, st *step, active bool, now 
 		e.unjoin(*sk.Version)
 	}
 	was := e.Cloud
-	e.Cloud = &cloud{Device: s.m.Device, Version: sk.Version, Change: sk.Change, Status: sk.Status}
+	e.Cloud = &cloud{Device: s.m.Device, Version: sk.Version, Change: sk.Change, Status: sk.Status, UpdateTag: sk.UpdateTag}
 	// A scope can change without the version changing. A cached reply
 	// must not undo a local choice still waiting for its own answer.
 	if l.Team != "" || sk.Source != nil && !personalScope(sk.Source.Type) {
