@@ -1009,11 +1009,11 @@ stands.
   its Activity shows the connection. What arrives is hashed and checked
   again, and installed only when its ID is the one the account names. While
   no holder is reachable the skill waits, and `list` says for which machine.
-- **A version made here** by `add`, `update` or `rollback` stays this
-  machine's own and is proposed to the account; the machine follows the
-  account again once the account's version changes. An edited copy is never
-  replaced or deleted: `list` shows it, and `update` or `rollback --to`
-  settles it.
+- **Updates.** With Auto-update on in the Console, a confirmed source
+  update or an approved memory draft can reach your other selected machines
+  without a second approval. Warnings, competing edits and changes from a
+  different machine still need review. A local rollback stays on that machine.
+  Automatic updates preserve local edits and pinned versions.
 - **From the Console** a machine imports a link, an upload or a source's
   newer version into `.staged`, checks it and reports it; nothing staged is
   installed before the account names it. For these, and the daily check of a

@@ -106,7 +106,11 @@ func (c *command) install(p *proposal) (map[string][]linked, error) {
 			l.Skills[key(p.name)] = e
 		}
 		now := stamp(c.sys.Now())
-		c.own(l, e, p.name, p.v.digest)
+		// Keeping an edit of a repository copy isn't a fetch. A rollback is none of these.
+		refresh := p.fresh && p.source != nil && e.Source.same(*p.source) && p.source.Ref == e.Source.Ref ||
+			p.inPlace && slices.Contains([]string{"dir", "file", "archive", "promoted"}, e.Source.Type) ||
+			p.via == "draft" && e.Source.Type == "promoted"
+		c.own(l, e, p.name, p.v.digest, refresh)
 		approved := approval{Via: "local", By: c.by(), At: now, Flags: append([]finding{}, p.flags...)}
 		if p.via != "" {
 			approved.Via, approved.By = p.via, p.by
@@ -151,9 +155,10 @@ func (c *command) use(e *entry, name string, v *version, approved approval, comm
 // account confirmed for this device, a version other than the account's is this machine's
 // own: pinned against the account's change, its base the account version this machine last
 // followed, kept through further versions of its own, and proposed for the account's review.
-// The account's own version clears the pin and proposes nothing. An entry not yet confirmed
-// sets no pin: it is offered as it is, and the answer decides.
-func (c *command) own(l *lock, e *entry, name, digest string) {
+// A refresh of the account's version itself, on this device, proposes it with the account's
+// update tag for that version. The account's own version clears the pin and proposes nothing.
+// An entry not yet confirmed sets no pin: it is offered as it is, and the answer decides.
+func (c *command) own(l *lock, e *entry, name, digest string, refresh bool) {
 	k := key(name)
 	// The person chose to have this skill here: an ask to take this machine off it goes.
 	l.withdraw("remove", k)
@@ -172,6 +177,14 @@ func (c *command) own(l *lock, e *entry, name, digest string) {
 		e.Pin = nil
 		return
 	}
+	tag := ""
+	if refresh && e.Digest != nil && e.Cloud.Version != nil && e.Cloud.Device == c.sys.Device {
+		// A second confirmed update can supersede one still waiting on the same account version.
+		// An unmarked edit or rollback cannot start that chain.
+		if *e.Digest == *e.Cloud.Version || e.Pin != nil && e.Pin.UpdateTag == e.Cloud.UpdateTag && e.Pin.Digest == *e.Digest {
+			tag = e.Cloud.UpdateTag
+		}
+	}
 	base := e.Digest
 	if e.Pin != nil {
 		base = e.Pin.Base
@@ -181,9 +194,9 @@ func (c *command) own(l *lock, e *entry, name, digest string) {
 		base = &copied
 	}
 	if e.Cloud.Version != nil {
-		e.Pin = &pin{Digest: digest, Base: base, Against: e.Cloud.Change}
+		e.Pin = &pin{Digest: digest, Base: base, Against: e.Cloud.Change, UpdateTag: tag}
 	}
-	l.propose("version", k, digest, c.sys.Now())
+	l.propose("version", k, digest, c.sys.Now()).UpdateTag = tag
 }
 
 // hold keeps p's version for review: staged, with review in the lock, and not installed.

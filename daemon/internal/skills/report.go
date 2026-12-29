@@ -682,7 +682,11 @@ func (s *Sync) proposal(c *command, l *lock, p pending) map[string]any {
 		rec = v.record(base)
 		rec.Changes.Compare = compare(e.Source, commit, commitOf(e, p.Digest))
 	}
-	return map[string]any{"id": p.ID, "kind": "version", "key": p.Key, "version": rec}
+	w := map[string]any{"id": p.ID, "kind": "version", "key": p.Key, "version": rec}
+	if p.UpdateTag != "" {
+		w["update_tag"] = p.UpdateTag
+	}
+	return w
 }
 
 // basis is the version a version of this machine's own is shown against: the account

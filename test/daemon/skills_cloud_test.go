@@ -392,9 +392,16 @@ func scCheck(raw []byte) (*scReport, error) {
 		} else if head.Kind != "remove" {
 			return nil, fmt.Errorf("not an ask: %.200s", ask)
 		}
-		f, err := scFields(ask, must)
+		var may []string
+		if head.Kind == "version" {
+			may = []string{"update_tag"}
+		}
+		f, err := scFields(ask, must, may...)
 		if err == nil {
 			err = scMatch(f["id"], scAsk, false)
+		}
+		if tag, ok := f["update_tag"]; ok && err == nil {
+			err = scText(tag, 64, false)
 		}
 		if err == nil {
 			err = scMatch(f["key"], scKey, false)
@@ -492,7 +499,11 @@ type scSkill struct {
 	drop          map[string]string     // each device's own version the Console undid
 	check         bool                  // its source is checked for newer versions
 	copy          bool                  // a person's copy of a team's skill: its version comes from the team space once stored
+	bound         string                // the device the account takes for its source, whose replies carry an update tag
 }
+
+// scUpdateTag is the update tag the account gives device, its skill's source, for the account version.
+func scUpdateTag(device, version string) string { return "up:" + device + ":" + version[7:23] }
 
 func (s *scSkill) scopeTag() string {
 	return fmt.Sprintf("scope%d:%d", s.scopeRevision, s.change)
@@ -1017,6 +1028,9 @@ func (c *stubCloud) report(device string, m *scMachine, r *scReport) map[string]
 		}
 		if d := s.drop[device]; d != "" {
 			item["drop"] = d
+		}
+		if s.bound == device && s.version != nil {
+			item["update_tag"] = scUpdateTag(device, *s.version)
 		}
 		e := r.entry(key)
 		inUse := e != nil && s.version != nil && e.Digest != nil && *e.Digest == *s.version

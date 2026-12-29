@@ -53,6 +53,9 @@ type lock struct {
 // to set personal scope, or to take this machine off a skill.
 type pending struct {
 	ScopeTag string `json:"scope_tag,omitempty"`
+	// UpdateTag is the account's update tag a version took when the person approved it: sent
+	// with it unchanged until it is answered.
+	UpdateTag string `json:"update_tag,omitempty"`
 
 	ID     string `json:"id"`
 	Kind   string `json:"kind"` // version, scope or remove
@@ -100,6 +103,8 @@ type cloud struct {
 	ScopeConflict bool   `json:"scope_conflict,omitempty"`
 	ScopeTag      string `json:"scope_tag,omitempty"`
 	Origin        string `json:"origin,omitempty"`
+	// Only the source machine gets a tag for the current account version.
+	UpdateTag string `json:"update_tag,omitempty"`
 
 	Device  string   `json:"device,omitempty"`
 	Version *string  `json:"version,omitempty"`
@@ -155,9 +160,10 @@ func (c *cloud) sentence() string {
 // followed, null when it followed none, and Against the account's change when it was set.
 // The machine follows the account again once that change moves.
 type pin struct {
-	Digest  string  `json:"digest"`
-	Base    *string `json:"base"`
-	Against int64   `json:"against"`
+	UpdateTag string  `json:"update_tag,omitempty"`
+	Digest    string  `json:"digest"`
+	Base      *string `json:"base"`
+	Against   int64   `json:"against"`
 }
 
 // A source is where a skill's content came from. A local path stays on this machine.
