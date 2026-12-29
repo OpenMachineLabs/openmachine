@@ -497,6 +497,10 @@ func (s *Sync) settle(c *command, l *lock, e *entry, st *step, active bool, now 
 		e.Found = nil
 	}
 	if st.newer != nil {
+		// A daily check may repeat the preview between the command and its confirmation.
+		if next := st.newer.Newer; next != nil && e.Digest != nil && e.Upstream.previewed(*e.Digest, next.Digest) {
+			st.newer.PreviewBase = *e.Digest
+		}
 		e.Upstream = st.newer
 	}
 	switch {

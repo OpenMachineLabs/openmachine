@@ -259,6 +259,10 @@ type upstream struct {
 	Newer       *newer `json:"newer"`
 }
 
+func (u *upstream) previewed(base, next string) bool {
+	return u != nil && u.PreviewBase == base && u.Newer != nil && u.Newer.Digest == next
+}
+
 // A newer is a version the source has that this machine did not take: its commit, null where
 // the source has none, and its ID.
 type newer struct {

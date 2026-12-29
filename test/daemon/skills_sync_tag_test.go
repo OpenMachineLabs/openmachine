@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // asks are the version asks for name in every report device sent, answered or not: each
@@ -156,15 +157,26 @@ func TestSkillsUpdateTagOfARepository(t *testing.T) {
 	t.Parallel()
 	n := skNetwork(t)
 	a := n.a
-	v := a.server()
-	const repo, link = "github.com/example/skills", "https://github.com/example/skills/tree/main/skills/docs"
+	v, origin := n.hosted()
+	const repo = "git.example.com/team/skills.git"
 	v.commit(repo, "main", "skills/docs/SKILL.md", skMD("docs", "# 1\n"))
-	a.install(link)
+	a.install(origin+"/git/"+repo, "--skill", "docs")
 	v1 := a.digest("docs")
 	n.settle()
 	n.bind("docs", "dev_1")
 	v.commit(repo, "main", "skills/docs/SKILL.md", skMD("docs", "# 2\n"))
-	v2 := a.update("docs")
+	// A daily check of the same version between preview and confirmation keeps the approval valid.
+	preview := a.version(a.ok("", "update", "docs"))
+	checked := a.entry("docs").Upstream.CheckedAt
+	a.halt()
+	a.now = a.now.Add(time.Hour)
+	n.cloud.do(func() { n.cloud.skills["personal/docs"].check = true })
+	a.times.Day = 300 * time.Millisecond
+	a.start()
+	n.until("a daily check after the preview", func() bool { return a.entry("docs").Upstream.CheckedAt != checked })
+	n.cloud.do(func() { n.cloud.skills["personal/docs"].check = false })
+	a.ok("", "update", "docs", "--yes", "--version", preview)
+	v2 := a.digest("docs")
 	n.settle()
 	if ok, _ := sentOnly(n.cloud.asks("dev_1", "docs"), v2, scUpdateTag("dev_1", v1)); !ok {
 		t.Fatalf("the refresh was sent as %v:\n%s", n.cloud.asks("dev_1", "docs"), a.read(".openmachine/skills.lock"))

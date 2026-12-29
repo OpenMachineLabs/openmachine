@@ -310,8 +310,7 @@ func (c *command) decide(l *lock, proposals []*proposal, yes bool, versions []st
 		default:
 			// --version identifies the incoming files. The earlier preview must also match the current base.
 			if e := l.Skills[key(p.name)]; bound && p.fresh && e != nil && e.Digest != nil {
-				u := e.Upstream
-				p.manual = u == nil || u.PreviewBase != *e.Digest || u.Newer == nil || u.Newer.Digest != p.v.digest
+				p.manual = !e.Upstream.previewed(*e.Digest, p.v.digest)
 			}
 			report, err := c.install(p)
 			if err != nil {
