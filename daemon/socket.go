@@ -3,6 +3,7 @@ package daemon
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/launch"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/local"
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
+	"github.com/OpenMachineLabs/openmachine/daemon/internal/skills"
 )
 
 // proxyGrace bounds a ProxyCommand's stream once its side has ended, as when
@@ -25,11 +27,15 @@ const proxyGrace = 5 * time.Second
 // its folder check, starts; tests shorten it before a daemon starts.
 var SocketDeadline = 30 * time.Second
 
+// shareWait bounds a skill share on both ends of the socket, past Cloud's 30 seconds.
+const shareWait = 35 * time.Second
+
 // serveProxy answers "dial HOST" with "ok" and the SSH stream, or "error
 // REASON", "status" with one JSON line, "folders" followed by a JSON object up
 // to EOF with Core's folder check, "watch" with the account view as one
 // JSON line now and one after every change, until the client closes, and
-// "decide" with Cloud's answer to the person's decision, and on Windows
+// "decide" with Cloud's answer to the person's decision, "skill-share" with
+// Cloud's answer to sharing a skill with the team, and on Windows
 // "update" with "ok" once om update starts, for processes of this user only.
 func (d *daemon) serveProxy(ln net.Listener, deadline time.Duration) {
 	for {
@@ -75,6 +81,8 @@ func (d *daemon) serveRequest(uc net.Conn, deadline time.Duration) {
 			d.proxy(uc, name)
 		} else if decision, ok := strings.CutPrefix(line, "decide "); ok {
 			uc.Write(d.decide(uc, decision))
+		} else if request, ok := strings.CutPrefix(line, "skill-share "); ok {
+			json.NewEncoder(uc).Encode(d.shareSkill(uc, request))
 		} else if reply := d.answer(line); reply != nil {
 			uc.Write(reply)
 		}
@@ -111,6 +119,33 @@ func (d *daemon) sharer() memory.Sharer {
 		}
 	}
 	return s
+}
+
+// shareSkill previews or confirms sharing one skill with the team, within 35
+// seconds. It never repeats a request whose answer was lost.
+func (d *daemon) shareSkill(uc net.Conn, line string) skills.ShareReply {
+	uc.SetDeadline(time.Now().Add(shareWait))
+	var r skills.ShareRequest
+	if json.Unmarshal([]byte(line), &r) != nil {
+		return skills.ShareReply{Error: "invalid_fields", Message: "The share request could not be read."}
+	}
+	m := syncMachine{d}
+	if lease := m.Lease(); lease == nil || lease.Target == nil || !m.Person() || r.Device != d.id.DeviceID {
+		return skills.ShareReply{Error: "not_connected", Message: "This must be your personal machine, signed in and connected."}
+	}
+	r.Device = ""
+	var reply skills.ShareReply
+	err := d.id.api().PostJSON(context.Background(), "skills/share", r, &reply)
+	var ce *cloudError
+	switch {
+	case err == nil:
+		return reply
+	case errors.As(err, &ce) && ce.Code != "" && ce.Status < 500:
+		return skills.ShareReply{Error: ce.Code, Message: ce.Message}
+	case r.Confirm != "": // Cloud may have shared it before the answer was lost
+		return skills.ShareReply{Error: "cloud_unavailable", Message: "Cloud did not confirm the share, so it may have gone through. Run the command again without --confirm to check."}
+	}
+	return skills.ShareReply{Error: "cloud_unavailable", Message: "Cloud could not check the share. Nothing was changed."}
 }
 
 func (d *daemon) watchView(uc net.Conn, r io.Reader) {
@@ -184,12 +219,16 @@ func (d *daemon) folders(uc net.Conn, r io.Reader) []byte {
 // Ask sends the daemon whose state is in dir one request line and returns its
 // one-line reply.
 func Ask(dir, request string) ([]byte, error) {
+	return ask(dir, request, 5*time.Second)
+}
+
+func ask(dir, request string, wait time.Duration) ([]byte, error) {
 	c, err := local.Dial(dir)
 	if err != nil {
 		return nil, err
 	}
 	defer c.Close()
-	c.SetDeadline(time.Now().Add(5 * time.Second))
+	c.SetDeadline(time.Now().Add(wait))
 	if _, err := fmt.Fprintln(c, request); err != nil {
 		return nil, err
 	}

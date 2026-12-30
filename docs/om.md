@@ -760,9 +760,9 @@ Only the recipient can adopt them.
 
 `om skill` keeps [Agent Skills](https://agentskills.io) on this computer: a
 skill is added once, checked, kept by version and linked into the folders
-coding agents read. A command changes this computer only and never asks the
-daemon; the daemon then carries what it recorded to the person's account and
-their other machines.
+coding agents read. Except for [`share`](#share-with-a-team), a command
+changes this computer only. The daemon syncs the changes with your account
+and your other machines.
 
 | Command | Does |
 | --- | --- |
@@ -781,6 +781,7 @@ their other machines.
 | `om skill approve NAME --version ID --author PERSON [--scope SCOPE] [--members PROJECTS]` | After the person's yes: installs the draft |
 | `om skill reject (NAME \| --workload W [--scope SCOPE]) --author PERSON [--reason R]` | After the person's no: deletes the draft and records the answer |
 | `om skill scope NAME SCOPE [--yes --version ID [--members PROJECTS]]` | Changes where agents find a personal skill: `project:KEY`, `group:NAME` or `all` |
+| `om skill share NAME [--confirm ID]` | Shares a personal skill with your team after a yes |
 
 A command exits 0; 1 after `om: <sentence>`; or 2 with the usage. `export`
 exits 3, printing nothing, for a version this machine does not hold or may
@@ -904,7 +905,8 @@ sign-in or rebuilding the lock.
   The project follows the folder's [memory](#memory) identity, including
   linked folders and worktrees. A group follows its members, including
   projects that join later. `all` means every project where the skill is
-  installed. It does not share a copy with a team. Scope controls discovery.
+  installed. It does not [share a copy with a team](#share-with-a-team).
+  Scope controls discovery.
   Anyone who can read the store can still run `om skill show NAME`.
 - **Move a personal skill.** For skills from memory, a local folder or a
   team, preview `om skill scope NAME project:KEY`,
@@ -998,9 +1000,9 @@ stands.
 - **The report** holds each skill's name, version ID, state, source without
   its user and password, approval and findings, and of a version to review
   its description, its file names and sizes, and which files changed.
-  Files' content goes to Cloud only when the Console opens a file, from a
-  machine that holds its version: that file, then the version's others that
-  fit in 3 MiB.
+  Files' content goes to Cloud when a team space needs a version (**Teams**
+  below), or when the Console opens a file, from a machine that holds its
+  version: that file, then the version's others that fit in 3 MiB.
 - **The reply** says which version of each skill the account uses, whether
   it is disabled or paused, which machines hold it, and which versions this
   machine keeps for the others. A disabled or paused skill loses its links
@@ -1038,6 +1040,24 @@ stands.
 - **Not synced:** a signed-out machine; a deactivated one, whose skills stay
   as they are. `list` says which. Past 100 skills on a machine, or in the
   account, the rest stay on that machine only.
+
+### Share with a team
+
+Run `om skill share NAME` on your connected personal machine. Both the CLI
+and daemon must support sharing. Use an active skill of your own that matches
+your account's version and has no warnings or local edits.
+
+Check the team, version and files. Answer yes at the terminal or have your
+agent show you the preview and run the printed `--confirm ID` command only
+after you agree. If the preview changes, start again.
+
+A member's share waits for an admin in Review. An admin adds the skill to
+the team library immediately, with no machines selected. Neither replaces
+an existing team skill. Keep the machine online to send the files. Repeat
+the command to check a pending share if the answer was lost.
+
+After adoption, your team receives future versions you accept. To end
+updates, choose **Stop sharing** in the Console.
 
 ## Browser sign-in on Windows and Linux
 

@@ -38,7 +38,8 @@ const usage = `usage: om skill add SOURCE [--skill NAME]... [--all] [--yes [--ve
        om skill reject (NAME | --workload W [--scope SCOPE]) --author PERSON [--reason R]
        om skill scope NAME SCOPE [--yes --version ID [--members PROJECTS]]
                                                 where agents find a personal skill: SCOPE is
-                                                project:KEY, group:NAME or all`
+                                                project:KEY, group:NAME or all
+       om skill share NAME [--confirm ID]      share your skill and its updates with your team`
 
 // errUsage is a command line om skill does not have; errSaid, a failure it already printed.
 var errUsage, errSaid = errors.New("usage"), errors.New("said")
@@ -54,6 +55,8 @@ type System struct {
 	Name        string   // Console name of this machine
 	Device      string   // this machine's device ID, "" before it has one
 	Env         []string // what tests set over this process's environment for Git
+
+	Share func(ShareRequest) (ShareReply, error) // asks the account through the running daemon
 }
 
 // A command is one run of om skill. It fetches and checks with no lock held, and writes
@@ -81,7 +84,7 @@ func Main(self, home, dir string, args []string, sys System, stdin io.Reader, st
 		home = real
 	}
 	c := &command{store: newStore(home), self: word(self), dir: dir, sys: sys, stdin: bufio.NewReader(stdin), stdout: stdout, stderr: stderr}
-	if len(args) == 0 || args[0] != "scope" && args[0] != "view" {
+	if len(args) == 0 || args[0] != "scope" && args[0] != "view" && args[0] != "share" {
 		c.expire()
 	}
 	switch err := c.run(args); {
@@ -112,7 +115,7 @@ func (c *command) run(args []string) error {
 	all, yes, to := flags.Bool("all", false, ""), flags.Bool("yes", false, ""), flags.String("to", "", "")
 	path, workload, update, why := flags.String("file", "", ""), flags.String("workload", "", ""), flags.String("update", "", ""), flags.String("reason", "", "")
 	asked, from, author := flags.Bool("asked", false, ""), flags.String("from", "", ""), flags.String("author", "", "")
-	scope := flags.String("scope", "", "")
+	scope, confirm := flags.String("scope", "", ""), flags.String("confirm", "", "")
 	flags.Func("members", "", func(v string) error {
 		if v == "" {
 			return errUsage
@@ -159,6 +162,8 @@ func (c *command) run(args []string) error {
 		return errUsage
 	case command == "scope" && has(2, 2, "yes", "members", "version") && len(versions) <= 1 && (!given["version"] || *yes) && (!given["members"] || len(c.members) == 1 && strings.HasPrefix(words[1], "group:")):
 		return c.rescope(words[0], words[1], *yes, strings.Join(versions, ""))
+	case command == "share" && has(1, 1, "confirm") && (!given["confirm"] || confirmForm.MatchString(*confirm)):
+		return c.share(words[0], *confirm)
 	case given["version"] && !*yes, given["all"] && given["skill"]:
 		return errUsage
 	case command == "add" && has(1, 1, "skill", "all", "yes", "version"):

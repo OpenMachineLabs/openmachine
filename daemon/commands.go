@@ -139,8 +139,8 @@ func terminal(w io.Writer) bool {
 // Skills is om skill: Agent Skills added once on this computer, checked, kept by version
 // under home's .openmachine/skills and linked into the folders coding agents read. self is
 // how om was started, and dir the folder it runs in, where a draft of a skill grown from
-// memory is counted; host is the computer it runs on. It never asks the running daemon, and
-// reaches no other machine.
+// memory is counted; host is the computer it runs on. Only share asks the running
+// daemon, and none reaches another machine.
 func Skills(self, home, dir string, args []string, host SkillsSystem, stdin io.Reader, stdout, stderr io.Writer) int {
 	sys := skillSystem(home, host)
 	sys.Terminal = host.Terminal(stdin, stdout)
@@ -156,6 +156,18 @@ func skillSystem(home string, host SkillsSystem) skills.System {
 	var names nameFile
 	if data, err := os.ReadFile(filepath.Join(StateDir(home), "names.json")); err == nil && json.Unmarshal(data, &names) == nil {
 		sys.Device, sys.Name = names.DeviceID, names.Name
+	}
+	sys.Share = func(r skills.ShareRequest) (reply skills.ShareReply, err error) {
+		line, err := json.Marshal(r)
+		if err != nil {
+			return reply, err
+		}
+		data, err := ask(StateDir(home), "skill-share "+string(line), shareWait)
+		if err != nil {
+			return reply, err
+		}
+		err = json.Unmarshal(data, &reply)
+		return reply, err
 	}
 	return sys
 }
