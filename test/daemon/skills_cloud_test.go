@@ -36,7 +36,7 @@ var (
 	scImport  = regexp.MustCompile(`^im_[0-9a-f]{24}$`)
 	scRead    = regexp.MustCompile(`^rd_[0-9a-f]{24}$`)
 	scBase64  = regexp.MustCompile(`^[A-Za-z0-9+/]*={0,2}$`)
-	scRoute   = regexp.MustCompile(`^/api/devices/([A-Za-z0-9_-]{1,128})/(challenge|skills|skills/upload|skills/file|skills/version|skills/store|memory)$`)
+	scRoute   = regexp.MustCompile(`^/api/devices/([A-Za-z0-9_-]{1,128})/(challenge|skills|skills/share|skills/upload|skills/file|skills/version|skills/store|memory)$`)
 	scRules   = []string{"script", "run-on-load", "permissions", "pipe-to-shell", "decode-run", "secrets", "send-out", "override", "hidden", "secret"}
 	scStates  = []string{"failed", "conflict", "review", "waiting", "edited", "off", "installed"}
 	scSources = []string{"dir", "file", "archive", "upload", "promoted"}
@@ -555,6 +555,7 @@ type stubCloud struct {
 	shares   map[string]string // a version of a skill the person shared with their team, by key
 	says     map[string][]int  // what the next requests to a team space route are answered with: 0 as the route does
 	admin    bool              // a team's admin approves at once each version with no findings a team's device offers
+	share    func(w http.ResponseWriter, body []byte)
 }
 
 func newStubCloud(t *testing.T) *stubCloud {
@@ -628,6 +629,8 @@ func (c *stubCloud) serve(w http.ResponseWriter, r *http.Request) {
 		} else {
 			c.version(w, route[1], m, body)
 		}
+	case "skills/share":
+		c.share(w, body)
 	case "memory":
 		c.memoryReport(w, route[1], m, body)
 	case "skills/file":
