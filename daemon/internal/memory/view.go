@@ -16,11 +16,12 @@ import (
 // A Terminal is the person's terminal that view draws on. Its caller owns the system calls:
 // Raw has it pass each key as typed and returns what sets it back, Size returns its columns
 // and rows, and Copy, when set, puts text on the clipboard; when not, view asks the terminal
-// to, with OSC 52.
+// to, with OSC 52. Skills supplies the inventory reader and the paths it watches.
 type Terminal struct {
-	Raw  func() (restore func(), err error)
-	Size func() (cols, rows int, err error)
-	Copy func(string) error
+	Raw    func() (restore func(), err error)
+	Size   func() (cols, rows int, err error)
+	Copy   func(string) error
+	Skills func(self, home string) (read func() ([]SkillPage, error), watch []string)
 }
 
 // view is om memory view: the store as a person reads it in a terminal, its folders on the
@@ -29,34 +30,88 @@ func (c *command) view() error {
 	if c.tty == nil {
 		return fmt.Errorf("view needs a terminal; an agent reads the store with %s memory query and %s memory get", c.self, c.self)
 	}
-	v := newViewer()
+	return c.browse(false)
+}
+
+// ViewSkills opens the same terminal on the Skill tab.
+func ViewSkills(self, home string, tty *Terminal, in io.Reader, out, stderr io.Writer) error {
+	c := &command{self: self, home: home, root: storeRoot(home), tty: tty, stdin: in, stdout: out, stderr: stderr}
+	return c.browse(true)
+}
+
+func (c *command) browse(startSkills bool) error {
+	mem := newViewer(func() string { return stamp(c.root) }, c.newShelf)
+	skills := c.skillViewer()
 	defer func() {
-		io.WriteString(c.stderr, v.said)
-		c.store = v.store
-		c.updates()
+		io.WriteString(c.stderr, mem.said)
+		io.WriteString(c.stderr, skills.said)
+		if mem.store != nil {
+			c.store = mem.store
+			c.updates()
+		}
 	}()
-	return v.run(c.tty, c.stdin, c.stdout, func() string { return stamp(c.root) }, c.newShelf)
-}
-
-func newViewer() *viewer {
-	return &viewer{open: map[string]bool{}, folded: map[string]bool{}, props: true, hideOld: true}
-}
-
-// run keeps terminal I/O, input and redraws the same for both stores.
-func (v *viewer) run(tty *Terminal, in io.Reader, out io.Writer, version func() string, read func() shelf) error {
-	// Take the stamp before the read, so a file written during it is read again.
-	last := version()
-	sh := read()
-	if sh.err != nil {
-		return sh.err
+	if startSkills {
+		return skills.run(c.tty, c.stdin, c.stdout, mem)
 	}
-	v.take(sh)
+	return mem.run(c.tty, c.stdin, c.stdout, skills)
+}
+
+func newViewer(version func() string, read func() shelf) *viewer {
+	return &viewer{version: version, read: read, open: map[string]bool{}, folded: map[string]bool{}, props: true, hideOld: true}
+}
+
+// Check the tab before handling any keys sent with the switch. Take the stamp
+// before the read so a change during the read is picked up on the next check.
+func (v *viewer) activate() error {
+	last := v.version()
+	if v.byID == nil || v.stamp != last {
+		sh := v.read()
+		if sh.err != nil {
+			return sh.err
+		}
+		sh.stamp = last
+		v.take(sh)
+	} else if !v.refresh.IsZero() && time.Now().After(v.refresh) {
+		v.build()
+	}
+	// Only the visible tab watches for changes. A late read stays on its old channel.
+	done, fresh := make(chan struct{}), make(chan shelf)
+	v.stop, v.fresh = done, fresh
+	go func() {
+		for {
+			select {
+			case <-done:
+				return
+			case <-time.After(time.Second):
+			}
+			if now := v.version(); now != last {
+				last = now
+				sh := v.read()
+				sh.stamp = now
+				select {
+				case fresh <- sh:
+				case <-done:
+					return
+				}
+			}
+		}
+	}()
+	return nil
+}
+
+// run keeps one terminal and input reader for both tabs.
+func (v *viewer) run(tty *Terminal, in io.Reader, out io.Writer, other *viewer) error {
+	if err := v.activate(); err != nil {
+		return err
+	}
+	defer func() { close(v.stop) }()
 	if v.clip = tty.Copy; v.clip == nil {
 		v.clip = func(s string) error {
 			_, err := io.WriteString(out, "\x1b]52;c;"+base64.StdEncoding.EncodeToString([]byte(s))+"\a")
 			return err
 		}
 	}
+	other.clip = v.clip
 	// A signal from outside ends the view, so the terminal is set back.
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, stops...)
@@ -88,25 +143,6 @@ func (v *viewer) run(tty *Terminal, in io.Reader, out io.Writer, version func() 
 			}
 		}
 	}()
-	// Once a second the store is read again, away from the keys, when its stamp has changed.
-	fresh := make(chan shelf)
-	go func() {
-		for {
-			select {
-			case <-done:
-				return
-			case <-time.After(time.Second):
-			}
-			if now := version(); now != last {
-				last = now
-				select {
-				case fresh <- read():
-				case <-done:
-					return
-				}
-			}
-		}
-	}()
 	// The size is read again at each tick, so a resized window is drawn again.
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
@@ -126,7 +162,7 @@ func (v *viewer) run(tty *Terminal, in io.Reader, out io.Writer, version func() 
 		}
 		dirty = false
 		// A new read waits while the button is held or a popup is open: they hold what was read before.
-		ready := fresh
+		ready := v.fresh
 		if v.down != nil || v.popup != "" {
 			ready = nil
 		}
@@ -151,6 +187,17 @@ func (v *viewer) run(tty *Terminal, in io.Reader, out io.Writer, version func() 
 			got, pending = keys(pending + strings.ReplaceAll(s, "\r\n", "\r"))
 			held = false
 			for _, k := range got {
+				if v.switchTab(k) {
+					if err := other.activate(); err != nil {
+						v.note = span{err.Error(), fg(203)}
+						continue
+					}
+					close(v.stop)
+					v.down, v.mark, v.note, v.popup = nil, nil, span{}, ""
+					v, other = other, v
+					v.w, v.h = cols, rows
+					continue
+				}
 				if !v.handle(k) {
 					return nil
 				}
@@ -182,6 +229,7 @@ func (v *viewer) run(tty *Terminal, in io.Reader, out io.Writer, version func() 
 
 // A shelf is one read of the store, and what view shows of it.
 type shelf struct {
+	stamp   string
 	err     error
 	skills  map[string]*SkillPage // non-nil only for om skill view
 	store   *store
@@ -208,6 +256,10 @@ type shelf struct {
 // A viewer is what view shows and where the person is in it.
 type viewer struct {
 	shelf
+	version  func() string
+	read     func() shelf
+	stop     chan struct{}
+	fresh    <-chan shelf
 	open     map[string]bool // the folders open, by domain or domain/folder
 	folded   map[string]bool // folders closed in the current search
 	rows     []row           // the list on the left

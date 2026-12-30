@@ -2,7 +2,6 @@ package memory
 
 import (
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"path"
@@ -27,12 +26,11 @@ type SkillVersion struct {
 
 type SkillFile struct{ Path, Text string }
 
-// ViewSkills uses the same terminal and search as Memory View. Re-read on
-// publication of a lock or draft or a change to the project directory.
-func ViewSkills(home string, tty *Terminal, in io.Reader, out, stderr io.Writer, read func() ([]SkillPage, error), watch ...string) error {
-	root := storeRoot(home)
+// Re-read on publication of a lock or draft or a change to the project directory.
+func (c *command) skillViewer() *viewer {
+	read, watch := c.tty.Skills(c.self, c.home)
 	version := func() string {
-		s := folderStamp(root, "knowledge", "events")
+		s := folderStamp(c.root, "knowledge", "events")
 		for _, file := range watch {
 			if info, err := os.Stat(file); err == nil {
 				dev, ino, _, _ := fileID(file)
@@ -41,17 +39,15 @@ func ViewSkills(home string, tty *Terminal, in io.Reader, out, stderr io.Writer,
 		}
 		return s
 	}
-	v := newViewer()
-	v.open["global"] = true
-	err := v.run(tty, in, out, version, func() shelf {
+	v := newViewer(version, func() shelf {
 		items, err := read()
 		if err != nil {
 			return shelf{err: err}
 		}
-		return skillShelf(home, items)
+		return skillShelf(c.home, items)
 	})
-	io.WriteString(stderr, v.said)
-	return err
+	v.open["global"] = true
+	return v
 }
 
 // Index a skill under exactly one scope. Its main page is SKILL.md;

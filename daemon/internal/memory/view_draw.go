@@ -248,6 +248,7 @@ var help = [][2]string{
 	{"l", "list the links to and from the file"},
 	{"backspace", "back to the file the link was in"},
 	{"/", "search words, key:value, since:3h, -word"},
+	{"v", "switch between memory and skill"},
 	{"p", "show or hide properties"},
 	{"h", "show or hide old files"},
 	{"z", "full width"},
@@ -610,13 +611,21 @@ func (v *viewer) groups(t *text, w int) {
 	}
 }
 
+const (
+	viewBrand = "om "
+	memoryTab = " memory "
+	skillTab  = " skill "
+)
+
 func (v *viewer) drawBars(s *screen, where string) {
 	s.fill(0, 0, v.w, 1, bg(235))
-	name, root := " om memory ", "~/.openmachine/memory"
+	root := "~/.openmachine/memory"
+	mem, skill := bold+fg(235)+bg(110), fg(250)
 	if v.skills != nil {
-		name, root = " om skill ", "~/.openmachine/skills"
+		root = "~/.openmachine/skills"
+		mem, skill = skill, mem
 	}
-	x := s.put(1, 0, v.w, span{name, bold + fg(235) + bg(110)})
+	x := s.put(1, 0, v.w, span{viewBrand, bold + fg(252)}, span{memoryTab, mem}, span{skillTab, skill})
 	// The projects listed: one with only old files is hidden with them.
 	projects := 0
 	for _, r := range v.rows {
