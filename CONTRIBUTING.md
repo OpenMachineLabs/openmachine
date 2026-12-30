@@ -39,10 +39,26 @@ python3 -m venv .venv  # on Windows: py -m venv .venv
 python -m pip install -r requirements.lock -r device/requirements.lock
 ```
 
-Test with disposable state: a `HOME` under a short path such as `/tmp` (macOS
-limits Unix socket paths to 104 bytes), never your real
-`~/.config/openmachine` or `~/.local/state/openmachine*`. Do not test against
-other people's machines, accounts or credentials.
+Test with disposable state and a short temporary `HOME` (macOS limits Unix
+socket paths to 104 bytes). Never use your real `~/.config/openmachine` or
+`~/.local/state/openmachine*`. Do not test against other people's machines,
+accounts or credentials.
+
+`om memory` and `om skill` use the account's home even when `HOME` is set.
+For manual CLI tests, override the account home at build time and clear
+agent directory overrides. This macOS and Linux example checks the paths
+for a disposable Claude Code configuration.
+
+```sh
+dir=$(mktemp -d /tmp/om.XXXXXXXX) &&
+mkdir "$dir/.claude" &&
+go build -ldflags "-X main.accountHome=$dir" -o "$dir/om" ./cmd/om &&
+env -i HOME="$dir" PATH="$PATH" "$dir/om" memory setup --status
+```
+
+Keep the name `om` (`om.exe` on Windows) so setup recognizes its hooks.
+Before setup or removal, verify that every reported path is inside the
+temporary directory. Use the same binary and environment throughout.
 
 ## Test your change
 
