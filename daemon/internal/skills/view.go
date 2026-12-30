@@ -11,12 +11,18 @@ import (
 	"github.com/OpenMachineLabs/openmachine/daemon/internal/memory"
 )
 
-// view reads the local inventory. Never reconcile links, expire a draft or fetch missing files.
+// ViewSource uses the calling command's resolved home. Never reconcile links,
+// expire a draft or fetch missing files in a view.
+func (sys System) ViewSource(self, home string) (func() ([]memory.SkillPage, error), []string) {
+	c := &command{store: newStore(home), self: self, sys: sys}
+	return c.inventory, []string{c.lockFile(), c.drafts()}
+}
+
 func (c *command) view() error {
 	if c.sys.View == nil {
 		return fmt.Errorf("view needs a terminal; use %s skill list and %s skill show NAME", c.self, c.self)
 	}
-	return memory.ViewSkills(c.home, c.sys.View, c.stdin, c.stdout, c.stderr, c.inventory, c.lockFile(), c.drafts())
+	return memory.ViewSkills(c.self, c.home, c.sys.View, c.stdin, c.stdout, c.stderr)
 }
 
 func (c *command) inventory() ([]memory.SkillPage, error) {

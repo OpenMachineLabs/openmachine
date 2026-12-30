@@ -681,6 +681,11 @@ func TestMemoryViewSearchBoxAndSince(t *testing.T) {
 	v.screen(`search “since:3h” · 2 in use`, "Fresh alpha note", "▸ beta", "!beta-topic")
 	v.send("gj\x1b[D")
 	v.screen("▸ records", "▸ beta", "!▾ records")
+	// Switching tabs keeps both the relative filter and the folded folders.
+	v.send("\x1b[<0;15;1M\x1b[<0;15;1m")
+	v.screen("~/.openmachine/skills", "No skills yet", "!since:3h")
+	v.send("v")
+	v.screen("search “since:3h”", "▸ records", "▸ beta")
 	v.send("\x1b[C")
 	v.screen("▾ records", "▸ beta")
 	v.send("/ -older\r")

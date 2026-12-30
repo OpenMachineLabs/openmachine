@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -41,7 +43,7 @@ func TestSkillsViewScopes(t *testing.T) {
 	g.install(g.skill("src/global-check"))
 	lock := g.read(".openmachine/skills.lock")
 	v := skillView(g.sk)
-	v.screen("om skill", "3 in use · 4 in all · 1 project · 1 group", "◆ Groups", "▸ app", "▾ global", "● global-check", "!▸ web", "!● verify")
+	v.screen("om  memory  skill", "~/.openmachine/skills", "3 in use · 4 in all · 1 project · 1 group", "◆ Groups", "▸ app", "▾ global", "● global-check", "!▸ web", "!● verify")
 	v.send("g\r")
 	v.screen("▾ Groups", "2 projects", "1 shared skill", "└─ web", "3 in use · 4 in all")
 	v.send("j\rj")
@@ -58,6 +60,12 @@ func TestSkillsViewScopes(t *testing.T) {
 	}
 	v.send("j")
 	v.screen("● draft", "Only in the pending draft.", "Saved", "!Approved")
+	v.send("\x1b[<0;7;1M\x1b[<0;7;1m")
+	v.screen("~/.openmachine/memory", "!name:verify")
+	v.send("/workload:release\r")
+	v.screen("search “workload:release”", "A run of it")
+	v.send("v")
+	v.screen("search “name:verify”", "● draft", "Only in the pending draft.")
 	v.send("\x1b")
 	v.screen("▾ app", "▾ global", "● draft", "Only in the pending draft.")
 	if lock != g.read(".openmachine/skills.lock") {
@@ -71,8 +79,14 @@ func TestSkillsViewFiles(t *testing.T) {
 	s.write(".local/state/openmachine-om/names.json", `{"device_id":"dev_1","name":"Studio Mac"}`)
 	s.install(s.skill("src/build", "refs/path/steps.txt", "First step\n  Wrap it.\n", "image.png", "\x00\xff"))
 	s.write(".openmachine/skills/personal/build/SKILL.md", "work in progress")
+	// Links to the real home are still ours when the command starts with an alias.
+	home := filepath.Join(t.TempDir(), "home")
+	if err := os.Symlink(s.home, home); err != nil {
+		t.Fatal(err)
+	}
+	s.home = home
 	v := skillView(s)
-	v.screen("Properties", "Studio Mac", "3 files", "edited", "Use when testing build.", "!work in progress")
+	v.screen("Properties", "Studio Mac", "3 files", "edited", "Use when testing build.", "!work in progress", "!conflict in")
 	v.resize(80, 24)
 	v.screen("p properties", "? help", "q quit", "!quit…")
 	v.send("z")
@@ -124,8 +138,15 @@ func TestSkillsViewVersions(t *testing.T) {
 	n.cloud.install("pdf", next)
 	n.settle()
 	v.screen("#2", "1 change", "2 versions", "!own version")
+	// A rollback while reading Memory must be visible even to a copy on the first keystroke back.
+	v.send("v")
+	v.screen("~/.openmachine/memory")
 	n.cloud.install("pdf", first)
 	n.settle()
+	v.send("vc")
+	if got := v.copied(1); !strings.Contains(got, "PDF 1") {
+		t.Fatalf("copied the wrong version after switching back: %q", got)
+	}
 	v.screen("#3", "2 changes", "2 versions", "PDF 1", "!PDF 2")
 	v.send("/version:#3\r")
 	v.screen("1 in use", "PDF 1", "search “version:#3”")

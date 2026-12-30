@@ -8,9 +8,23 @@ import (
 	"unicode/utf8"
 )
 
+// The tab labels are ASCII. Only a press on the other label switches views.
+func (v *viewer) switchTab(k key) bool {
+	if k.name == "v" {
+		return !v.typing && v.popup == ""
+	}
+	if k.name != "click" || k.y != 0 || v.w < 30 || v.h < 8 {
+		return false
+	}
+	x := k.x - 1 - len(viewBrand)
+	if v.skills != nil {
+		return x >= 0 && x < len(memoryTab)
+	}
+	return x >= len(memoryTab) && x < len(memoryTab)+len(skillTab)
+}
+
 // handle acts on one key, and reports whether the view goes on.
 func (v *viewer) handle(k key) bool {
-	v.note = span{}
 	switch k.name {
 	case "drag", "release":
 		// They count only after a press on the right pane, which a key or another press forgets.
@@ -22,6 +36,7 @@ func (v *viewer) handle(k key) bool {
 	default:
 		v.mark, v.down = nil, nil
 	}
+	v.note = span{}
 	switch {
 	case k.name == "ctrl-c":
 		return false

@@ -49,7 +49,11 @@ func Memory(self, home, dir string, args []string, now func() time.Time, stdin i
 		s.Remember = func(name string) error { return device.Write("memory-name", []byte(name)) }
 		return s, nil
 	}
-	return memory.Main(self, home, dir, tool, release, args, stdin, stdout, stderr, viewTerminal(stdin, stdout), grown, share)
+	var tty *memory.Terminal
+	if len(args) > 0 && args[0] == "view" {
+		tty = viewTerminal(skillSystem(home, SkillsSystem{Now: now}), stdin, stdout)
+	}
+	return memory.Main(self, home, dir, tool, release, args, stdin, stdout, stderr, tty, grown, share)
 }
 
 // MemoryBy names, in each file om memory writes, the agent tool that runs om and om's release.
@@ -61,15 +65,16 @@ var MemoryBy = func() (tool, release string) {
 // viewTerminal is the terminal the Memory and Skill views draw on, or nil when standard input or
 // output is not one. On a Mac's own screen, not over SSH, it copies with pbcopy, and else in
 // tmux with tmux, which keeps a program's own OSC 52 from the terminal but passes on its own.
-func viewTerminal(stdin io.Reader, stdout io.Writer) *memory.Terminal {
+func viewTerminal(sys skills.System, stdin io.Reader, stdout io.Writer) *memory.Terminal {
 	in, _ := stdin.(*os.File)
 	out, _ := stdout.(*os.File)
 	if in == nil || out == nil || !terminal(in) || !terminal(out) {
 		return nil
 	}
 	t := &memory.Terminal{
-		Raw:  func() (func(), error) { return rawMode(in) },
-		Size: func() (int, int, error) { return term.GetSize(int(out.Fd())) },
+		Skills: sys.ViewSource,
+		Raw:    func() (func(), error) { return rawMode(in) },
+		Size:   func() (int, int, error) { return term.GetSize(int(out.Fd())) },
 	}
 	if runtime.GOOS == "darwin" && os.Getenv("SSH_CONNECTION") == "" {
 		t.Copy = func(s string) error {
@@ -137,17 +142,22 @@ func terminal(w io.Writer) bool {
 // memory is counted; host is the computer it runs on. It never asks the running daemon, and
 // reaches no other machine.
 func Skills(self, home, dir string, args []string, host SkillsSystem, stdin io.Reader, stdout, stderr io.Writer) int {
-	sys := host.system()
+	sys := skillSystem(home, host)
 	sys.Terminal = host.Terminal(stdin, stdout)
 	if len(args) > 0 && args[0] == "view" {
-		sys.View = viewTerminal(stdin, stdout)
+		sys.View = viewTerminal(sys, stdin, stdout)
 	}
+	return skills.Main(self, home, dir, args, sys, stdin, stdout, stderr)
+}
+
+func skillSystem(home string, host SkillsSystem) skills.System {
+	sys := host.system()
 	// A yes on this machine is recorded with its device ID, once it has one.
 	var names nameFile
 	if data, err := os.ReadFile(filepath.Join(StateDir(home), "names.json")); err == nil && json.Unmarshal(data, &names) == nil {
 		sys.Device, sys.Name = names.DeviceID, names.Name
 	}
-	return skills.Main(self, home, dir, args, sys, stdin, stdout, stderr)
+	return sys
 }
 
 // A SkillsSystem is what om skill takes from the computer it runs on.
